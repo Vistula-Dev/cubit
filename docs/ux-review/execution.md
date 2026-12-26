@@ -92,6 +92,8 @@ Follow [the Conversation view](../../src/renderer/src/views/ConversationView.tsx
 
 **Option** — Pause following while reading history, count new messages and provide Back to source position. Signal copy success or failure.
 
+**Approved for global Search** — From Search, open the matching message, highlight it and support previous and next matches. [NAV-07j](navigation.md#nav-07j-jump-to-the-match)
+
 **Your decision** —
 
 ## CHAT-10 Permission pause
@@ -101,6 +103,8 @@ Follow [the Conversation view](../../src/renderer/src/views/ConversationView.tsx
 **Possible problem** — A broad approval may be mistaken for permission for just the shown command.
 
 **Option** — Show the actual operation, directory, scope and expiration. Make the narrow option primary and record the answer visibly in the activity.
+
+**Related Inbox decision** — Answer a permission request from [Inbox](navigation.md#nav-08-inbox-and-account) or its exact Conversation location. Both views reflect the same resolution.
 
 **Your decision** —
 
@@ -191,6 +195,8 @@ Follow [the Conversation view](../../src/renderer/src/views/ConversationView.tsx
 **Possible problem** — A successful check, completed Turn and successful verdict are distinct conditions with similar completion signals.
 
 **Option** — Separate check results, verdict and human decision. Link failed output and unresolved findings to the affected files and expose rerun scope.
+
+**Related Inbox decision** — Surface failures and actionable findings in [Inbox](navigation.md#nav-08-inbox-and-account) with links to the affected check or Review.
 
 **Your decision** —
 

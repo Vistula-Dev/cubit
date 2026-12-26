@@ -93,3 +93,36 @@ Run each walkthrough as a single task. Stop wherever you would expect a differen
 **Option** — Put quota freshness and blocked capabilities in the picker. Offer an explicit new-attempt preview when switching a pinned target. Never infer permission to switch from low allowance alone.
 
 **Your decision** — I like the option and make it so it works and assess with provider based because the refresh int3 code works and the claude one here is weird sometime the ui jumps (which is an issue beside fetching the claude data on usage)
+
+## FLOW-10 Find work across Cubit
+
+**Today** — Searching for “dark mode” can return Project, Work Item and Conversation results. Ideas are absent. A matching message can supply an excerpt, but opening the result takes you to the Conversation without targeting that message.
+
+**Possible problem** — You remember a phrase from a design discussion but cannot remember which Project or type of record contained it.
+
+**Option** — Use one local search dialog with contextual results and explicit modes for remote tasks and workspace files.
+
+**Your decision** — Approved. Follow [NAV-07](navigation.md#nav-07-search) for the fourteen decisions. Walk through the target experience with these checks.
+
+1. Open Search with Ctrl/Cmd+K. With an empty query, inspect recent items. Type “dark mode” and find the Idea by its Specification and the Work Item by its description.
+2. Select a Work Item while Conversations are loading. Its selection stays put when message matches arrive. Change the query to “Fix login” before another response returns. Only results for the current query should appear.
+3. Distinguish identically named Work Items by Project and stage. Preview one with Space on the focused row, then reopen Search and use Enter to keep a result open.
+4. Search for “dark mode” again and open a message excerpt. Land on the highlighted passage and move to the next occurrence.
+5. Turn off fuzzy matching, close and reopen Search, then check Settings. Both surfaces should agree. Turn it back on and try “drk md”.
+6. Explicitly select external search to find an unimported task. Switch to file search to locate a file in the intended workspace. Neither action should create a Work Item.
+
+## FLOW-11 Start the day
+
+**Today** — Inbox contains placeholder text. Conversation attention indicators and the Usage popover are separate. Cubit has no daily briefing in this snapshot.
+
+**Possible problem** — After a night away, it takes several views to reconstruct what finished, what is waiting and which agent limits are close to resetting.
+
+**Option** — Start with a daily summary, then move directly into the decisions that need action.
+
+**Your decision** — Approved. The [daily briefing](navigation.md#nav-08u--daily-briefing) opens automatically on a new day when enabled. It is also available from Inbox. Use this example to review the flow.
+
+1. Yesterday a Cubit PR merged, a Wedding App check failed and a separate agent requested permission. Today the briefing shows the merge under Yesterday and links both outstanding actions under Today. The bell shows **2**.
+2. Inspect AI usage. For example, a weekly window is 65% used with 35% remaining. Yesterday at the same time it was 50% used in that same window. Show the 15 percentage point change and the reset time. A provider with no prior reading shows no trend.
+3. Click the bell and inspect the pending command in the popover. Answer there or open the exact Conversation. After a successful answer, both the popover and full Inbox show **1**. The failed check remains pending.
+4. Choose **Open Inbox**, filter to Wedding App and inspect the failed check. Starting a retry alone does not establish success. After the failure is resolved, the badge clears. Activity still shows the outcome.
+5. Turn off automatic opening in Settings. On the following day, open the briefing manually from Inbox. Reading it leaves unresolved decisions intact.

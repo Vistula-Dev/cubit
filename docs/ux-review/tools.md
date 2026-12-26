@@ -52,6 +52,8 @@ Start with [supporting sections](../../src/renderer/src/app/workbenchSupportingS
 
 **Option** — Show the root and exclusions, retain expanded folders on refresh and name the unsupported type or size. Test identical paths in two Work Items.
 
+**Approved for global Search** — Use the separate file-search mode to find and preview a file in its workspace. [NAV-07n](navigation.md#nav-07n-repository-file-search)
+
 **Your decision** —
 
 ## TOOL-06 View attachments

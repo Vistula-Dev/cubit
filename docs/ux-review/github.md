@@ -112,6 +112,8 @@ Read [connection and API calls](../../src/main/integrations/github/GitHubClient.
 
 **Option** — Show last successful observation, stale reason and Check now. Deduplicate manual and timed reads per resource. Test remote merge while minimized and offline return.
 
+**Related Inbox decision** — Surface actionable PR changes in [Inbox](navigation.md#nav-08-inbox-and-account). An observed merge clears the pending merge decision and appears in Activity.
+
 **Your decision** —
 
 ## GH-12 Merge method

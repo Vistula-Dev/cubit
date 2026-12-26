@@ -12,6 +12,8 @@ Use the [preference schema](../../src/shared/settings.ts), [field labels](../../
 
 **Option** — Route Appearance directly to its tab. Include section breadcrumbs, matched setting keys and a jump to the full group. Preserve query and scroll when returning.
 
+**Related Inbox decision** — Provide controls for automatic daily briefing opening, notification categories and optional OS alerts. Include a connected-account overview. See [Inbox](navigation.md#nav-08-inbox-and-account).
+
 **Your decision** —
 
 ## SET-02 Save or reset a preference
@@ -31,6 +33,8 @@ Use the [preference schema](../../src/shared/settings.ts), [field labels](../../
 **Possible problem** — Routine display preferences and authorization to publish carry very different consequences.
 
 **Option** — Separate publishing permissions from display choices. Show the effective target and credit policy in [GitHub previews](github.md) and which preferences sidebar controls modify.
+
+**Approved for global Search** — The global Search toggle and Settings share one persisted fuzzy preference. [NAV-07e](navigation.md#nav-07e-remember-the-toggle)
 
 **Your decision** —
 
@@ -172,6 +176,8 @@ Use the [preference schema](../../src/shared/settings.ts), [field labels](../../
 
 **Option** — Show per-provider successful read time, request state and reason for skipping. Label cached responses even after manual refresh.
 
+**Related Inbox decision** — Keep on-demand Usage available. The [Daily briefing](navigation.md#nav-08u--daily-briefing) adds yesterday, today and historical trends across providers.
+
 **Your decision** —
 
 ## USE-02 Codex limits
@@ -211,6 +217,8 @@ Use the [preference schema](../../src/shared/settings.ts), [field labels](../../
 **Possible problem** — An inferred duration can appear factual. An old full bar can be more misleading than no bar.
 
 **Option** — Label inferred windows, show time zone and relative reset, and visibly mark stale retained values. Test 0%, 100%, unknown duration, missing reset and offline refresh.
+
+**Related Inbox decision** — Use the same limit labels and remaining percentages in the [Daily briefing](navigation.md#nav-08u--daily-briefing). Mark stale data, history gaps and resets before comparing periods.
 
 **Your decision** —
 

@@ -1,6 +1,10 @@
 # Cubit interaction review
 
-Start with [the interaction walkthrough](interactions.md) to review 185 individual actions without reading proposed changes first. For example, [follow an imported card through a drag](interactions.md#board-22--drag-a-newly-imported-assisted-card-from-backlog-to-in-progress). Use [nine end-to-end walkthroughs](journeys.md) to review how actions fit together. For the sidebar example, follow [Create Project](projects.md#prj-01-entry-and-exit) through the repository choices, then [open the board and edit settings](projects.md#prj-06-board-to-details). Ordinary creation closes the dialog and leaves the previous view in front. [Creation from an Idea](ideas.md#idea-02-context) uses a different starting state and can retry attachment independently.
+Start with [the interaction walkthrough](interactions.md) to review 185 individual actions without reading proposed changes first. For example, [follow an imported card through a drag](interactions.md#board-22--drag-a-newly-imported-assisted-card-from-backlog-to-in-progress). Use [eleven end-to-end walkthroughs](journeys.md) to review how actions fit together. For the sidebar example, follow [Create Project](projects.md#prj-01-entry-and-exit) through the repository choices, then [open the board and edit settings](projects.md#prj-06-board-to-details). Ordinary creation closes the dialog and leaves the previous view in front. [Creation from an Idea](ideas.md#idea-02-context) uses a different starting state and can retry attachment independently.
+
+[Global Search](navigation.md#nav-07-search) has fourteen approved decisions, NAV-07a through NAV-07n. Review them together in [FLOW-10](journeys.md#flow-10-find-work-across-cubit).
+
+[Inbox and Account](navigation.md#nav-08-inbox-and-account) covers quick actions, the full Inbox, automatic resolution and the daily briefing. Follow [FLOW-11](journeys.md#flow-11-start-the-day) for a morning example with AI usage trends.
 
 ## Annotate in place
 
@@ -14,7 +18,7 @@ Use **Keep**, **Change**, **Discuss** or **Defer** if useful. For a smaller deta
 
 | Follow the user                                 | Decisions | What to look for                                                       |
 | ----------------------------------------------- | --------: | ---------------------------------------------------------------------- |
-| [Complete a task across screens](journeys.md)   |         9 | First use, Idea delivery, interruptions, parallel work, partial writes |
+| [Complete a task across screens](journeys.md)   |        11 | First use, Idea delivery, interruptions, parallel work, partial writes |
 | [Navigate and manage views](navigation.md)      |        16 | Menus, search, sidebar, previews, splits, windows, keyboard            |
 | [Create a Project or Work Item](projects.md)    |        18 | Repository setup, checks, presets, board, assistance and deletion      |
 | [Develop an Idea](ideas.md)                     |        15 | Evidence, questions, revision review, dependencies and accepted scope  |

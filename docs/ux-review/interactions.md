@@ -308,13 +308,13 @@ The individual application menus can move into a combined menu. [Details](naviga
 
 The second preview can replace the first in the same group. [Details](navigation.md#nav-03-opening-a-row)
 
-**Your notes** —
+**Your notes** — Keep replaceable previews and italic titles. Add a tooltip explaining how to keep a preview open. [Approved tab behavior](navigation.md#nav-09-view-selection)
 
 ### DESK-05 · Double-click a row or press Enter, then preview something else.
 
 The first view remains open as a permanent tab. [Details](navigation.md#nav-03-opening-a-row)
 
-**Your notes** —
+**Your notes** — Keep permanent opening by double-click or Enter. [Approved tab behavior](navigation.md#nav-09-view-selection)
 
 ### DESK-06 · Open a Work Item from inside a preview board.
 
@@ -344,7 +344,7 @@ Rows reorganize under Projects. The grouping preference is also available in Set
 
 The attention indicator takes priority over working and unread indicators. [Details](navigation.md#nav-05-finding-a-conversation)
 
-**Your notes** —
+**Your notes** — Count pending actions independently of ordinary unread messages. See [Inbox](navigation.md#nav-08-inbox-and-account).
 
 ### DESK-11 · Hover a Conversation or tab to its management control.
 
@@ -356,43 +356,43 @@ The menu becomes visible. Rename and Delete are separate actions. Active or star
 
 A search dialog takes focus. The sidebar field itself is read-only. [Details](navigation.md#nav-07-search)
 
-**Your notes** —
+**Your notes** — Approved. Keep the dialog and shortcuts. Show recent items for an empty query. Group and rank local results with Project context. Support keyboard navigation and both preview and permanent tabs. See [NAV-07a](navigation.md#nav-07a-search-dialog), [NAV-07g](navigation.md#nav-07g-identify-the-result) through [NAV-07i](navigation.md#nav-07i-keyboard-navigation) and [NAV-07k](navigation.md#nav-07k-recent-items) through [NAV-07l](navigation.md#nav-07l-preview-and-keep-open).
 
 ### DESK-13 · Filter to Conversations and type a phrase.
 
 Content search waits 100 ms. Previous matches can remain while the next response is pending. [Details](navigation.md#nav-07-search)
 
-**Your notes** —
+**Your notes** — Approved. Include Ideas and Specifications. Show pending searches, keep selection stable and jump to highlighted message matches. Keep remote tasks and repository files in separate scopes. See [NAV-07b](navigation.md#nav-07b-local-scope), [NAV-07c](navigation.md#nav-07c-searchable-content), [NAV-07f](navigation.md#nav-07f-progressive-results), [NAV-07j](navigation.md#nav-07j-jump-to-the-match), [NAV-07m](navigation.md#nav-07m-external-search), [NAV-07n](navigation.md#nav-07n-repository-file-search).
 
 ### DESK-14 · Toggle fuzzy matching, close and reopen Search.
 
 The saved preference supplies the starting value again. [Details](navigation.md#nav-07-search)
 
-**Your notes** —
+**Your notes** — Approved. Keep fuzzy matching and persist changes through the shared Settings preference. See [NAV-07d](navigation.md#nav-07d-fuzzy-matching) and [NAV-07e](navigation.md#nav-07e-remember-the-toggle).
 
 ### DESK-15 · Open Inbox while a Conversation needs approval.
 
 Inbox shows placeholder text. The actual request remains in the Conversation. [Details](navigation.md#nav-08-inbox-and-account)
 
-**Your notes** —
+**Your notes** — Click the bell for a quick popover. Open the full Inbox or daily briefing from there. Keep Account disabled and grayed out for the planned Cubit account. See [Inbox](navigation.md#nav-08-inbox-and-account).
 
 ### DESK-16 · Ctrl-click several tabs or Shift-click a range.
 
 The tabs become a selection that can move together. [Details](navigation.md#nav-09-view-selection)
 
-**Your notes** —
+**Your notes** — Keep selection gestures and grouped dragging. Add a stronger outline, a multi-selection count and commands that act on the selection. [Approved tab behavior](navigation.md#nav-09-view-selection)
 
 ### DESK-17 · Pin a tab and use Close Others.
 
 Pinned tabs stay at the front and survive bulk close. An individual close remains a separate command. [Details](navigation.md#nav-09-view-selection)
 
-**Your notes** —
+**Your notes** — Keep pinned tabs protected during bulk closes. Show affected counts excluding pinned tabs and disable empty commands. Allow explicit single-tab closure. [Approved tab behavior](navigation.md#nav-09-view-selection)
 
 ### DESK-18 · Hover or keyboard-focus the close control, or middle-click an inactive tab.
 
 The close affordance becomes visible on hover or focus. Middle-click requests closure without first selecting the tab. [Details](navigation.md#nav-09-view-selection)
 
-**Your notes** —
+**Your notes** — Keep hover, keyboard focus and middle-click closure for the individual tab. [Approved tab behavior](navigation.md#nav-09-view-selection)
 
 ### DESK-19 · Drag a sidebar record that is already open into the editor.
 
@@ -434,7 +434,7 @@ Move saves the destination before removing the source. Copy leaves both views av
 
 Validation can keep the view open. Discard and Cancel provide separate exits. [Details](navigation.md#nav-14-leaving-a-draft)
 
-**Your notes** —
+**Your notes** — Keep draft protection for individual and bulk tab closes, including Close Selected Tabs. [Approved tab behavior](navigation.md#nav-09-view-selection)
 
 ### DESK-26 · Drag a panel below half its minimum size, then reverse direction.
 
@@ -740,7 +740,7 @@ The Conversation returns to the newest output. Turn errors appear with the affec
 
 The action offers Allow once, Allow for Run when eligible and Deny. These choices concern the requested operation. [Details](execution.md#chat-10-permission-pause)
 
-**Your notes** —
+**Your notes** — Answer directly in Inbox with sufficient context or open the exact request in its Conversation. Clear it automatically after resolution. See [Inbox](navigation.md#nav-08-inbox-and-account).
 
 ### CHAT-15 · Close the tab while work runs, then reopen it.
 
@@ -1002,7 +1002,7 @@ The grouping choice persists. Search and selected-model indication are independe
 
 Busy, unhealthy or disabled providers can be skipped. A reading under 15 seconds old can be reused. [Details](settings.md#use-01-opening-usage)
 
-**Your notes** —
+**Your notes** — Keep quick Usage access and add limit trends to the daily briefing. See [Daily briefing](navigation.md#nav-08u--daily-briefing).
 
 ### PREF-18 · Inspect Codex limits during a Turn.
 

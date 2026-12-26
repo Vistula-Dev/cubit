@@ -72,6 +72,8 @@ Trace [ClickUp requests](../../src/main/integrations/clickup/ClickUpClient.ts), 
 
 **Option** — Name the steps Find, Review and Create linked Work Item. Show List, target Project and any existing local record with an Open action.
 
+**Approved for global Search** — ClickUp tasks are discoverable in the optional external scope before import. [NAV-07m](navigation.md#nav-07m-external-search)
+
 **Your decision** —
 
 ## TASK-08 Find an Issue
@@ -81,6 +83,8 @@ Trace [ClickUp requests](../../src/main/integrations/clickup/ClickUpClient.ts), 
 **Possible problem** — A hidden page ceiling or disabled duplicate can look like missing work. The same number exists in many repositories.
 
 **Option** — Keep owner/repository visible in results, distinguish no matches from capped search and link imported rows to the Work Item.
+
+**Approved for global Search** — GitHub Issues are discoverable in the optional external scope before import. [NAV-07m](navigation.md#nav-07m-external-search)
 
 **Your decision** —
 
@@ -131,6 +135,8 @@ Trace [ClickUp requests](../../src/main/integrations/clickup/ClickUpClient.ts), 
 **Possible problem** — Discarding to resolve a conflict can lose valuable local reasoning. A retry may repeat an already applied subset.
 
 **Option** — Present baseline, mine and latest per field. Re-read before retry, skip already applied changes and offer copy or export before discard.
+
+**Related Inbox decision** — Route actionable synchronization conflicts to [Inbox](navigation.md#nav-08-inbox-and-account) and clear them when the source reports resolution.
 
 **Your decision** —
 

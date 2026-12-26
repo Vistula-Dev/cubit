@@ -12,6 +12,8 @@ Start in [Ideas](../../src/renderer/src/views/IdeasView.tsx), continue in [disco
 
 **Option** — Focus the title on New Idea and preserve browsing position for Go. If a draft exists offer Resume or Start another.
 
+**Approved for global Search** — Global Search includes personal and Project Ideas, their objectives and Specification text. [NAV-07b](navigation.md#nav-07b-local-scope) and [NAV-07c](navigation.md#nav-07c-searchable-content)
+
 **Your decision** —
 
 ## IDEA-02 Context
@@ -101,6 +103,8 @@ Start in [Ideas](../../src/renderer/src/views/IdeasView.tsx), continue in [disco
 **Possible problem** — Review may be interpreted as permission to start execution.
 
 **Option** — Show “Approve revision for ticket drafting” with the exact revision and next step. Keep generation separate.
+
+**Related Inbox decision** — Link pending Specification decisions from [Inbox](navigation.md#nav-08-inbox-and-account) to the precise revision and its blockers.
 
 **Your decision** —
 
