@@ -14,6 +14,8 @@ Start with [supporting sections](../../src/renderer/src/app/workbenchSupportingS
 
 **Your decision** —
 
+**Related decision** — Show the owner above contextual tools. Follow the active editor by default and allow pinning the whole context. See [NAV-15](navigation.md#nav-15-panels-and-focus).
+
 ## TOOL-02 Manage supporting tabs
 
 **Today** — Open the section menu and choose a tool. Adding an already open tool selects it. Drag reorders tabs without changing the active panel. Middle-click closes even an inactive supporting tab. Left and right overflow controls scroll the strip. Closing support tabs keeps the workspace mounted. Opening a file, attachment, plan or diff can put a new view in the support area. [Trace](evidence/shell.md#supportingpaneltabstsx)
@@ -23,6 +25,8 @@ Start with [supporting sections](../../src/renderer/src/app/workbenchSupportingS
 **Option** — Reveal and focus the destination with a brief source indication. Offer Back to originating message and preserve the previous tool when opening a preview.
 
 **Your decision** —
+
+**Related decision** — Distinguish Pin tab from Pin context. Remember tool state per view and offer configurable defaults for new views. See [NAV-15](navigation.md#nav-15-panels-and-focus).
 
 ## TOOL-03 Task context and Agents
 
@@ -96,6 +100,8 @@ Start with [supporting sections](../../src/renderer/src/app/workbenchSupportingS
 
 **Your decision** —
 
+**Related decision** — Follow the active workspace by default. Show the actual session context, offer a matching terminal on mismatch and support pinning. See [NAV-15](navigation.md#nav-15-panels-and-focus).
+
 ## TERM-02 Select, split and close
 
 **Today** — Choose a shell for new sessions, create with the plus or keyboard command, select a session or split a pane. Next and previous commands operate on sessions or panes. Close targets the active terminal. Hide preserves the panel’s sessions. Maximize toggles back to Restore. [Trace](evidence/terminal.md#terminalpaneltsx)
@@ -105,6 +111,8 @@ Start with [supporting sections](../../src/renderer/src/app/workbenchSupportingS
 **Option** — Show running state and cwd per pane. Confirm closing a busy shell and keep a running-session count visible when hidden.
 
 **Your decision** —
+
+**Related decision** — Hide preserves processes. Restore recovers the previous size. Confirm termination of a known busy shell. See [NAV-15](navigation.md#nav-15-panels-and-focus).
 
 ## TERM-03 Keyboard and clipboard
 
@@ -125,6 +133,8 @@ Start with [supporting sections](../../src/renderer/src/app/workbenchSupportingS
 **Option** — Use consistent focus, pointer targets and reset affordances. Show the affected pair and current percentage during drag. Test narrow widths and lost pointer capture.
 
 **Your decision** —
+
+**Related decision** — For outer panels, show collapse feedback, cancel with Escape and double-click to reset the dimension. See [NAV-15](navigation.md#nav-15-panels-and-focus).
 
 ## UI-02 Text context menu
 

@@ -128,6 +128,8 @@ Trace [ClickUp requests](../../src/main/integrations/clickup/ClickUpClient.ts), 
 
 **Your decision** —
 
+**Related decision** — Default to Keep draft on close. Show unpublished edits on return and require explicit Upload. See [NAV-14](navigation.md#nav-14-leaving-a-draft).
+
 ## TASK-13 Conflicts and pending edits
 
 **Today** — Updates use a baseline. Changed remote content can require discarding a draft to reload. Pending edits expose changed title, description, business status, priority, assignees, labels or date with retry and discard paths. The service can retain a draft if the remote saved different content. [Trace](evidence/taskSources.md#pendingchangestsx)
@@ -137,6 +139,8 @@ Trace [ClickUp requests](../../src/main/integrations/clickup/ClickUpClient.ts), 
 **Option** — Present baseline, mine and latest per field. Re-read before retry, skip already applied changes and offer copy or export before discard.
 
 **Related Inbox decision** — Route actionable synchronization conflicts to [Inbox](navigation.md#nav-08-inbox-and-account) and clear them when the source reports resolution.
+
+**Related decision** — Share the pending local edit across Cubit views. Compare competing external changes before upload and preserve the draft on cancellation. See [NAV-12](navigation.md#nav-12-two-views-of-one-record).
 
 **Your decision** —
 

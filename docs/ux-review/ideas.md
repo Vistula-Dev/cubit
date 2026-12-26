@@ -94,7 +94,11 @@ Start in [Ideas](../../src/renderer/src/views/IdeasView.tsx), continue in [disco
 
 **Option** — Keep the revision number and dirty state beside the editor. Default comparison to last reviewed versus current. Confirm destructive reload with a diff.
 
+**Related decision** — Several views of the same draft contribute to a single saved revision. Historical comparisons stay independent. See [NAV-12](navigation.md#nav-12-two-views-of-one-record).
+
 **Your decision** —
+
+**Related decision** — Automatically recovering unfinished Specification edits must never create a numbered revision. See [NAV-14](navigation.md#nav-14-leaving-a-draft).
 
 ## IDEA-10 Review specification
 

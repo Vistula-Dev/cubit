@@ -64,6 +64,10 @@ Run each walkthrough as a single task. Stop wherever you would expect a differen
 
 **Your decision** — I like the option
 
+**Related decision** — [NAV-13](navigation.md#nav-13-floating-windows) covers waiting for attachments, cancelling or recovering a move and restoring open windows after restart. Transferring a draft never sends it.
+
+**Related decision** — Recover local drafts after interruption, report incomplete recovery and keep external actions separate. See [NAV-14](navigation.md#nav-14-leaving-a-draft).
+
 ## FLOW-07 Work in parallel
 
 **Today** — Open two Projects → split and lock a group → launch a terminal → open a Work Item Conversation → inspect [Changes and Files](tools.md) → select the other Project → invoke a Run command → return to the original group and close the window.

@@ -410,37 +410,37 @@ The position determines reorder or split. Ctrl requests a copy. Hovering another
 
 Ordinary opens favor another group. A deliberate drop can still enter the locked group. [Details](navigation.md#nav-11-layout-and-locks)
 
-**Your notes** —
+**Your notes** — Approved. Keep editing and explicit drops available. Explain locking on hover or focus and allow direct unlocking. Reuse an existing tab before splitting. If every group is locked and space is tight, offer a destination choice. See [NAV-11](navigation.md#nav-11-layout-and-locks).
 
 ### DESK-22 · Drag a split divider, use its arrows or double-click it.
 
 The first two resize adjacent groups. Double-click restores equal sizes. [Details](navigation.md#nav-11-layout-and-locks)
 
-**Your notes** —
+**Your notes** — Approved. Keep pointer and keyboard resizing. Double-click equalizes only the targeted split. Show percentages while dragging and add Equalize Group Sizes for the whole layout. See [NAV-11](navigation.md#nav-11-layout-and-locks).
 
 ### DESK-23 · Split inside a tab, edit both views and join them.
 
 The two views can have different drafts. Joining protects the secondary edit and retains the primary view. [Details](navigation.md#nav-12-two-views-of-one-record)
 
-**Your notes** —
+**Your notes** — Share the draft, keep separate reading positions and join at the focused side without a redundant save prompt. See [NAV-12](navigation.md#nav-12-two-views-of-one-record).
 
 ### DESK-24 · Move a tab to a floating window, then compare Copy to window.
 
 Move saves the destination before removing the source. Copy leaves both views available. Pending attachment work can delay transfer. [Details](navigation.md#nav-13-floating-windows)
 
-**Your notes** —
+**Your notes** — Preserve [shared drafts](navigation.md#nav-12-two-views-of-one-record). Try Move and Ctrl-copy into new and existing windows. Cancel during attachment preparation, retry a failed move and return the group to the main window. Check that no draft is lost or sent. See [NAV-13](navigation.md#nav-13-floating-windows).
 
 ### DESK-25 · Close an invalid edited Work Item and choose Save.
 
 Validation can keep the view open. Discard and Cancel provide separate exits. [Details](navigation.md#nav-14-leaving-a-draft)
 
-**Your notes** — Keep draft protection for individual and bulk tab closes, including Close Selected Tabs. [Approved tab behavior](navigation.md#nav-09-view-selection)
+**Your notes** — For individual and bulk closes, choose per draft. Try Fix missing title, verify field focus and retry without repeating completed saves. See [NAV-14](navigation.md#nav-14-leaving-a-draft). [Approved tab behavior](navigation.md#nav-09-view-selection)
 
 ### DESK-26 · Drag a panel below half its minimum size, then reverse direction.
 
 The panel snaps closed and can reopen during the same drag. [Details](navigation.md#nav-15-panels-and-focus)
 
-**Your notes** —
+**Your notes** — Verify Release to hide, reversal, Escape, size restoration, double-click reset and keyboard focus. See [NAV-15](navigation.md#nav-15-panels-and-focus).
 
 ### DESK-27 · Press Ctrl+Shift+K with editor focus and wait.
 
@@ -728,7 +728,7 @@ Cubit supplies “Please inspect the attached files.” as the prompt. [Details]
 
 The original text returns before the newer text. Send errors appear below the composer. [Details](execution.md#chat-08-send-and-recover)
 
-**Your notes** —
+**Your notes** — Restore a failed send once in the shared composer, preserving newer typing in either view. See [NAV-12](navigation.md#nav-12-two-views-of-one-record).
 
 ### CHAT-13 · Scroll up during a response, then choose Scroll to latest.
 
@@ -746,7 +746,7 @@ The action offers Allow once, Allow for Run when eligible and Deny. These choice
 
 Closing the view leaves work running. Stop interrupts the Turn and can leave a Run paused. [Details](execution.md#chat-11-stop-retry-and-quit)
 
-**Your notes** —
+**Your notes** — Close the window while another remains open. Verify the Run continues and the optional notice appears only if the Run is no longer visible. See [NAV-13](navigation.md#nav-13-floating-windows).
 
 ### CHAT-16 · Start planning from an assisted draft.
 
@@ -1094,13 +1094,13 @@ The address defaults to HTTP. History determines whether Back and Forward are av
 
 The first available shell can launch automatically. Shell selection determines new sessions. [Details](tools.md#term-01-open-a-shell)
 
-**Your notes** —
+**Your notes** — Check the selected workspace and directory. Switch Work Items with a pinned shell and verify the mismatch notice. See [NAV-15](navigation.md#nav-15-panels-and-focus).
 
 ### TOOLS-10 · Split a terminal, hide the panel and reopen it.
 
 Hiding retains sessions. Closing a pane targets its shell. Maximize and Restore change only panel size. [Details](tools.md#term-02-select-split-and-close)
 
-**Your notes** —
+**Your notes** — Hide and restore a running server without interruption. Confirm only explicit termination ends its session. See [NAV-15](navigation.md#nav-15-panels-and-focus).
 
 ### TOOLS-11 · Hover a terminal URL and click with and without Ctrl or Cmd.
 

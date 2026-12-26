@@ -34,6 +34,8 @@ Follow [the Conversation view](../../src/renderer/src/views/ConversationView.tsx
 
 **Your decision** —
 
+**Related decision** — Restore unsent text, files, mentions and model choices. Mark the Conversation as Draft and warn if persistence fails. See [NAV-14](navigation.md#nav-14-leaving-a-draft).
+
 ## CHAT-04 Mention skills
 
 **Today** — At a word boundary type $, / or /skill: outside code with a collapsed selection. Search matches name, description, scope or path and favors name prefixes. Click or use arrows and Enter or Tab to insert. Escape dismisses. Hover reveals a path. Catalog failure offers retry. [Trace](evidence/richTextEditor.md#skillmenutsx)
@@ -81,6 +83,8 @@ Follow [the Conversation view](../../src/renderer/src/views/ConversationView.tsx
 **Possible problem** — A missing acknowledgement can make users resend. Enter in a multiline prompt is easy to hit accidentally.
 
 **Option** — Offer a configurable send key. Distinguish submitting, accepted, streaming and failed. Keep retry bound to the original request and files.
+
+**Related decision** — Share the existing Conversation’s prompt, files and skill mentions across views. Submit or restore the shared draft once. Keep unrelated new Conversations independent. See [NAV-12](navigation.md#nav-12-two-views-of-one-record).
 
 **Your decision** —
 

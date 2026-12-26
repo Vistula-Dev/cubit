@@ -16,6 +16,8 @@ Use the [preference schema](../../src/shared/settings.ts), [field labels](../../
 
 **Your decision** —
 
+**Related decision** — Expose empty-panel behavior and default contextual tools under Appearance. Apply tool defaults to new views. See [NAV-15](navigation.md#nav-15-panels-and-focus).
+
 ## SET-02 Save or reset a preference
 
 **Today** — Preference controls use a draft. Reset to default changes a field. Save requires valid changed values and locks while saving. The unsaved-settings dialog offers cancellation, closing or saving. Provider configurations and JSON have independent save paths. [Trace](../../src/renderer/src/components/settings/usePreferenceDraft.ts)
@@ -57,6 +59,8 @@ Use the [preference schema](../../src/shared/settings.ts), [field labels](../../
 **Option** — Explain retention in lines and show a live sample. Warn before reducing retained history and verify existing sessions remain connected.
 
 **Your decision** —
+
+**Related decision** — Expose Session switching under Terminal with Follow active workspace, Follow active Project and Keep selected terminal. See [NAV-15](navigation.md#nav-15-panels-and-focus).
 
 ## SET-06 Model defaults
 

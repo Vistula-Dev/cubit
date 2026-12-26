@@ -134,6 +134,8 @@ Trace [creation](../../src/renderer/src/components/projects/NewProjectModal.tsx)
 
 **Your decision** —I like the option
 
+**Related decision** — Protect every dismissal of a changed form. Save draft retains incomplete input without creating a board card. See [NAV-14](navigation.md#nav-14-leaving-a-draft).
+
 ## ITEM-03 Assistance versus status
 
 **Today** — Manual items can choose a starting status. Assistance disables that picker and submits draft regardless of the previous choice. On detail, assistance saves immediately and is disabled outside draft. Assisted drafts expose Start planning. [Trace](evidence/workItems.md#workitemassistancetoggletsx)
@@ -173,6 +175,8 @@ Trace [creation](../../src/renderer/src/components/projects/NewProjectModal.tsx)
 **Possible problem** — A save failure can feel like broken navigation. Filters can hide evidence needed to understand a failed Run.
 
 **Option** — Place the blocking save message near the attempted action and offer Show all events from errors. Keep the previous filter for return.
+
+**Related decision** — Live field edits are shared across views of the Work Item. Timeline filtering and reading positions stay independent. See [NAV-12](navigation.md#nav-12-two-views-of-one-record).
 
 **Your decision** — Yes, agreed
 
