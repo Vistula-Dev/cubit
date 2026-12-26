@@ -11,6 +11,13 @@ const branch = z
   .min(1)
   .max(255)
   .refine((value) => !value.startsWith('-') && !/[\s~^:?*[\\]/.test(value))
+export const DEFAULT_GITHUB_PUSH_TIMEOUT_MINUTES = 2
+export const githubPushTimeoutMinutesSchema = z
+  .number()
+  .int()
+  .min(1)
+  .max(15)
+  .default(DEFAULT_GITHUB_PUSH_TIMEOUT_MINUTES)
 export const githubMergeMethods = ['squash', 'merge', 'rebase'] as const
 export const githubMergeMethodSchema = z.enum(githubMergeMethods)
 export const githubMergeOptionsSchema = z
@@ -28,7 +35,8 @@ export const githubBindingSchema = z
     remote: name,
     baseBranch: branch,
     mergeMethod: githubMergeMethodSchema.default('squash'),
-    autoMerge: z.boolean().default(false)
+    autoMerge: z.boolean().default(false),
+    pushTimeoutMinutes: githubPushTimeoutMinutesSchema
   })
   .strict()
 export const githubPullRequestSchema = z
@@ -115,7 +123,8 @@ export const githubPullRequestRequestSchema = z.discriminatedUnion('action', [
       remote: name,
       baseBranch: branch,
       mergeMethod: githubMergeMethodSchema,
-      autoMerge: z.boolean()
+      autoMerge: z.boolean(),
+      pushTimeoutMinutes: githubPushTimeoutMinutesSchema
     })
     .strict(),
   z.object({ action: z.literal('unbind'), projectId: z.uuid() }).strict(),

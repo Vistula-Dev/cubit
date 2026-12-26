@@ -1,9 +1,10 @@
-import { Button, Group, Select, Stack, Text, Tooltip } from '@mantine/core'
+import { Button, Group, NumberInput, Select, Stack, Text, Tooltip } from '@mantine/core'
 import { ArrowClockwiseIcon, XIcon } from '@phosphor-icons/react'
 import { useId, useRef, useState } from 'react'
 import { FieldAction, FieldHeader } from '../../components/FieldHeader'
 import { GitHubAccountDetails } from './GitHubAccountSettings'
 import {
+  DEFAULT_GITHUB_PUSH_TIMEOUT_MINUTES,
   githubMergeMethods,
   type GitHubReply
 } from '../../../../shared/integrations/github/contracts'
@@ -130,6 +131,47 @@ function MergeMethodField({ form }: { form: RepositoryForm }): React.JSX.Element
   )
 }
 
+function PushTimeoutField({ form }: { form: RepositoryForm }): React.JSX.Element {
+  const id = useId()
+  const [value, setValue] = useState<number | string>(form.pushTimeoutMinutes)
+  return (
+    <Stack gap="xs">
+      <FieldHeader
+        id={id}
+        label="Push timeout"
+        description="Maximum time for a GitHub push, including push hooks (1–15 minutes)."
+        onReset={() => {
+          setValue(DEFAULT_GITHUB_PUSH_TIMEOUT_MINUTES)
+          form.setPushTimeoutMinutes(DEFAULT_GITHUB_PUSH_TIMEOUT_MINUTES)
+        }}
+        resetDisabled={form.busy || form.pushTimeoutMinutes === DEFAULT_GITHUB_PUSH_TIMEOUT_MINUTES}
+      />
+      <NumberInput
+        id={id}
+        aria-label="Push timeout (minutes)"
+        classNames={inputClasses}
+        min={1}
+        max={15}
+        allowDecimal={false}
+        clampBehavior="none"
+        value={value}
+        onChange={setValue}
+        onBlur={(event) => {
+          const input = event.currentTarget.value.trim()
+          const parsed = Number(input)
+          const next =
+            input && Number.isInteger(parsed)
+              ? Math.min(15, Math.max(1, parsed))
+              : form.pushTimeoutMinutes
+          setValue(next)
+          form.setPushTimeoutMinutes(next)
+        }}
+        disabled={form.busy}
+      />
+    </Stack>
+  )
+}
+
 function AutoMergeField({ form }: { form: RepositoryForm }): React.JSX.Element {
   const id = useId()
   const label = 'Auto-merge after successful Review'
@@ -249,6 +291,7 @@ function RepositoryFormControls({
           <TargetBranchFields form={form} />
           <MergeMethodField form={form} />
           <AutoMergeField form={form} />
+          <PushTimeoutField form={form} />
         </>
       ) : (
         <Text size="sm">Choose a repository to load its branches.</Text>
