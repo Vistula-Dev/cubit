@@ -558,25 +558,25 @@ Confirmation names the loss of associated automation Runs. Cancel returns to the
 
 A title is derived from the description and no Project is required. Editing later requires a title. [Details](ideas.md#idea-01-capture)
 
-**Your notes** —
+**Your notes** — Try global + and Project +. Verify description focus, local title fallback, Save returning to the previous task and Save & discuss opening an unsent composer. Resume a second draft without overwriting the first. See [IDEA-01](ideas.md#idea-01-capture).
 
 ### IDEA-02 · Choose Create project from Idea after a completed discussion.
 
 Suggested defaults load into the Project dialog with new repository creation on. An active discussion or pending discovery can block this command. [Details](ideas.md#idea-02-context)
 
-**Your notes** —
+**Your notes** — Also try manual creation before a Turn. Verify AI suggestions require an explicit request and cannot overwrite a name edited during generation. See [IDEA-02](ideas.md#idea-02-context).
 
 ### IDEA-03 · Dismiss the suggested Project form and reopen it.
 
 Edits are retained for the Idea. If creation succeeded but attachment failed, submission retries attachment using that Project. [Details](ideas.md#idea-02-context)
 
-**Your notes** —
+**Your notes** — Restart with a saved draft, then simulate successful creation and failed attachment. Retry from Inbox and verify only one Project exists. See [IDEA-02](ideas.md#idea-02-context).
 
 ### IDEA-04 · Choose a discussion from the title menu or start another.
 
 The active discussion changes while the Idea retains its other Conversations. [Details](ideas.md#idea-03-discuss)
 
-**Your notes** —
+**Your notes** — Compare Shared and Independent modes. Switch chats and check each draft and reading position. See [IDEA-03](ideas.md#idea-03-discuss).
 
 ### IDEA-05 · Approach the discussion size limit.
 
@@ -600,13 +600,13 @@ The source is retained as the finding moves between decisions and review groups.
 
 Research opens a discussion path. The human answer and its edit dialog remain distinct controls. [Details](ideas.md#idea-07-resolve-questions)
 
-**Your notes** —
+**Your notes** — Verify the provider before sending, navigate back to the question and review the linked reply. A draft answer must leave the blocker active. See [IDEA-03](ideas.md#idea-03-discuss).
 
 ### IDEA-09 · Generate a Specification directly from discussion.
 
 Manually saving findings is optional. Generation produces a draft that can be edited before review. [Details](ideas.md#idea-08-generate-or-write)
 
-**Your notes** —
+**Your notes** — Check contributing discussion and message counts before generating. Switching the active chat must preserve the chosen sources. See [IDEA-03](ideas.md#idea-03-discuss).
 
 ### IDEA-10 · Edit requirements, save and select two revisions.
 

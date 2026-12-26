@@ -179,11 +179,15 @@ Open on actionable work. Use these three views in the full Inbox.
 
 Open the precise source of each entry, including a message, failed check, PR, task conflict or Specification revision. Filter by Project and category and sort by priority or time. Retain unresolved work across restarts. Settings controls notification categories and optional OS notifications. Silencing an alert does not answer a permission request or advance a workflow.
 
+**Project recovery** — Surface incomplete Idea attachment with a link to the created Project and Retry attachment. Resolve on confirmed attachment under [IDEA-02](ideas.md#idea-02-context).
+
 ### NAV-08s and NAV-08t · Account
 
 Keep the disabled, grayed-out Account icon in the footer with an accessible “Account — coming soon” explanation. Reserve it for the future Cubit identity. Provide a separate connected-account overview in Settings showing integration and agent sign-in states with links to their respective controls.
 
 ### NAV-08u · Daily briefing
+
+Build **Daily briefing** into Cubit around its own Work Items, Projects and agent activity. Show progress by Project. Include ClickUp and GitHub events only when linked to Cubit-managed work. Keep provider usage and trends alongside the task summary.
 
 Make **Daily briefing** a separate view accessible from the Inbox popover and full tab. Automatically open it on a new day, configurable in Settings. It remains available on demand with automatic opening off. See [FLOW-11](journeys.md#flow-11-start-the-day) for the walkthrough.
 

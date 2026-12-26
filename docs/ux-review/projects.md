@@ -14,6 +14,8 @@ Trace [creation](../../src/renderer/src/components/projects/NewProjectModal.tsx)
 
 **Your decision** — I like the option here
 
+**Related Idea decision** — [IDEA-02](ideas.md#idea-02-context) reuses this form with local defaults and optional AI suggestions. Return to the Idea after attachment. On partial success offer Retry attachment against the existing Project.
+
 ## PRJ-02 Identity
 
 **Today** — Name and description sit beside a color control initialized from the first swatch. Click the color button to toggle its picker. A screen picker is conditional on platform support. Color carries through to the board title and divider. [Trace](evidence/projects.md#projectcolorinputtsx)

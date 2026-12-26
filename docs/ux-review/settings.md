@@ -20,6 +20,8 @@ Use the [preference schema](../../src/shared/settings.ts), [field labels](../../
 
 **Keyboard decision** — Open Keyboard Shortcuts from Preferences, the palette or Ctrl+K then Ctrl+S on Windows. Search, record, compare conflicts and reset bindings. See [NAV-16](navigation.md#nav-16-shortcut-conflicts).
 
+**Related capture decision** — Under Ideas, expose title generation and the optional active-Project default for global capture. See [IDEA-01](ideas.md#idea-01-capture).
+
 ## SET-02 Save or reset a preference
 
 **Today** — Preference controls use a draft. Reset to default changes a field. Save requires valid changed values and locks while saving. The unsaved-settings dialog offers cancellation, closing or saving. Provider configurations and JSON have independent save paths. [Trace](../../src/renderer/src/components/settings/usePreferenceDraft.ts)
@@ -75,6 +77,8 @@ Use the [preference schema](../../src/shared/settings.ts), [field labels](../../
 **Option** — At each launch show the resolved runtime, model, effort and source of the selection. Let users change this attempt without rewriting future defaults.
 
 **Your decision** —
+
+**Discussion decision** — Allow per-discussion harness and model selection. Show the research target before sending and surface unavailable providers without silently switching. See [IDEA-03](ideas.md#idea-03-discuss).
 
 ## SET-07 Recommendations
 

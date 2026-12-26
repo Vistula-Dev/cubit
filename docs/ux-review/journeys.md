@@ -24,6 +24,12 @@ Run each walkthrough as a single task. Stop wherever you would expect a differen
 
 **Your decision** — I like the option
 
+**Related capture decision** — Start with Personal selected. Save and return to the previous task, or choose Save & discuss to open the composer. A Project can come later. See [IDEA-01](ideas.md#idea-01-capture).
+
+**Context decision** — Under [IDEA-02](ideas.md#idea-02-context), attach an existing Project or create one manually before any AI Turn. Preview the research baseline, offer optional reassessment and recover a failed attachment without creating another Project.
+
+**Discussion decision** — Follow a question into research, compare an independent second opinion and return to confirm the answer. Inspect contributing chats before drafting. See [IDEA-03](ideas.md#idea-03-discuss).
+
 ## FLOW-03 Talk first, then decide what to build
 
 **Today** — Focus a Project → File → New Conversation → choose runtime and permissions → send → inspect output. The [planning workflow](../../src/main/conversations/workflows/PlanningWorkflow.ts) supports promotion and the domain defines it. The renderer has no corresponding promote command in this snapshot. Creating a Work Item separately or starting with an Idea is a different path.
@@ -125,7 +131,7 @@ Run each walkthrough as a single task. Stop wherever you would expect a differen
 
 **Your decision** — Approved. The [daily briefing](navigation.md#nav-08u--daily-briefing) opens automatically on a new day when enabled. It is also available from Inbox. Use this example to review the flow.
 
-1. Yesterday a Cubit PR merged, a Wedding App check failed and a separate agent requested permission. Today the briefing shows the merge under Yesterday and links both outstanding actions under Today. The bell shows **2**.
+1. Yesterday a PR linked to a Cubit Work Item merged, a check failed on a Wedding App Work Item tracked in Cubit and a separate agent requested permission. Group progress by Cubit-managed Project. Exclude unrelated GitHub and ClickUp activity. Today the briefing shows the merge under Yesterday and links both outstanding actions under Today. The bell shows **2**.
 2. Inspect AI usage. For example, a weekly window is 65% used with 35% remaining. Yesterday at the same time it was 50% used in that same window. Show the 15 percentage point change and the reset time. A provider with no prior reading shows no trend.
 3. Click the bell and inspect the pending command in the popover. Answer there or open the exact Conversation. After a successful answer, both the popover and full Inbox show **1**. The failed check remains pending.
 4. Choose **Open Inbox**, filter to Wedding App and inspect the failed check. Starting a retry alone does not establish success. After the failure is resolved, the badge clears. Activity still shows the outcome.
