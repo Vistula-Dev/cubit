@@ -137,6 +137,31 @@ test('Review cannot be prepared when its checks change files', async () => {
   expect(fixture.slot).toBeNull()
 })
 
+test.each(['finalizeReview', 'completeReview'] as const)(
+  '%s uses the same timestamp for the prepared event and Review result',
+  async (action) => {
+    const reviewId = await fixture.review(await fixture.implement())
+    const original = Date.prototype.toISOString
+    let tick = 0
+    const clock = jest
+      .spyOn(Date.prototype, 'toISOString')
+      .mockImplementation(() => original.call(new Date(Date.UTC(2026, 0, 1) + tick++)))
+    try {
+      await fixture.run({ action, conversationId: reviewId })
+    } finally {
+      clock.mockRestore()
+    }
+    const item = await fixture.workItem()
+    const prepared = item.timeline.findLast(({ type }) => type === 'review_prepared')
+    expect(prepared).toBeDefined()
+    expect(prepared!.timestamp).toBe(item.reviewRuns.at(-1)!.stageResult!.acceptedAt)
+    if (action === 'completeReview')
+      expect(item.timeline.findLast(({ type }) => type === 'task_completed')?.timestamp).toBe(
+        prepared!.timestamp
+      )
+  }
+)
+
 test('completing Review merges it locally unless the Project uses GitHub', async () => {
   const id = await fixture.implement()
   const reviewId = await fixture.review(id)

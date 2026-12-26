@@ -1037,6 +1037,19 @@ test('failed pushes do not record publication and repeated pushes of the same SH
   ).toHaveLength(1)
 })
 
+test('publication recognizes a finalized Review with matching timestamps', async () => {
+  const f = await fixture()
+  const context = { projectId: f.projectId, workItemId: f.workItemId }
+  const state = await f.persistence.load()
+  if (!state.ok) throw new Error('Missing state')
+  const item = state.value.workItems[0]
+  const prepared = item.timeline.findLast(({ type }) => type === 'review_prepared')
+  expect(prepared?.timestamp).toBe(item.reviewRuns.at(-1)?.stageResult?.acceptedAt)
+  const preview = await f.service.request({ action: 'preview', ...context })
+  if (!preview.ok || !preview.preview) throw new Error('Review was not recognized')
+  expect(preview.preview.approval.skipReview).toBeUndefined()
+})
+
 test('publication requires a prepared Review for the current Review Run', async () => {
   const f = await fixture()
   await f.persistence.update((state) => ({
