@@ -32,7 +32,8 @@ function DiffCode({ line }: { line: GitDiffLine }): React.JSX.Element {
 function DiffRow({ line }: { line: GitDiffLine }): React.JSX.Element {
   return (
     <div
-      className={`grid min-w-full w-max grid-cols-[minmax(2rem,max-content)_1.25rem_minmax(max-content,1fr)] ${lineStyles[line.kind]}`}
+      style={{ contentVisibility: 'auto' }}
+      className={`grid min-w-full w-max grid-cols-[4rem_1.25rem_minmax(max-content,1fr)] ${lineStyles[line.kind]}`}
     >
       <span aria-hidden className="select-none px-1 text-right text-foreground-secondary">
         {line.newLine ?? line.oldLine}
@@ -90,21 +91,31 @@ export function GitDiff({
   diff,
   empty,
   fileName,
-  initiallyOpen = true
+  initiallyOpen = true,
+  open,
+  onOpenChange
 }: {
   diff: string
   empty: string
   fileName: string
   initiallyOpen?: boolean
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }): React.JSX.Element {
-  const [expanded, setExpanded] = useState(initiallyOpen)
+  const [internalOpen, setInternalOpen] = useState(initiallyOpen)
+  const expanded = open ?? internalOpen
   const lines = expanded ? parseGitDiff(diff, true) : []
   return (
     <details
       aria-label={`Git diff for ${fileName}`}
       className={`${expanded ? 'diff-file ' : ''}min-w-0 overflow-hidden rounded-md bg-background text-xs`}
       open={expanded}
-      onToggle={(event) => setExpanded(event.currentTarget.open)}
+      onToggle={(event) => {
+        const next = event.currentTarget.open
+        if (next === expanded) return
+        if (onOpenChange) onOpenChange(next)
+        else setInternalOpen(next)
+      }}
     >
       <summary className="cursor-pointer bg-foreground-secondary/20 px-3 py-1">
         <Text span className="break-all" fw={600} size="sm">

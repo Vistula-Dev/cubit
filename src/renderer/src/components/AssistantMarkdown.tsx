@@ -102,8 +102,12 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
             )
         }}
         rehypePlugins={[
-          rehypeRaw,
-          [rehypeSanitize, sanitizeSchema],
+          ...(content.includes('<')
+            ? [
+                rehypeRaw,
+                [rehypeSanitize, sanitizeSchema] as [typeof rehypeSanitize, typeof sanitizeSchema]
+              ]
+            : []),
           ...(fadePlugin ? [fadePlugin] : [])
         ]}
         remarkPlugins={[remarkGfm, [remarkSearchCitations, citations]]}

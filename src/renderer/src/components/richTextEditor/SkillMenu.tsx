@@ -38,10 +38,10 @@ function useSkillAutocomplete(
         .off('blur', update)
     }
   }, [editor])
-  const options = searchSkills(skills, trigger?.query ?? '')
+  const opened = !!trigger && !dismissed && !disabled
+  const options = opened ? searchSkills(skills, trigger.query) : []
   const foundIndex = options.findIndex(({ id }) => id === activeName)
   const index = foundIndex < 0 ? 0 : foundIndex
-  const opened = !!trigger && !dismissed && !disabled
   const select = (skill: ConversationSkill): void => {
     if (!trigger) return
     editor
@@ -109,7 +109,7 @@ function SkillOption({
       fullWidth
       variant="subtle"
       onMouseDown={(event) => event.preventDefault()}
-      onMouseMove={onHighlight}
+      onMouseEnter={onHighlight}
       onClick={onSelect}
       className={`!h-auto !min-w-0 !max-w-full !justify-start !rounded-lg !px-3 !py-2 !text-foreground ${active ? '!bg-foreground/15' : '!bg-transparent hover:!bg-foreground/10'}`}
       classNames={{ inner: '!min-w-0', label: '!min-w-0 !flex-1 !text-left' }}

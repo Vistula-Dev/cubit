@@ -1,4 +1,4 @@
-import { type Editor } from '@tiptap/react'
+import { useEditorState, type Editor } from '@tiptap/react'
 import {
   ActionIcon,
   Divider,
@@ -237,6 +237,20 @@ function getBlockActions(editor: Editor): EditorToolbarAction[] {
 }
 
 function EditorToolbar({ editor }: { editor: Editor }): React.JSX.Element {
+  useEditorState({
+    editor,
+    selector: ({ editor }) => ({
+      bold: editor.isActive('bold'),
+      italic: editor.isActive('italic'),
+      strike: editor.isActive('strike'),
+      code: editor.isActive('code'),
+      heading: [1, 2, 3, 4, 5, 6].map((level) => editor.isActive('heading', { level })),
+      bullet: editor.isActive('bulletList'),
+      ordered: editor.isActive('orderedList'),
+      quote: editor.isActive('blockquote'),
+      codeBlock: editor.isActive('codeBlock')
+    })
+  })
   return (
     <Group gap={4} wrap="nowrap">
       <HeadingMenu editor={editor} />

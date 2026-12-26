@@ -32,7 +32,6 @@ export function useDescriptionEditor({
   description,
   onDescriptionChange,
   label,
-  hideToolbar,
   placeholder,
   onSendShortcut,
   parseMarkdownPaste = false,
@@ -72,7 +71,7 @@ export function useDescriptionEditor({
       editorContent.current = editor.getHTML()
       onDescriptionChange(editorContent.current)
     },
-    shouldRerenderOnTransaction: !hideToolbar
+    shouldRerenderOnTransaction: false
   })
 
   useEffect(() => {

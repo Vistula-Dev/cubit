@@ -11,7 +11,6 @@ import {
 import { getPlanningMessage } from '../../../../shared/workItems/planning'
 import { getReviewMessage } from '../../../../shared/workItems/review'
 import { formatMessageTimestamp } from '../../utils/formatMessageTimestamp'
-import { parseGitDiff } from '../../utils/parseGitDiff'
 import { useStreamingText } from '../../utils/useStreamingText'
 import { AssistantMarkdown } from '../AssistantMarkdown'
 import { StreamingMarkdown } from '../StreamingMarkdown'
@@ -80,11 +79,11 @@ function TurnDiff({
     .filter((section) => section.startsWith('diff --git '))
     .map((section) => {
       const name = section.match(/^diff --git a\/.+ b\/(.+)$/m)?.[1] ?? 'File'
-      const lines = parseGitDiff(section)
+      const lines = section.split(/\r?\n/)
       return {
         name,
-        added: lines.filter(({ kind }) => kind === 'addition').length,
-        removed: lines.filter(({ kind }) => kind === 'deletion').length
+        added: lines.filter((line) => line.startsWith('+') && !line.startsWith('+++ ')).length,
+        removed: lines.filter((line) => line.startsWith('-') && !line.startsWith('--- ')).length
       }
     })
   if (!files.length) return null
@@ -160,14 +159,25 @@ function TurnTimer({ elapsedLabel }: { elapsedLabel: string }): React.JSX.Elemen
 function TurnActivity({
   turn,
   active,
-  elapsed,
+  startedAt,
   onPermission
 }: {
   turn: ConversationTurn
   active: boolean
-  elapsed: number
+  startedAt: string
   onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
 }): React.JSX.Element {
+  const [now, setNow] = useState(() => Date.now())
+  const [expanded, setExpanded] = useState(false)
+  useEffect(() => {
+    if (!active) return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [active])
+  const elapsed = Math.max(
+    0,
+    Math.floor(((active ? now : Date.parse(turn.updatedAt)) - Date.parse(startedAt)) / 1000)
+  )
   const elapsedLabel = `${Math.floor(elapsed / 60)}min ${elapsed % 60}s`
   const activities = turn.activities
     .filter(({ type }) => type !== 'reasoning')
@@ -199,13 +209,17 @@ function TurnActivity({
           />
         </>
       ) : (
-        <details className="my-2 text-sm text-foreground-secondary">
+        <details
+          className="my-2 text-sm text-foreground-secondary"
+          onToggle={(event) => setExpanded(event.currentTarget.open)}
+        >
           <summary className="cursor-pointer">Worked for {elapsedLabel}</summary>
-          {activities.length > 0 ? (
-            <ConversationActivityTimeline activities={activities} onPermission={onPermission} />
-          ) : (
-            <Text size="sm">No activity</Text>
-          )}
+          {expanded &&
+            (activities.length > 0 ? (
+              <ConversationActivityTimeline activities={activities} onPermission={onPermission} />
+            ) : (
+              <Text size="sm">No activity</Text>
+            ))}
         </details>
       )}
     </>
@@ -304,17 +318,7 @@ export const TurnView = memo(function TurnView({
 }): React.JSX.Element {
   const active = isConversationTurnActive(turn)
   const sourceRole = turn.messages.find((message) => message.id === sourceMessageId)?.role
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (!active) return
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [active])
   const startedAt = (turn.status === 'starting' && sentAt) || turn.createdAt
-  const elapsed = Math.max(
-    0,
-    Math.floor(((active ? now : Date.parse(turn.updatedAt)) - Date.parse(startedAt)) / 1000)
-  )
   return (
     <Stack gap="md">
       <div className="group ml-auto max-w-[85%]">
@@ -357,7 +361,12 @@ export const TurnView = memo(function TurnView({
         data-source-message={sourceRole === 'assistant' ? sourceMessageId : undefined}
       >
         <ConversationMethod method={turn.method} />
-        <TurnActivity active={active} elapsed={elapsed} onPermission={onPermission} turn={turn} />
+        <TurnActivity
+          active={active}
+          startedAt={startedAt}
+          onPermission={onPermission}
+          turn={turn}
+        />
         <TurnResponse
           onSaveFinding={onSaveFinding}
           turn={turn}

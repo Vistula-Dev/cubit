@@ -22,6 +22,14 @@ export function useStreamingText(
   const current = useRef(stream)
   const pending = useRef<ConversationStreamEvent[]>([])
   const resyncing = useRef(false)
+  const frame = useRef<number | null>(null)
+  const schedule = (): void => {
+    if (frame.current !== null) return
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null
+      setStream(current.current)
+    })
+  }
   const active = isConversationTurnActive(turn)
 
   useEffect(() => {
@@ -40,7 +48,7 @@ export function useStreamingText(
         revision: event.revision,
         text: event.append ? current.current.text + event.text : event.text
       }
-      setStream(current.current)
+      schedule()
       return true
     }
     const drainPending = (): void => {
@@ -62,7 +70,7 @@ export function useStreamingText(
           const revision = next.streamRevision ?? 0
           if (revision >= current.current.revision) {
             current.current = { revision, text: nextTurn.assistantText }
-            setStream(current.current)
+            schedule()
           }
           drainPending()
         })
@@ -90,6 +98,11 @@ export function useStreamingText(
       pending.current = []
       resyncing.current = false
       unsubscribe()
+      if (frame.current !== null) {
+        cancelAnimationFrame(frame.current)
+        frame.current = null
+        setStream(current.current)
+      }
     }
   }, [active, conversationId, turn.id])
 

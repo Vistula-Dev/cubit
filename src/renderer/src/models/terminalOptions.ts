@@ -1,7 +1,12 @@
 import type { ITerminalOptions } from '@xterm/xterm'
 import type { AppSettings } from '../../../shared/settings'
 
-export function terminalOptions(settings: AppSettings): ITerminalOptions {
+export function terminalOptions(
+  settings: Pick<
+    AppSettings,
+    'terminal.fontFamily' | 'terminal.fontSize' | 'terminal.cursorBlink' | 'terminal.scrollback'
+  >
+): ITerminalOptions {
   const style = getComputedStyle(document.documentElement)
   const color = (name: string): string => style.getPropertyValue(`--color-${name}`).trim()
   const palette = {
