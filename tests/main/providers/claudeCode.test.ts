@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { z } from 'zod'
 import { ClaudeCodeProcess } from '../../../src/main/providers/claudeCode/ClaudeCodeProcess.ts'
 import { ClaudeCodeTurn } from '../../../src/main/providers/claudeCode/ClaudeCodeTurn.ts'
 import { commandActions, toolItem } from '../../../src/main/providers/claudeCode/claudeCodeItems.ts'
@@ -15,6 +16,7 @@ import {
   claudeCodeUsageReply
 } from '../../../src/main/providers/claudeCode/claudeCodeUsage.ts'
 import { mergeAllowance } from '../../../src/main/providers/allowance.ts'
+import { difficultyEstimateSchema } from '../../../src/shared/workItems/difficultyEstimate.ts'
 
 // A stand-in for `claude --print` that replays a scripted stream-json session.
 const fakeCli = `
@@ -329,6 +331,7 @@ lines.on('line', () => {
 lines.on('close', () => process.exit(0))`
   )
   let removeCredits = true
+  const outputSchema = z.toJSONSchema(difficultyEstimateSchema)
   const runtime = new ClaudeCodeProcess({
     executable: process.execPath,
     args: [script],
@@ -348,7 +351,8 @@ lines.on('close', () => process.exit(0))`
         threadId,
         cwd: directory,
         input: [{ type: 'text' as const, text: 'Go' }],
-        sandbox
+        sandbox,
+        outputSchema
       }
       const finished = new Promise<void>((resolve) => {
         const unsubscribe = runtime.onMessage((message) => {
@@ -382,6 +386,10 @@ lines.on('close', () => process.exit(0))`
     assert.equal(option(first, '--session-id'), thread.id)
     assert.equal(option(first, '--model'), 'sonnet')
     assert.deepEqual(JSON.parse(option(first, '--settings')!).attribution, { commit: '', pr: '' })
+    // Claude Code exits at startup when the schema names a draft it cannot resolve.
+    const passedSchema = JSON.parse(option(first, '--json-schema')!)
+    assert.ok(!('$schema' in passedSchema))
+    assert.deepEqual(passedSchema.properties, outputSchema.properties)
     assert.equal(option(second, '--settings'), undefined)
     assert.equal(option(second, '--tools'), undefined)
     assert.equal(option(second, '--permission-mode'), 'default')
