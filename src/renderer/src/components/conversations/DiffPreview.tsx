@@ -1,8 +1,12 @@
 import { useMemo, useState } from 'react'
-import { parseGitDiff } from '../../utils/parseGitDiff'
+import { initialDiffExpansion } from '../../utils/diffExpansion'
 import { GitDiff } from '../GitDiff'
 
 export function DiffPreview({ diff, file }: { diff: string; file?: string }): React.JSX.Element {
+  return <DiffPreviewContent key={JSON.stringify([diff, file])} diff={diff} file={file} />
+}
+
+function DiffPreviewContent({ diff, file }: { diff: string; file?: string }): React.JSX.Element {
   const sections = useMemo(
     () =>
       diff
@@ -14,26 +18,7 @@ export function DiffPreview({ diff, file }: { diff: string; file?: string }): Re
         })),
     [diff]
   )
-  const [expanded, setExpanded] = useState<Set<number>>(() => {
-    if (file) return new Set(sections.flatMap(({ name }, index) => (name === file ? [index] : [])))
-    const result = new Set<number>()
-    let rows = 0
-    for (const [index, { section }] of sections.entries()) {
-      const changed = section
-        .split(/\r?\n/)
-        .filter(
-          (line) =>
-            (line.startsWith('+') && !line.startsWith('+++ ')) ||
-            (line.startsWith('-') && !line.startsWith('--- '))
-        ).length
-      if (changed > 1000) continue
-      const count = parseGitDiff(section, true).length
-      if (result.size >= 5 || rows + count > 500) break
-      result.add(index)
-      rows += count
-    }
-    return result
-  })
+  const [expanded, setExpanded] = useState<Set<number>>(() => initialDiffExpansion(sections, file))
   return (
     <>
       {sections.map(({ section, name }, index) => (

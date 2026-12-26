@@ -16,10 +16,10 @@ const changedStyles: Partial<Record<GitDiffLine['kind'], string>> = {
 const lineSigns: Partial<Record<GitDiffLine['kind'], string>> = { addition: '+', deletion: '-' }
 
 function DiffCode({ line }: { line: GitDiffLine }): React.JSX.Element {
-  if (!line.changed) return <code className="pr-2">{line.content || ' '}</code>
+  if (!line.changed) return <code className="whitespace-pre pr-2">{line.content || ' '}</code>
   const { start, end } = line.changed
   return (
-    <code className="pr-2">
+    <code className="whitespace-pre pr-2">
       {line.content.slice(0, start)}
       <mark className={`rounded-sm text-foreground ${changedStyles[line.kind]}`}>
         {line.content.slice(start, end)}
@@ -33,7 +33,7 @@ function DiffRow({ line }: { line: GitDiffLine }): React.JSX.Element {
   return (
     <div
       style={{ contentVisibility: 'auto' }}
-      className={`grid min-w-full w-max grid-cols-[4rem_1.25rem_minmax(max-content,1fr)] ${lineStyles[line.kind]}`}
+      className={`grid min-w-full grid-cols-[4rem_1.25rem_minmax(0,1fr)] ${lineStyles[line.kind]}`}
     >
       <span aria-hidden className="select-none px-1 text-right text-foreground-secondary">
         {line.newLine ?? line.oldLine}

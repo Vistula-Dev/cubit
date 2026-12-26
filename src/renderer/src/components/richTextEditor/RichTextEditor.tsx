@@ -55,13 +55,8 @@ export function RichTextEditor({
         p="xs"
       >
         {placeholder && editor && <EditorPlaceholder editor={editor} placeholder={placeholder} />}
-        {editor && skillContext ? (
-          <SkillMenu editor={editor} context={skillContext}>
-            <EditorContent editor={editor} />
-          </SkillMenu>
-        ) : (
-          <EditorContent editor={editor} />
-        )}
+        {editor && skillContext && <SkillMenu editor={editor} context={skillContext} />}
+        <EditorContent editor={editor} />
       </Box>
     </Stack>
   )

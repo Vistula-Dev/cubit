@@ -9,6 +9,7 @@ import type { SkillContext } from './useConversationSkills'
 
 export interface DescriptionEditorHandle {
   getHTML: () => string
+  isEmpty: () => boolean
   clear: () => void
   /** Puts content before what was written, without moving the cursor. */
   prepend: (html: string) => void
@@ -18,6 +19,7 @@ export interface DescriptionEditorOptions {
   editorRef?: Ref<DescriptionEditorHandle>
   description: string
   onDescriptionChange: (description: string) => void
+  onDocumentChange?: (editor: Editor) => void
   label?: string
   hideToolbar?: boolean
   placeholder?: string
@@ -31,6 +33,7 @@ export function useDescriptionEditor({
   editorRef,
   description,
   onDescriptionChange,
+  onDocumentChange,
   label,
   placeholder,
   onSendShortcut,
@@ -68,8 +71,11 @@ export function useDescriptionEditor({
     ],
     immediatelyRender: false,
     onUpdate: ({ editor }) => {
-      editorContent.current = editor.getHTML()
-      onDescriptionChange(editorContent.current)
+      if (onDocumentChange) onDocumentChange(editor)
+      else {
+        editorContent.current = editor.getHTML()
+        onDescriptionChange(editorContent.current)
+      }
     },
     shouldRerenderOnTransaction: false
   })
@@ -84,6 +90,7 @@ export function useDescriptionEditor({
     editorRef,
     () => ({
       getHTML: () => editor?.getHTML() ?? editorContent.current,
+      isEmpty: () => editor?.isEmpty ?? true,
       clear: () => {
         editor?.commands.clearContent()
       },

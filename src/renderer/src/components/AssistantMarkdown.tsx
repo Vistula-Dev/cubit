@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useLayoutEffect, useRef, type ReactNode } from 'react'
 import ReactMarkdown, { type UrlTransform } from 'react-markdown'
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
 import remarkGfm from 'remark-gfm'
@@ -24,14 +24,11 @@ const sanitizeSchema = {
   }
 }
 
-const streamingTokenFadeMs = 180
-
 function useStreamingFadePlugin(
-  content: string,
+  _content: string,
   fade: boolean
 ): (() => (tree: Parameters<typeof fadeStreamingText>[0]) => void) | null {
   const previousText = useRef('')
-  const [fadedContent, setFadedContent] = useState<string | null>(null)
   let renderedText: string | undefined
   const fadePlugin =
     () =>
@@ -41,12 +38,7 @@ function useStreamingFadePlugin(
   useLayoutEffect(() => {
     if (renderedText !== undefined) previousText.current = renderedText
   })
-  useEffect(() => {
-    if (!fade) return
-    const timer = setTimeout(() => setFadedContent(content), streamingTokenFadeMs)
-    return () => clearTimeout(timer)
-  }, [content, fade])
-  return fade && fadedContent !== content ? fadePlugin : null
+  return fade ? fadePlugin : null
 }
 
 function CodeBlock({ children }: { children?: ReactNode }): React.JSX.Element {

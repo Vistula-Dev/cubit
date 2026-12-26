@@ -8,7 +8,8 @@ export interface MessageDraft {
   editor: RefObject<DescriptionEditorHandle | null>
   initialHtml: string
   getHtml: () => string
-  save: (html: string) => void
+  isEmpty: () => boolean
+  save: () => void
   /** Empties the message after it was sent or discarded. */
   clear: () => void
   /** Empties the message to send it. The returned function puts it back before any newer text. */
@@ -46,8 +47,30 @@ export function useMessageDraft({
   const [initialHtml] = useState(() => tab?.getDraft() ?? '')
   const editor = useRef<DescriptionEditorHandle>(null)
   const getHtml = (): string => editor.current?.getHTML() ?? initialHtml
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const save = (): void => {
+    if (timer.current) clearTimeout(timer.current)
+    timer.current = setTimeout(() => {
+      timer.current = null
+      tab?.setDraft(getHtml())
+    }, 250)
+  }
+  useEffect(
+    () => () => {
+      if (timer.current) {
+        clearTimeout(timer.current)
+        tab?.setDraft(editor.current?.getHTML() ?? initialHtml)
+      }
+    },
+    [tab, initialHtml]
+  )
   const clear = (): void => {
+    if (timer.current) clearTimeout(timer.current)
+    timer.current = null
     editor.current?.clear()
+    if (timer.current) clearTimeout(timer.current)
+    timer.current = null
+    tab?.setDraft('')
     queue.clear()
   }
   const take = (): (() => void) => {
@@ -70,5 +93,13 @@ export function useMessageDraft({
       ),
     [tab, transferError, pending, items, initialHtml, queue]
   )
-  return { editor, initialHtml, getHtml, save: (html) => tab?.setDraft(html), clear, take }
+  return {
+    editor,
+    initialHtml,
+    getHtml,
+    isEmpty: () => editor.current?.isEmpty() ?? !hasText(initialHtml),
+    save,
+    clear,
+    take
+  }
 }

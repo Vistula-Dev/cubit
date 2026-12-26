@@ -145,7 +145,21 @@ function StartingStatus({
   )
 }
 
-function TurnTimer({ elapsedLabel }: { elapsedLabel: string }): React.JSX.Element {
+function TurnTimer({
+  startedAt,
+  starting
+}: {
+  startedAt: string
+  starting: boolean
+}): React.JSX.Element {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  const elapsed = Math.max(0, Math.floor((now - Date.parse(startedAt)) / 1000))
+  const elapsedLabel = `${Math.floor(elapsed / 60)}min ${elapsed % 60}s`
+  if (starting) return <StartingStatus elapsed={elapsed} elapsedLabel={elapsedLabel} />
   return (
     <Group gap="xs" wrap="nowrap">
       <Loader size="xs" color="var(--color-foreground-secondary)" aria-hidden />
@@ -167,16 +181,10 @@ function TurnActivity({
   startedAt: string
   onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
 }): React.JSX.Element {
-  const [now, setNow] = useState(() => Date.now())
   const [expanded, setExpanded] = useState(false)
-  useEffect(() => {
-    if (!active) return
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [active])
   const elapsed = Math.max(
     0,
-    Math.floor(((active ? now : Date.parse(turn.updatedAt)) - Date.parse(startedAt)) / 1000)
+    Math.floor((Date.parse(turn.updatedAt) - Date.parse(startedAt)) / 1000)
   )
   const elapsedLabel = `${Math.floor(elapsed / 60)}min ${elapsed % 60}s`
   const activities = turn.activities
@@ -192,15 +200,11 @@ function TurnActivity({
     <>
       {active ? (
         <>
-          {turn.status === 'starting' ? (
-            <StartingStatus elapsed={elapsed} elapsedLabel={elapsedLabel} />
-          ) : (
-            <>
-              <TurnTimer elapsedLabel={elapsedLabel} />
-              <Text className="animate-pulse text-foreground-secondary" size="sm">
-                {status}
-              </Text>
-            </>
+          <TurnTimer startedAt={startedAt} starting={turn.status === 'starting'} />
+          {turn.status !== 'starting' && (
+            <Text className="animate-pulse text-foreground-secondary" size="sm">
+              {status}
+            </Text>
           )}
           <ConversationActivityTimeline
             allowForRun={Boolean(turn.runId)}
@@ -250,7 +254,8 @@ function TurnAssistantContent({
 
 function TurnResponse({
   turn,
-  conversation,
+  purpose,
+  hasWorkItem,
   conversationId,
   streamRevision,
   onOpenDiff,
@@ -258,17 +263,18 @@ function TurnResponse({
 }: {
   onSaveFinding?: (turn: ConversationTurn) => void
   turn: ConversationTurn
-  conversation?: Conversation
+  purpose?: Conversation['purpose']
+  hasWorkItem: boolean
   conversationId: string
   streamRevision: number
   onOpenDiff: (diff: string, file?: string) => void
 }): React.JSX.Element {
   const active = isConversationTurnActive(turn)
   const streamedText = useStreamingText(conversationId, turn, streamRevision)
-  const planning = conversation && !turn.runId
+  const planning = hasWorkItem && !turn.runId
   const assistantText = planning
     ? getPlanningMessage({ ...turn, assistantText: streamedText })
-    : conversation?.purpose === 'review'
+    : purpose === 'review'
       ? getReviewMessage(streamedText)
       : streamedText
   return (
@@ -297,7 +303,8 @@ export const TurnView = memo(function TurnView({
   onOpenAttachment,
   sentAt,
   turn,
-  conversation,
+  purpose,
+  hasWorkItem,
   conversationId,
   streamRevision,
   onSaveFinding,
@@ -314,7 +321,8 @@ export const TurnView = memo(function TurnView({
   turn: ConversationTurn
   conversationId: string
   streamRevision: number
-  conversation?: Conversation
+  purpose?: Conversation['purpose']
+  hasWorkItem: boolean
 }): React.JSX.Element {
   const active = isConversationTurnActive(turn)
   const sourceRole = turn.messages.find((message) => message.id === sourceMessageId)?.role
@@ -370,7 +378,8 @@ export const TurnView = memo(function TurnView({
         <TurnResponse
           onSaveFinding={onSaveFinding}
           turn={turn}
-          conversation={conversation}
+          purpose={purpose}
+          hasWorkItem={hasWorkItem}
           conversationId={conversationId}
           streamRevision={streamRevision}
           onOpenDiff={onOpenDiff}
