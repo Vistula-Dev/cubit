@@ -30,12 +30,32 @@ export function matchSearch(value: string, query: string, fuzzy = true): number[
 }
 
 export function searchSnippet(value: string, positions: number[]): SearchFragment[] {
-  const words = [...value.matchAll(/\S+/g)]
-  const first = words.findIndex((word) => word.index + word[0].length > positions[0])
-  const last = words.findIndex((word) => word.index + word[0].length > positions.at(-1)!)
-  const start = words[Math.max(0, first - 3)]?.index ?? 0
-  const endWord = words[Math.min(words.length - 1, last + 3)]
-  const end = endWord ? endWord.index + endWord[0].length : value.length
+  // Limit context scanning even when a transcript contains enormous words or whitespace.
+  const limit = 512
+  let start = positions[0]
+  let end = positions.at(-1)! + 1
+  const lower = Math.max(0, start - limit)
+  const upper = Math.min(value.length, end + limit)
+  let words = 0
+  while (start > lower && !/\s/.test(value[start - 1])) start--
+  while (start > lower && words < 3) {
+    let cursor = start
+    while (cursor > lower && /\s/.test(value[cursor - 1])) cursor--
+    if (cursor === lower && (cursor === 0 || /\s/.test(value[cursor]))) break
+    start = cursor
+    while (start > lower && !/\s/.test(value[start - 1])) start--
+    words++
+  }
+  words = 0
+  while (end < upper && !/\s/.test(value[end])) end++
+  while (end < upper && words < 3) {
+    let cursor = end
+    while (cursor < upper && /\s/.test(value[cursor])) cursor++
+    if (cursor === upper) break
+    end = cursor
+    while (end < upper && !/\s/.test(value[end])) end++
+    words++
+  }
   const hits = new Set(positions)
   const fragments: SearchFragment[] = []
   if (start > 0) fragments.push({ text: '...', highlighted: false })
@@ -45,7 +65,8 @@ export function searchSnippet(value: string, positions: number[]): SearchFragmen
     if (previous?.highlighted === highlighted) previous.text += value[index]
     else fragments.push({ text: value[index], highlighted })
   }
-  if (end < value.trimEnd().length) fragments.push({ text: '...', highlighted: false })
+  if (end < value.length && /\S/.test(value.slice(end, Math.min(value.length, end + limit))))
+    fragments.push({ text: '...', highlighted: false })
   return fragments
 }
 
@@ -61,4 +82,20 @@ export function matchSearchContent(
     if (positions) return { snippet: searchSnippet(content, positions) }
   }
   return null
+}
+
+/** Stops matching once it finds more results than can be displayed. */
+export function collectSearchResults<Candidate, Result>(
+  candidates: Iterable<Candidate>,
+  match: (candidate: Candidate) => Result | null,
+  limit = 50
+): { results: Result[]; truncated: boolean } {
+  const results: Result[] = []
+  for (const candidate of candidates) {
+    const result = match(candidate)
+    if (result === null) continue
+    if (results.length >= limit) return { results, truncated: true }
+    results.push(result)
+  }
+  return { results, truncated: false }
 }

@@ -26,6 +26,7 @@ function launchEnvironment(): Record<string, string> {
     USERPROFILE: userData
   }
   delete environment.ELECTRON_RUN_AS_NODE
+  delete environment.ELECTRON_RENDERER_URL
   return Object.fromEntries(
     Object.entries(environment).filter((entry): entry is [string, string] => entry[1] !== undefined)
   )

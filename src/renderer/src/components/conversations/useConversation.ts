@@ -15,7 +15,7 @@ import {
   type ConversationTurn,
   type PermissionDecision
 } from '../../../../shared/conversations'
-import { useTabValue } from '../workbench/tabContext'
+import { useTabActive, useTabValue } from '../workbench/tabContext'
 
 type OpenConversationRequest = Extract<
   ConversationRequest,
@@ -138,13 +138,14 @@ export function useConversation(
     [reportError]
   )
 
+  const visible = useTabActive()
   useEffect(() => {
-    if (!conversationId) return
+    if (!conversationId || !visible) return
     return watchConversation(conversationId, (reply) => {
       if (reply.ok) setConversation(reply.conversation)
       else setFailure({ message: reply.error })
     })
-  }, [conversationId])
+  }, [conversationId, visible])
 
   const respondToPermission = useCallback(
     async (activityId: string, decision: PermissionDecision): Promise<void> => {

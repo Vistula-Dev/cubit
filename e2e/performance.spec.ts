@@ -116,6 +116,7 @@ test('runtime performance telemetry and core user interactions stay within budge
   await ideasTab.click()
   await expect(page.getByRole('textbox', { name: 'Idea title', exact: true })).toBeVisible()
 
+  await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Retained draft')
   const switchTimes: number[] = []
   for (let iteration = 0; iteration < 4; iteration++) {
     const startToConversation = performance.now()
@@ -128,6 +129,9 @@ test('runtime performance telemetry and core user interactions stay within budge
     await expect(page.getByRole('textbox', { name: 'Idea title', exact: true })).toBeVisible()
     switchTimes.push(performance.now() - startToIdeas)
   }
+  await expect(page.getByRole('textbox', { name: 'Idea title', exact: true })).toHaveValue(
+    'Retained draft'
+  )
   await conversationTab.click()
   const tabSwitchP95Ms = percentile(switchTimes, 0.95)
   expect(tabSwitchP95Ms).toBeLessThanOrEqual(budgets.tabSwitchMs.maxMs)
@@ -204,4 +208,87 @@ test('runtime performance telemetry and core user interactions stay within budge
     JSON.stringify(report, null, 2),
     'utf8'
   )
+})
+
+test('Work Item edits do not reload Conversations and search stays idle while closed', async () => {
+  await createProject()
+  await expect
+    .poll(
+      async () =>
+        (await flushAndSnapshot()).main.counters['ipc.request.conversations:request.list'] ?? 0
+    )
+    .toBeGreaterThan(0)
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await expect(page.getByRole('button', { name: 'New Work Item' })).toBeVisible()
+  await page.evaluate(() => window.api.performance.request({ action: 'reset' }))
+  await page.getByRole('button', { name: 'New Work Item' }).click()
+  const dialog = page.getByRole('dialog', { name: 'New Work Item' })
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Performance item')
+  await dialog.getByRole('button', { name: 'Create Work Item' }).click()
+  await page.getByRole('main').getByText('Performance item', { exact: true }).click()
+  const details = page.getByRole('region', { name: 'Work item details', exact: true })
+  await details.getByRole('textbox', { name: 'Name', exact: true }).fill('Updated performance item')
+  await details.getByRole('textbox', { name: 'Description', exact: true }).focus()
+  await expect
+    .poll(async () => {
+      const reply = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+      return reply.ok && reply.workItems.some((item) => item.name === 'Updated performance item')
+    })
+    .toBe(true)
+  const snapshot = await flushAndSnapshot()
+  expect(snapshot.main.counters['ipc.request.conversations:request.list'] ?? 0).toBe(0)
+  expect(snapshot.main.counters['ipc.request.conversations:request.search'] ?? 0).toBe(0)
+})
+
+test('Project editor sections mount on first expansion and remain mounted', async () => {
+  await createProject()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  const section = page.getByRole('region', { name: 'Agent instructions', exact: true })
+  const field = section.locator('textarea[aria-label="Commit message instructions"]')
+  await expect(field).toHaveCount(0)
+  await section.locator('summary').click()
+  await expect(field).toBeVisible()
+  await field.fill('Keep this draft')
+  await section.locator('summary').click()
+  await expect(field).toHaveCount(1)
+  await section.locator('summary').click()
+  await expect(field).toHaveValue('Keep this draft')
+})
+
+test('inactive Project tabs catch up and retain the other tab draft', async () => {
+  await createProject()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .dblclick()
+  const projectTab = page.getByRole('tab', { name: 'E2E project', exact: true })
+  await openIdeas()
+  const title = page.getByRole('textbox', { name: 'Idea title', exact: true })
+  await title.fill('Draft survives switching')
+  const created = await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    return window.api.projects.request({
+      action: 'createWorkItem',
+      projectId: state.projects[0].id,
+      name: 'Arrived while inactive',
+      description: '',
+      assistanceMode: false,
+      lifecycleState: 'draft'
+    })
+  })
+  expect(created.ok).toBe(true)
+  await projectTab.click()
+  await expect(
+    page.getByRole('main').getByText('Arrived while inactive', { exact: true })
+  ).toBeVisible()
+  await page.getByRole('tab', { name: 'Ideas', exact: true }).click()
+  await expect(title).toHaveValue('Draft survives switching')
 })

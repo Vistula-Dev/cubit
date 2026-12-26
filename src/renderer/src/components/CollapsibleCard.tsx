@@ -1,6 +1,6 @@
 import { Stack } from '@mantine/core'
 import { CaretDownIcon } from '@phosphor-icons/react'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 
 interface CollapsibleCardProps {
   title: string
@@ -13,12 +13,19 @@ export function CollapsibleCard({
   children,
   defaultOpen = false
 }: CollapsibleCardProps): React.JSX.Element {
+  const [mounted, setMounted] = useState(defaultOpen)
   return (
     <section
       aria-label={title}
       className="min-w-0 rounded border border-foreground-secondary/40 p-3"
     >
-      <details className="group" open={defaultOpen || undefined}>
+      <details
+        className="group"
+        open={defaultOpen || undefined}
+        onToggle={(event) => {
+          if (event.currentTarget.open) setMounted(true)
+        }}
+      >
         <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-semibold [&::-webkit-details-marker]:hidden">
           {title}
           <CaretDownIcon
@@ -27,9 +34,11 @@ export function CollapsibleCard({
             className="shrink-0 transition-transform group-open:rotate-180"
           />
         </summary>
-        <Stack gap="md" mt="md">
-          {children}
-        </Stack>
+        {mounted && (
+          <Stack gap="md" mt="md">
+            {children}
+          </Stack>
+        )}
       </details>
     </section>
   )

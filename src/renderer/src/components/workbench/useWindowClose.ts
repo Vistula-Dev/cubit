@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { TabDetach } from './useTabDetach'
 import type { TabGuards } from './useTabGuards'
 import {
@@ -19,11 +19,18 @@ export function useWindowClose({
   Pick<TabDetach, 'isDetaching'> & { onError: (error: string) => void }): void {
   const [closing, setClosing] = useState(false)
   const saving = useRef(false)
-  useEffect(() =>
-    window.api.workspace.onCloseRequested(() => {
-      if (isDetaching()) return
-      protect(session.tabs, () => setClosing(true))
-    })
+  const latest = useRef({ session, protect, isDetaching })
+  useLayoutEffect(() => {
+    latest.current = { session, protect, isDetaching }
+  }, [session, protect, isDetaching])
+  useEffect(
+    () =>
+      window.api.workspace.onCloseRequested(() => {
+        const { session, protect, isDetaching } = latest.current
+        if (isDetaching()) return
+        protect(session.tabs, () => setClosing(true))
+      }),
+    []
   )
   useEffect(() => {
     if (!closing || saving.current) return
