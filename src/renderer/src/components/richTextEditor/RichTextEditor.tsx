@@ -3,7 +3,6 @@ import { Box, Stack, Text } from '@mantine/core'
 import { EditorControls } from './EditorControls'
 import { SkillMenu } from './SkillMenu'
 import { useDescriptionEditor, type DescriptionEditorOptions } from './useDescriptionEditor'
-import type { SkillContext } from './useConversationSkills'
 
 interface RichTextEditorProps extends DescriptionEditorOptions {
   hideLabel?: boolean
@@ -33,12 +32,6 @@ function EditorPlaceholder({
   ) : null
 }
 
-function skillMenuKey({ conversationId, projectId, target }: SkillContext): string {
-  return [conversationId ?? projectId, target?.providerId, target?.modelId, target?.effort].join(
-    ':'
-  )
-}
-
 export function RichTextEditor({
   hideLabel = false,
   inline = false,
@@ -63,7 +56,7 @@ export function RichTextEditor({
       >
         {placeholder && editor && <EditorPlaceholder editor={editor} placeholder={placeholder} />}
         {editor && skillContext ? (
-          <SkillMenu key={skillMenuKey(skillContext)} editor={editor} context={skillContext}>
+          <SkillMenu editor={editor} context={skillContext}>
             <EditorContent editor={editor} />
           </SkillMenu>
         ) : (

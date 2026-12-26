@@ -270,12 +270,15 @@ export class ProviderManager {
   async check(id: ProviderId, externalSignal?: AbortSignal): Promise<void> {
     const runtime = this.runtimes[id]
     if (runtime.operation) {
+      let controller: AbortController | undefined
       // An update is followed by a check, which is joined as well.
       while (runtime.operation) {
+        controller = runtime.controller
         await runtime.operation
         externalSignal?.throwIfAborted()
       }
-      return
+      // A check that its caller abandoned leaves the health open, so this caller needs its own.
+      if (runtime.status.health !== 'unchecked' || controller?.signal.aborted) return
     }
     if (this.shuttingDown) throw new UserFacingError('Application is shutting down.')
     if (!this.store.config(id).enabled) return
@@ -305,6 +308,7 @@ export class ProviderManager {
   ): Promise<void> {
     const runtime = this.runtimes[id]
     const signal = externalSignal ? AbortSignal.any([stopSignal, externalSignal]) : stopSignal
+    const previousProcess = runtime.process
     try {
       await this.discover(id)
       signal.throwIfAborted()
@@ -323,8 +327,13 @@ export class ProviderManager {
           )
         )
       }
-      // Whoever aborts through `stopSignal` stops the process itself.
-      if (!stopSignal.aborted) {
+      // Whoever aborts through `stopSignal` stops the process itself. A busy process still serves
+      // other Turns, and an abandoned check only discards a process that it started.
+      if (
+        !stopSignal.aborted &&
+        !runtime.process?.busy &&
+        (!signal.aborted || runtime.process !== previousProcess)
+      ) {
         await this.stopProcess(runtime)
         runtime.status.connection = 'stopped'
       }

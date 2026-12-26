@@ -183,6 +183,19 @@ export function useConversation(
         return Promise.resolve(message)
       }
       const selectedId = conversationId ?? conversation?.id
+      const newConversationId = crypto.randomUUID()
+      // A new Conversation is shown from its first event, so that it can be stopped while its Turn
+      // starts, and so that a retry continues it if the start fails.
+      let adopted = false
+      const unwatch = selectedId
+        ? undefined
+        : watchConversation(newConversationId, (reply) => {
+            if (adopted || !reply.ok || !reply.conversation) return
+            adopted = true
+            const { id, projectId } = reply.conversation
+            setConversation(reply.conversation)
+            selectionChanged.current({ conversationId: id, projectId })
+          })
       setStarting({
         turn: startingTurn(prompt, options.attachments),
         previousTurnId: latestTurnId
@@ -193,11 +206,15 @@ export function useConversation(
           : {
               action: 'send',
               projectId: projectId!,
+              newConversationId,
               prompt,
               target: draftTarget ?? undefined,
               ...options
             }
-      ).finally(() => setStarting(null))
+      ).finally(() => {
+        unwatch?.()
+        setStarting(null)
+      })
     },
     restartMethod: async () => {
       if (conversation) await request({ action: 'restartMethod', conversationId: conversation.id })

@@ -14,6 +14,7 @@ import {
   type Project,
   type WorkItemData
 } from '../../../src/shared/projects.ts'
+import { waitFor } from '../../support/waitFor.ts'
 import { createWorkItemTimelineEntry } from '../../../src/shared/workItems/workItemTimeline.ts'
 
 function makeProject(id = randomUUID(), name = 'Project'): Project {
@@ -219,6 +220,48 @@ test('a failed save also fails the changes made during it and leaves none of the
       reopened.value.projects.map(({ id }) => id),
       [kept.id, retried.id]
     )
+  } finally {
+    context.mock.restoreAll()
+    syncBuiltinESMExports()
+    await rm(directory, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+test('a failed background save is reported once, waits before retrying and fails the next checkpoint', async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-background-write-'))
+  const errors = context.mock.method(console, 'error', () => undefined)
+  try {
+    const persistence = new PersistenceService(directory, undefined, {
+      coalesceMs: 1,
+      retryMs: 300
+    })
+    const project = makeProject()
+    const checkpoint = (name: string): ReturnType<PersistenceService['update']> =>
+      persistence.update(
+        (state) => ({ ok: true, value: { ...state, projects: [{ ...project, name }] } }),
+        { coalesce: true }
+      )
+    assert.equal((await persistence.load()).ok, true)
+    const open = context.mock.method(fs, 'open', async () => {
+      throw new Error('disk full')
+    })
+    syncBuiltinESMExports()
+
+    assert.equal((await checkpoint('First')).ok, true)
+    await waitFor(() => errors.mock.callCount() === 1)
+    const attempts = open.mock.callCount()
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    assert.equal(open.mock.callCount(), attempts)
+    await waitFor(() => open.mock.callCount() > attempts)
+    assert.equal(errors.mock.callCount(), 1)
+    assert.equal((await checkpoint('Second')).ok, false)
+
+    open.mock.restore()
+    syncBuiltinESMExports()
+    assert.equal((await checkpoint('Third')).ok, true)
+    assert.equal((await persistence.flush()).ok, true)
+    const reopened = await new PersistenceService(directory).load()
+    assert.equal(reopened.ok && reopened.value.projects[0].name, 'Third')
   } finally {
     context.mock.restoreAll()
     syncBuiltinESMExports()

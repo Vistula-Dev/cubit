@@ -15,6 +15,8 @@ interface SkillCatalog {
   error: string | null
 }
 
+const loadingCatalog: SkillCatalog = { skills: [], loading: true, error: null }
+
 export function useConversationSkills({
   projectId,
   conversationId,
@@ -22,11 +24,18 @@ export function useConversationSkills({
 }: SkillContext): SkillCatalog & {
   retry: () => void
 } {
-  const [catalog, setCatalog] = useState<SkillCatalog>({ skills: [], loading: true, error: null })
+  const [catalog, setCatalog] = useState(loadingCatalog)
   const [attempt, setAttempt] = useState(0)
   const providerId = target?.providerId
   const modelId = target?.modelId
   const effort = target?.effort
+  const key = [conversationId ?? projectId, providerId, modelId, effort].join(':')
+  const [loadedKey, setLoadedKey] = useState(key)
+  // Reset here rather than by remounting the menu, which contains the editor and its focus.
+  if (key !== loadedKey) {
+    setLoadedKey(key)
+    setCatalog(loadingCatalog)
+  }
   useEffect(() => {
     let cancelled = false
     let refreshed = false
@@ -69,7 +78,7 @@ export function useConversationSkills({
   return {
     ...catalog,
     retry: () => {
-      setCatalog({ skills: [], loading: true, error: null })
+      setCatalog(loadingCatalog)
       setAttempt((current) => current + 1)
     }
   }
