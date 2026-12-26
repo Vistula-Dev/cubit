@@ -102,6 +102,8 @@ Start with [supporting sections](../../src/renderer/src/app/workbenchSupportingS
 
 **Related decision** — Follow the active workspace by default. Show the actual session context, offer a matching terminal on mismatch and support pinning. See [NAV-15](navigation.md#nav-15-panels-and-focus).
 
+**Keyboard decision** — Ctrl+J toggles the bottom panel. Ctrl+backquote targets Terminal. Ctrl+Shift+backquote creates a terminal on Windows. See [NAV-16](navigation.md#nav-16-shortcut-conflicts).
+
 ## TERM-02 Select, split and close
 
 **Today** — Choose a shell for new sessions, create with the plus or keyboard command, select a session or split a pane. Next and previous commands operate on sessions or panes. Close targets the active terminal. Hide preserves the panel’s sessions. Maximize toggles back to Restore. [Trace](evidence/terminal.md#terminalpaneltsx)
@@ -114,6 +116,8 @@ Start with [supporting sections](../../src/renderer/src/app/workbenchSupportingS
 
 **Related decision** — Hide preserves processes. Restore recovers the previous size. Confirm termination of a known busy shell. See [NAV-15](navigation.md#nav-15-panels-and-focus).
 
+**Keyboard decision** — With terminal focus, Ctrl+PageUp and Ctrl+PageDown select sessions. Retire Ctrl+Shift+W as a shell termination command. Route it to guarded window close on Windows. See [NAV-16](navigation.md#nav-16-shortcut-conflicts).
+
 ## TERM-03 Keyboard and clipboard
 
 **Today** — Terminal commands include Copy Selection, Paste, Select All and Clear. Clipboard failures write feedback into the terminal. Page, top and bottom scroll controls work independently of command jumps, which depend on OSC 133 shell markers. Hover a link for the Ctrl/Cmd-click hint and use the modifier to open. [Trace](evidence/terminal.md#terminalinstancets)
@@ -123,6 +127,8 @@ Start with [supporting sections](../../src/renderer/src/app/workbenchSupportingS
 **Option** — Distinguish Cubit notices, explain missing shell integration and preview multiline paste. Verify shortcut handling at a prompt and during a foreground process.
 
 **Your decision** —
+
+**Keyboard decision** — Windows Ctrl+C copies a selection or sends interrupt when none is selected. Ctrl+V pastes. Route chords and shell exceptions by platform. Retire Ctrl+Shift+K for Clear. See [NAV-16](navigation.md#nav-16-shortcut-conflicts).
 
 ## UI-01 Dividers
 

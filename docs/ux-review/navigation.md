@@ -2,7 +2,7 @@
 
 [Flow map](README.md) · [shell](evidence/shell.md) · [sidebar](evidence/sidebar.md) · [workbench](evidence/workbench.md) · [common](evidence/common.md)
 
-Follow a first visit from the title bar to a saved view. For precise keys see [the shortcut table](../workbench-tabs.md#keyboard-shortcuts) and [menu definitions](../../src/renderer/src/components/workbench/workbenchCommandDefinitions.ts).
+Follow a first visit from the title bar to a saved view. For approved defaults see [NAV-16](#nav-16-shortcut-conflicts). For current keys see [the shortcut table](../workbench-tabs.md#keyboard-shortcuts) and [menu definitions](../../src/renderer/src/components/workbench/workbenchCommandDefinitions.ts).
 
 ## NAV-01 Launch and restore
 
@@ -25,6 +25,8 @@ Follow a first visit from the title bar to a saved view. For precise keys see [t
 **Option** — Put the resolved Project beside contextual commands and explain unavailable actions. Offer a Project chooser for creation from a neutral view.
 
 **Your decision** — I like the option
+
+**Keyboard decision** — Menus and the Command Palette share availability, safeguards and current bindings. See [NAV-16](#nav-16-shortcut-conflicts).
 
 ## NAV-03 Opening a row
 
@@ -82,7 +84,7 @@ Follow a first visit from the title bar to a saved view. For precise keys see [t
 
 ### NAV-07a Search dialog
 
-Keep a separate dialog. Clicking the sidebar field, activating it with Enter or Space, choosing Go → Search or pressing Ctrl/Cmd+P or Ctrl/Cmd+K puts focus in the query field.
+Keep a separate dialog. Clicking the sidebar field, activating it with Enter or Space, choosing Go → Search or pressing Ctrl/Cmd+P puts focus in the query field. Reserve Ctrl+K on Windows for chords. Type `>` to switch to commands under [NAV-16](#nav-16-shortcut-conflicts).
 
 ### NAV-07b Local scope
 
@@ -205,7 +207,7 @@ Make **Daily briefing** a separate view accessible from the Inbox popover and fu
 
 - **NAV-09a · Keep** — Single-click a tab to show its content in that group.
 - **NAV-09b · Keep** — Single-click a sidebar record to preview it. Another preview can replace it in the same group. The first meaningful edit makes it permanent under [NAV-14](#nav-14-leaving-a-draft).
-- **NAV-09c · Keep** — Double-click a sidebar record or preview tab to keep it open. Retain the Keep Open menu command.
+- **NAV-09c · Keep** — Double-click a sidebar record or preview tab to keep it open. Retain the Keep Open menu command. Ctrl+K then Enter keeps a preview open without pinning it.
 - **NAV-09d · Keep** — Use italic titles for previews.
 - **NAV-09e · Add** — Show the full title and “Preview tab. Double-click to keep open.” on hover or keyboard focus. Remove the preview hint once the tab is permanent.
 
@@ -235,6 +237,8 @@ Make **Daily briefing** a separate view accessible from the Inbox popover and fu
 ### Example to verify
 
 Group 1 contains pinned Cubit, Login, Search and Theme. Group 2 contains pinned Inbox and Review. Select Login and Search in Group 1 and right-click Login. The counter shows **2 tabs selected**. Close Selected Tabs targets **2**, Close Other Tabs targets **1** (Theme), Close Group Tabs targets **3** and Close All targets **4**. Neither pinned tab is included. If Search has unsaved edits, choosing Close Selected Tabs must still respect its draft guard.
+
+**Keyboard decision** — Ctrl+Tab switches by recent use within this group. Ctrl+PageDown advances by tab position. Both have reverse commands. See [NAV-16](#nav-16-shortcut-conflicts).
 
 ## NAV-10 Moving views
 
@@ -283,7 +287,7 @@ Group 1 contains pinned Cubit, Login, Search and Theme. Group 2 contains pinned 
 
 ### Maximizing and restoring
 
-- **NAV-11q · Keep** — Maximize Group temporarily hides other groups. Restore Group Sizes returns to the previous proportions. Keep the menu commands and Ctrl+Shift+K followed by M.
+- **NAV-11q · Keep** — Maximize Group temporarily hides other groups. Restore Group Sizes returns to the previous proportions. Keep the menu commands and use Ctrl+K then Ctrl+M. Follow [NAV-16](#nav-16-shortcut-conflicts) for focusing and moving groups versus moving tabs.
 - **NAV-11r · Add** — While maximized, show the number of hidden groups and a one-click restore button in the tab strip. Include the shortcut in its tooltip.
 - **NAV-11s · Keep** — Navigating to a tab in a hidden group transfers maximization to that group. Restoring still reveals the full layout.
 - **NAV-11t · Clarify** — Explain the difference in the menus. Maximize Group temporarily hides other groups. Single Group combines all workspace tabs into one group and removes the previous splits.
@@ -370,7 +374,7 @@ Group 1 contains pinned Cubit, Login, Search and Theme. Group 2 contains pinned 
 - **NAV-13a · Keep** — Drag a tab outside Cubit to move it into a new window at the drop location.
 - **NAV-13b · Keep** — Hold Ctrl while dragging to copy the view. Show the copy indicator before the drop and leave the original open.
 - **NAV-13c · Keep** — Offer **Move into New Window** from the tab menu.
-- **NAV-13d · Keep** — Offer **Copy into New Window** alongside Move. Preserve the active-tab copy shortcut Ctrl+Shift+K, then O.
+- **NAV-13d · Keep** — Offer **Copy into New Window** alongside Move. Use Ctrl+K then O to copy the active view and leave its original open. Ctrl+Shift+W closes the focused window with the same safeguards as its close button. See [NAV-16](#nav-16-shortcut-conflicts).
 - **NAV-13e · Keep** — Support moving or copying a whole group together. Preserve tab order and the active tab.
 - **NAV-13f · Protect** — Carry unsaved text, attachments and view position through a move. Copies of the same document share its live draft and can scroll independently.
 - **NAV-13g · Protect** — Save the destination and wait for it to confirm that the transferred views are ready before removing any moved originals.
@@ -480,6 +484,8 @@ Group 1 contains pinned Cubit, Login, Search and Theme. Group 2 contains pinned 
 5. Discard a paragraph and reopen the tab. Expect the saved version. Choose Undo within the recovery window to retrieve the paragraph as an edit.
 6. Interrupt Cubit with a Specification, a prompt with a file, an unpublished task edit and a new Work Item in progress. Recover four drafts without creating a revision, sending, uploading or creating a card.
 
+**Keyboard decision** — Apply the same guards to shortcut and palette commands. Save All never uploads, sends or starts work. Close All respects pinned exclusions and per-draft decisions. See [NAV-16](#nav-16-shortcut-conflicts).
+
 ## NAV-15 Panels and focus
 
 **Today** — Title bar controls and View toggle navigation, right support and terminal. Cubit saves panel sizes and visibility. The title reports the active context. The right sidebar follows the focused view and keeps separate supporting-tab sessions in memory. Terminals can start in a Work Item context, but existing groups are selected by Project. [Layout trace](evidence/shell.md#workbenchlayouttsx) · [Terminal behavior](tools.md#term-01-open-a-shell)
@@ -492,7 +498,7 @@ Group 1 contains pinned Cubit, Login, Search and Theme. Group 2 contains pinned 
 
 ### Panel identity and ownership
 
-- **NAV-15a · Keep** — Independently toggle left navigation, right contextual tools and bottom terminal through the title bar, View menu and existing shortcuts. On Windows these are Ctrl+B, Ctrl+Alt+B and Ctrl+backquote. Reflect visibility in the controls and explain when a terminal needs a Project.
+- **NAV-15a · Keep** — Independently toggle left navigation, right contextual tools and bottom terminal through the title bar, View menu and existing shortcuts. On Windows these are Ctrl+B, Ctrl+Alt+B and Ctrl+backquote. Ctrl+J toggles the bottom panel independently of which tool it contains. Ctrl+backquote targets Terminal specifically. Reflect visibility in the controls and explain when a terminal needs a Project.
 - **NAV-15b · Keep** — Follow the active editor by default. Show Overview for a Project, Idea and Decisions for an Idea, GitHub Pull Request for a Work Item, and Changes, Files, Task context and available tools for Conversations. Include Implementation plans for linked Work Item Conversations.
 - **NAV-15c · Add** — Above the tools, show the owning record and Project, plus type, identifier, workspace and branch where applicable. Clicking the title focuses or reopens that editor. Update identity and content together so old results never appear under a new owner.
 - **NAV-15d · Add** — **Pin context** keeps the entire right sidebar attached to its owner across focus changes and editor closure. Clearly mark it Pinned and keep live updates flowing. **Follow active editor** releases it. If the record is deleted, explain and offer to resume following. Distinguish this from **Pin tab**, which affects only one supporting tab.
@@ -523,7 +529,7 @@ Group 1 contains pinned Cubit, Login, Search and Theme. Group 2 contains pinned 
 
 - **NAV-15r · Preserve** — Remember panel visibility and sizes, terminal maximization, pinned contexts, active editor group, selected terminal and prior focus independently per window. Restore available targets without assuming shell processes survived a restart. Follow [NAV-13](#nav-13-floating-windows) for new floating windows.
 - **NAV-15s · Integrate** — In View → Workspace layouts, save, apply and manage named arrangements such as Development, Review and Writing. Include surrounding panels alongside [NAV-11](#nav-11-layout-and-locks) editor groups, proportions and locks. Leave document selection to the user.
-- **NAV-15t · Add** — Focus mode temporarily hides surrounding panels and maximizes the active group. Offer tab-strip hiding, comfortable centered prose width and suppression of nonessential notices. Keep important approvals accessible and provide a visible Exit focus action. Restore the exact previous layout and focus without overwriting preferences.
+- **NAV-15t · Add** — Zen Mode (Focus mode) uses Ctrl+K then Z to enter and Escape twice to exit under [NAV-16](#nav-16-shortcut-conflicts). It temporarily hides surrounding panels and maximizes the active group. Offer tab-strip hiding, comfortable centered prose width and suppression of nonessential notices. Keep important approvals accessible and provide a visible Exit focus action. Restore the exact previous layout and focus without overwriting preferences.
 - **NAV-15u · Add** — View → **Reset panel sizes** restores default dimensions only. **Reset workspace layout** also restores default visibility and editor arrangement. Preserve open documents, drafts, terminal processes, running agents and named layouts in both cases.
 
 ### Examples to verify
@@ -533,14 +539,75 @@ Group 1 contains pinned Cubit, Login, Search and Theme. Group 2 contains pinned 
 3. Resize the right sidebar to 360 px. Drag below 80 px, reverse, then press Escape. Expect 360 px. Collapse and reopen it to recover 360 px. Double-click its divider to restore 288 px.
 4. Type half a prompt, inspect a file and hide the focused sidebar. Continue typing at the original caret. A background agent update must not redirect keyboard input.
 5. Start a development server in Authentication, pin its shell and switch to Payments. Verify the mismatch notice. Open a Payments terminal and run tests there. The Authentication server should keep running.
-6. Enter Focus mode in a floating Specification window. Exit and check the exact prior layout. Reset panel sizes there and confirm the main window, unsaved text and saved layouts remain unchanged.
+6. Enter Zen Mode in a floating Specification window. Exit and check the exact prior layout. Reset panel sizes there and confirm the main window, unsaved text and saved layouts remain unchanged.
 
 ## NAV-16 Shortcut conflicts
 
 **Today** — Ctrl+Shift+K begins a two-second workbench chord. The terminal also advertises it for Clear. Ctrl+Tab cycles views, Ctrl+digits targets groups and Ctrl+Alt+arrows moves focus. Text and terminal controls have their own handlers. [Trace](evidence/workbench.md#useworkbenchtabkeyboardts)
 
-**Possible problem** — The same sequence can be interpreted differently depending on focus.
+**Possible problem** — Ctrl+K opens Search before a VS Code user can finish a chord. Ctrl+Tab picks the adjacent tab even when the last editor used was elsewhere. Ctrl+Shift+W can match a tab close or terminate a terminal when the user expects to close the window.
 
-**Option** — Show a pending-chord hint and scope shortcuts in menus. Test editor, terminal, text input and modal focus before choosing a replacement for Clear.
+**Option** — Adopt VS Code defaults for equivalent actions. Expose Cubit commands through the same command and shortcut system.
 
-**Your decision** —
+**Your decision** — Approve Levels 1–3. Follow VS Code’s platform defaults and behavior wherever a matching action exists. Level 4 remains optional. These decisions supersede conflicting shortcut proposals. **Today** still describes the reviewed build.
+
+### Level 1 — Familiar defaults
+
+- **NAV-16a · Align** — Use the [Windows keymap](https://code.visualstudio.com/shortcuts/keyboard-shortcuts-windows.pdf) for Windows and the corresponding VS Code defaults for macOS and Linux. Verify bindings on each platform and keyboard layout.
+- **NAV-16b · Change** — Ctrl+Tab opens a [recent-editor switcher](https://code.visualstudio.com/docs/editing/getting-started/userinterface) for the active group. A quick press returns to the previous editor. Hold Ctrl and cycle in either direction, release to activate or Escape to cancel. Update history on activation. Preserve physical tab order.
+- **NAV-16c · Change** — Reserve Ctrl+K for chords. Show subtle pending-key status and use [VS Code’s timeout](https://github.com/microsoft/vscode/blob/main/src/vs/platform/keybinding/common/abstractKeybindingService.ts). Escape, switching context or leaving the window cancels. Invalid continuations give brief feedback. Never execute against a newly focused record. Omit the large helper popup and timing preferences.
+- **NAV-16d · Protect** — Match modifiers exactly. Remove the old Ctrl+Shift+K prefix and terminal Clear assignment. In a compatible code editor it deletes a line. Keep Clear available through the menu and palette with platform defaults.
+- **NAV-16e · Preserve** — Respect [tab and pin rules](#nav-09-view-selection), [window lifetime](#nav-13-floating-windows) and [draft protection](#nav-14-leaving-a-draft) through all keyboard routes. Keep commands without matching defaults available through menus, search and rebinding.
+
+#### Windows acceptance examples
+
+“Then” means successive keypresses. Display the effective binding after customization.
+
+| Keys                                           | Expected action                                         |
+| ---------------------------------------------- | ------------------------------------------------------- |
+| Ctrl+P                                         | Quick Open for records and content                      |
+| Ctrl+Shift+P or F1                             | Command Palette                                         |
+| Ctrl+comma / Ctrl+K then Ctrl+S                | Settings / Keyboard Shortcuts                           |
+| Ctrl+Tab / Ctrl+Shift+Tab                      | Cycle recent editors in opposite directions             |
+| Ctrl+PageUp / Ctrl+PageDown                    | Previous / next editor by position                      |
+| Ctrl+Shift+PageUp / Ctrl+Shift+PageDown        | Reorder editor left / right                             |
+| Ctrl+W or Ctrl+F4 / Ctrl+Shift+T               | Close editor / reopen closed editor                     |
+| Ctrl+Shift+W                                   | Close focused window                                    |
+| Ctrl+K then Ctrl+W / Ctrl+K then S             | Close All / Save All eligible local documents           |
+| Ctrl+K then Enter                              | Keep preview open without pinning                       |
+| Ctrl+1 through Ctrl+9 / Ctrl+backslash         | Focus numbered group / split editor right               |
+| Ctrl+K then Ctrl+Arrow / Ctrl+K then Arrow     | Focus neighboring group / move the group itself         |
+| Ctrl+K then Ctrl+M / Ctrl+K then O             | Toggle group maximization / copy editor into new window |
+| Ctrl+B / Ctrl+Alt+B                            | Toggle primary / secondary sidebar                      |
+| Ctrl+J / Ctrl+backquote / Ctrl+Shift+backquote | Toggle bottom panel / toggle terminal / create terminal |
+| Ctrl+K then Z / Escape twice                   | Enter / leave Zen Mode                                  |
+
+See [editor group and window actions](https://github.com/microsoft/vscode/blob/main/src/vs/workbench/browser/parts/editor/editorActions.ts) and [panel conventions](https://code.visualstudio.com/docs/configure/custom-layout). A group move carries every tab in the group.
+
+### Level 2 — Finding commands
+
+- **NAV-16f · Add** — Share [Quick Open](#nav-07-search) with the Command Palette. Leading `>` selects command mode. Removing it returns to record search. Show categorized names, current bindings and availability. Arrow keys select, Enter runs the command and Escape returns focus to the invoker.
+- **NAV-16g · Register** — Include creation and navigation, Inbox, daily briefing, model and harness selection, planning, implementation, review, usage, GitHub actions, layouts and terminal tools. Give Cubit-specific commands defaults selectively after conflict checks. Make unbound commands searchable and assignable.
+- **NAV-16h · Unify** — Resolve the same target, availability and confirmation from menus, buttons, keyboard and palette. Explain unavailable actions in context. Show current bindings in menus and tooltips. Never bypass approvals, draft checks, publication, merge or termination safeguards.
+
+### Level 3 — Keyboard configuration and dispatch
+
+- **NAV-16i · Centralize** — Use one registry of stable command IDs, categories, handlers and availability. Resolve platform defaults and user overrides against current focus and state. Apply [VS Code keybinding rules](https://code.visualstudio.com/docs/configure/keybindings) with editable `when` conditions for editors, inputs, terminals, dialogs and Cubit-specific state such as an active Work Item or a running agent.
+- **NAV-16j · Protect** — Dispatch at most one matching command. Keep modal actions inside the dialog and capture keys exclusively during shortcut recording. Preserve text editing, AltGr characters and IME composition. Guard against repeated close, launch or execution from held keys.
+- **NAV-16k · Add** — Keyboard Shortcuts lists command, binding, condition and source. Search by name or recorded keys, filter custom rules and inspect all commands using the same binding. Double-click to record, Enter to accept or Escape to cancel. Allow extra bindings, removal, condition editing and reset to defaults.
+- **NAV-16l · Explain** — Surface overlapping contexts and ambiguous prefixes before replacement. Allow mutually exclusive reuse such as Ctrl+PageDown in an editor versus a terminal. Show what an override displaces and let users cancel or choose another combination.
+- **NAV-16m · Persist** — The graphical editor and editable `keybindings.json` share one set of overrides. Keep defaults separate so updates preserve customizations. Reflect valid edits in all command surfaces. Explain invalid entries without losing the last working setup.
+- **NAV-16n · Route** — Follow [VS Code terminal routing](https://code.visualstudio.com/docs/terminal/advanced), including equivalents of `commandsToSkipShell`, `sendKeybindingsToShell` and `allowChords`. On Windows Ctrl+C copies a selection and otherwise sends interrupt. Ctrl+V pastes. Ctrl+PageUp and Ctrl+PageDown select terminal sessions when focused. Preserve shell input and platform exceptions. See [TERM-03](tools.md#term-03-keyboard-and-clipboard).
+
+### Level 4 — Optional future work
+
+- **NAV-16o · Defer** — Consider importing compatible VS Code rules with a report of unsupported commands and conditions, advanced condition expressions, keyboard troubleshooting logs and exportable profiles. Levels 1–3 do not require extension compatibility.
+
+### Examples to verify
+
+1. Arrange Authentication, Payments, Settings and Database in that order. Visit Authentication, Database, then Payments. Ctrl+Tab should return to Database. From Payments, Ctrl+PageDown should select Settings.
+2. Start Ctrl+K in Authentication and switch to Payments. The status should disappear. Typing W in a text field must not close anything. Repeat while opening a modal.
+3. Keep a preview with Ctrl+K then Enter. Verify it stays unpinned. Copy it with Ctrl+K then O and close the new window with Ctrl+Shift+W. The original and its shared edits survive.
+4. Open the palette from Quick Open, find Start Planning and check the target. An unavailable action should explain why. An available action should use the same flow as its button.
+5. Record a conflicting shortcut and cancel. Assign a valid alternative, check the menu, tooltip and JSON, then reset it. Verify Polish AltGr characters and IME input reach the active field.
+6. In a Windows test shell, copy selected output with Ctrl+C. Clear the selection and interrupt a disposable foreground command with Ctrl+C. Verify terminal chords follow the selected routing policy.

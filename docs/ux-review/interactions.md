@@ -356,7 +356,7 @@ The menu becomes visible. Rename and Delete are separate actions. Active or star
 
 A search dialog takes focus. The sidebar field itself is read-only. [Details](navigation.md#nav-07-search)
 
-**Your notes** — Approved. Keep the dialog and shortcuts. Show recent items for an empty query. Group and rank local results with Project context. Support keyboard navigation and both preview and permanent tabs. See [NAV-07a](navigation.md#nav-07a-search-dialog), [NAV-07g](navigation.md#nav-07g-identify-the-result) through [NAV-07i](navigation.md#nav-07i-keyboard-navigation) and [NAV-07k](navigation.md#nav-07k-recent-items) through [NAV-07l](navigation.md#nav-07l-preview-and-keep-open).
+**Your notes** — Approved. Keep the dialog and Ctrl/Cmd+P. Reserve Ctrl+K for chords on Windows under [NAV-16](navigation.md#nav-16-shortcut-conflicts). Show recent items for an empty query. Group and rank local results with Project context. Support keyboard navigation and both preview and permanent tabs. See [NAV-07a](navigation.md#nav-07a-search-dialog), [NAV-07g](navigation.md#nav-07g-identify-the-result) through [NAV-07i](navigation.md#nav-07i-keyboard-navigation) and [NAV-07k](navigation.md#nav-07k-recent-items) through [NAV-07l](navigation.md#nav-07l-preview-and-keep-open).
 
 ### DESK-13 · Filter to Conversations and type a phrase.
 
@@ -446,7 +446,7 @@ The panel snaps closed and can reopen during the same drag. [Details](navigation
 
 The workbench waits two seconds for a second key. Terminal focus has its own Clear shortcut. [Details](navigation.md#nav-16-shortcut-conflicts)
 
-**Your notes** —
+**Your notes** — Try Ctrl+K in the editor. Verify pending status, timeout, Escape and cancellation when switching focus. Test terminal routing and modal isolation separately. See [NAV-16](navigation.md#nav-16-shortcut-conflicts).
 
 ## Projects and local editing
 

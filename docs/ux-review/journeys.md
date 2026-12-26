@@ -108,7 +108,7 @@ Run each walkthrough as a single task. Stop wherever you would expect a differen
 
 **Your decision** — Approved. Follow [NAV-07](navigation.md#nav-07-search) for the fourteen decisions. Walk through the target experience with these checks.
 
-1. Open Search with Ctrl/Cmd+K. With an empty query, inspect recent items. Type “dark mode” and find the Idea by its Specification and the Work Item by its description.
+1. Open Search with Ctrl/Cmd+P. Type `>` to search commands under [NAV-16](navigation.md#nav-16-shortcut-conflicts), then remove it to return to records. With an empty query, inspect recent items. Type “dark mode” and find the Idea by its Specification and the Work Item by its description.
 2. Select a Work Item while Conversations are loading. Its selection stays put when message matches arrive. Change the query to “Fix login” before another response returns. Only results for the current query should appear.
 3. Distinguish identically named Work Items by Project and stage. Preview one with Space on the focused row, then reopen Search and use Enter to keep a result open.
 4. Search for “dark mode” again and open a message excerpt. Land on the highlighted passage and move to the next occurrence.

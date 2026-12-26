@@ -18,6 +18,8 @@ Use the [preference schema](../../src/shared/settings.ts), [field labels](../../
 
 **Related decision** — Expose empty-panel behavior and default contextual tools under Appearance. Apply tool defaults to new views. See [NAV-15](navigation.md#nav-15-panels-and-focus).
 
+**Keyboard decision** — Open Keyboard Shortcuts from Preferences, the palette or Ctrl+K then Ctrl+S on Windows. Search, record, compare conflicts and reset bindings. See [NAV-16](navigation.md#nav-16-shortcut-conflicts).
+
 ## SET-02 Save or reset a preference
 
 **Today** — Preference controls use a draft. Reset to default changes a field. Save requires valid changed values and locks while saving. The unsaved-settings dialog offers cancellation, closing or saving. Provider configurations and JSON have independent save paths. [Trace](../../src/renderer/src/components/settings/usePreferenceDraft.ts)
@@ -62,6 +64,8 @@ Use the [preference schema](../../src/shared/settings.ts), [field labels](../../
 
 **Related decision** — Expose Session switching under Terminal with Follow active workspace, Follow active Project and Keep selected terminal. See [NAV-15](navigation.md#nav-15-panels-and-focus).
 
+**Keyboard decision** — Expose shell routing, command exceptions and chord handling alongside terminal preferences. See [NAV-16](navigation.md#nav-16-shortcut-conflicts).
+
 ## SET-06 Model defaults
 
 **Today** — Agents separates estimation, planning, implementation, review, commit message, PR summary and four Idea steps for discussion, discovery, specification and breakdown. Default Conversation provider starts at Codex. Provider cards also have model and effort defaults. Existing Conversations retain selected targets. [Trace](evidence/modelTargets.md#modeltargetselecttsx)
@@ -91,6 +95,8 @@ Use the [preference schema](../../src/shared/settings.ts), [field labels](../../
 **Option** — Offer Copy draft and compare before reload. Identify the invalid key and show which last-known values are in use. Provide a persistent repair link.
 
 **Your decision** —
+
+**Keyboard decision** — Give keybindings.json a dedicated editor sharing its overrides with Keyboard Shortcuts. Keep shortcut rules separate from general settings JSON. See [NAV-16](navigation.md#nav-16-shortcut-conflicts).
 
 ## SET-09 Erase installation data
 
