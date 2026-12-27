@@ -181,8 +181,13 @@ export function serveFakeCodex(scenario: FakeCodexScenario): void {
       if (accepted) scenario.runTurn(turn)
       return
     }
-    const answer = methods[method]
-    if (answer) respond(id, () => answer(params as never))
+    // Notifications need no answer, but Codex refuses a request that it does not know.
+    if (id === undefined) return
+    respond(id, () => {
+      const answer = methods[method]
+      if (!answer) throw new FakeRefusal(`Unknown method ${method}`, missingMethod)
+      return answer(params as never)
+    })
   }
   createInterface({ input: process.stdin }).on('line', (line) => {
     // One request's messages reach the client in one chunk, as a fast server may send them.
