@@ -6,27 +6,38 @@ This chapter compares the approved decisions in this review with two products th
 
 **Cubit** means the approved plan in this review, not the version you can install today. Most of it is not built yet. Where Cubit already matches the others, the topic is only listed in [the last sections](#cmp-27-where-cubit-already-matches).
 
+### Built since these decisions
+
+This chapter includes everything merged into `dev` up to 27 December 2026.
+
+| Merged change                                                                                                                       | What it changes here                                                                                                             |
+| ----------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| **Maximum concurrent Runs** in Settings → Agents, 4 by default and up to 16 ([#153](https://github.com/Vistula-Dev/cubit/pull/153)) | Builds the main part of [CMP-01](#cmp-01-several-runs-at-once) and replaces [RUN-05a](execution.md#run-05-capacity-and-duration) |
+| **Retry with another model** after a failed difficulty estimate ([#137](https://github.com/Vistula-Dev/cubit/pull/137))             | Builds most of [RUN-02g](execution.md#run-02-estimate)                                                                           |
+| **Push timeout** per Project, from 1 to 15 minutes ([#136](https://github.com/Vistula-Dev/cubit/pull/136))                          | Long Git hooks no longer end a push after two minutes. Relevant for [CMP-12](#cmp-12-save-and-push)                              |
+| Cubit can read how full an agent's context is and ask it to compact ([#152](https://github.com/Vistula-Dev/cubit/pull/152))         | Prepares [COMPACT-01](execution.md#automatic-compaction-across-workflows). Nothing uses it yet                                   |
+
 ### Review status and first questions
 
-Nothing here is decided. An answer that differs from an earlier decision replaces that decision, and the affected chapter must then be updated. "Better today" names the product whose solution I would rather use for that task. It is a judgment, not a measurement.
+The user decided all 28 topics on 2026-12-27. Each **Your decision** line gives the result, and the recommendations below it describe the approved behavior. The **Cubit** paragraphs describe the plan before this comparison. Where a decision replaced an earlier one, the affected chapter was updated. "Better today" names the product whose solution I would rather use for that task. It is a judgment, not a measurement.
 
-| Question                                                          | Better today          | Recommendation                                       | Where                                             |
-| ----------------------------------------------------------------- | --------------------- | ---------------------------------------------------- | ------------------------------------------------- |
-| May several Runs work at the same time?                           | T3 Code and VS Code   | Yes, up to three, each in its own worktree           | [CMP-01](#cmp-01-several-runs-at-once)            |
-| Must every Work Item have a plan first?                           | T3 Code and VS Code   | No, offer **Start without a plan**                   | [CMP-02](#cmp-02-small-tasks-without-a-plan)      |
-| Can you comment on a plan, or accept it without starting?         | VS Code               | Yes to both                                          | [CMP-03](#cmp-03-answer-a-plan)                   |
-| Does Cubit stop an agent after 90 minutes?                        | T3 Code and VS Code   | Remind instead of stopping                           | [CMP-04](#cmp-04-time-limit)                      |
-| How precisely can you answer a permission request?                | VS Code, then T3 Code | Allow similar commands, and say why you refuse       | [CMP-05](#cmp-05-answer-a-permission-request)     |
-| Can you go back to an earlier message in every Conversation?      | T3 Code and VS Code   | Yes, with **Edit from here**                         | [CMP-06](#cmp-06-go-back-to-an-earlier-message)   |
-| Can you ask something without disturbing the agent?               | T3 Code and VS Code   | Yes, add a side question                             | [CMP-07](#cmp-07-ask-on-the-side)                 |
-| Does work continue after an update restarts Cubit?                | T3 Code and VS Code   | Offer it as a third choice                           | [CMP-11](#cmp-11-restart-while-agents-work)       |
-| Does Cubit push before you looked at the work?                    | No clear winner       | Keep your decision, but ask once per Project         | [CMP-12](#cmp-12-save-and-push)                   |
-| Can you undo one file and mark files as viewed?                   | VS Code               | Yes to both                                          | [CMP-13](#cmp-13-check-changes-file-by-file)      |
-| Can an agent repair a failing pull request?                       | T3 Code and VS Code   | Yes, when you click **Fix with agent**               | [CMP-14](#cmp-14-repair-a-pull-request)           |
-| Where do finished Conversations go?                               | T3 Code               | Archive, and automatically when a Work Item is Done  | [CMP-16](#cmp-16-put-finished-conversations-away) |
-| Does Cubit tell you outside its window that an agent needs you?   | VS Code               | Yes, on by default when Cubit is in the background   | [CMP-18](#cmp-18-notifications)                   |
-| Does the built-in browser remember sign-ins, and may agents look? | T3 Code and VS Code   | Remember per Project. Agents next, with a permission | [CMP-20](#cmp-20-built-in-browser)                |
-| Is there a light mode?                                            | T3 Code and VS Code   | Yes: **Dark**, **Light** and **System**              | [CMP-22](#cmp-22-light-mode-and-contrast)         |
+| Question                                                            | Better today          | Recommendation                                          | Where                                             |
+| ------------------------------------------------------------------- | --------------------- | ------------------------------------------------------- | ------------------------------------------------- |
+| May several Runs work at the same time?                             | Now equal             | Built. Decide what counts and what happens at the limit | [CMP-01](#cmp-01-several-runs-at-once)            |
+| Must every Work Item have a plan first?                             | T3 Code and VS Code   | No, offer **Start without a plan**                      | [CMP-02](#cmp-02-small-tasks-without-a-plan)      |
+| Can you comment on a plan, or accept it without starting?           | VS Code               | Yes to both                                             | [CMP-03](#cmp-03-answer-a-plan)                   |
+| Does Cubit stop an agent after 90 minutes?                          | T3 Code and VS Code   | Remind instead of stopping                              | [CMP-04](#cmp-04-time-limit)                      |
+| How precisely can you answer a permission request?                  | VS Code, then T3 Code | Allow similar commands, and say why you refuse          | [CMP-05](#cmp-05-answer-a-permission-request)     |
+| Can you go back to an earlier message in every Conversation?        | T3 Code and VS Code   | Yes, with **Edit from here**                            | [CMP-06](#cmp-06-go-back-to-an-earlier-message)   |
+| Can you ask something without disturbing the agent?                 | T3 Code and VS Code   | Yes, add a side question                                | [CMP-07](#cmp-07-ask-on-the-side)                 |
+| Does work continue after an update restarts Cubit?                  | T3 Code and VS Code   | Yes, and also after a crash                             | [CMP-11](#cmp-11-restart-while-agents-work)       |
+| Does Cubit push before you looked at the work?                      | T3 Code and VS Code   | No, only after your click                               | [CMP-12](#cmp-12-save-and-push)                   |
+| Can you undo one file and mark files as viewed?                     | VS Code               | Yes to both                                             | [CMP-13](#cmp-13-check-changes-file-by-file)      |
+| Can an agent repair a failing pull request?                         | T3 Code and VS Code   | Yes, with a button or by watching it                    | [CMP-14](#cmp-14-repair-a-pull-request)           |
+| Where do finished Conversations go?                                 | T3 Code               | Archive, and automatically when a Work Item is Done     | [CMP-16](#cmp-16-put-finished-conversations-away) |
+| Does Cubit tell you outside its window that an agent needs you?     | VS Code               | Only after you turn it on                               | [CMP-18](#cmp-18-notifications)                   |
+| Does the built-in browser remember sign-ins, and may agents use it? | T3 Code and VS Code   | Remember per Project. Agents look, click and type       | [CMP-20](#cmp-20-built-in-browser)                |
+| Is there a light mode?                                              | T3 Code and VS Code   | Yes, and later a theme editor                           | [CMP-22](#cmp-22-light-mode-and-contrast)         |
 
 ### Sources and limits
 
@@ -38,25 +49,25 @@ VS Code has two places for agents: the Chat view in the editor and the separate 
 
 ## CMP-01 Several Runs at once
 
-**Cubit** — One Run works at a time in the whole application, across all Projects ([RUN-05a](execution.md#run-05-capacity-and-duration)). A second one shows who is using the slot and must be started by hand later. Checks, the Review and even writing a pull request description use the same slot ([RUN-05d](execution.md#run-05-capacity-and-duration)). A waiting list is deferred ([RUN-05m](execution.md#run-05-capacity-and-duration)).
+**Cubit** — Up to four Runs work at the same time across all Projects. **Maximum concurrent Runs** in Settings → Agents accepts 1 to 16 ([#153](https://github.com/Vistula-Dev/cubit/pull/153)). Lowering it never stops a working Run. Project Conversations and Idea discussions do not count. At the limit, a new start fails with "The concurrent Agent Run limit has been reached." It does not say which Runs are working. Accepting work, running checks and writing a pull request description also need a free place.
 
 **T3 Code** — Each task is its own thread. A thread can get its own worktree, and the guide names no limit on how many run together. It only blocks a branch switch while a thread uses that checkout. [Working with threads](https://github.com/pingdotgg/t3code/blob/3633144be6d6d7f26581b35a65e9de26253f776e/docs/user/thread-sidebar.md)
 
 **VS Code** — The Agents window exists to run independent tasks in parallel. It advises a separate worktree for each and warns that worktrees still share ports and databases. [Agents window](https://github.com/microsoft/vscode-docs/blob/98fd20ed40dfda56a143a4f10fa7f244e70ad07a/docs/agents/run/agents-window.md) · [Worktrees](https://github.com/microsoft/vscode-docs/blob/98fd20ed40dfda56a143a4f10fa7f244e70ad07a/docs/agents/run/worktrees.md)
 
-**Why it matters** — "Detect first launch of the day" can take an hour. During that time you cannot start "Refund export" in another Project, although it would change different files in a different folder. This is the largest difference in the whole comparison.
+**Why it matters** — Four agents are working. A fifth Work Item, "Refund export", is finished and you want to accept it. Cubit refuses, because writing the commit message needs a place too. You have to wait for an agent that has nothing to do with it.
 
-**Better solution** — Theirs. Cubit already gives every Work Item its own worktree, so the main reason for the limit is gone. The limit makes sense only where two agents would write to the same files.
+**Better solution** — The main difference is gone. Cubit's limit is now a useful protection for your computer and your allowance, and neither guide describes one. What is left is how Cubit behaves when the limit is reached.
 
-**Cost** — High. The slot is a rule in [CONTEXT.md](../../CONTEXT.md) and many actions check it. Several agents also use up a subscription faster.
+**Cost** — Low. The setting exists. Naming the working Runs is already approved in [RUN-05b](execution.md#run-05-capacity-and-duration).
 
-**Your decision** —
+**Your decision** — Approved CMP-01a to CMP-01e. The built limit of 4 stays. Accepting, checks and descriptions never wait for a place. At the limit, Cubit offers **Start when one finishes**.
 
 ### CMP-01 recommendations for review
 
-- **CMP-01a · Change** — Allow several Runs at once, each for a different Work Item in its own worktree. Add **Runs at the same time** to Settings → Agents, from 1 to 5, starting at **3**. This replaces [RUN-05a](execution.md#run-05-capacity-and-duration).
+- **CMP-01a · Keep** — Several Runs at once, 4 by default and at most 16, as built in [#153](https://github.com/Vistula-Dev/cubit/pull/153). This replaces [RUN-05a](execution.md#run-05-capacity-and-duration).
 - **CMP-01b · Keep** — One Run per Work Item, and one writing agent per checkout as in [CHAT-07h](execution.md#chat-07-choose-branch). Local merges into the same repository still happen one after another.
-- **CMP-01c · Change** — Only agent work counts towards the limit. Checks, commit messages and pull request descriptions do not.
+- **CMP-01c · Change** — Only agents that plan, implement or review count towards the limit. Accepting work, checks, commit messages and pull request descriptions always start. Today they count.
 - **CMP-01d · Add** — If all places are taken, name the Runs that use them and offer **Start when one finishes**. It uses exactly the choices you confirmed, can be cancelled and expires when Cubit closes. This brings back [RUN-05m](execution.md#run-05-capacity-and-duration) in a smaller form.
 - **CMP-01e · Explain** — When a second Run starts, say once: "Two Runs use your Codex limit faster. They have separate files but share ports and databases."
 
@@ -74,7 +85,7 @@ VS Code has two places for agents: the Chat view in the editor and the separate 
 
 **Cost** — Medium. The stages stay the same and Planning can be skipped. [CONTEXT.md](../../CONTEXT.md) says today that every Work Item follows one sequence.
 
-**Your decision** —
+**Your decision** — Approved CMP-02a to CMP-02d. A Work Item may start without a plan, and the estimate becomes optional.
 
 ### CMP-02 recommendations for review
 
@@ -97,7 +108,7 @@ VS Code has two places for agents: the Chat view in the editor and the separate 
 
 **Cost** — Low to medium. The comment chips are already planned for code in [TOOL-07j](tools.md#tool-07-inspect-changes).
 
-**Your decision** —
+**Your decision** — Approved CMP-03a to CMP-03d. Comments on selected text and **Accept plan only**. No direct editing.
 
 ### CMP-03 recommendations for review
 
@@ -114,13 +125,13 @@ VS Code has two places for agents: the Chat view in the editor and the separate 
 
 **VS Code** — The guide names no time limit either. Its Autopilot mode even continues over several turns until the task is complete. [Approvals](https://github.com/microsoft/vscode-docs/blob/98fd20ed40dfda56a143a4f10fa7f244e70ad07a/docs/agents/run/approvals.md)
 
-**Why it matters** — You start a large task and leave for lunch and a meeting. After 90 minutes Cubit stops an agent that was working well. If you had set 240 minutes, a stuck agent would have used the slot for four hours.
+**Why it matters** — You start a large task and leave for lunch and a meeting. After 90 minutes Cubit stops an agent that was working well. If you had set 240 minutes, a stuck agent would have worked for four hours without anybody noticing.
 
 **Better solution** — Theirs as the starting point, because a clock cannot tell useful work from a stuck agent. A reminder solves the real problem, which is that nobody noticed.
 
 **Cost** — Low. It uses the same timer.
 
-**Your decision** —
+**Your decision** — Approved CMP-04a to CMP-04c. Remind instead of stopping.
 
 ### CMP-04 recommendations for review
 
@@ -142,7 +153,7 @@ VS Code has two places for agents: the Chat view in the editor and the separate 
 
 **Cost** — Low for the reason. Medium for similar commands, because Cubit must compare commands safely.
 
-**Your decision** —
+**Your decision** — Approved CMP-05a to CMP-05c. **Deny and explain…** and commands with the same beginning, until the Run ends. No permanent permissions. CMP-05d is deferred.
 
 ### CMP-05 recommendations for review
 
@@ -165,7 +176,7 @@ VS Code has two places for agents: the Chat view in the editor and the separate 
 
 **Cost** — Medium. [RUN-06p](execution.md#run-06-inspect-implementation) already needs a way to shorten the provider's history.
 
-**Your decision** —
+**Your decision** — Approved CMP-06a to CMP-06c. **Edit from here** in every Conversation. Files go back only in a Work Item worktree.
 
 ### CMP-06 recommendations for review
 
@@ -187,14 +198,14 @@ VS Code has two places for agents: the Chat view in the editor and the separate 
 
 **Cost** — Medium. It needs a second provider session that starts from the same history. Not every provider may allow that.
 
-**Your decision** —
+**Your decision** — Approved CMP-07a to CMP-07d. The user added **Fork**, which was first suggested for later. A fork of a Work Item becomes a new Work Item with its own worktree.
 
 ### CMP-07 recommendations for review
 
 - **CMP-07a · Add** — Add **Ask on the side** and `/btw`. It opens beside the Conversation, knows what was said so far and can only read files. It never changes the main Conversation.
 - **CMP-07b · Add** — Offer **Add to message**, which puts the answer into the main draft as a chip. Nothing is sent by itself.
 - **CMP-07c · Protect** — A side question does not count as a Run and does not wait for one. It uses your allowance, which the first use explains.
-- **CMP-07d · Defer** — A full copy with **Fork**. Two Conversations that both want to change the same worktree need more rules. Ideas already cover exploring several directions.
+- **CMP-07d · Add** — Offer **Fork** and `/fork`, also from an earlier answer. A fork of a Work Item is a new Work Item with its own worktree, starting from the files as they are now. It links back to the original. In a Project Conversation the fork stays in the same checkout, and only one of the two writes at a time as in [CHAT-07h](execution.md#chat-07-choose-branch). VS Code forks share a worktree and [do not isolate changes](https://github.com/microsoft/vscode-docs/blob/98fd20ed40dfda56a143a4f10fa7f244e70ad07a/docs/agents/run/sessions/manage-sessions.md).
 
 ## CMP-08 Quote and reuse messages
 
@@ -208,7 +219,7 @@ VS Code has two places for agents: the Chat view in the editor and the separate 
 
 **Cost** — Low. The chips exist already.
 
-**Your decision** —
+**Your decision** — Approved CMP-08a and CMP-08b. **Quote** and Arrow Up. CMP-08c is deferred.
 
 ### CMP-08 recommendations for review
 
@@ -228,7 +239,7 @@ VS Code has two places for agents: the Chat view in the editor and the separate 
 
 **Cost** — Low.
 
-**Your decision** —
+**Your decision** — Approved CMP-09a and CMP-09b. One setting that starts with **Show all**.
 
 ### CMP-09 recommendations for review
 
@@ -249,7 +260,7 @@ VS Code has two places for agents: the Chat view in the editor and the separate 
 
 **Cost** — Medium. It needs a reliable reset time from each provider. It also means that an agent starts while you are away, but only for work that you already approved.
 
-**Your decision** —
+**Your decision** — Approved CMP-10a to CMP-10c. **Continue at 02:00** is offered each time, and nothing continues without that click.
 
 ### CMP-10 recommendations for review
 
@@ -271,19 +282,19 @@ VS Code has two places for agents: the Chat view in the editor and the separate 
 
 **Cost** — Medium. It needs the same **Resume** that is already planned.
 
-**Your decision** —
+**Your decision** — The user chose the behavior of T3 Code instead of the suggestion: agents always continue by themselves, also after a crash. CMP-11a to CMP-11c were rewritten for it.
 
 ### CMP-11 recommendations for review
 
-- **CMP-11a · Add** — Add **Restart now and continue afterwards** to [UPD-01c](settings.md#upd-01-cubit-itself). **Restart when finished** stays the default.
-- **CMP-11b · Protect** — Offer it only if every working agent can be resumed. Work that waits for your answer is listed and does not continue by itself.
-- **CMP-11c · Keep** — After a crash or after you quit, wait for **Resume**. This differs from T3 Code on purpose, because repeated crashes could repeat an action.
+- **CMP-11a · Change** — After an update, a crash or a restart of the computer, agents continue by themselves once Cubit is open again. In [UPD-01c](settings.md#upd-01-cubit-itself), **Restart now and continue afterwards** takes the place of **Stop work and restart now**. **Restart when finished** stays the default.
+- **CMP-11b · Protect** — Do not continue work that waits for your answer, that you stopped or that you ended with **Stop and quit**. After three crashes in a row, wait for **Resume**. These are T3 Code's rules, except for quitting.
+- **CMP-11c · Protect** — Tell the agent that it was interrupted and must check what was already done before it repeats a command. Show "Continued after a restart" in the Conversation. Settings → Agents → **Continue work after restarts** is on by default and can be switched off.
 
 ## Review and deliver
 
 ## CMP-12 Save and push
 
-**Cubit** — When the agent finishes, Cubit commits the work as a saved version and pushes it to GitHub by default, before you look at it ([RUN-06n](execution.md#run-06-inspect-implementation), [GH-05a](github.md#gh-05-automatic-branch-publication)). You accept later. A file that looks like a secret stops this ([RUN-06o](execution.md#run-06-inspect-implementation)).
+**Cubit** — When the agent finishes, Cubit commits the work as a saved version and, as first decided, pushes it to GitHub by default, before you look at it ([RUN-06n](execution.md#run-06-inspect-implementation), [GH-05a](github.md#gh-05-automatic-branch-publication)). You accept later. A file that looks like a secret stops this ([RUN-06o](execution.md#run-06-inspect-implementation)).
 
 **T3 Code** — It keeps hidden checkpoints for going back. Commit and push happen when you click them or ask the agent. The buttons are even hidden by default. [Source control](https://github.com/pingdotgg/t3code/blob/3633144be6d6d7f26581b35a65e9de26253f776e/docs/user/source-control.md)
 
@@ -295,13 +306,13 @@ VS Code has two places for agents: the Chat view in the editor and the separate 
 
 **Cost** — Very low.
 
-**Your decision** —
+**Your decision** — The user chose to push only after a click, as in T3 Code and VS Code. This replaces the earlier default in [GH-05a](github.md#gh-05-automatic-branch-publication). Cubit still saves a version on this computer. CMP-12b and CMP-12c were rewritten for it.
 
 ### CMP-12 recommendations for review
 
 - **CMP-12a · Keep** — Save a version on this computer whenever the agent finishes. Never skip Git hooks.
-- **CMP-12b · Add** — Before the first automatic push in a Project ask once: "Push work to `owner/repo` whenever an agent finishes? Everyone with access can see it before you accept it." Offer **Push automatically** and **Keep on this computer**. The first is preselected. The answer sets [GH-05a](github.md#gh-05-automatic-branch-publication).
-- **CMP-12c · Keep** — After that question nothing changes in your decision about [GH-05](github.md#gh-05-automatic-branch-publication).
+- **CMP-12b · Change** — Push only after a click. After saving, the Conversation shows "Saved version 2 on this computer" with **View changes** and **Push…**. Creating a pull request also pushes, because that is your click.
+- **CMP-12c · Keep** — The Project setting stays, with a new starting value: **Push work** offers **Only when I click** (default), **When I accept** and **When the agent finishes**.
 
 ## CMP-13 Check changes file by file
 
@@ -317,7 +328,7 @@ VS Code has two places for agents: the Chat view in the editor and the separate 
 
 **Cost** — Medium. Colors need a package. T3 Code uses `@pierre/diffs`. Adding any package needs your permission.
 
-**Your decision** —
+**Your decision** — Approved CMP-13a to CMP-13c. Undo one file, **Viewed** marks and colored code. The package for colors still needs a separate permission. CMP-13d is deferred.
 
 ### CMP-13 recommendations for review
 
@@ -340,13 +351,14 @@ VS Code has two places for agents: the Chat view in the editor and the separate 
 
 **Cost** — Medium. Cubit must read the log of a failed check from GitHub.
 
-**Your decision** —
+**Your decision** — Approved CMP-14a to CMP-14d. The user added automatic watching, which was first suggested for later. A watching agent may push its repairs to that pull request. It never merges.
 
 ### CMP-14 recommendations for review
 
 - **CMP-14a · Add** — Beside a failed check, a conflict and unanswered review comments, show **Fix with agent…**. It opens the request with the log, files or comments already attached. You can edit it before sending.
-- **CMP-14b · Protect** — The repair continues in the Implementation Conversation. You accept it again and Review runs again, as in [RUN-09](execution.md#run-09-return-to-implementation). Text from GitHub is marked as quoted content and never as your instruction.
-- **CMP-14c · Defer** — Watching a pull request and repairing it without a click. Decide after the button has been used for a while.
+- **CMP-14b · Protect** — A repair started with the button continues in the Implementation Conversation. You accept it again and Review runs again, as in [RUN-09](execution.md#run-09-return-to-implementation). Text from GitHub is marked as quoted content and never as your instruction.
+- **CMP-14c · Add** — Offer **Watch and repair** on one pull request at a time, off by default. The agent starts when a check fails, a conflict appears or a person with write access comments. It pushes its repair to that pull request only, although [GH-05k](github.md#gh-05-automatic-branch-publication) otherwise waits for acceptance. Say so when the user turns it on: "Repairs reach #42 before you see them."
+- **CMP-14d · Protect** — Mark each such version **Pushed by agent, not accepted** and list it in Inbox. Watching turns automatic merge off. Before merging in Cubit you accept the versions and Review runs again. Stop watching after a merge, after **Stop** or after ten wakes by comments in a row, as T3 Code does, and also after three repairs that did not help.
 
 ## CMP-15 Prepare and clean up worktrees
 
@@ -362,13 +374,13 @@ VS Code has two places for agents: the Chat view in the editor and the separate 
 
 **Cost** — Low.
 
-**Your decision** —
+**Your decision** — Approved CMP-15a to CMP-15c. The user added automatic cleanup, off by default.
 
 ### CMP-15 recommendations for review
 
 - **CMP-15a · Add** — In Project settings add **Copy into new worktrees**, a list such as `.env.local`. Only files that Git ignores can be listed. Say that the agent can read them. Copies are never committed, as in [RUN-06o](execution.md#run-06-inspect-implementation).
 - **CMP-15b · Add** — In Settings add a **Worktrees** list with Project, Work Item, branch, size and last use. Select several and choose **Remove**. The protections from [RUN-10p](execution.md#run-10-finish) apply to each.
-- **CMP-15c · Keep** — Never remove a worktree automatically. T3 Code also starts with this switched off.
+- **CMP-15c · Add** — Offer automatic cleanup, off by default as in T3 Code: "Remove worktrees 14 days after a Work Item is Done." It uses the protections from [RUN-10p](execution.md#run-10-finish), never removes uncommitted work and lists what it removed.
 
 ## Find and organize
 
@@ -386,7 +398,7 @@ VS Code has two places for agents: the Chat view in the editor and the separate 
 
 **Cost** — Low.
 
-**Your decision** —
+**Your decision** — Approved CMP-16a to CMP-16d. One **Archive**, and automatically seven days after a Work Item is Done.
 
 ### CMP-16 recommendations for review
 
@@ -407,7 +419,7 @@ VS Code has two places for agents: the Chat view in the editor and the separate 
 
 **Cost** — Low.
 
-**Your decision** —
+**Your decision** — Approved CMP-17a to CMP-17c. **Later** and **Next**. The next entry does not open by itself.
 
 ### CMP-17 recommendations for review
 
@@ -429,11 +441,11 @@ VS Code has two places for agents: the Chat view in the editor and the separate 
 
 **Cost** — Very low.
 
-**Your decision** —
+**Your decision** — Notifications start switched off, as in T3 Code. CMP-18a was rewritten for it. Approved CMP-18b and CMP-18c.
 
 ### CMP-18 recommendations for review
 
-- **CMP-18a · Change** — Turn notifications on by default for **Needs your answer**, **Finished** and **Failed**, only while no Cubit window is in front. No sound by default.
+- **CMP-18a · Change** — Notifications start switched off. Settings offers the categories **Needs your answer**, **Finished** and **Failed**, and sound as a separate choice. Once on, they appear only while no Cubit window is in front. The first time an agent waits for an answer, Inbox says once: "Cubit can tell you when it is in the background" with **Turn on notifications**.
 - **CMP-18b · Protect** — Show the Work Item and the reason, but no command, code or message text. A notification can appear on a shared screen.
 - **CMP-18c · Add** — Clicking it opens the exact place. If several arrive within a few seconds, show one: "3 agents need you".
 
@@ -451,7 +463,7 @@ VS Code has two places for agents: the Chat view in the editor and the separate 
 
 **Cost** — Low. Most parts are already planned.
 
-**Your decision** —
+**Your decision** — Approved CMP-19a to CMP-19d. **Undo** if possible, otherwise ask first. Quitting keeps drafts without a question.
 
 ### CMP-19 recommendations for review
 
@@ -476,12 +488,12 @@ VS Code has two places for agents: the Chat view in the editor and the separate 
 
 **Cost** — Low for keeping sign-ins. High for agent access, which needs its own permission rules.
 
-**Your decision** —
+**Your decision** — Approved CMP-20a to CMP-20d. The user extended CMP-20b: agents may also click and type, not only look.
 
 ### CMP-20 recommendations for review
 
 - **CMP-20a · Change** — Keep sign-ins per Project after a restart and offer **Clear sign-ins for this Project** in the browser menu. This changes your decision in [TOOL-08g](tools.md#tool-08-embedded-browser). The trade-off is that sign-ins stay on this computer.
-- **CMP-20b · Add** — Make agent access the next step after the first browser version. Start small: the agent may open pages from this computer, take a screenshot and read errors. Clicking and typing come later.
+- **CMP-20b · Add** — Agent access follows the first browser version and is complete from the start: open pages, take a screenshot, read errors, click and type. Pages from this computer need no question. Every other website asks first with **Allow once** and **Allow for Run**.
 - **CMP-20c · Protect** — The agent uses its own empty sign-in space, never yours. Show **Agent is using the browser** with **Take over** and **Stop**. A Project setting switches it off.
 - **CMP-20d · Change** — Move **Open developer tools** and page sizes for phone and tablet from [TOOL-08m](tools.md#tool-08-embedded-browser) into the first version. They need little work and web developers look for them.
 
@@ -499,7 +511,7 @@ VS Code has two places for agents: the Chat view in the editor and the separate 
 
 **Cost** — Medium.
 
-**Your decision** —
+**Your decision** — Approved CMP-21a to CMP-21c.
 
 ### CMP-21 recommendations for review
 
@@ -517,17 +529,17 @@ VS Code has two places for agents: the Chat view in the editor and the separate 
 
 **Why it matters** — In a bright room, or with some eye conditions, dark text on a light background is easier to read. This decides whether a person can use Cubit at all, so it is more than taste.
 
-**Better solution** — Theirs. Cubit does not need a theme editor.
+**Better solution** — Theirs. A theme editor is useful but not needed for reading comfortably.
 
 **Cost** — Medium. Colors already come from the theme, so the work is one second set of values and checking every view.
 
-**Your decision** —
+**Your decision** — Approved CMP-22a and CMP-22b. The user added a theme editor in CMP-22c, which was first suggested for later.
 
 ### CMP-22 recommendations for review
 
 - **CMP-22a · Add** — Settings → Appearance → **Theme**: **Dark**, **Light** and **Match system**. **Dark** stays the default for existing users. This brings back the first part of [SET-04h](settings.md#set-04-type-and-scale).
 - **CMP-22b · Protect** — Check the contrast of text, borders, focus outlines, diffs and Project colors in both. Follow the high contrast setting of the operating system.
-- **CMP-22c · Defer** — A theme editor, imported themes and custom CSS.
+- **CMP-22c · Add** — After light mode works everywhere, add a theme editor like T3 Code's: copy a theme, change its colors and import a VS Code theme. Only the named colors of Cubit's theme can change. Warn when text becomes hard to read and offer **Reset**. Custom CSS stays out.
 
 ## CMP-23 Settings you changed
 
@@ -541,7 +553,7 @@ VS Code has two places for agents: the Chat view in the editor and the separate 
 
 **Cost** — Low.
 
-**Your decision** —
+**Your decision** — Approved CMP-23a and CMP-23b. CMP-23c is deferred.
 
 ### CMP-23 recommendations for review
 
@@ -557,7 +569,7 @@ Topics with their own section above are not repeated. **Later** means that the i
 
 | Feature                                                                                                                                                                                                                                                                                                                           | What it does                                                                      | Recommendation                                                                                                                                      |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Same prompt to several models ([T3 Code](https://github.com/pingdotgg/t3code/blob/3633144be6d6d7f26581b35a65e9de26253f776e/docs/user/thread-sidebar.md), [VS Code](https://github.com/microsoft/vscode-docs/blob/98fd20ed40dfda56a143a4f10fa7f244e70ad07a/docs/agents/run/compare-models.md))                                     | Two or more agents solve one task in separate worktrees. You keep the best result | **Later.** It needs [CMP-01](#cmp-01-several-runs-at-once). VS Code can even let a further model judge the results                                  |
+| Same prompt to several models ([T3 Code](https://github.com/pingdotgg/t3code/blob/3633144be6d6d7f26581b35a65e9de26253f776e/docs/user/thread-sidebar.md), [VS Code](https://github.com/microsoft/vscode-docs/blob/98fd20ed40dfda56a143a4f10fa7f244e70ad07a/docs/agents/run/compare-models.md))                                     | Two or more agents solve one task in separate worktrees. You keep the best result | **Later.** Several Runs can work at once now, but one Work Item still has one Run. VS Code can even let a further model judge the results           |
 | Scheduled agent tasks ([T3 Code](https://github.com/pingdotgg/t3code/blob/3633144be6d6d7f26581b35a65e9de26253f776e/docs/user/project-settings.md), [VS Code](https://github.com/microsoft/vscode-docs/blob/98fd20ed40dfda56a143a4f10fa7f244e70ad07a/docs/agents/run/automations.md))                                              | An agent runs every morning or when something happens on GitHub                   | **Later.** The [Daily briefing](navigation.md#nav-08u--daily-briefing) covers the most common wish without an agent                                 |
 | Chat without a Project ([T3 Code](https://github.com/pingdotgg/t3code/blob/3633144be6d6d7f26581b35a65e9de26253f776e/docs/user/thread-sidebar.md), [VS Code](https://github.com/microsoft/vscode-docs/blob/98fd20ed40dfda56a143a4f10fa7f244e70ad07a/docs/agents/run/agents-window.md))                                             | Ask something that belongs to no repository                                       | **No.** A personal Idea already does this and keeps the result ([FLOW-02](journeys.md#flow-02-explore-before-committing-to-a-repository))           |
 | Several repositories in one task ([T3 Code](https://github.com/pingdotgg/t3code/blob/3633144be6d6d7f26581b35a65e9de26253f776e/docs/user/multi-repo-projects.md), [VS Code](https://github.com/microsoft/vscode-docs/blob/98fd20ed40dfda56a143a4f10fa7f244e70ad07a/docs/agents/run/agents-window.md))                              | One change across a frontend and a backend repository                             | **Later.** Cubit's branches, Reviews and pull requests are built around one repository                                                              |
@@ -565,7 +577,7 @@ Topics with their own section above are not repeated. **Later** means that the i
 | Editing files ([T3 Code](https://github.com/pingdotgg/t3code/blob/3633144be6d6d7f26581b35a65e9de26253f776e/docs/user/diffs.md), VS Code is an editor)                                                                                                                                                                             | Correct one line without leaving the application                                  | **No change.** [TOOL-05l](tools.md#tool-05-browse-files) defers it. **Open in editor** is enough for now. Comments on lines cover small corrections |
 | Agent settings in one place ([T3 Code](https://github.com/pingdotgg/t3code/blob/3633144be6d6d7f26581b35a65e9de26253f776e/docs/user/tools.md), [VS Code](https://github.com/microsoft/vscode-docs/blob/98fd20ed40dfda56a143a4f10fa7f244e70ad07a/docs/agents/reference/mcp-configuration.md))                                       | Add external tools (MCP servers) once and use them with every agent               | **Later.** Today each agent uses its own configuration                                                                                              |
 
-**Your decision** —
+**Your decision** — Approved as listed. Everything marked **Later** stays later.
 
 ## CMP-25 Only T3 Code has it
 
@@ -582,7 +594,7 @@ Topics with their own section above are not repeated. **Later** means that the i
 | [Workflows](https://github.com/pingdotgg/t3code/blob/3633144be6d6d7f26581b35a65e9de26253f776e/docs/user/workflows.md)                                                                                                                                | Programs that connect several agents, waits and approvals                   | **No.** Cubit has one clear path on purpose                                                                            |
 | [Dragging files onto a thread](https://github.com/pingdotgg/t3code/blob/3633144be6d6d7f26581b35a65e9de26253f776e/docs/user/thread-sidebar.md)                                                                                                        | Drop a file on a row in the list to attach it there                         | **Yes, small.** It fits the drag gestures that Cubit already has                                                       |
 
-**Your decision** —
+**Your decision** — Approved as listed, with **Dragging files onto a thread** as a small addition.
 
 ## CMP-26 Only VS Code has it
 
@@ -590,14 +602,14 @@ Topics with their own section above are not repeated. **Later** means that the i
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [Workspace Trust](https://github.com/microsoft/vscode-docs/blob/98fd20ed40dfda56a143a4f10fa7f244e70ad07a/docs/editing/workspaces/workspace-trust.md)                       | Asks whether you trust a folder before agents, terminals and scripts may run there  | **Yes, in a small form.** Ask once when you clone a repository of someone else: "Agents can run code from this repository." The agents' own hooks in such a folder could run otherwise |
 | [Sandbox for commands](https://github.com/microsoft/vscode-docs/blob/98fd20ed40dfda56a143a4f10fa7f244e70ad07a/docs/agents/run/approvals.md)                                | Limits which files and addresses a command can reach, even after you allowed it     | **Later.** Codex brings its own. [CHAT-06f](execution.md#chat-06-choose-access) and [CHAT-06h](execution.md#chat-06-choose-access) say honestly where there is none                    |
-| [Several sessions side by side](https://github.com/microsoft/vscode-docs/blob/98fd20ed40dfda56a143a4f10fa7f244e70ad07a/docs/agents/run/agents-window.md)                   | Watch parallel agents in a grid                                                     | **Already possible** with groups and windows in [NAV-11](navigation.md#nav-11-layout-and-locks). It becomes useful with [CMP-01](#cmp-01-several-runs-at-once)                         |
+| [Several sessions side by side](https://github.com/microsoft/vscode-docs/blob/98fd20ed40dfda56a143a4f10fa7f244e70ad07a/docs/agents/run/agents-window.md)                   | Watch parallel agents in a grid                                                     | **Already possible** with groups and windows in [NAV-11](navigation.md#nav-11-layout-and-locks). It is useful now that several Runs can work at once                                   |
 | [Terminals return after a restart](https://github.com/microsoft/vscode-docs/blob/98fd20ed40dfda56a143a4f10fa7f244e70ad07a/docs/terminal/advanced.md)                       | Shows the old output and starts the shell again                                     | **No change.** [TERM-01i](tools.md#term-01-open-a-shell) defers it, because output can contain passwords. **Open again** covers the rest                                               |
 | [Accessible view and help](https://github.com/microsoft/vscode-docs/blob/98fd20ed40dfda56a143a4f10fa7f244e70ad07a/docs/configure/accessibility/accessibility.md)           | Shows any content as plain text for screen readers, with help for the current place | **Later.** First test the announcements that are already decided                                                                                                                       |
 | [Window always on top](https://github.com/microsoft/vscode-docs/blob/98fd20ed40dfda56a143a4f10fa7f244e70ad07a/docs/configure/custom-layout.md)                             | Keeps a small window visible over other programs                                    | **Yes, small.** It suits a floating window that shows a working agent ([NAV-13](navigation.md#nav-13-floating-windows))                                                                |
 | [Export and copy a whole conversation](https://github.com/microsoft/vscode-docs/blob/98fd20ed40dfda56a143a4f10fa7f244e70ad07a/docs/agents/run/sessions/session-history.md) | Saves all messages as a file                                                        | **Yes, small.** Offer **Copy as Markdown** in the Conversation menu                                                                                                                    |
 | Extensions, debugging, language support                                                                                                                                    | Turns the application into a complete editor                                        | **No.** Cubit works beside your editor                                                                                                                                                 |
 
-**Your decision** —
+**Your decision** — Approved as listed, with the question before trusting a cloned repository, **Window always on top** and **Copy as Markdown** as small additions.
 
 ## What Cubit does itself
 
@@ -621,7 +633,7 @@ These approved decisions follow one or both products. No choice is needed unless
 | `localhost` links open in the application    | VS Code | [TOOL-08f](tools.md#tool-08-embedded-browser)                                                  |
 | Usage read without your hooks                | T3 Code | [USE-03h](settings.md#use-03-claude-limits)                                                    |
 
-**Your decision** —
+**Your decision** — Approved. No changes.
 
 ## CMP-28 Only Cubit has it
 
@@ -641,14 +653,14 @@ These are the reasons to choose Cubit. The question is not whether to copy somet
 | Merge locally with the same checks as a pull request ([RUN-10a](execution.md#run-10-finish))                                                                                                             | You merge by hand                                                                                                     | **Keep.** It serves people without GitHub                                                                                                     |
 | Git hooks are never skipped ([RUN-06q](execution.md#run-06-inspect-implementation))                                                                                                                      | VS Code's Agents window skips them for its commits. T3 Code asks before a push that runs hooks, below **Full access** | **Keep.** Teams rely on their hooks                                                                                                           |
 
-**Your decision** —
+**Your decision** — Approved. Keep all of them.
 
 ## Order of work
 
-If you accept most recommendations, this order gives the most benefit early. It is a proposal and creates no tickets.
+This order gives the most benefit early. It is a proposal, was not decided and creates no tickets.
 
-1. **Small and useful at once:** notifications ([CMP-18](#cmp-18-notifications)), archive ([CMP-16](#cmp-16-put-finished-conversations-away)), quote and Arrow Up ([CMP-08](#cmp-08-quote-and-reuse-messages)), one rule for **Undo** ([CMP-19](#cmp-19-ask-first-or-offer-undo)), copied files ([CMP-15](#cmp-15-prepare-and-clean-up-worktrees)), the question before the first push ([CMP-12](#cmp-12-save-and-push)).
-2. **Changes how it feels to work:** no required plan ([CMP-02](#cmp-02-small-tasks-without-a-plan)), several Runs ([CMP-01](#cmp-01-several-runs-at-once)), reminder instead of a limit ([CMP-04](#cmp-04-time-limit)), one file at a time ([CMP-13](#cmp-13-check-changes-file-by-file)), going back ([CMP-06](#cmp-06-go-back-to-an-earlier-message)).
-3. **Larger additions:** side questions ([CMP-07](#cmp-07-ask-on-the-side)), repairing pull requests ([CMP-14](#cmp-14-repair-a-pull-request)), light mode ([CMP-22](#cmp-22-light-mode-and-contrast)), agents that look at the browser ([CMP-20](#cmp-20-built-in-browser)).
+1. **Small and useful at once:** notifications ([CMP-18](#cmp-18-notifications)), archive ([CMP-16](#cmp-16-put-finished-conversations-away)), quote and Arrow Up ([CMP-08](#cmp-08-quote-and-reuse-messages)), one rule for **Undo** ([CMP-19](#cmp-19-ask-first-or-offer-undo)), copied files ([CMP-15](#cmp-15-prepare-and-clean-up-worktrees)), pushing only after a click ([CMP-12](#cmp-12-save-and-push)).
+2. **Changes how it feels to work:** no required plan ([CMP-02](#cmp-02-small-tasks-without-a-plan)), clear behavior at the Run limit ([CMP-01](#cmp-01-several-runs-at-once)), reminder instead of a limit ([CMP-04](#cmp-04-time-limit)), one file at a time ([CMP-13](#cmp-13-check-changes-file-by-file)), going back ([CMP-06](#cmp-06-go-back-to-an-earlier-message)).
+3. **Larger additions:** side questions and forks ([CMP-07](#cmp-07-ask-on-the-side)), repairing pull requests ([CMP-14](#cmp-14-repair-a-pull-request)), light mode ([CMP-22](#cmp-22-light-mode-and-contrast)), agents that use the browser ([CMP-20](#cmp-20-built-in-browser)).
 
 **Still to verify** — Whether every provider can continue after a restart, start from a copied history and shorten its history. Whether each gives a reset time that Cubit can trust. How much an additional Run slows down an ordinary computer. How T3 Code and VS Code feel in daily use, because this comparison is based on their guides and source.

@@ -6,22 +6,22 @@ Follow [the Conversation view](../../src/renderer/src/views/ConversationView.tsx
 
 ### Review status and first questions
 
-All 21 sections contain recommendations. The user answered the 12 questions below on 2026-12-27 and chose the recommended answer each time. The user then decided every remaining recommendation. Each **Your decision** line lists what was approved, deferred or declined. The later decision in [GH-05](github.md#gh-05-automatic-branch-publication) to save and push finished work changed parts of RUN-04, RUN-06 and RUN-07. The **Today** text was corrected from source at [development snapshot d4e0eda](https://github.com/Vistula-Dev/cubit/tree/d4e0eda). No one ran the app, its tests or a live provider for this review.
+All 21 sections contain recommendations. The user answered the 12 questions below on 2026-12-27 and chose the recommended answer each time. The user then decided every remaining recommendation. Each **Your decision** line lists what was approved, deferred or declined. The later decision in [GH-05](github.md#gh-05-automatic-branch-publication) to save finished work changed parts of RUN-04, RUN-06 and RUN-07. The [comparison with T3 Code and VS Code](comparison.md#cubit-beside-t3-code-and-vs-code) changed parts of CHAT-09 to CHAT-11, RUN-01, RUN-03, RUN-05 and RUN-06. The **Today** text was corrected from source at [development snapshot d4e0eda](https://github.com/Vistula-Dev/cubit/tree/d4e0eda). No one ran the app, its tests or a live provider for this review.
 
-| Question                                                                        | Approved answer                                                  | Where                                                   |
-| ------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------- |
-| May work be finished when a final check fails or findings remain?               | Stop, with a recorded **Finish anyway…**                         | [RUN-10e to RUN-10g](#run-10-finish)                    |
-| What happens when an accepted implementation gets a question or needs no edits? | Warn before reopening and offer a way back to Review             | [RUN-09i and RUN-09j](#run-09-return-to-implementation) |
-| Should every plan acceptance be confirmed, including revisions?                 | Yes                                                              | [RUN-03b and RUN-03c](#run-03-plan-iterations)          |
-| What should a revised plan do after the item is Done?                           | Create a follow-up Work Item                                     | [RUN-03j](#run-03-plan-iterations)                      |
-| Is the time limit per agent turn or per Run, and does waiting count?            | Per turn, editable, paused while waiting for permission          | [RUN-05f to RUN-05h](#run-05-capacity-and-duration)     |
-| May planning continue without an estimate?                                      | Yes, after a failed estimate                                     | [RUN-02h](#run-02-estimate)                             |
-| How far does **Allow for Run** reach for file changes?                          | Explain the current worktree scope. A narrower scope is deferred | [CHAT-10e and CHAT-10f](#chat-10-permission-pause)      |
-| What happens to earlier messages when the harness changes?                      | Offer a visible handoff                                          | [CHAT-02b to CHAT-02d](#chat-02-select-a-target)        |
-| Does **Retry** follow the selected access level?                                | Yes                                                              | [CHAT-06c](#chat-06-choose-access)                      |
-| Should attached files stay readable after their Turn?                           | Yes, until the Conversation is deleted                           | [CHAT-05c](#chat-05-attach)                             |
-| May two agents write in one checkout?                                           | One at a time                                                    | [CHAT-07h](#chat-07-choose-branch)                      |
-| When should quitting ask first?                                                 | During any active Turn                                           | [CHAT-11b](#chat-11-stop-retry-and-quit)                |
+| Question                                                                        | Approved answer                                                                              | Where                                                   |
+| ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| May work be finished when a final check fails or findings remain?               | Stop, with a recorded **Finish anyway…**                                                     | [RUN-10e to RUN-10g](#run-10-finish)                    |
+| What happens when an accepted implementation gets a question or needs no edits? | Warn before reopening and offer a way back to Review                                         | [RUN-09i and RUN-09j](#run-09-return-to-implementation) |
+| Should every plan acceptance be confirmed, including revisions?                 | Yes                                                                                          | [RUN-03b and RUN-03c](#run-03-plan-iterations)          |
+| What should a revised plan do after the item is Done?                           | Create a follow-up Work Item                                                                 | [RUN-03j](#run-03-plan-iterations)                      |
+| Is the time limit per agent turn or per Run, and does waiting count?            | Per turn. After 90 minutes Cubit reminds you and the agent continues. Waiting does not count | [RUN-05f to RUN-05h](#run-05-capacity-and-duration)     |
+| May planning continue without an estimate?                                      | Yes, after a failed estimate                                                                 | [RUN-02h](#run-02-estimate)                             |
+| How far does **Allow for Run** reach for file changes?                          | Explain the current worktree scope. A narrower scope is deferred                             | [CHAT-10e and CHAT-10f](#chat-10-permission-pause)      |
+| What happens to earlier messages when the harness changes?                      | Offer a visible handoff                                                                      | [CHAT-02b to CHAT-02d](#chat-02-select-a-target)        |
+| Does **Retry** follow the selected access level?                                | Yes                                                                                          | [CHAT-06c](#chat-06-choose-access)                      |
+| Should attached files stay readable after their Turn?                           | Yes, until the Conversation is deleted                                                       | [CHAT-05c](#chat-05-attach)                             |
+| May two agents write in one checkout?                                           | One at a time                                                                                | [CHAT-07h](#chat-07-choose-branch)                      |
+| When should quitting ask first?                                                 | During any active Turn                                                                       | [CHAT-11b](#chat-11-stop-retry-and-quit)                |
 
 ### Automatic compaction across workflows
 
@@ -368,7 +368,7 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 
 **Approved for global Search** — From Search, open the matching message, highlight it and support previous and next matches. [NAV-07j](navigation.md#nav-07j-jump-to-the-match)
 
-**Your decision** — Approved CHAT-09a to CHAT-09m.
+**Your decision** — Approved CHAT-09a to CHAT-09m. The later decision in [CMP-09](comparison.md#cmp-09-how-much-agent-activity-to-show) adds a setting for the steps that are shown.
 
 ### CHAT-09 recommendations for review
 
@@ -407,7 +407,7 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 
 **Related Inbox decision** — Answer a permission request from [Inbox](navigation.md#nav-08-inbox-and-account) or its exact Conversation location. Both views reflect the same resolution.
 
-**Your decision** — Approved CHAT-10a to CHAT-10e and CHAT-10g to CHAT-10m. **Allow for Run** keeps covering the whole worktree and says so. CHAT-10f is deferred.
+**Your decision** — Approved CHAT-10a to CHAT-10e and CHAT-10g to CHAT-10m. **Allow for Run** keeps covering the whole worktree and says so. CHAT-10f is deferred. The later decision in [CMP-05](comparison.md#cmp-05-answer-a-permission-request) adds **Deny and explain…** and commands with the same beginning.
 
 ### CHAT-10 recommendations for review
 
@@ -415,12 +415,12 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 - **CHAT-10b · Change** — Replace the title with the operation: **Run command**, **Change files** or **Read outside the working directory**. For a command show the full text and directory. For files show each path and a link to the proposed change.
 - **CHAT-10c · Explain** — Show the agent's description below as **Agent's explanation**. If Cubit has no details of the operation, say "Details are not available" and never present the explanation as the operation.
 - **CHAT-10d · Change** — Make **Allow once** the primary button. Give **Allow for Run** and **Deny** a secondary style with visible borders. Do not preselect or focus an approving button automatically.
-- **CHAT-10e · Explain** — Write the scope under **Allow for Run**. For a command: "This exact command in this directory, until the Run ends or Cubit restarts." For a file: "All later file changes in this worktree, until the Run ends."
+- **CHAT-10e · Explain** — Write the scope under **Allow for Run**. For a command: "This exact command in this directory, until the Run ends or Cubit restarts." For a file: "All later file changes in this worktree, until the Run ends." For a simple command also offer **Allow commands starting with `pnpm test`** with the same end, as decided in [CMP-05b](comparison.md#cmp-05-recommendations-for-review).
 - **CHAT-10f · Defer** — Narrow the file scope to the named files and offer the whole worktree as a separate, wider choice. This is safer but causes more requests in a large change. It would extend the labels agreed in [NAV-08g](navigation.md#nav-08-inbox-and-account).
 - **CHAT-10g · Explain** — Outside a Run, hide the scope text and explain the disabled button: "Available only during a Work Item Run." The explanation must also be reachable by keyboard.
 - **CHAT-10h · Protect** — After a click, disable all three buttons and show **Sending answer**. If another window or Inbox answered first, show that answer in place of the buttons, not as an error. This supports [NAV-08g](navigation.md#nav-08-inbox-and-account).
 - **CHAT-10i · Add** — While waiting, replace the animated status with **Waiting for your answer** and how long it has waited. Mark the Conversation as **Needs answer** in the sidebar, distinct from a failure.
-- **CHAT-10j · Explain** — Say what waiting costs. Under [RUN-05h](#run-05-capacity-and-duration) the time limit pauses, but the Run still occupies the only slot. Show "Other Work Items wait until you answer."
+- **CHAT-10j · Explain** — Say what waiting costs. Under [RUN-05h](#run-05-capacity-and-duration) the time pauses, but the Run still uses one of the available places. If all places are taken, show "Other Work Items wait until a place is free."
 - **CHAT-10k · Recover** — After an unexpected exit, mark an unanswered request **Expired** and remove its buttons and sidebar mark. [NAV-08f](navigation.md#nav-08d-through-nav-08f--counts-and-resolution) already forbids offering expired approvals.
 - **CHAT-10l · Explain** — When Cubit declines a request itself, name the rule: "Declined because this Turn is Restricted" or "Declined because the file is outside the worktree." Offer no automatic retry with wider access.
 - **CHAT-10m · Protect** — Announce a new request to screen readers once, with its operation. Enter in the composer never answers a request. No single-key shortcut approves.
@@ -442,7 +442,7 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 
 **Option** — Name stopped work as stopped, say that file changes remain, and ask before quitting whenever an agent is working. The cost is one more question when quitting during harmless read-only work.
 
-**Your decision** — Approved CHAT-11a to CHAT-11l. Ask before quitting during any active Turn. **Send** replaces **Stop** while the composer has text, as in T3 Code. CHAT-11m is deferred.
+**Your decision** — Approved CHAT-11a to CHAT-11l. Ask before quitting during any active Turn. **Send** replaces **Stop** while the composer has text, as in T3 Code. CHAT-11m is deferred. The later decision in [CMP-11](comparison.md#cmp-11-restart-while-agents-work) lets agents continue by themselves after an update or a crash.
 
 ### CHAT-11 recommendations for review
 
@@ -454,8 +454,8 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 - **CHAT-11f · Add** — After clicking Stop, show **Stopping…** until the agent has ended. Disable further clicks. If it takes longer than a few seconds, say "Still stopping" instead of returning to **Stop**.
 - **CHAT-11g · Add** — Let the user stop a new Conversation while the agent is still starting. Today the button stays on **Sending** until the provider answers. Return the text and files to the composer.
 - **CHAT-11h · Protect** — While the agent works, an empty composer shows **Stop**. Once it has text or files, **Send** takes that place, as in [T3 Code](https://github.com/pingdotgg/t3code/blob/a917b8c4a7a57230974fd6868b538b7c00d36408/apps/web/src/components/chat/ComposerPrimaryActions.tsx). Add a **Stop** shortcut that works in both states and name it in the button tooltip. Choose the key under [NAV-16](navigation.md#nav-16-shortcut-conflicts). Ignore clicks for a short moment after the buttons change, so a double click does not trigger the other one.
-- **CHAT-11i · Explain** — After a restart, distinguish **Stopped when Cubit closed** from **Interrupted because Cubit ended unexpectedly**. Both keep partial output and say whether files changed.
-- **CHAT-11j · Recover** — After stopped Work Item work, place **Resume** next to the stopped Turn with the retry summary from [FLOW-06](journeys.md#flow-06-recover-an-interrupted-day). After a stopped Project Conversation, the user continues with a normal message. Nothing restarts automatically.
+- **CHAT-11i · Explain** — After a restart, distinguish **Stopped when you quit**, **Continued after a restart** and **Interrupted because Cubit ended unexpectedly**. All keep partial output and say whether files changed.
+- **CHAT-11j · Recover** — After an update, a crash or a restart of the computer, work continues by itself under the rules of [CMP-11](comparison.md#cmp-11-recommendations-for-review). Work that you stopped or ended with **Stop and quit** waits. For a Work Item, place **Resume** next to the stopped Turn with the retry summary from [FLOW-06](journeys.md#flow-06-recover-an-interrupted-day). In a Project Conversation, the user continues with a normal message.
 - **CHAT-11k · Change** — Treat Stop during startup as a stop. Today stopping a follow-up while its agent starts marks the whole Run failed instead of paused.
 - **CHAT-11l · Verify** — For each harness, test Stop and Quit during a running command. Confirm that the command has ended, the Turn is saved as stopped and **Resume** is available. Only the source was read for this.
 - **CHAT-11m · Defer** — A window-level bar with **Return**, **Stop** and **Inspect changes**. The sidebar state, Inbox and the notice in NAV-13 may be enough. Decide after those ship.
@@ -472,13 +472,13 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 
 ## RUN-01 Start planning
 
-**Today** — **Start planning** appears on a draft with Assistance mode on. Clicking it saves the details first and stops if saving fails. The **Start planning** dialog then offers two model choices, **Difficulty estimate** and **Planning**, with no explanation of either. Defaults come from settings. If a model is unavailable the confirm button is disabled, and the only hint is the label in the picker. Confirming sends one request. Cubit creates the Planning Conversation, moves the item to Planning and opens the Conversation. The estimate runs first and planning starts only if it succeeds. If another Run is active, the dialog shows “An Agent Run is already active.” without naming it. **Cancel** leaves the item a draft but keeps the saved details. Planning is read-only in the Project checkout, including its uncommitted files. No branch or worktree exists yet. [Dialog](../../src/renderer/src/components/conversations/stages/StartPlanningModal.tsx) · [Workflow](../../src/main/conversations/workflows/PlanningWorkflow.ts) · [Trace](evidence/conversations.md#startplanningmodaltsx)
+**Today** — **Start planning** appears on a draft with Assistance mode on. Clicking it saves the details first and stops if saving fails. The **Start planning** dialog then offers two model choices, **Difficulty estimate** and **Planning**, with no explanation of either. Defaults come from settings. If a model is unavailable the confirm button is disabled, and the only hint is the label in the picker. Confirming sends one request. Cubit creates the Planning Conversation, moves the item to Planning and opens the Conversation. The estimate runs first and planning starts only if it succeeds. If all places are taken, the dialog shows “The concurrent Agent Run limit has been reached.” without naming the Runs. **Cancel** leaves the item a draft but keeps the saved details. Planning is read-only in the Project checkout, including its uncommitted files. No branch or worktree exists yet. [Dialog](../../src/renderer/src/components/conversations/stages/StartPlanningModal.tsx) · [Workflow](../../src/main/conversations/workflows/PlanningWorkflow.ts) · [Trace](evidence/conversations.md#startplanningmodaltsx)
 
-**Possible problem** — You open the draft "Detect first launch of the day" and choose **Start planning**. The dialog shows two model pickers named "Difficulty estimate" and "Planning" with no explanation. Nothing says that two requests run in order, that no code will change, or that a failed estimate stops planning. If another Run is active, you learn it only after confirming.
+**Possible problem** — You open the draft "Detect first launch of the day" and choose **Start planning**. The dialog shows two model pickers named "Difficulty estimate" and "Planning" with no explanation. Nothing says that two requests run in order, that no code will change, or that a failed estimate stops planning. If all places for Runs are taken, you learn it only after confirming.
 
 **Option** — Keep one short dialog and explain the sequence in it. Name anything that blocks the start before the user confirms. The trade-off is a slightly taller dialog for people who already know the flow.
 
-**Your decision** — Approved RUN-01a to RUN-01j. RUN-01k is deferred.
+**Your decision** — Approved RUN-01a to RUN-01j. RUN-01k is deferred. The later decision in [CMP-02](comparison.md#cmp-02-small-tasks-without-a-plan) adds **Start without a plan** beside **Start planning** and makes the estimate optional.
 
 ### RUN-01 recommendations for review
 
@@ -486,7 +486,7 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 - **RUN-01b · Explain** — Put one sentence above the pickers: "Cubit estimates the difficulty, then plans with you. Both steps only read the repository. Implementation starts after you accept a plan."
 - **RUN-01c · Change** — Label the pickers **1. Estimate difficulty** and **2. Plan the work**. Show under each where its default comes from, such as "From Settings" or "Default provider".
 - **RUN-01d · Explain** — When a saved model is unavailable, name the provider and the reason beside that picker with a **Reconnect** link. Move focus to the first picker that needs attention. Never replace the saved choice silently.
-- **RUN-01e · Explain** — If another Run holds the slot, say so in the dialog and disable **Start planning**. Use the message and link from [RUN-05](#run-05-capacity-and-duration). Keep the chosen models while the user waits.
+- **RUN-01e · Explain** — If all places are taken, say so in the dialog before the user confirms. Use the message and link from [RUN-05](#run-05-capacity-and-duration) and offer **Start when one finishes**. Keep the chosen models while the user waits.
 - **RUN-01f · Explain** — State that planning reads the current Project checkout, including uncommitted edits, while implementation later starts from a commit. Show this only when the checkout has uncommitted changes. It is a notice, not a blocker.
 - **RUN-01g · Explain** — For a linked ClickUp or GitHub task, say "Cubit will check the linked task first." If that check fails, name the task service in the error instead of implying a model problem.
 - **RUN-01h · Protect** — If planning already started in another window, replace the form with **Open Planning Conversation**. A stale dialog must not request a second estimate or retire an existing proposal.
@@ -494,7 +494,7 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 - **RUN-01j · Keep** — Confirm with a clear text button and let Escape or Cancel close the dialog before submission. Return focus to **Start planning** on the Work Item. While submitting, hide the close icon as the other start dialogs do.
 - **RUN-01k · Defer** — Add **Use the same model for both steps** for people who never split them. Off by default when the two saved defaults differ.
 
-**Application work** — RUN-01e needs a slot that knows its owner. See RUN-05b. RUN-01f needs a read of the checkout status. RUN-01h needs a lifecycle check when planning starts.
+**Application work** — RUN-01e needs a limit that knows which Runs use it. See RUN-05b. RUN-01f needs a read of the checkout status. RUN-01h needs a lifecycle check when planning starts.
 
 **Still to verify** — A stale dialog in a second window. Source shows no check for an item that already left Draft.
 
@@ -526,7 +526,7 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 - **RUN-02h · Add** — After a failure offer **Plan without an estimate**. Record "No estimate" on the item. A missing estimate must never appear as an easy or low-risk result.
 - **RUN-02i · Explain** — If the Work Item text changes after the estimate, show **Estimated before your latest edit**. Keep the old values readable. Re-estimating stays the user's choice.
 - **RUN-02j · Change** — Show the "Absurd" result as **Does not match this repository** with the rationale open. Let the user edit the item or continue. The word "Absurd" reads as a judgment of the person.
-- **RUN-02k · Protect** — A stopped, timed-out or restarted estimate counts as failed and never starts planning by itself. Keep today's rule across windows and restarts.
+- **RUN-02k · Protect** — A stopped or timed-out estimate counts as failed and never starts planning by itself. If an update or a crash interrupted it, Cubit repeats the estimate once and then plans, as in [CMP-11](comparison.md#cmp-11-restart-while-agents-work).
 - **RUN-02l · Defer** — Let Settings map each suggested strength to a preferred model, then show "Suggested: Strong. Your strong model: …" in the picker. It remains a suggestion.
 
 **Application work** — RUN-02h needs planning without an estimate, which the planning prompt requires today. RUN-02i needs the estimated text to be compared with the current text.
@@ -549,13 +549,13 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 
 **Option** — Use one confirmation for every acceptance, showing the plan version, what changed, the model, the workspace and what starts next. Revised plans gain one extra click in exchange for predictable behavior.
 
-**Your decision** — Approved RUN-03a to RUN-03l. Confirm every plan version. A revised plan for a Done item creates a follow-up Work Item. RUN-03m is deferred.
+**Your decision** — Approved RUN-03a to RUN-03l. Confirm every plan version. A revised plan for a Done item creates a follow-up Work Item. RUN-03m is deferred. The later decision in [CMP-03](comparison.md#cmp-03-answer-a-plan) adds comments on selected plan text and **Accept plan only**.
 
 ### RUN-03 recommendations for review
 
 - **RUN-03a · Keep** — Discussion alone never accepts a plan. Only the current proposal offers acceptance. Older accepted versions stay readable without an accept button, and a changed proposal is refused.
 - **RUN-03b · Change** — Add an ellipsis and the version to the button: **Accept plan v1…** and **Accept plan v2…**. Both open a confirmation. Use the same label in the Conversation and the plan viewer.
-- **RUN-03c · Add** — Show one confirmation for both cases with the plan version, model and effort, permission level, time limit and the [workspace summary](#run-04-workspace-and-dependencies). Confirm with **Accept v2 and continue implementation**. Cancel records nothing.
+- **RUN-03c · Add** — Show one confirmation for both cases with the plan version, model and effort, permission level, the reminder time from [RUN-05f](#run-05-capacity-and-duration) and the [workspace summary](#run-04-workspace-and-dependencies). Confirm with **Accept v2 and continue implementation** or **Accept plan only**. Cancel records nothing.
 - **RUN-03d · Change** — Number proposals before acceptance. Show **Proposal for v2** and list accepted versions with their acceptance date. Mark the version the agent last received as **In use**.
 - **RUN-03e · Add** — Offer **Compare with v1** in the viewer and confirmation. Highlight added and removed steps. For Daily Briefing, show "Remove the database column. Store the last launch date in settings."
 - **RUN-03f · Explain** — If the plan still lists unresolved questions, show their count and text in the confirmation. Let the user return to the discussion or continue. Do not treat this as a blocker.
@@ -616,46 +616,46 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 
 1. Be three commits behind with a clean checkout. Confirm implementation. Verify the confirmation named the remote starting commit and GitHub destination, and that the saved item records the same commit. Local `main` has not moved and nothing was pushed.
 2. Edit `startup.ts` without committing and leave `notes.txt` untracked. Verify the confirmation lists both as not included. Continue. The new worktree contains neither change and the checkout still has both.
-3. Lose the network after the worktree is created. Verify the agent keeps working. When it finishes, the version shows "Saved on this computer, not pushed", and a later retry creates only one remote branch.
+3. Set the Project to push when the agent finishes. Lose the network after the worktree is created. Verify the agent keeps working. When it finishes, the version shows "Saved on this computer, not pushed", and a later retry creates only one remote branch.
 4. Start with a detached checkout in a **Merge locally** Project. Verify the start is refused before any agent runs.
 5. Set the setup command to `pnpm install` and make it fail. Verify its output is shown and the agent has not started. Choose **Run again** after fixing it. It runs in the same worktree.
 
 ## RUN-05 Capacity and duration
 
-**Today** — Cubit allows one governed Run at a time across all Projects. The slot is held by the estimate and first planning Turn, implementation Turns, Review and its checks, commit-message and change-prompt generation, and finalization. It is released when the Turn ends, so work waiting for acceptance does not hold it. Later planning messages, Project Conversations and Idea discussions do not use it. While the slot is held, pull request publication and provider updates wait too. Buttons stay enabled. After the click the user sees “An Agent Run is already active.” with no name or link. Each implementation or Review Turn has a fixed 90-minute limit. It includes time spent waiting for a permission answer. No setting changes it and nothing shows the time left. When it runs out the Turn fails with “Run exceeded its wall-clock limit.” Edits stay, and every retry or new message gets a full 90 minutes. [Slot](../../src/main/AgentRunSlot.ts) · [Runs](../../src/main/workItems/WorkItemRuns.ts)
+**Today** — Up to four governed Runs work at the same time across all Projects. **Maximum concurrent Runs** in Settings → Agents accepts 1 to 16, since [#153](https://github.com/Vistula-Dev/cubit/pull/153). A place is used by the estimate and first planning Turn, implementation Turns, Review and its checks, commit-message and change-prompt generation, finalization and pull request descriptions. It is released when the Turn ends, so work waiting for acceptance does not use one. Later planning messages, Project Conversations and Idea discussions do not count. Buttons stay enabled at the limit. After the click the user sees “The concurrent Agent Run limit has been reached.” with no name or link. Each implementation or Review Turn has a fixed 90-minute limit. It includes time spent waiting for a permission answer. No setting changes it and nothing shows the time left. When it runs out the Turn fails with “Run exceeded its wall-clock limit.” Edits stay, and every retry or new message gets a full 90 minutes. [Limit](../../src/main/AgentRunSlot.ts) · [Runs](../../src/main/workItems/WorkItemRuns.ts)
 
-**Possible problem** — In Daily Briefing you accept a plan and read "An Agent Run is already active." The active Run belongs to Payments and is only running its tests. The message names neither the Project nor the item. Time is just as unclear. The estimate says 240 minutes, the agent stops at 90, and every follow-up message quietly restarts the 90.
+**Possible problem** — In Daily Briefing you accept finished work and read "The concurrent Agent Run limit has been reached." Four Runs in other Projects are active. The message names none of them, and accepting starts no new agent work. Time is just as unclear. The estimate says 240 minutes, the agent stops at 90, and every follow-up message quietly restarts the 90.
 
-**Option** — Name whatever holds the slot, show elapsed and remaining time, and let the user set the limit at the start. Allowing several Runs in parallel stays out of scope.
+**Option** — Count only agent work, name the Runs that use the places, and remind the user about long work instead of ending it.
 
-**Your decision** — Approved RUN-05a to RUN-05l and RUN-05n. Keep one Run at a time and name the active one. The limit is per agent turn, editable at the start and paused while waiting for permission. RUN-05m is deferred.
+**Your decision** — Approved RUN-05b to RUN-05e, RUN-05g, RUN-05h and RUN-05j to RUN-05l. The later decisions in [CMP-01](comparison.md#cmp-01-several-runs-at-once) and [CMP-04](comparison.md#cmp-04-time-limit) replaced RUN-05a, RUN-05f, RUN-05i, RUN-05m and RUN-05n. Several Runs may work at once. After 90 minutes Cubit reminds you and the agent continues.
 
 ### RUN-05 recommendations for review
 
-- **RUN-05a · Keep** — Allow one governed Run at a time across Projects. Project Conversations and Idea discussions stay usable meanwhile. Never stop or replace the active Run to make room.
-- **RUN-05b · Change** — Replace the generic error with the owner and activity: "Payments is running checks for “Refund export”. Started 12 minutes ago." Use it in every start, accept, retry, Review and finish action.
+- **RUN-05a · Keep** — Allow several governed Runs across Projects, 4 by default and at most 16. Project Conversations and Idea discussions do not count. Never stop or replace an active Run to make room.
+- **RUN-05b · Change** — When all places are taken, replace the generic error with the Runs that use them: "4 Runs are working. Payments is implementing “Refund export”. Started 12 minutes ago." Use it wherever a Run can start.
 - **RUN-05c · Add** — Offer **Go to Run** beside that message. Keep the original dialog and its choices for return. Disable the blocked action with the reason as visible text, not only a tooltip.
-- **RUN-05d · Explain** — Name what occupies the slot: estimating and first plan, implementing, writing a commit message, running checks, reviewing, preparing changes or finishing. Generating a pull request description also counts.
-- **RUN-05e · Add** — Show **38 of 90 minutes** in the active Conversation and Run details. Update visually each second but announce to screen readers only at ten minutes left, one minute left and at the end.
-- **RUN-05f · Add** — Put **Time limit** in the start confirmation, default 90 minutes. Show the estimate beside it, such as "Estimated 240 minutes", and offer **Use estimate**. Never raise the limit automatically.
-- **RUN-05g · Change** — Describe the limit as **per agent turn**, which is how it works today. Each follow-up or resume gets the full limit again. Show total time across the Run separately. [CONTEXT.md](../../CONTEXT.md) currently defines the limit per Run and must be updated.
-- **RUN-05h · Change** — Stop the clock while the agent waits for a permission answer and show **Waiting for you**. A request left overnight should still be pending in the morning. The slot stays occupied, so other Work Items wait too.
-- **RUN-05i · Recover** — When time runs out, show "Stopped after 90 minutes. Files changed so far are kept." Offer **Resume** and **View changes**, with the limit editable before resuming.
+- **RUN-05d · Change** — Count only agents that estimate, plan, implement or review. Accepting work, checks, commit messages, preparing changes, finishing and pull request descriptions always start.
+- **RUN-05e · Add** — Show the elapsed time, such as **38 minutes**, in the active Conversation and Run details. If the user set **Stop after…**, show **38 of 90 minutes** and announce to screen readers only at ten minutes left, one minute left and at the end.
+- **RUN-05f · Change** — After 90 minutes remind the user: "“Detect first launch of the day” has worked for 90 minutes." Offer **Keep going** and **Stop**. Without an answer the agent continues. The start confirmation offers a fixed **Stop after…**, off by default, with the estimate beside it.
+- **RUN-05g · Change** — Count time **per agent turn**, which is how it works today. Each follow-up or resume starts again. Show total time across the Run separately. [CONTEXT.md](../../CONTEXT.md) currently defines the limit per Run and must be updated.
+- **RUN-05h · Change** — Stop the clock while the agent waits for a permission answer and show **Waiting for you**. A request left overnight should still be pending in the morning. The Run keeps its place meanwhile.
+- **RUN-05i · Recover** — Only if the user set **Stop after…**: when that time ends, show "Stopped after 90 minutes. Files changed so far are kept." Offer **Resume** and **View changes**, with the limit editable before resuming.
 - **RUN-05j · Explain** — Before Resume or a new attempt, use the retry summary approved in [FLOW-06](journeys.md#flow-06-recover-an-interrupted-day). Show which model, plan version, worktree and time limit apply.
-- **RUN-05k · Protect** — If two windows start work together, exactly one wins. The other keeps its choices and shows the new owner. The blocked action becomes available as soon as the slot is free, without a manual refresh.
+- **RUN-05k · Protect** — If two windows start work and one place is left, exactly one wins. The other keeps its choices and shows the Runs that are working. The blocked action becomes available as soon as a place is free, without a manual refresh.
 - **RUN-05l · Explain** — Say that automated checks have their own ten-minute limit each and are not part of the agent's time. Planning has no time limit today, so show elapsed time only.
-- **RUN-05m · Defer** — A waiting list with **Start when free**. It would launch write access later without the user present, so it needs its own approval and expiry rules.
-- **RUN-05n · Add** — Offer **Add 30 minutes** in the last ten minutes of an active Turn. Record each extension in the timeline.
+- **RUN-05m · Add** — Offer **Start when one finishes** at the limit. It uses exactly the confirmed choices, can be cancelled and expires when Cubit closes.
+- **RUN-05n · Add** — If the agent has produced no output and changed no file for 15 minutes, show "No activity for 15 minutes" in the Conversation and in Inbox. If **Stop after…** is set, offer **Add 30 minutes** in its last ten minutes and record each extension in the timeline.
 
-**Application work** — RUN-05b to RUN-05d and RUN-05k need the slot to publish its owner and activity to every window. RUN-05f needs the limit in start requests. RUN-05h needs a timer that can pause.
+**Application work** — RUN-05b, RUN-05c and RUN-05k need the limit to publish its Runs and their activity to every window. RUN-05f needs a reminder and an optional limit in start requests. RUN-05h needs a timer that can pause. RUN-05m needs a saved start request that is checked again before it runs.
 
 **Still to verify** — Timer behavior after the computer sleeps.
 
 ### RUN-05 examples to verify
 
-1. Run checks in Payments. Accept a plan in Daily Briefing. Verify the owner, activity and link are shown. Return after the checks finish and confirm with the same model. One Run exists per item.
-2. Set 45 minutes for "Detect first launch of the day". Let it expire. Verify the files remain, the Run shows why it stopped, and Resume states the limit it will use.
-3. Leave a permission request unanswered for two hours. Verify it is still pending, the clock did not advance, and another Project sees **Waiting for you** as the reason.
+1. Set the limit to 1 and implement "Refund export" in Payments. Accept finished work in Daily Briefing. It succeeds. Accept a plan there. Verify the working Run and a link are shown, then choose **Start when one finishes**. It starts once with the same model.
+2. Let "Detect first launch of the day" work past 90 minutes. Verify a reminder appears and the agent continues. Repeat with **Stop after** 45 minutes and let it expire. Verify the files remain, the Run shows why it stopped, and Resume states the limit it will use.
+3. Leave a permission request unanswered for two hours. Verify it is still pending, the clock did not advance, and the list of working Runs says **Waiting for you**.
 4. Put the computer to sleep during a Run and wake it. Verify elapsed time and the remaining limit agree. This behavior is unverified today.
 
 ## RUN-06 Inspect implementation
@@ -679,7 +679,7 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 - **RUN-06g · Change** — Add **All changes** as the default in the Changes side panel. Its current default, **Unstaged**, leaves out new untracked files that acceptance would commit. Keep the narrower filters. Settle this together with [TOOL-07](tools.md#tool-07-inspect-changes).
 - **RUN-06h · Explain** — For a file too large to display, show its name, size and "Content not shown". Require one explicit acknowledgment before accepting unseen content. Offer **Open in editor**.
 - **RUN-06i · Change** — Rename **Retry** to **Resume** where the same Run continues. Show the [FLOW-06](journeys.md#flow-06-recover-an-interrupted-day) summary first. State that files changed so far are kept.
-- **RUN-06j · Change** — Never show a newly picked model as active when the Run will still use its original one. After a failure offer **Resume with original model** or **New attempt with…**, following [FLOW-09](journeys.md#flow-09-choose-an-agent-under-quota-pressure).
+- **RUN-06j · Change** — Never show a newly picked model as active when the Run will still use its original one. After a failure offer **Resume with original model** or **New attempt with…**, following [FLOW-09](journeys.md#flow-09-choose-an-agent-under-quota-pressure). If an allowance ran out, also offer **Continue at 02:00** as decided in [CMP-10](comparison.md#cmp-10-when-an-allowance-runs-out).
 - **RUN-06k · Change** — Replace raw status words in the side panel. Use **Working**, **Ready for your review**, **Stopped**, **Failed** and **Accepted**. Show access as **Can edit this worktree**.
 - **RUN-06l · Recover** — If the worktree is on another branch, name both branches beside the disabled action. Offer **Switch back to `cubit/…`** only when the worktree is clean. Otherwise explain what to do first.
 - **RUN-06m · Protect** — Do not label Stop or Cancel in a way that suggests files are rolled back. Undoing work is possible only through **Go back…** in RUN-06p. See [CHAT-11](#chat-11-stop-retry-and-quit).
@@ -732,13 +732,13 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 
 **Application work** — RUN-07a must allow acceptance when everything is already committed. Today it is refused without uncommitted changes. RUN-07h and RUN-07j need saved acceptance steps. RUN-07k needs a request that starts Review for an accepted commit. RUN-07i needs an optional message written by the user.
 
-**Still to verify** — What a rejected Git hook leaves on screen, and how often another Run takes the slot between commit and Review.
+**Still to verify** — What a rejected Git hook leaves on screen, and how often another Run takes the last place between commit and Review.
 
 ### RUN-07 examples to verify
 
 1. Set the Project to save **When I accept**. Accept three files with `pnpm test` configured. Verify the dialog names the commit, check and reviewer. Afterwards one commit exists, the message is readable, and Review opens with the check running.
 2. With the same setting, make the commit message model time out. Verify "Nothing was committed", the same three files are still listed and a retry produces one commit.
-3. Occupy the Run slot from another Project between the commit and the Review start. Verify the item shows **Accepted, Review not started**, and **Start Review** works later without touching a file.
+3. Set the limit to 1 and start a Run in another Project between the commit and the Review start. Verify the item shows **Accepted, Review not started**, and **Start Review** works later without touching a file.
 4. Double-click the confirm button while a second window shows the same Conversation. Verify one commit and one Review Run.
 5. Use the default setting and accept a version that is already saved. Review starts for exactly that commit and no second commit is created.
 
@@ -830,7 +830,7 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 
 **Option** — Follow the Project's saved delivery setting and show one summary before finishing. Stop on failing checks unless the user explicitly overrides. This is stricter than today and adds one confirmation to an important action.
 
-**Your decision** — Approved RUN-10a to RUN-10p. Failed checks, **Changes needed** or **No verdict** stop finishing unless the user records an override. Offer to remove the worktree afterwards, but never remove it automatically.
+**Your decision** — Approved RUN-10a to RUN-10p. Failed checks, **Changes needed** or **No verdict** stop finishing unless the user records an override. Offer to remove the worktree afterwards. The later decision in [CMP-15](comparison.md#cmp-15-prepare-and-clean-up-worktrees) adds a list of worktrees and automatic cleanup, which is off by default.
 
 ### RUN-10 recommendations for review
 
@@ -849,7 +849,7 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 - **RUN-10m · Explain** — When finishing is unavailable, show why beside the button: Review is running, the last response was stopped, or there is no report yet. Link to the action that fixes it.
 - **RUN-10n · Add** — Leave a lasting receipt in Review and on the Work Item: **Merged into `main` at `a1b2c3d`**, or **Ready for pull request at `a1b2c3d`**. Done for GitHub still waits for the observed merge.
 - **RUN-10o · Recover** — If the merge happened but saving failed, detect that `main` already contains the commit and offer **Mark as done**. Do not merge again. Apply the receipt rules in [FLOW-08](journeys.md#flow-08-recover-from-a-partial-remote-write).
-- **RUN-10p · Add** — Once the item is Done, offer **Remove worktree** in the receipt. Show its path and size. Refuse while it contains uncommitted files, a terminal is open in it or an agent is using it. Keep the branch. Never remove a worktree automatically. Afterwards say "Worktree removed. The branch is kept."
+- **RUN-10p · Add** — Once the item is Done, offer **Remove worktree** in the receipt. Show its path and size. Refuse while it contains uncommitted files, a terminal is open in it or an agent is using it. Keep the branch. Remove a worktree automatically only if the user turned on cleanup under [CMP-15](comparison.md#cmp-15-recommendations-for-review). Afterwards say "Worktree removed. The branch is kept."
 
 **Application work** — RUN-10b needs the FLOW-05 setting in the main process as well as the button. Today remote discovery also decides the finalization, the merge check and the dependency check. RUN-10e to RUN-10g need blocking final checks, a recorded override and the saved verdict from RUN-08c. RUN-10d and RUN-10i need a preflight and reuse of a prepared commit. RUN-10p needs Work Items, Changes and Conversations to stay readable without a worktree.
 

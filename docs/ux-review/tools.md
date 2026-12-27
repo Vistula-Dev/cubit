@@ -174,7 +174,7 @@ These answers affect several sections.
 
 **Approved for global Search** — Use the separate file-search mode to find and preview a file in its workspace. [NAV-07n](navigation.md#nav-07n-repository-file-search)
 
-**Your decision** — Approved TOOL-05a to TOOL-05k. TOOL-05l is deferred.
+**Your decision** — Approved TOOL-05a to TOOL-05k. TOOL-05l is deferred. The later decision in [CMP-13](comparison.md#cmp-13-check-changes-file-by-file) adds colored code. The package still needs permission.
 
 ### TOOL-05 recommendations for review
 
@@ -189,7 +189,7 @@ These answers affect several sections.
 - **TOOL-05i · Add** — Give each file a menu, also on right-click: **Copy path**, **Add to message**, **Show in folder**, **Open in editor**. **Add to message** inserts the relative path into the draft and sends nothing.
 - **TOOL-05j · Add** — Put **Find file** in the heading. It opens the search from [NAV-07n](navigation.md#nav-07n-repository-file-search) limited to this workspace.
 - **TOOL-05k · Change** — Replace "Files changed in the latest Run", which cannot be clicked, with the link **3 changed files**. It opens Changes. That keeps one place for the list.
-- **TOOL-05l · Defer** — Editing files and colored syntax in the preview. Coloring needs a new package. Add line numbers and **Wrap lines** first.
+- **TOOL-05l · Defer** — Editing files in the preview. Colored code was added later in [CMP-13c](comparison.md#cmp-13-recommendations-for-review). Add line numbers and **Wrap lines** first.
 
 **Application work** — Links and ignored files need their own marks in the reply. **Show in folder** and **Open in editor** are actions of the main process and are shared with [RUN-06h](execution.md#run-06-inspect-implementation). The test for the supporting panel expects that a refresh closes folders and must change with TOOL-05c. A deleted file is an expected event and should not create a diagnostic report.
 
@@ -242,7 +242,7 @@ These answers affect several sections.
 
 **Option** — Use one Changes tab for all of them. It starts with exactly the files that acceptance covers, and you can comment on a line and send the comments together. The trade-off is a larger change to the panel and a bar to refresh when files change while you read.
 
-**Your decision** — Approved TOOL-07a to TOOL-07m and TOOL-07o to TOOL-07p. All diffs open in one **Changes** tab. Comments on lines collect in the draft and are part of the first version. TOOL-07n is deferred.
+**Your decision** — Approved TOOL-07a to TOOL-07m and TOOL-07o to TOOL-07p. All diffs open in one **Changes** tab. Comments on lines collect in the draft and are part of the first version. TOOL-07n is deferred. The later decision in [CMP-13](comparison.md#cmp-13-check-changes-file-by-file) adds undoing one file and **Viewed** marks.
 
 ### TOOL-07 recommendations for review
 
@@ -259,7 +259,7 @@ These answers affect several sections.
 - **TOOL-07k · Protect** — Keep comments with the draft across restarts and views. If a line changes, keep the comment with its original code and mark it **Code has changed**. Comments go to the Conversation that owns the panel, also when it is pinned.
 - **TOOL-07l · Explain** — In a Review offer **Add to change request** as the destination, which uses the draft from [RUN-09](execution.md#run-09-return-to-implementation). If the user accepts with unsent comments, ask "2 comments were not sent" with **Send comments** and **Accept anyway**.
 - **TOOL-07m · Protect** — Read lines to screen readers as "Added, line 14" or "Removed, line 12". Today the plus and minus signs are hidden from them. Color is never the only sign. Files, gaps and comments work from the keyboard.
-- **TOOL-07n · Defer** — Staging, discarding a single file, a **Viewed** mark, and comments on GitHub pull requests. **Go back…** stays the only way to undo work.
+- **TOOL-07n · Defer** — Staging, undoing single lines, and comments on GitHub pull requests. Undoing one file and the **Viewed** mark were added later in [CMP-13](comparison.md#cmp-13-recommendations-for-review).
 - **TOOL-07o · Protect** — Show every changed line. Today a deleted line that starts with `-- `, such as a comment in SQL, disappears from every diff in Cubit, and the old line numbers after it are wrong. The same happens to an added line that starts with `++ `.
 - **TOOL-07p · Protect** — Checking for changes must never block a Git command of the agent. If checking keeps failing, say so once with the cause and **Try again**. Today each failed check is recorded as a problem again, every three seconds.
 
@@ -286,7 +286,7 @@ These answers affect several sections.
 
 **Option** — Make it a small, reliable preview for local apps that knows the servers you started in Cubit and can hand a screenshot to the agent. It does not become a full browser. The trade-off is that you sometimes continue in your own browser.
 
-**Your decision** — Approved TOOL-08a to TOOL-08l. Sign-ins are separate per Project and forgotten when Cubit quits. Local servers are found as in T3 Code. `localhost` links open in Cubit's Browser. TOOL-08m and TOOL-08n are deferred.
+**Your decision** — Approved TOOL-08a to TOOL-08l. Sign-ins are separate per Project and forgotten when Cubit quits. Local servers are found as in T3 Code. `localhost` links open in Cubit's Browser. TOOL-08m and TOOL-08n are deferred. The later decision in [CMP-20](comparison.md#cmp-20-built-in-browser) changed TOOL-08g, TOOL-08i, TOOL-08m and TOOL-08n.
 
 ### TOOL-08 recommendations for review
 
@@ -296,14 +296,14 @@ These answers affect several sections.
 - **TOOL-08d · Change** — Without a typed scheme, use HTTP for localhost and private network addresses and HTTPS for all others. If HTTPS fails, offer **Try with HTTP**. Never switch silently.
 - **TOOL-08e · Add** — In an empty browser list **Local servers**, such as "localhost:5173, started in this worktree". Find them as T3 Code does: look every three seconds which ports are in use, but only while the list is visible and Cubit has a terminal or agent open. Show only servers that belong to Cubit's terminals or agents and answer as a web page. Name the Work Item of each. A server from another program must be typed. Never open or start one automatically.
 - **TOOL-08f · Add** — Ctrl/Cmd+click on a `localhost` address in the terminal opens it in this browser. Other addresses still open in your own browser. The [link menu](#ui-02-text-context-menu) offers both. Always show **Open in your browser** in the toolbar.
-- **TOOL-08g · Protect** — Give each Project its own cookies and sign-ins. Today all Projects and windows share them until Cubit quits. Keep forgetting them at quit as the default. Offer **Keep sign-ins for this Project** and **Clear browsing data** in the menu.
+- **TOOL-08g · Protect** — Give each Project its own cookies and sign-ins. Today all Projects and windows share them until Cubit quits. Keep them after a restart, on this computer only. Offer **Clear sign-ins for this Project** in the menu.
 - **TOOL-08h · Add** — Offer **Add screenshot to message**, and **Add selection to message** for selected text. Both add the page address and time to the draft of the owning Conversation. The user can remove them and nothing is sent before **Send**. Without a Conversation, disable them with the reason.
-- **TOOL-08i · Protect** — Send page text to the agent as marked, quoted content and never as the user's instruction. The agent cannot read or control this browser by itself.
+- **TOOL-08i · Protect** — Send page text to the agent as marked, quoted content and never as the user's instruction. The agent never reads or controls the user's browser. It gets its own empty one under [CMP-20](comparison.md#cmp-20-recommendations-for-review).
 - **TOOL-08j · Change** — Let the page fill the panel. Today it is always 512 pixels high. Keep the page and its form entries while you switch tabs or editors. After a restart offer **Reopen localhost:5173** and load nothing by itself.
 - **TOOL-08k · Explain** — When a page is refused something, say so: "Download blocked" or "This link opens a new window" with **Open here** and **Open in your browser**. Today such links do nothing.
 - **TOOL-08l · Protect** — The shortcuts for moving between areas from [NAV-15m](navigation.md#nav-15-panels-and-focus) also work while a page has the focus, so the keyboard cannot get stuck in it.
-- **TOOL-08m · Defer** — In a **More** menu add **Open developer tools**, **Reload without cache**, zoom and a page width of phone, tablet or desktop.
-- **TOOL-08n · Defer** — Picking single page elements, recording, several browser tabs, listing servers of other programs and control by the agent.
+- **TOOL-08m · Add** — In a **More** menu add **Open developer tools**, **Reload without cache**, zoom and a page width of phone, tablet or desktop.
+- **TOOL-08n · Defer** — Picking single page elements, recording, several browser tabs and listing servers of other programs. Control by the agent follows the first version, see [CMP-20b](comparison.md#cmp-20-recommendations-for-review).
 
 **Application work** — Each Project needs its own browser store with the same restrictions. Kept sign-ins must be deleted with the Project and by [SET-09](settings.md#set-09-erase-installation-data). The list of ports comes from the operating system, on Windows through `netstat`, and must be matched to the processes of Cubit's terminals and agents. This runs in the main process, once for all windows. [T3 Code's scanner](https://github.com/pingdotgg/t3code/blob/089d27e2fcca2ee0b73716728d0a1d9a0df2bb78/apps/server/src/preview/PortScanner.ts) shows the cases to handle.
 
@@ -332,7 +332,7 @@ These answers affect several sections.
 
 **Keyboard decision** — Ctrl+J toggles the bottom panel. Ctrl+backquote targets Terminal. Ctrl+Shift+backquote creates a terminal on Windows. See [NAV-16](navigation.md#nav-16-shortcut-conflicts).
 
-**Your decision** — Approved TERM-01a to TERM-01h and TERM-01k to TERM-01l. A shell starts only when asked for. The default shell follows VS Code. TERM-01i and TERM-01j are deferred.
+**Your decision** — Approved TERM-01a to TERM-01h and TERM-01k to TERM-01l. A shell starts only when asked for. The default shell follows VS Code. TERM-01i and TERM-01j are deferred. The later decision in [CMP-21](comparison.md#cmp-21-commands-you-start-often) adds named commands.
 
 ### TERM-01 recommendations for review
 
@@ -345,7 +345,7 @@ These answers affect several sections.
 - **TERM-01g · Add** — After a restart show "2 terminals ended when Cubit closed" with their labels, **Open again** and **Dismiss**. Open again starts the same shell in the same folder. It never repeats the last command.
 - **TERM-01h · Recover** — When a shell cannot start, name it and the cause: "PowerShell could not start. The folder no longer exists." Offer **Try again** and **Choose another shell**. If none was found, offer **Look again**. Never retry in a loop.
 - **TERM-01i · Defer** — Saving terminal output across restarts. It would put passwords and tokens printed in a shell on disk. A saved list of folders and shells is enough for TERM-01g.
-- **TERM-01j · Defer** — Named Project commands such as **Start development server**, as in T3 Code. Useful, but it needs its own rules for trust, editing and stopping.
+- **TERM-01j · Add** — Named Project commands such as **Start development server**, with **Run**, **Stop** and **Open in Browser**, under the rules in [CMP-21](comparison.md#cmp-21-recommendations-for-review).
 - **TERM-01k · Protect** — A terminal that becomes visible never takes the keyboard focus by itself. Only the button, its shortcut or a click does. Today it asks for the focus after a tab switch, so text meant for a message could run in a shell.
 - **TERM-01l · Explain** — In Settings → Terminal say "Terminals receive the same environment variables as Cubit, including keys you exported. Agents receive only a short list."
 

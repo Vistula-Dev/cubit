@@ -132,19 +132,19 @@ These answers affect several sections.
 
 **Approved for global Search** — The global Search toggle and Settings share one persisted fuzzy preference. [NAV-07e](navigation.md#nav-07e-remember-the-toggle)
 
-**Your decision** — Approved SET-03a to SET-03i. Existing Projects get the default from GH-05, without a conversion, also if publishing had been switched off.
+**Your decision** — Approved SET-03a to SET-03i. Existing Projects get the default from GH-05, without a conversion, also if publishing had been switched off. The new default from [CMP-12](comparison.md#cmp-12-save-and-push) means that Cubit pushes nothing until the user clicks.
 
 ### SET-03 recommendations for review
 
 - **SET-03a · Keep** — **Default repository location** applies only to new repositories. Existing Projects stay where they are. `~` means your home folder and missing folders are created with the repository.
 - **SET-03b · Change** — Move **Default pull request target** and **Remove agent credits** to **Git & GitHub**, together with **Let me edit the commit message** from [RUN-07m](execution.md#run-07-accept-and-review). Keep the commit and pull request models in **Agents** and link to them.
-- **SET-03c · Explain** — Remove **Automatically publish new task branches**. In its place say "Saving and pushing is set in each Project" and list the Projects with their choice, each linking to **Save and push work** from [GH-05](github.md#gh-05-automatic-branch-publication).
+- **SET-03c · Explain** — Remove **Automatically publish new task branches**. In its place say "Pushing is set in each Project" and list the Projects with their choice, each linking to **Push work** from [GH-05](github.md#gh-05-automatic-branch-publication).
 - **SET-03d · Add** — Add **Choose folder…** to **Default repository location** and show the full path below, such as `C:\Users\Anna\CubitProjects`. If it does not exist, say "Will be created with your first new repository". A file or an unreachable drive is an error here, not later.
 - **SET-03e · Explain** — Under **Default pull request target** say "Only the suggested choice. You can change it in every pull request." Name the fallback: if the source branch is gone, the Project's target is used.
 - **SET-03f · Change** — Update the text of **Remove agent credits** to name what it covers: commits, pull request descriptions and merge messages, including automatic merge after [GH-13](github.md#gh-13-auto-merge-per-pr). Rebase merges keep their messages. Existing commits are never rewritten.
 - **SET-03g · Change** — Rename **Work item rich text controls** to **Show formatting buttons** and say "In Work Items and Project descriptions. Markdown works either way."
 - **SET-03h · Change** — Describe **Fuzzy search** as one shared choice: "Also changes with the switch in Search." Today the text says that switch affects only the current search, which [NAV-07e](navigation.md#nav-07e-remember-the-toggle) replaced.
-- **SET-03i · Explain** — When GH-05 arrives, every existing Project gets its normal default, **When the agent finishes**, also if the user had switched automatic publishing off. There is no conversion. Say this under **What's new** and link to the list from SET-03c, so that nobody is surprised by a push.
+- **SET-03i · Explain** — When GH-05 arrives, every existing Project gets its normal default, **Only when I click**, also if the user had automatic publishing switched on. There is no conversion. Say this under **What's new** and link to the list from SET-03c, so that nobody relies on a backup that no longer happens.
 
 **Application work** — SET-03c and SET-03i ship together with [GH-05](github.md#gh-05-automatic-branch-publication). The old value is not converted. The removed key must not make the settings file invalid, see SET-08e.
 
@@ -153,7 +153,7 @@ These answers affect several sections.
 1. Set the location to a new folder on drive D and create a repository. Verify the folder is created there and that Daily Briefing did not move.
 2. Turn off **Remove agent credits**, then commit and open a pull request for "Detect first launch of the day". Verify the credits stay in both, and that the setting has the same value in a second window.
 3. Unplug the drive of the default location and open **General**. Verify a visible error, an unchanged saved path and a working **Choose folder…**.
-4. Start with automatic publishing off and install the version with GH-05. Verify that Daily Briefing says **When the agent finishes**, that **What's new** explains it and that nothing is pushed until an agent finishes new work.
+4. Start with automatic publishing on and install the version with GH-05. Verify that Daily Briefing says **Only when I click**, that **What's new** explains it and that nothing is pushed when an agent finishes new work.
 
 ## SET-04 Type and scale
 
@@ -165,7 +165,7 @@ These answers affect several sections.
 
 **Option** — Show the result immediately, offer an easy way back and ask only when the size becomes extreme. The trade-off is a short question after a very large zoom.
 
-**Your decision** — Approved SET-04a to SET-04g. SET-04h is deferred.
+**Your decision** — Approved SET-04a to SET-04g. SET-04h is deferred. The later decision in [CMP-22](comparison.md#cmp-22-light-mode-and-contrast) adds a light mode and later a theme editor.
 
 ### SET-04 recommendations for review
 
@@ -176,7 +176,7 @@ These answers affect several sections.
 - **SET-04e · Protect** — If text would appear larger than twice the normal size, ask **Keep this size?** with **Keep** and **Restore**. Restore by itself after 15 seconds without an answer. The question is always shown at normal size.
 - **SET-04f · Add** — Add **Zoom In**, **Zoom Out** and **Reset Zoom** to the **View** menu, with the VS Code keys approved in [NAV-16](navigation.md#nav-16-shortcut-conflicts). They change the same saved zoom. **Reset Zoom** works even when Settings does not fit on the screen.
 - **SET-04g · Verify** — At 200% zoom and a 400 × 300 window, every control in Settings must stay reachable by keyboard and by scrolling up and down.
-- **SET-04h · Defer** — Themes, a light mode and separate sizes for chat and code.
+- **SET-04h · Defer** — Separate sizes for chat and code. Light mode and a theme editor were added later in [CMP-22](comparison.md#cmp-22-recommendations-for-review).
 
 **Application work** — SET-04e needs a pending size that is not saved until it is confirmed. [Local application settings](../settings.md) still says that Google Fonts need the network, but all four fonts are included.
 
@@ -778,13 +778,13 @@ These answers affect several sections.
 
 **Option** — Never interrupt work without naming it, and offer to restart when it is finished. The trade-off is that an update may wait for hours, for example while an agent waits for your permission.
 
-**Your decision** — Approved UPD-01a to UPD-01j. Cubit offers **Restart when finished** and counts down 60 seconds.
+**Your decision** — Approved UPD-01a to UPD-01j. Cubit offers **Restart when finished** and counts down 60 seconds. The later decision in [CMP-11](comparison.md#cmp-11-restart-while-agents-work) replaces **Stop work and restart now** with **Restart now and continue afterwards**.
 
 ### UPD-01 recommendations for review
 
 - **UPD-01a · Keep** — Check at start and every four hours, download in the background and show a small button in the sidebar only when an update is ready. Never restart on its own and never open a dialog for a new version.
 - **UPD-01b · Keep** — With no active work, no open terminal and no unsaved edit, **Restart to update** restarts at once, as today. Windows and drafts come back as decided in [NAV-13](navigation.md#nav-13-floating-windows) and [NAV-14](navigation.md#nav-14-leaving-a-draft).
-- **UPD-01c · Protect** — If anything is working, list it first: "“Detect first launch of the day” is being implemented. 1 chat is answering. 2 terminals are open." Offer **Restart when finished** (default), **Stop work and restart now** and **Later**. The same list appears when quitting Cubit.
+- **UPD-01c · Protect** — If anything is working, list it first: "“Detect first launch of the day” is being implemented. 1 chat is answering. 2 terminals are open." Offer **Restart when finished** (default), **Restart now and continue afterwards** and **Later**. Say which work waits for an answer and will not continue by itself, and that terminals end. The same list appears when quitting Cubit, with the choices of [CHAT-11c](execution.md#chat-11-stop-retry-and-quit).
 - **UPD-01d · Add** — After **Restart when finished** show "Restarts after 2 tasks" on the sidebar button, with **Cancel**. New work may still start and is waited for too. An agent that waits for your answer counts as working and is named.
 - **UPD-01e · Protect** — When all work has ended, count down 60 seconds with **Restart now** and **Not now**. Pause while someone types, a dialog is open or an edit is unsaved. List open terminals again. Without a choice of **Restart when finished** this never happens.
 - **UPD-01f · Explain** — Under **Later** say "Installs when you close Cubit." This already happens today without being mentioned. After a normal close Cubit stays closed and the next start uses the new version.

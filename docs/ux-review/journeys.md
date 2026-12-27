@@ -68,7 +68,7 @@ Run each walkthrough as a single task. Stop wherever you would expect a differen
 
 **Option** — Give a retry summary of retained history, attachment handling, model, method, branch and remaining time. Distinguish Resume from Restart with changed inputs.
 
-**Your decision** — I like the option
+**Your decision** — I like the option Extended by [CMP-11](comparison.md#cmp-11-restart-while-agents-work): after an update or a crash, agents continue by themselves.
 
 **Related decision** — [NAV-13](navigation.md#nav-13-floating-windows) covers waiting for attachments, cancelling or recovering a move and restoring open windows after restart. Transferring a draft never sends it.
 

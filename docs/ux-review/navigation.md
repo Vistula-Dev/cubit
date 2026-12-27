@@ -70,7 +70,7 @@ Follow a first visit from the title bar to a saved view. For approved defaults s
 
 **Your decision** — Keep the current hover and keyboard access, rename validation and tab-closing behavior. Keep the existing deletion restrictions. Update the confirmation to name the Conversation, explain what will be permanently deleted and identify what will remain. Mention only the work and workspace resources that exist for that Conversation.
 
-**Still open** — Should Archive let users hide a Conversation from the sidebar and restore it later?
+**Later decision** — Yes. **Archive** hides a Conversation from the sidebar, with **Undo**. Conversations of a Work Item are archived seven days after it is Done. Search still finds them. See [CMP-16](comparison.md#cmp-16-put-finished-conversations-away).
 
 ## NAV-07 Search
 
@@ -178,6 +178,8 @@ Open on actionable work. Use these three views in the full Inbox.
 ### NAV-08n through NAV-08r · Navigation and notifications
 
 Open the precise source of each entry, including a message, failed check, PR, task conflict or Specification revision. Filter by Project and category and sort by priority or time. Retain unresolved work across restarts. Settings controls notification categories and optional OS notifications. Silencing an alert does not answer a permission request or advance a workflow.
+
+**Later decision** — OS notifications start switched off. Entries can be put off with **Later**, and **Next: 4 left** leads to the next one after an answer. See [CMP-17](comparison.md#cmp-17-work-through-inbox) and [CMP-18](comparison.md#cmp-18-notifications).
 
 **Project recovery** — Surface incomplete Idea attachment with a link to the created Project and Retry attachment. Resolve on confirmed attachment under [IDEA-02](ideas.md#idea-02-context).
 
@@ -435,7 +437,7 @@ Group 1 contains pinned Cubit, Login, Search and Theme. Group 2 contains pinned 
 
 **Option** — Preserve unfinished work locally, explain what each close would affect and let the user decide separately for each draft.
 
-**Your decision** — Approve the 24 behaviors below across forms, dialogs, previews, tabs, splits and windows. Keep local recovery separate from creating records, saving official revisions, publishing updates, sending messages and starting execution.
+**Your decision** — Approve the 24 behaviors below across forms, dialogs, previews, tabs, splits and windows. Keep local recovery separate from creating records, saving official revisions, publishing updates, sending messages and starting execution. The later decision in [CMP-19](comparison.md#cmp-19-ask-first-or-offer-undo) sets one rule for **Undo** and questions in the whole application.
 
 ### Navigating and dismissing forms
 
