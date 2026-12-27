@@ -215,18 +215,30 @@ body {
 }
 
 .work-item-description-editor .tiptap code {
-  background-color: var(--color-background);
+  background-color: var(--editor-code-background, var(--color-background));
   border-radius: var(--mantine-radius-sm);
   padding: 0 var(--mantine-spacing-xs);
 }
 
 .work-item-description-editor .tiptap pre {
-  background-color: var(--color-background);
+  background-color: var(--editor-code-background, var(--color-background));
   border-radius: var(--mantine-radius-sm);
   margin-top: var(--mantine-spacing-xs);
   overflow-x: auto;
   padding: var(--mantine-spacing-sm);
   white-space: pre-wrap;
+}
+
+.work-item-inline-description .work-item-description-editor {
+  --editor-code-background: var(--color-background-secondary);
+}
+
+.work-item-inline-description .work-item-description-editor:focus-within {
+  --editor-code-background: var(--color-background);
+}
+
+.create-work-item-modal .work-item-description-editor:focus-within {
+  --editor-code-background: var(--color-background-secondary);
 }
 
 .work-item-description-editor .tiptap pre code {
@@ -306,8 +318,12 @@ body {
 
 .assistant-markdown .code-block,
 .assistant-markdown code {
-  background: var(--color-background-secondary);
+  background: var(--markdown-code-background, var(--color-background-secondary));
   border-radius: var(--mantine-radius-sm);
+}
+
+.bg-background-secondary .assistant-markdown {
+  --markdown-code-background: var(--color-background);
 }
 
 .assistant-markdown code {
@@ -325,6 +341,7 @@ body {
 }
 
 .assistant-markdown pre code {
+  background: transparent;
   padding: 0;
 }
 
