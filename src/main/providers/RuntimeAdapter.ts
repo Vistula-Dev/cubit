@@ -8,25 +8,37 @@ import type {
   StartTurnRequest
 } from './AgentRuntimeProcess.ts'
 import type { EmittedRuntimeMessage, RuntimeSkill } from './runtimeMessages.ts'
-import type {
-  CompactionOutcome,
-  CompactionUpdated,
-  RuntimeSupport,
-  ThreadContext,
-  ThreadContextRequest
+import {
+  compactionEnd,
+  compactionUpdated,
+  type CompactionOutcome,
+  type CompactionStep,
+  type RuntimeSupport,
+  type ThreadContext,
+  type ThreadContextRequest
 } from './threadContext.ts'
-import { ThreadContexts } from './ThreadContexts.ts'
+import { ContextMeasurements } from './ContextMeasurements.ts'
 
-type CompactionStatus = CompactionUpdated['params']['status']
 type FinishedTurn = Extract<EmittedRuntimeMessage, { method: 'turn/completed' }>['params']['turn']
+
+const compactionFailure = 'The Thread could not be compacted.'
+
+interface RequestedCompaction {
+  /** Known once its Turn has started. */
+  turnId?: string
+  /** The end of the compaction itself, if the runtime reported it. */
+  reported?: CompactionOutcome
+  turnFinished: (turn: FinishedTurn) => void
+  ended: Promise<void>
+}
 
 /** The part that runtimes share which translate their own protocol for Cubit. */
 export abstract class RuntimeAdapter implements AgentRuntimeProcess {
   protected stopped = false
-  protected readonly contexts = new ThreadContexts()
+  protected readonly contexts = new ContextMeasurements()
   private readonly listeners = new Set<RuntimeMessageListener>()
-  /** The compactions that Cubit asked for, with the end that the runtime reported, if any. */
-  private readonly compactions = new Map<string, CompactionOutcome | null>()
+  /** The compactions that Cubit asked for, by Thread. */
+  private readonly compactions = new Map<string, RequestedCompaction>()
 
   abstract readonly running: boolean
   onBusyChanged?: () => void
@@ -57,6 +69,12 @@ export abstract class RuntimeAdapter implements AgentRuntimeProcess {
     return
   }
 
+  /** Whether the Thread holds instructions for its first prompt, so that it has no history yet. */
+  protected hasPendingInstructions(threadId: string): boolean {
+    void threadId
+    return false
+  }
+
   /** Adapted runtimes compact through their own `/compact` command, which runs as a Turn. */
   async compactThread(
     request: ThreadContextRequest,
@@ -65,83 +83,82 @@ export abstract class RuntimeAdapter implements AgentRuntimeProcess {
     const { threadId } = request
     if (signal?.aborted) return { status: 'cancelled' }
     if (this.manualCompaction(threadId) !== 'supported') return { status: 'unsupported' }
+    if (this.hasPendingInstructions(threadId))
+      return { status: 'failed', message: 'The Thread has nothing to compact yet.' }
     if (this.compactions.has(threadId))
       return { status: 'failed', message: 'The Thread is already being compacted.' }
-    this.compactions.set(threadId, null)
-    let finish!: (turn: FinishedTurn) => void
-    const finished = new Promise<FinishedTurn>((resolve) => (finish = resolve))
-    const unsubscribe = this.onMessage((value) => {
-      const message = value as EmittedRuntimeMessage
-      if (message.method === 'turn/completed' && message.params.threadId === threadId)
-        finish(message.params.turn)
-    })
+    let turnFinished!: (turn: FinishedTurn) => void
+    const finished = new Promise<FinishedTurn>((resolve) => (turnFinished = resolve))
+    let end!: () => void
+    const ended = new Promise<void>((resolve) => (end = resolve))
+    const compaction: RequestedCompaction = { turnFinished, ended }
+    this.compactions.set(threadId, compaction)
     let cancel: (() => void) | undefined
-    let outcome: CompactionOutcome
     try {
       const { id } = await this.startTurn(
         { ...request, input: [{ type: 'text', text: '/compact' }] },
         signal
       )
-      this.emitCompaction(threadId, 'manual', 'started')
+      compaction.turnId = id
+      this.emit(compactionUpdated(threadId, 'manual', { status: 'started' }))
       // A provider that stops ends the Turn itself.
       cancel = () => void this.interruptTurn(threadId, id).catch(() => undefined)
       if (signal?.aborted) cancel()
       else signal?.addEventListener('abort', cancel, { once: true })
-      outcome = this.compactionOutcome(await finished, this.compactions.get(threadId) ?? null)
+      const outcome = this.compactionOutcome(await finished, compaction.reported)
       if (outcome.status !== 'unsupported')
-        this.emitCompaction(
-          threadId,
-          'manual',
-          outcome.status,
-          'message' in outcome ? outcome.message : undefined
-        )
+        this.emit(compactionUpdated(threadId, 'manual', { ...outcome, status: outcome.status }))
+      return outcome
     } catch (error) {
-      outcome = signal?.aborted
-        ? { status: 'cancelled' }
-        : { status: 'failed', message: userMessage(error, 'The Thread could not be compacted.') }
+      if (signal?.aborted) return { status: 'cancelled' }
+      return { status: 'failed', message: userMessage(error, compactionFailure) }
     } finally {
       if (cancel) signal?.removeEventListener('abort', cancel)
-      unsubscribe()
       this.compactions.delete(threadId)
       // What was reported meanwhile is the size of the summary request, not of the new context.
       this.contexts.report(threadId, { used: undefined })
+      end()
     }
-    return outcome
+  }
+
+  /** Waits for a compaction, during which the Thread cannot be opened again. */
+  protected compactionEnd(threadId: string | undefined, signal?: AbortSignal): Promise<void> {
+    return compactionEnd(threadId ? this.compactions.get(threadId)?.ended : undefined, signal)
   }
 
   protected compactionOutcome(
     { status, error }: FinishedTurn,
-    reported: CompactionOutcome | null
+    reported: CompactionOutcome | undefined
   ): CompactionOutcome {
+    // A Turn can still be interrupted after it compacted.
+    if (reported?.status === 'completed') return reported
     if (status === 'interrupted') return { status: 'cancelled' }
-    if (status === 'failed')
-      return { status, message: error?.message || 'The Thread could not be compacted.' }
+    if (status === 'failed') return { status, message: error?.message || compactionFailure }
     return reported ?? { status: 'completed' }
   }
 
   /** Takes note of a compaction that the runtime tells about during a Turn. */
-  protected reportCompaction(threadId: string, status: CompactionStatus, message?: string): void {
-    if (!this.compactions.has(threadId))
-      return this.emitCompaction(threadId, 'automatic', status, message)
-    if (status === 'started') return
-    this.compactions.set(
-      threadId,
-      status === 'failed'
-        ? { status, message: message || 'The Thread could not be compacted.' }
-        : { status }
-    )
+  protected reportCompaction(threadId: string, step: CompactionStep): void {
+    const compaction = this.compactions.get(threadId)
+    if (!compaction) this.emit(compactionUpdated(threadId, 'automatic', step))
+    else if (step.status === 'failed')
+      compaction.reported = { status: 'failed', message: step.message || compactionFailure }
+    else if (step.status !== 'started') compaction.reported = { status: step.status }
   }
 
-  private emitCompaction(
-    threadId: string,
-    trigger: CompactionUpdated['params']['trigger'],
-    status: CompactionStatus,
-    message?: string
-  ): void {
-    this.emit({
-      method: 'thread/compaction/updated',
-      params: { threadId, trigger, status, ...(message ? { message } : {}) }
-    })
+  /** Keeps the Turn of a compaction from listeners, which would take it for one of their own. */
+  private belongsToCompaction(message: EmittedRuntimeMessage): boolean {
+    if (message.method === 'thread/compaction/updated' || !('threadId' in message.params))
+      return false
+    const compaction = this.compactions.get(message.params.threadId)
+    if (!compaction) return false
+    if (message.method !== 'turn/completed')
+      return 'turnId' in message.params && message.params.turnId === compaction.turnId
+    const { turn } = message.params
+    // A Turn that fails at once can end before its id is known.
+    if (compaction.turnId && compaction.turnId !== turn.id) return false
+    compaction.turnFinished(turn)
+    return true
   }
 
   protected assertUsable(signal?: AbortSignal): void {
@@ -151,6 +168,7 @@ export abstract class RuntimeAdapter implements AgentRuntimeProcess {
 
   /** Sends a message to every listener and returns whether one of them handled it. */
   protected emit(message: EmittedRuntimeMessage): boolean {
+    if (this.belongsToCompaction(message)) return false
     let handled = false
     for (const listener of this.listeners) handled = listener(message) === true || handled
     return handled

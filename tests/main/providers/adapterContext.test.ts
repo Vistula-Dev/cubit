@@ -7,7 +7,7 @@ import { AntigravityProcess } from '../../../src/main/providers/antigravity/Anti
 import { ClaudeCodeProcess } from '../../../src/main/providers/claudeCode/ClaudeCodeProcess.ts'
 import { OpenCodeProcess } from '../../../src/main/providers/openCode/OpenCodeProcess.ts'
 import type { RuntimeAdapter } from '../../../src/main/providers/RuntimeAdapter.ts'
-import { recordCompactions } from '../../support/recordCompactions.ts'
+import { measured, recordCompactions, runTurn } from '../../support/threadContext.ts'
 
 // Replays what Claude Code 2.1.358 prints for a usage query, a prompt, and `/compact`.
 const fakeClaude = `
@@ -41,6 +41,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   // Older versions only print the boundary.
   if (mode !== 'overflow') status({ compact_result: 'success' })
   write({ type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'auto' } })
+  if (mode === 'late') return
   result({})
 }).on('close', () => process.exit(0))
 `
@@ -107,23 +108,6 @@ async function open(
   return { runtime, request: { threadId, cwd } }
 }
 
-async function runTurn({ runtime, request }: OpenAdapter, model?: string): Promise<void> {
-  const finished = new Promise<void>((resolve) => {
-    const unsubscribe = runtime.onMessage((message) => {
-      if ((message as { method: string }).method !== 'turn/completed') return
-      unsubscribe()
-      resolve()
-    })
-  })
-  await runtime.startTurn({ ...request, model, input: [{ type: 'text', text: 'Go' }] })
-  await finished
-}
-
-const measured = (tokens: number, quality = 'reported'): object => ({
-  status: 'measured',
-  tokens,
-  quality
-})
 const unknown = { status: 'unknown' }
 const unsupported = { status: 'unsupported' }
 
@@ -161,7 +145,7 @@ test('Claude Code without a usage report leaves the context unknown', async (con
 test('Claude Code reports a compaction that it started by itself', async (context) => {
   const claude = await open(context, 'claude', 'overflow')
   const updates = recordCompactions(claude.runtime)
-  await runTurn(claude)
+  await runTurn(claude.runtime, claude.request)
   assert.deepEqual(
     updates.map(({ trigger, status }) => [trigger, status]),
     [
@@ -186,7 +170,7 @@ for (const name of ['opencode', 'antigravity'] as const)
     const agent = await open(context, name)
     const { runtime, request } = agent
     assert.deepEqual((await runtime.readContext(request)).used, unknown)
-    await runTurn(agent)
+    await runTurn(agent.runtime, agent.request)
     const { configured, threshold, maximum, used } = await runtime.readContext(request)
     assert.deepEqual([maximum, used], [measured(32_000), measured(5000)])
     assert.deepEqual([configured, threshold], [unsupported, unsupported])
@@ -204,7 +188,7 @@ test('ACP runtimes only compact on request when they are known to', async (conte
     ['antigravity', 'advertised', 'supported']
   ] as const) {
     const agent = await open(context, name, mode)
-    await runTurn(agent)
+    await runTurn(agent.runtime, agent.request)
     const { compaction } = await agent.runtime.readContext(agent.request)
     assert.equal(compaction.manual, manual, `${name} ${mode}`)
     assert.deepEqual(await agent.runtime.compactThread(agent.request), {
@@ -215,7 +199,7 @@ test('ACP runtimes only compact on request when they are known to', async (conte
 
 test('separate installations do not share what they reported', async (context) => {
   const [first, second] = await Promise.all([open(context, 'opencode'), open(context, 'opencode')])
-  await runTurn(first)
+  await runTurn(first.runtime, first.request)
   assert.equal(first.request.threadId, second.request.threadId)
   assert.deepEqual((await second.runtime.readContext(second.request)).used, unknown)
 })
@@ -225,7 +209,7 @@ test('a compaction on request holds the Thread and outdates its usage', async (c
     const agent = await open(context, name)
     const { runtime, request } = agent
     const updates = recordCompactions(runtime)
-    await runTurn(agent)
+    await runTurn(agent.runtime, agent.request)
     const compacting = runtime.compactThread(request)
     await assert.rejects(runtime.startTurn({ ...request, input: [] }), /active Turn/)
     assert.deepEqual(await compacting, { status: 'completed' })
@@ -239,7 +223,7 @@ test('a compaction on request holds the Thread and outdates its usage', async (c
     )
     // OpenCode reports the size of the summary request, which is not that of the new context.
     if (name === 'opencode') assert.deepEqual((await runtime.readContext(request)).used, unknown)
-    await runTurn(agent)
+    await runTurn(agent.runtime, agent.request)
   }
 })
 
@@ -271,4 +255,36 @@ test('an ACP compaction that fails or has nothing to compact says so', async (co
     status: 'failed',
     message: 'The Thread has nothing to compact yet.'
   })
+})
+
+test('a Thread that opens during its compaction waits, unaware of the compaction', async (context) => {
+  for (const name of ['claude', 'opencode'] as const) {
+    const { runtime, request } = await open(context, name)
+    await runTurn(runtime, request)
+    const order: string[] = []
+    // A Conversation without a Turn of its own yet would take over the one of the compaction.
+    runtime.onMessage((message) => {
+      const { method } = message as { method: string }
+      if (method !== 'thread/compaction/updated') order.push(method)
+    })
+    const compacting = runtime.compactThread(request).then(() => order.push('compacted'))
+    await runtime.openThread({ ...request, sandbox: 'read-only', approvalPolicy: 'never' })
+    order.push('opened')
+    await compacting
+    assert.deepEqual(order.toSorted(), ['compacted', 'opened'])
+  }
+})
+
+test('a compaction that took place before it was cancelled counts', async (context) => {
+  const { runtime, request } = await open(context, 'claude', 'late')
+  const controller = new AbortController()
+  const compacting = runtime.compactThread(request, controller.signal)
+  setTimeout(() => controller.abort(), 500)
+  assert.deepEqual(await compacting, { status: 'completed' })
+})
+
+test('without a model, the context is that of the last Turn', async (context) => {
+  const { runtime, request } = await open(context, 'claude')
+  await runTurn(runtime, { ...request, model: 'haiku' })
+  assert.deepEqual((await runtime.readContext(request)).maximum, measured(200_000))
 })

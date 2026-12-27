@@ -59,7 +59,7 @@ Subscription allowance is never used to derive any of them.
 | Threshold            | `model_auto_compact_token_limit`, estimated  | Reported                      | Unsupported               | Unsupported                             |
 | Usage                | After a Turn                                 | Estimated                     | After a Turn              | After a Turn                            |
 | Automatic compaction | Supported, with events                       | As configured, with events    | Supported, without events | Supported, without events               |
-| Manual compaction    | `thread/compact/start`, unless it is refused | `/compact`                    | `/compact`, from 1.19.6   | `/compact`, if the session announces it |
+| Manual compaction    | `thread/compact/start`, unless Codex refuses | `/compact`                    | `/compact`, from 1.19.6   | `/compact`, if the session announces it |
 | Background           | Unknown                                      | Unknown                       | Unknown                   | Unknown                                 |
 
 The Codex, Claude Code, and OpenCode columns were checked against Codex 0.180.0, Claude Code
@@ -78,7 +78,9 @@ model of the next Turn to `readContext`; a size measured with another model read
 
 `compactThread` costs a model request. It holds the Thread like a Turn, is cancelled through its
 abort signal, and resolves to `completed`, `cancelled`, `failed` with a message, or `unsupported`.
-It never sends the command to a runtime that is not known to accept it. Both requested and
+Opening the Thread again waits for the compaction, and listeners do not see its Turn. OpenCode and
+Antigravity are only asked when they are known to accept the command; Codex is always asked, because
+it refuses a request that it does not have. Codex compacts with the model that the Thread uses. Both requested and
 automatic compactions are announced as `thread/compaction/updated` messages. OpenCode ends a
 compaction without saying whether it worked, so its `completed` only means that the command ended.
 

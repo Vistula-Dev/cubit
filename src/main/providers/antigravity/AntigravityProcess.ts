@@ -19,12 +19,7 @@ import type {
   RuntimeSkill,
   TurnNotification
 } from '../runtimeMessages.ts'
-import type {
-  CompactionOutcome,
-  RuntimeSupport,
-  ThreadContext,
-  ThreadContextRequest
-} from '../threadContext.ts'
+import type { RuntimeSupport, ThreadContext, ThreadContextRequest } from '../threadContext.ts'
 import { AcpClient, type AcpIncomingMessage } from '../acp/AcpClient.ts'
 import { acpThreadContext, trackAcpContext } from '../acp/acpContext.ts'
 import { acpPermissionOutcome } from '../acp/acpPermissionOutcome.ts'
@@ -289,6 +284,7 @@ export class AntigravityProcess extends RuntimeAdapter {
   }
 
   async openThread(params: OpenThreadRequest, signal?: AbortSignal): Promise<OpenedThread> {
+    await this.compactionEnd(params.threadId, signal)
     this.assertUsable(signal)
     const { threadId: resumeId } = params
     const client = await this.ensureConnected(signal)
@@ -369,14 +365,8 @@ export class AntigravityProcess extends RuntimeAdapter {
     return this.contexts.offersCompaction(threadId) ? 'supported' : 'unknown'
   }
 
-  override async compactThread(
-    request: ThreadContextRequest,
-    signal?: AbortSignal
-  ): Promise<CompactionOutcome> {
-    // Pending instructions go ahead of the first prompt, where they would hide the command.
-    if (this.threads.get(request.threadId)?.pendingInstructions)
-      return { status: 'failed', message: 'The Thread has nothing to compact yet.' }
-    return super.compactThread(request, signal)
+  protected override hasPendingInstructions(threadId: string): boolean {
+    return !!this.threads.get(threadId)?.pendingInstructions
   }
 
   async startTurn(params: StartTurnRequest, signal?: AbortSignal): Promise<StartedTurn> {
@@ -414,9 +404,9 @@ export class AntigravityProcess extends RuntimeAdapter {
     params: StartTurnRequest
   ): Promise<void> {
     try {
-      const model = params.model ?? thread.model
-      await this.applyTurnConfig(client, thread, model, params.effort)
-      this.contexts.selectModel(thread.id, model)
+      thread.model = params.model ?? thread.model
+      await this.applyTurnConfig(client, thread, thread.model, params.effort)
+      this.contexts.selectModel(thread.id, thread.model)
       if (thread.turn !== turn) return
       if (turn.interruptRequested) {
         this.finalizeTurn(thread, turn, 'interrupted')

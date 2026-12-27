@@ -20,7 +20,8 @@ import type {
   ThreadContextRequest
 } from '../threadContext.ts'
 import { ClaudeCodeTurn } from './ClaudeCodeTurn.ts'
-import { ClaudeContextQuery, claudeThreadContext } from './claudeCodeContext.ts'
+import { claudeThreadContext } from './claudeCodeContext.ts'
+import { ClaudeContextQuery } from './ClaudeContextQuery.ts'
 import { listClaudeSkills } from './claudeCodeSkills.ts'
 
 const efforts = ['low', 'medium', 'high', 'xhigh', 'max']
@@ -150,6 +151,7 @@ export class ClaudeCodeProcess extends RuntimeAdapter {
   }
 
   async openThread(request: OpenThreadRequest, signal?: AbortSignal): Promise<OpenedThread> {
+    await this.compactionEnd(request.threadId, signal)
     this.assertUsable(signal)
     const id = request.threadId ? z.uuid().parse(request.threadId) : randomUUID()
     const existing = this.threads.get(id)
@@ -250,8 +252,9 @@ export class ClaudeCodeProcess extends RuntimeAdapter {
     if (thread.turn?.active)
       throw new UserFacingError('Claude Code Thread already has an active Turn.')
     const sandbox = params.sandbox ?? thread.sandbox
+    thread.model = params.model ?? thread.model
     const args = [
-      ...this.sessionArguments(thread, sandbox, params.model),
+      ...this.sessionArguments(thread, sandbox),
       ...(params.effort ? ['--effort', params.effort] : []),
       // Claude Code exits at startup when `$schema` names a draft it cannot resolve, such as 2020-12.
       ...(params.outputSchema
@@ -278,7 +281,7 @@ export class ClaudeCodeProcess extends RuntimeAdapter {
       onSessionStarted: () => {
         thread.started = true
       },
-      onCompaction: (status, message) => this.reportCompaction(thread.id, status, message),
+      onCompaction: (step) => this.reportCompaction(thread.id, step),
       onExit: (exited) => this.runningTurns.delete(exited)
     })
     this.runningTurns.add(turn)

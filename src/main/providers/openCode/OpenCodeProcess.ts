@@ -19,12 +19,7 @@ import { idleThreads } from '../idleThreads.ts'
 import { RuntimeAdapter } from '../RuntimeAdapter.ts'
 import { isNewerRelease } from '../ProviderUpdates.ts'
 import type { RuntimeSkill } from '../runtimeMessages.ts'
-import type {
-  CompactionOutcome,
-  RuntimeSupport,
-  ThreadContext,
-  ThreadContextRequest
-} from '../threadContext.ts'
+import type { RuntimeSupport, ThreadContext, ThreadContextRequest } from '../threadContext.ts'
 import { OpenCodeTurn } from './OpenCodeTurn.ts'
 import {
   acpInitializeSchema,
@@ -92,6 +87,7 @@ export class OpenCodeProcess extends RuntimeAdapter {
   }
 
   async openThread(request: OpenThreadRequest, signal?: AbortSignal): Promise<OpenedThread> {
+    await this.compactionEnd(request.threadId, signal)
     this.assertUsable(signal)
     const { cwd, sandbox, developerInstructions, threadId, singleTurn, temporary } = request
     const existing = threadId ? this.threads.get(threadId) : undefined
@@ -143,14 +139,8 @@ export class OpenCodeProcess extends RuntimeAdapter {
     return known ? 'supported' : 'unknown'
   }
 
-  override async compactThread(
-    request: ThreadContextRequest,
-    signal?: AbortSignal
-  ): Promise<CompactionOutcome> {
-    // Pending instructions go ahead of the first prompt, where they would hide the command.
-    if (this.threads.get(request.threadId)?.instructions)
-      return { status: 'failed', message: 'The Thread has nothing to compact yet.' }
-    return super.compactThread(request, signal)
+  protected override hasPendingInstructions(threadId: string): boolean {
+    return !!this.threads.get(threadId)?.instructions
   }
 
   async startTurn(request: StartTurnRequest, signal?: AbortSignal): Promise<StartedTurn> {

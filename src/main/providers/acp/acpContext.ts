@@ -6,7 +6,7 @@ import {
   type ThreadContext,
   type ThreadContextRequest
 } from '../threadContext.ts'
-import type { ThreadContexts } from '../ThreadContexts.ts'
+import type { ContextMeasurements } from '../ContextMeasurements.ts'
 
 const acpContextUpdateSchema = z.discriminatedUnion('sessionUpdate', [
   z.object({
@@ -22,7 +22,7 @@ const acpContextUpdateSchema = z.discriminatedUnion('sessionUpdate', [
 
 /** Keeps what a `session/update` tells about the context of its session. */
 export function trackAcpContext(
-  contexts: ThreadContexts,
+  contexts: ContextMeasurements,
   sessionId: string,
   update: unknown
 ): void {
@@ -38,7 +38,7 @@ export function trackAcpContext(
 
 /** ACP reports usage and the size of the window, but neither a threshold nor what is configured. */
 export function acpThreadContext(
-  contexts: ThreadContexts,
+  contexts: ContextMeasurements,
   { threadId, model }: ThreadContextRequest,
   manual: RuntimeSupport
 ): ThreadContext {

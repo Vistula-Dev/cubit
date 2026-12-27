@@ -6,6 +6,7 @@ import type {
   TurnNotification
 } from '../runtimeMessages.ts'
 import type { RuntimeSandbox } from '../AgentRuntimeProcess.ts'
+import type { CompactionStep } from '../threadContext.ts'
 import { isInsideWorkspace } from '../../repository/isInsideWorkspace.ts'
 import {
   claudeCanUseToolSchema,
@@ -40,7 +41,7 @@ export interface ClaudeCodeTurnOptions {
   // Returns whether a listener handled the message, mirroring the Codex app-server contract.
   emit: (message: EmittedRuntimeMessage) => boolean
   onSessionStarted: () => void
-  onCompaction: (status: 'started' | 'completed' | 'cancelled' | 'failed', message?: string) => void
+  onCompaction: (step: CompactionStep) => void
   /** Runs when the process is gone, which can be some time after the Turn completed. */
   onExit: (turn: ClaudeCodeTurn) => void
 }
@@ -223,19 +224,20 @@ export class ClaudeCodeTurn {
   private compaction(line: Extract<ClaudeStreamLine, { type: 'system' }>): void {
     if (line.subtype === 'status' && line.status === 'compacting' && !this.compacting) {
       this.compacting = true
-      this.options.onCompaction('started')
+      this.options.onCompaction({ status: 'started' })
     } else if (line.subtype === 'status' && line.compact_result) {
-      if (line.compact_result === 'success') this.endCompaction('completed')
-      else this.endCompaction('failed', line.compact_error?.slice(0, failureMax))
+      if (line.compact_result === 'success') this.endCompaction({ status: 'completed' })
+      else
+        this.endCompaction({ status: 'failed', message: line.compact_error?.slice(0, failureMax) })
     }
     // Older versions report no result, but the boundary only follows a success.
-    if (line.subtype === 'compact_boundary') this.endCompaction('completed')
+    if (line.subtype === 'compact_boundary') this.endCompaction({ status: 'completed' })
   }
 
-  private endCompaction(status: 'completed' | 'cancelled' | 'failed', message?: string): void {
+  private endCompaction(step: CompactionStep): void {
     if (!this.compacting) return
     this.compacting = false
-    this.options.onCompaction(status, message)
+    this.options.onCompaction(step)
   }
 
   private message(id: string): StreamedMessage {
@@ -372,7 +374,10 @@ export class ClaudeCodeTurn {
   private finish(status: FinishedTurnStatus, failure?: string): void {
     if (this.finished) return
     this.finished = true
-    this.endCompaction(status === 'interrupted' ? 'cancelled' : 'failed', failure)
+    this.endCompaction({
+      status: status === 'interrupted' ? 'cancelled' : 'failed',
+      message: failure
+    })
     if (this.interruptTimer) clearTimeout(this.interruptTimer)
     for (const id of [...this.permissions.keys()]) this.respond(id, false)
     this.tools.clear()

@@ -40,7 +40,7 @@ function compact(): void {
 /** Reports context sizes and compacts as Codex 0.180 does. */
 serveFakeCodex({
   startThread: () => threadId,
-  resumeThread: () => {},
+  resumeThread: () => usage('earlier-turn', 70_000),
   runTurn(turn: FakeTurn) {
     usage(turn.id, 5020)
     if (turn.prompt === 'overflow') {
@@ -66,7 +66,7 @@ serveFakeCodex({
           'Invalid request: unknown variant `thread/compact/start`, expected one of `initialize`',
           -32600
         )
-      setImmediate(compact)
+      if (mode !== 'silent') setImmediate(compact)
       return {}
     }
   }

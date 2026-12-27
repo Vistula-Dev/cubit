@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { UserFacingError } from '../UserFacingError.ts'
 
 /** Whether a runtime can do something. `unknown` means that nothing has confirmed it either way. */
 export type RuntimeSupport = 'supported' | 'unsupported' | 'unknown'
@@ -42,7 +43,8 @@ export interface ThreadContextRequest {
 }
 
 export type CompactionOutcome =
-  { status: 'completed' | 'cancelled' | 'unsupported' } | { status: 'failed'; message: string }
+  | { status: 'completed' | 'cancelled' | 'unsupported'; message?: undefined }
+  | { status: 'failed'; message: string }
 
 /** Reports native compaction, also when the runtime started it by itself. */
 export const compactionUpdatedSchema = z.object({
@@ -55,6 +57,34 @@ export const compactionUpdatedSchema = z.object({
   })
 })
 export type CompactionUpdated = z.infer<typeof compactionUpdatedSchema>
+export type CompactionTrigger = CompactionUpdated['params']['trigger']
+/** A step of a compaction, with the reason if it failed. */
+export type CompactionStep = Pick<CompactionUpdated['params'], 'status' | 'message'>
+
+export function compactionUpdated(
+  threadId: string,
+  trigger: CompactionTrigger,
+  { status, message }: CompactionStep
+): CompactionUpdated {
+  return {
+    method: 'thread/compaction/updated',
+    params: { threadId, trigger, status, ...(message ? { message: message.slice(0, 10_000) } : {}) }
+  }
+}
+
+/** Waits for the end of a compaction, if there is one, before its Thread is used again. */
+export async function compactionEnd(
+  ended: Promise<unknown> | undefined,
+  signal?: AbortSignal
+): Promise<void> {
+  if (!ended) return
+  const cancelled = new Promise<never>((_, reject) => {
+    const abort = (): void => reject(new UserFacingError('Provider operation cancelled.'))
+    if (signal?.aborted) abort()
+    else signal?.addEventListener('abort', abort, { once: true })
+  })
+  await Promise.race([ended, cancelled])
+}
 
 export const unknownTokens: TokenReading = { status: 'unknown' }
 export const unsupportedTokens: TokenReading = { status: 'unsupported' }
