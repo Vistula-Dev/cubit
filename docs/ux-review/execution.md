@@ -4,6 +4,21 @@
 
 Follow [the Conversation view](../../src/renderer/src/views/ConversationView.tsx), [composer](../../src/renderer/src/components/conversations/composer/ConversationComposer.tsx), [Run contract](../../src/shared/workItems/runs.ts) and [workflow rules](../../CONTEXT.md). The rules describe intended guarantees. Verify runtime enforcement separately for each harness.
 
+### Automatic compaction across workflows
+
+**Today** — Project chats, Idea discussions and the three Run stages send Turns through [RuntimeConversation](../../src/main/conversations/RuntimeConversation.ts). A long session can exhaust its working context. A lost session can also leave the next Turn with only the tail of the transcript. The 100,000-byte Specification gate is specific to Ideas.
+
+**Shared decision** — Apply [IDEA-04](ideas.md#idea-04-evidence-budget) automatically by default. Prefer native compaction and recover from authoritative Cubit records if needed. Keep the same workflow and permissions. If an operation might already have run, reconcile its outcome before continuing. Stop, timeouts, concurrency limits and approval gates still apply. [Backend work #142](https://github.com/Vistula-Dev/cubit/issues/142) precedes the controls and notifications.
+
+| Where                                                                              | Example to verify after compaction or session loss                                                                                                                                                      |
+| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Project Conversation                                                               | The user says “inspect only” early on. Preserve the target, access restrictions, pending permission requests and draft. A new session cannot grant write access.                                        |
+| Idea discussion                                                                    | A later correction supersedes the first proposal. Retain the correction, unresolved questions and source links even if the original Turn is outside the active window.                                  |
+| [Planning](../../src/main/conversations/workflows/PlanningWorkflow.ts)             | The user rejects a schema change in iteration two. Restore the current plan, pinned skills and feedback. Keep planning read-only and wait for explicit acceptance.                                      |
+| [Implementation](../../src/main/conversations/workflows/ImplementationWorkflow.ts) | An edit lands just before the session disappears. Inspect the same Run, worktree, branch and actual diff against the accepted plan before resuming. Never repeat the edit blindly.                      |
+| [Review](../../src/main/conversations/workflows/ReviewWorkflow.ts)                 | Restore access to the scoped context file, standards, reviewed changes, checks and unresolved findings. A missing result stays unknown. A summary cannot establish a passing check or approval.         |
+| Fresh requests                                                                     | An oversized first request has no earlier Turns to compact. Check the input budget first, then retrieve or stage evidence where supported. Explain any remaining limit without dropping required input. |
+
 ## CHAT-01 Start in context
 
 **Today** — File → New Conversation requires a focused Project. It opens a permanent view with no Conversation ID yet. A stage link opens an existing Work Item Conversation. The header uses a stage badge and, when bound, a link to the Work Item. Idea discussion has a different header. [Trace](evidence/conversations.md#conversationheadertsx)

@@ -582,7 +582,7 @@ The active discussion changes while the Idea retains its other Conversations. [D
 
 A warning begins at 80,000 bytes. Above 100,000 bytes generation is blocked while existing revisions remain readable. [Details](ideas.md#idea-04-evidence-budget)
 
-**Your notes** —
+**Your notes** — Approved in [IDEA-04](ideas.md#idea-04-evidence-budget). Cross 100,000 bytes across two chats and verify that drafting remains possible after the UX rollout. Test automatic compaction and manual continuation separately. Preserve the earliest adopted decision and the unsent draft.
 
 ### IDEA-06 · Refresh suggestions and keep a finding or track a question.
 

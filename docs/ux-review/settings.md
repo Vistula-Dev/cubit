@@ -80,6 +80,8 @@ Use the [preference schema](../../src/shared/settings.ts), [field labels](../../
 
 **Discussion decision** — Allow per-discussion harness and model selection. Show the research target before sending and surface unavailable providers without silently switching. See [IDEA-03](ideas.md#idea-03-discuss).
 
+**Related compaction decision** — [IDEA-04](ideas.md#idea-04-evidence-budget) applies across [agent workflows](execution.md#automatic-compaction-across-workflows). Later, expose Settings → Agents → Context & Compaction with automatic mode on by default and per-provider overrides. Explain native behavior that cannot be disabled. In manual mode warn before capacity runs out and offer Compact now or Continue in new chat. Keep subscription usage separate.
+
 ## SET-07 Recommendations
 
 **Today** — Codex account plan and Claude plan tier inform recommendations. With both, Claude takes heavy and Idea work and Codex takes review and lighter steps. An automatic preview fills unset steps. Apply or dismissal records the recommendation key. Manual Use recommended models updates the draft for later saving. [Trace](evidence/settings.md#modelrecommendationprompttsx)

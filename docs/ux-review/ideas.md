@@ -253,13 +253,64 @@ Start in [Ideas](../../src/renderer/src/views/IdeasView.tsx), continue in [disco
 
 **Today** — Discussion size is accumulated in bytes. The warning starts at 80,000 bytes and the limit is 100,000. A first specification needs discussion and an oversized discussion blocks generation. Existing revisions remain accessible. [Trace](../../src/shared/ideas/ideaDiscussionSize.ts)
 
-**Possible problem** — Long research can block the very step it was meant to enable. Opening another discussion does not guarantee a smaller total.
+**Current boundaries** — [The byte counter](../../src/shared/ideas/ideaDiscussionSize.ts) sums UTF-8 message content from completed Turns across the Idea. Exactly 100,000 bytes still passes this check. [Generation](../../src/main/ideas/generateSpecification.ts) rejects larger histories before [staged extraction](../../src/main/ideas/specificationEvidence.ts) can help. Separately, [Idea prompts](../../src/main/conversations/prompts/ideaConversationPrompt.ts) slice two serialized context blocks and [lost-session recovery](../../src/main/conversations/RuntimeConversation.ts) keeps the last 100,000 JavaScript string units of rendered history. These are different limits.
 
-**Option** — Expose remaining capacity before sending and allow selecting or summarizing sources with a preview of excluded evidence. Keep originals accessible.
+**Possible problem** — Research can make the first draft inaccessible. A fresh chat or native compaction may free working context while the saved Idea still exceeds the byte gate. Truncating history can lose an early correction even when the latest prompt fits.
 
-**Your decision** —
+**Option** — Preserve the original records and apply capacity limits to individual requests. Delegate compaction to the active harness first. Revisit original evidence as needed and verify coverage before review.
 
-**Discussion decision** — Show actual contributing discussions and any truncation. Keep generation sources separate from the active chat. See [IDEA-03](#idea-03-discuss).
+**Your decision** — Approved. **Automatic compaction is on by default** across agent workflows. A model’s capacity determines how Cubit processes an Idea. It must never set a lifetime limit on the Idea’s accumulated history.
+
+**Delivery boundary** — [Backend initiative #142](https://github.com/Vistula-Dev/cubit/issues/142) assumes automatic mode. Defer settings screens, controls, warnings, source previews and renderer gate changes to the later UX batch. Backend support alone will not unlock the existing disabled Draft specification button.
+
+### Capacity and automatic behavior
+
+- **IDEA-04a · Remove** — Replace the 100 KB lifetime cutoff with bounded processing for both initial drafting and regeneration. Keep original history accessible. Creating another discussion or deleting research must never be required to shrink the Idea.
+- **IDEA-04b · Calculate** — Use the active session’s reported compaction threshold, configured model window and request limits. Reserve space for instructions, tools, attachments, output and reasoning. Prefer reported tokens. Label estimates or unknowns. Reevaluate the fixed 96 KB request ceiling against actual constraints.
+- **IDEA-04c · Scale** — Support the same Idea on smaller or larger models through different processing strategies. A single oversized attachment or first prompt needs bounded input before submission. Compaction of earlier history cannot shrink it.
+- **IDEA-04d · Delegate** — Prefer the selected harness’s native management, including provider-native behavior it coordinates. Use Cubit processing only when necessary. Keep authorized evidence retrievable after compaction.
+- **IDEA-04e · Default** — Automatically continue ordinary work through supported compaction without repeated confirmation. Preserve the unsent draft and queue a send once when safe. Allow cancellation. Never replay a possibly accepted request or write.
+- **IDEA-04f · Configure later** — Settings → Agents → Context & Compaction provides a global automatic toggle, enabled by default. Manual mode pauses Cubit-initiated compaction. State explicitly if the provider continues managing its own context.
+- **IDEA-04g · Override later** — Per provider, offer Inherit, Always enabled and Manual only where supported. Prefer provider thresholds. Scope overrides to Cubit sessions and leave global CLI configuration untouched.
+- **IDEA-04h · Control later** — Offer **Compact now** in the context indicator and Command Palette where supported. Accept preservation instructions when supported. Explain unavailable controls and offer continuation.
+- **IDEA-04i · Discover** — Track native automatic and manual compaction, disable controls, usage reporting, lifecycle events, background preparation and instruction support per runtime, version, account, model and session. Unknown capabilities must remain distinguishable from unsupported ones.
+
+### When capacity runs low
+
+- **IDEA-04j · Warn later** — In manual mode show progressive warnings against usable capacity, including the pending request. Allow sending while safe. At a known insufficient capacity, pause that send and explain the options. Avoid false precision for estimated limits.
+- **IDEA-04k · Preserve** — Keep drafts, attachments and cursor state through failures, cancellation and context exhaustion. Keep history, copying, editing and evidence inspection available.
+- **IDEA-04l · Continue** — Offer **Compact now** or **Continue in new chat**. A linked continuation carries the objective, authoritative decisions, open questions, progress, selected context and unsent prompt. Preview any additional paid handoff in manual mode. Allow a local handoff from stored records.
+- **IDEA-04m · Isolate** — **Start empty chat** creates a fresh independent provider session under the same Idea. Follow [IDEA-03](#idea-03-discuss) for deliberate source selection.
+- **IDEA-04n · Report later** — Show preparing, compacting, paused, failed and completed states where observable. Offer details and before/after usage only when measured. Keep original messages available.
+- **IDEA-04o · Optional** — Respect native background preparation. Additional speculative Cubit requests require opt-in. Discard stale preparation after relevant session, history or scope changes.
+- **IDEA-04p · Optional** — Default idle behavior to the provider’s policy. Offer idle overrides only if supported. Check active work and possible usage before additional preparation.
+- **IDEA-04q · Coordinate** — Serialize compaction for each session. Deduplicate manual, automatic and provider events. Distinguish context exhaustion from quota, authentication and output failures. Bound retries and respect Stop.
+
+### Durable evidence and Specification generation
+
+- **IDEA-04r · Preserve** — Compaction never removes original messages, attachments, citations or revisions from Cubit. Keep links to original passages and support rebuilding derived summaries.
+- **IDEA-04s · Persist** — Maintain reusable evidence with human decisions, corrections, rejections, answers, open questions, findings and provenance. Process new and affected material incrementally. Invalidate outdated summaries when relevant inputs change.
+- **IDEA-04t · Retrieve** — Supply a scoped read-only manifest and original sources through files or tools. Respect source exclusions, repository permissions and attachment sharing. Keep generation progress outside the Project checkout.
+- **IDEA-04u · Prefer** — For large Ideas on capable harnesses, let the agent retrieve evidence progressively, compact natively and resume from recorded coverage. Split oversized results by section and check cross-section consistency.
+- **IDEA-04v · Keep** — Use one direct request when the complete input and output allowance fit.
+- **IDEA-04w · Fall back** — Retain staged extraction for other providers. Preserve citations across chunks. In the future Evidence view, preview automatic, full, summarized, selected or excluded sources. Show omissions, allow corrections and rebuild from originals. Excluding a chat never revokes approved scope.
+- **IDEA-04x · Recheck** — Changing provider or model recalculates capacity and validates sharing permissions. Offer a scoped handoff, manual selection, independent chat or staying with the original provider. Never assume native session memory transfers between harnesses.
+- **IDEA-04y · Resume** — Continue the same generation after compaction. For extensive operations show estimated stages, requests, reuse and known quota separately. In manual mode offer automation for this Run only, supported pause points or staged processing.
+- **IDEA-04z · Checkpoint** — Persist completed work and source versions. Resume after cancellation, restart or quota exhaustion without repeating successful work. Reconcile uncertain outcomes and reject stale results.
+- **IDEA-04aa · Verify** — Link adopted decisions to stable requirements and evidence. Flag partial, missing, contradictory or unverifiable coverage. Support targeted regeneration and require explicit resolution of mandatory gaps before approval. Citations alone cannot prove completeness.
+- **IDEA-04ab · Keep accessible** — Always allow manual drafting for editable Ideas, even without a discussion, provider or remaining quota. Offer a local outline from adopted decisions. Keep existing revisions accessible and preserve standard review gates.
+- **IDEA-04ac · Distinguish** — Separate active conversation context, total Idea evidence and provider usage. Show which figures are reported, estimated or unavailable. A context reset does not restore subscription allowance.
+- **IDEA-04ad · Protect** — Never silently truncate authoritative records, apply a summary as a human decision or broaden access. If safe continuation is impossible, preserve progress and explain what must be resolved.
+
+### Examples to verify
+
+1. Grow a Daily Briefing Idea from 99,999 to 100,001 UTF-8 bytes across two discussions. Retain the early decision limiting the feature to Cubit-managed work. Generate and verify its requirement even after multiple compactions.
+2. Submit during native compaction, then cancel the queued send. Check that the prompt survives and no duplicate Turn starts. Repeat with manual mode and a full session.
+3. Move to a smaller model. Inspect the permitted handoff. Confirm excluded references stay excluded and no provider session state crosses accounts.
+4. Interrupt a large generation after three batches. Resume after restart, change one source and confirm only affected work is repeated. Verify missing decisions remain visible for review.
+5. With providers offline, create a local outline, edit it and save a draft. No AI request or review approval occurs.
+
+See [workflow recovery examples](execution.md#automatic-compaction-across-workflows) and [provider settings](settings.md#set-06-model-defaults).
 
 ## IDEA-05 Extract suggestions
 
@@ -310,6 +361,8 @@ Start in [Ideas](../../src/renderer/src/views/IdeasView.tsx), continue in [disco
 **Your decision** —
 
 **Discussion decision** — Offer Review sources before generation. Changing the visible discussion preserves explicit source choices. See [IDEA-03](#idea-03-discuss).
+
+**Related compaction decision** — [IDEA-04](#idea-04-evidence-budget) removes the aggregate discussion gate. Preserve edits and revision history through generation, check coverage before approval and keep manual drafting available offline.
 
 ## IDEA-09 Save and compare
 
