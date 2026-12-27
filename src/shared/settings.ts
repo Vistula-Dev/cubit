@@ -5,6 +5,7 @@ import { providerConfigSchema, providerDefaultsSchema, providerIds } from './pro
 
 export const preferenceSchema = z
   .object({
+    'agents.maxConcurrentRuns': z.number().int().min(1).max(16).default(4),
     'projects.defaultRepositoryLocation': z
       .string()
       .trim()

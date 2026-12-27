@@ -16,7 +16,7 @@ import type { SavedState } from '../persistence/SavedState.ts'
 type RunCollection = 'implementationRuns' | 'reviewRuns'
 
 interface RunHooks {
-  /** Reserves the application-wide Run slot, or throws if another Run holds it. */
+  /** Reserves application-wide Run capacity, or throws if none is available. */
   claim: (runId: string) => void
   release: (runId: string) => void
   /** Announces the Conversations of a Work Item after its Run changed outside a Turn. */

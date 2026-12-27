@@ -38,6 +38,7 @@ const preferenceCategories: {
     value: 'agents',
     label: 'Agents',
     sections: {
+      agents: 'Runs',
       conversation: 'Conversations',
       planning: 'Planning',
       implementation: 'Implementation',

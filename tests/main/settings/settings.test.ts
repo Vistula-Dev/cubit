@@ -9,11 +9,37 @@ import { openSettings } from '../../support/settings.ts'
 import { ProviderStore } from '../../../src/main/providers/ProviderStore.ts'
 import {
   defaultSettings,
+  settingsPatchSchema,
   settingsRequestSchema,
   settingsSchema
 } from '../../../src/shared/settings.ts'
 import { defaultProviderConfig } from '../../../src/shared/providers.ts'
 import { waitFor } from '../../support/waitFor.ts'
+
+test('Run capacity validates, persists through patch and JSON edits, and defaults for older files', async () => {
+  const key = 'agents.maxConcurrentRuns'
+  assert.equal(settingsSchema.parse({})[key], 4)
+  for (let value = 1; value <= 16; value++) {
+    assert.equal(settingsSchema.safeParse({ [key]: value }).success, true)
+    assert.equal(settingsPatchSchema.safeParse({ [key]: value }).success, true)
+  }
+  for (const value of [0, 17, 1.5, '4']) {
+    assert.equal(settingsSchema.safeParse({ [key]: value }).success, false)
+    assert.equal(settingsPatchSchema.safeParse({ [key]: value }).success, false)
+  }
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-settings-'))
+  try {
+    const store = await openSettings(directory)
+    await store.patch({ [key]: 16 })
+    assert.equal((await openSettings(directory)).snapshot().settings[key], 16)
+    await store.write(JSON.stringify({ [key]: 1 }), store.snapshot().text)
+    assert.equal((await openSettings(directory)).snapshot().settings[key], 1)
+    await store.write('{"search.fuzzy":false}', store.snapshot().text)
+    assert.equal((await openSettings(directory)).snapshot().settings[key], 4)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
 
 test('font preferences have independent defaults and persist selected families and manual fallbacks', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-settings-'))
