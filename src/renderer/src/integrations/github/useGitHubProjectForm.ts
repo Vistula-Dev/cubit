@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { DEFAULT_GITHUB_PUSH_TIMEOUT_MINUTES } from '../../../../shared/integrations/github/contracts'
 import type {
   GitHubBinding,
   GitHubMergeMethod
@@ -19,6 +20,7 @@ export interface GitHubProjectForm {
   baseBranch: string | null
   mergeMethod: GitHubMergeMethod
   autoMerge: boolean
+  pushTimeoutMinutes: number
   discovery: ReturnType<typeof useGitHubRepository>
   ready: boolean
   busy: boolean
@@ -27,6 +29,7 @@ export interface GitHubProjectForm {
   selectBranch: (value: string | null) => void
   selectMergeMethod: (value: GitHubMergeMethod) => void
   setAutoMerge: (value: boolean) => void
+  setPushTimeoutMinutes: (value: number) => void
   requestSave: () => void
   save: (force?: boolean) => Promise<void>
   disconnect: () => Promise<void>
@@ -42,6 +45,9 @@ export function useGitHubProjectForm({
   const [remote, setRemote] = useState(initialRemote)
   const [selection, setSelection] = useState<string | null>(binding?.baseBranch ?? null)
   const [chosenMethod, setChosenMethod] = useState(binding?.mergeMethod ?? null)
+  const [pushTimeoutMinutes, setPushTimeoutMinutes] = useState(
+    binding?.pushTimeoutMinutes ?? DEFAULT_GITHUB_PUSH_TIMEOUT_MINUTES
+  )
   const [autoMerge, setAutoMerge] = useState(binding?.autoMerge ?? false)
   const [requested, setRequested] = useState(false)
   const discovery = useGitHubRepository(projectId, remote ?? '', refreshVersion)
@@ -63,7 +69,8 @@ export function useGitHubProjectForm({
         binding?.remote === remote &&
         binding.baseBranch === baseBranch &&
         binding.mergeMethod === mergeMethod &&
-        binding.autoMerge === autoMerge)
+        binding.autoMerge === autoMerge &&
+        binding.pushTimeoutMinutes === pushTimeoutMinutes)
     )
       return
     const result = await action.run({
@@ -72,7 +79,8 @@ export function useGitHubProjectForm({
       remote: remote!,
       baseBranch: baseBranch!,
       mergeMethod,
-      autoMerge
+      autoMerge,
+      pushTimeoutMinutes
     })
     if (result) onSaved(true)
   }
@@ -98,6 +106,7 @@ export function useGitHubProjectForm({
     baseBranch,
     mergeMethod,
     autoMerge,
+    pushTimeoutMinutes,
     discovery,
     ready,
     busy: action.busy,
@@ -112,6 +121,7 @@ export function useGitHubProjectForm({
     selectBranch: setSelection,
     selectMergeMethod: setChosenMethod,
     setAutoMerge,
+    setPushTimeoutMinutes,
     requestSave: (): void => {
       if (remote) setRequested(true)
     },

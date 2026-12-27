@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useConversationDetails } from './components/conversations/useConversationDetails'
 import type { Conversation } from '../../shared/conversations'
@@ -22,7 +22,6 @@ import { useWorkbenchTabKeyboard } from './components/workbench/useWorkbenchTabK
 import { WorkbenchLayout } from './app/WorkbenchLayout'
 import { WorkbenchEditors } from './components/workbench/WorkbenchEditors'
 import { WorkbenchNavigation } from './app/WorkbenchNavigation'
-import { WorkbenchRecordsContext } from './components/workbench/workbenchRecordsContext'
 import { workbenchSupportingSections } from './app/workbenchSupportingSections'
 import { WorkbenchTabContent } from './app/WorkbenchTabContent'
 import { UnsavedTabModal } from './components/workbench/UnsavedTabModal'
@@ -116,7 +115,12 @@ export default function App(): React.JSX.Element {
   useWorkbenchTabKeyboard(tabs)
   useTabCommands(tabs)
   useEntityCommands(workbench, openNewProject)
-  const openConversation = (conversation: Conversation): void => {
+  const latest = useRef({ conversations, tabs })
+  useLayoutEffect(() => {
+    latest.current = { conversations, tabs }
+  }, [conversations, tabs])
+  const openConversation = useCallback((conversation: Conversation): void => {
+    const { conversations, tabs } = latest.current
     // The tab closes itself unless its Conversation is already listed.
     flushSync(() => conversations.remember(conversation))
     tabs.open(
@@ -124,13 +128,9 @@ export default function App(): React.JSX.Element {
       true,
       activeTabId(tabs.getSession()) ?? undefined
     )
-  }
-  const records = useMemo(
-    () => ({ conversations: conversations.conversations, workItems: projects.workItems }),
-    [conversations.conversations, projects.workItems]
-  )
+  }, [])
   return (
-    <WorkbenchRecordsContext.Provider value={records}>
+    <>
       <ConversationNavigationContext.Provider value={openConversation}>
         <TabLayout
           workbench={workbench}
@@ -147,6 +147,6 @@ export default function App(): React.JSX.Element {
       <WorkbenchNotices workbench={workbench} />
       <GitHubProjectSync projectIds={openProjectIds(workbench)} />
       <ModelRecommendationPrompt />
-    </WorkbenchRecordsContext.Provider>
+    </>
   )
 }

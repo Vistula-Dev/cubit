@@ -1,7 +1,7 @@
 import { Button, Group, Popover, ScrollArea, Stack, Text } from '@mantine/core'
 import { LightningIcon } from '@phosphor-icons/react'
 import type { Editor } from '@tiptap/react'
-import { useEffect, useId, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useMemo, useState } from 'react'
 import type { ConversationSkill } from '../../../../shared/conversations'
 import { searchSkills, skillTrigger, type SkillTrigger } from './skillSearch'
 import { useConversationSkills, type SkillContext } from './useConversationSkills'
@@ -38,24 +38,30 @@ function useSkillAutocomplete(
         .off('blur', update)
     }
   }, [editor])
-  const options = searchSkills(skills, trigger?.query ?? '')
+  const opened = !!trigger && !dismissed && !disabled
+  const options = useMemo(
+    () => (opened ? searchSkills(skills, trigger!.query) : []),
+    [opened, skills, trigger]
+  )
   const foundIndex = options.findIndex(({ id }) => id === activeName)
   const index = foundIndex < 0 ? 0 : foundIndex
-  const opened = !!trigger && !dismissed && !disabled
-  const select = (skill: ConversationSkill): void => {
-    if (!trigger) return
-    editor
-      .chain()
-      .focus()
-      .insertContentAt({ from: trigger.from, to: trigger.to }, [
-        {
-          type: 'skillMention',
-          attrs: { name: skill.name, id: skill.id, scope: skill.scope, path: skill.path }
-        },
-        { type: 'text', text: ' ' }
-      ])
-      .run()
-  }
+  const select = useCallback(
+    (skill: ConversationSkill): void => {
+      if (!trigger) return
+      editor
+        .chain()
+        .focus()
+        .insertContentAt({ from: trigger.from, to: trigger.to }, [
+          {
+            type: 'skillMention',
+            attrs: { name: skill.name, id: skill.id, scope: skill.scope, path: skill.path }
+          },
+          { type: 'text', text: ' ' }
+        ])
+        .run()
+    },
+    [editor, trigger]
+  )
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (
@@ -79,7 +85,7 @@ function useSkillAutocomplete(
     const element = editor.view.dom
     element.addEventListener('keydown', onKeyDown, true)
     return () => element.removeEventListener('keydown', onKeyDown, true)
-  })
+  }, [editor, opened, options, index, select])
   return { opened, options, index, select, setActiveName }
 }
 
@@ -109,7 +115,7 @@ function SkillOption({
       fullWidth
       variant="subtle"
       onMouseDown={(event) => event.preventDefault()}
-      onMouseMove={onHighlight}
+      onMouseEnter={onHighlight}
       onClick={onSelect}
       className={`!h-auto !min-w-0 !max-w-full !justify-start !rounded-lg !px-3 !py-2 !text-foreground ${active ? '!bg-foreground/15' : '!bg-transparent hover:!bg-foreground/10'}`}
       classNames={{ inner: '!min-w-0', label: '!min-w-0 !flex-1 !text-left' }}
@@ -185,12 +191,10 @@ function SkillMenuContent({
 
 export function SkillMenu({
   editor,
-  context,
-  children
+  context
 }: {
   editor: Editor
   context: SkillContext
-  children: ReactNode
 }): React.JSX.Element {
   const catalog = useConversationSkills(context)
   const menu = useSkillAutocomplete(editor, catalog.skills, context.disabled)
@@ -223,7 +227,7 @@ export function SkillMenu({
       styles={{ dropdown: { boxShadow: '0 12px 36px var(--color-background)' } }}
     >
       <Popover.Target>
-        <div>{children}</div>
+        <div className="pointer-events-none absolute inset-0" aria-hidden />
       </Popover.Target>
       <Popover.Dropdown>
         <SkillMenuContent menu={menu} catalog={catalog} id={id} />

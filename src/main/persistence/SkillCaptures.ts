@@ -28,12 +28,12 @@ export class SkillCaptures {
     const text = JSON.stringify(skillFilesSchema.parse(files))
     const digest = digestOf(text)
     const path = this.path(digest)
-    try {
-      if ((await readFile(path, 'utf8')) !== text) throw new Error('Invalid stored skill capture.')
-    } catch (error) {
+    const stored = await readFile(path, 'utf8').catch((error) => {
       if (errorCode(error) !== 'ENOENT') throw error
-      await writeFileAtomically(path, text)
-    }
+      return null
+    })
+    // The digest names the content, so a file that differs is damaged.
+    if (stored !== text) await writeFileAtomically(path, text)
     return digest
   }
 

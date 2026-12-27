@@ -211,6 +211,24 @@ test('fatal error reports survive restart without a duplicate unexpected-shutdow
   }
 })
 
+test('startup deletes report files that the index does not list and keeps the others', async () => {
+  const f = await fixture()
+  try {
+    await f.service.capture('app-error', 'listed')
+    const { id } = f.service.snapshot().reports[0]
+    await f.service.closeClean()
+    const reports = join(f.path, 'diagnostics', 'reports')
+    await writeFile(join(reports, `${randomUUID()}.json`), '{}')
+    const next = f.create()
+    await next.initialize()
+    assert.deepEqual(await readdir(reports), [`${id}.json`])
+    assert.equal((await next.report(id)).error, 'listed')
+    await next.closeClean()
+  } finally {
+    await f.cleanup()
+  }
+})
+
 test('corrupt diagnostic storage stays visible without overwriting it or recursing', async () => {
   const f = await fixture()
   try {

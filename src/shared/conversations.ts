@@ -305,6 +305,8 @@ export const conversationRequestSchema = z.union([
         z
           .object({
             projectId: id,
+            /** Chosen by the sender, so that it can follow the Conversation while its Turn starts. */
+            newConversationId: id.optional(),
             prompt,
             target: conversationModelTargetSchema.optional(),
             ...sendOptions

@@ -1,5 +1,5 @@
 import { Stack, Text, Title } from '@mantine/core'
-import { lazy, Suspense, useCallback } from 'react'
+import { lazy, memo, Suspense, useCallback } from 'react'
 import type { ConversationSummary } from '../../../shared/conversations'
 import type { TabContent, WorkbenchTab } from '../models/workbenchTabs'
 import type { WorkItem } from '../models/WorkItem'
@@ -9,6 +9,10 @@ import type { ConversationSelection } from '../components/conversations/useConve
 import type { SupportingPanelSection } from '../components/workbench/supportingPanelContext'
 import type { RegisterIdeaSections, Workbench } from './useWorkbench'
 import type { WorkItemConversationIds } from '../components/workItems/WorkItemConversations'
+import { ideaStore, projectStore, workItemStore } from '../components/workbench/entityStores'
+import { useEntity } from '../components/workbench/useEntityStore'
+import { useTabActive } from '../components/workbench/tabContext'
+import { sameWorkbenchTabContent } from './sameWorkbenchTabContent'
 
 const IdeaView = lazy(() => import('../views/IdeaView'))
 const KanbanView = lazy(() => import('../views/KanbanView'))
@@ -71,7 +75,8 @@ function IdeaTab({
     (sections: SupportingPanelSection[] | null) => onSections(viewId, sections),
     [onSections, viewId]
   )
-  const idea = ideas.ideas.find(({ id }) => id === props.entityId)
+  const active = useTabActive()
+  const idea = useEntity(ideaStore, props.entityId, active)
   return idea ? (
     <IdeaView
       idea={idea}
@@ -89,6 +94,8 @@ function ConversationTab(
   props: TabProps & { conversationId: string | null; projectId: string | null }
 ): React.JSX.Element {
   const { projects, tabs } = props.workbench
+  const active = useTabActive()
+  const project = useEntity(projectStore, props.projectId ?? '', active)
   const { adoptConversation } = tabs
   const tabId = props.tab.id
   const onSelectionChange = useCallback(
@@ -100,7 +107,7 @@ function ConversationTab(
   return (
     <ConversationView
       conversationId={props.conversationId}
-      project={projects.projects.find(({ id }) => id === props.projectId)}
+      project={project}
       onConversationChange={onSelectionChange}
       onOpenWorkItem={(entityId) => {
         if (projects.workItems.some(({ id }) => id === entityId))
@@ -112,7 +119,8 @@ function ConversationTab(
 
 function ProjectTab(props: EntityTabProps): React.JSX.Element | null {
   const { projects, workItems, createWorkItem, moveWorkItem } = props.workbench.projects
-  const project = projects.find(({ id }) => id === props.entityId)
+  const active = useTabActive()
+  const project = useEntity(projectStore, props.entityId, active)
   return project ? (
     <KanbanView
       project={project}
@@ -129,8 +137,9 @@ function ProjectTab(props: EntityTabProps): React.JSX.Element | null {
 }
 
 function ProjectEditorTab(props: EntityTabProps): React.JSX.Element | null {
-  const { projects, editProject, deleteProject } = props.workbench.projects
-  const project = projects.find(({ id }) => id === props.entityId)
+  const { editProject, deleteProject } = props.workbench.projects
+  const active = useTabActive()
+  const project = useEntity(projectStore, props.entityId, active)
   return project ? (
     <ProjectEditorView
       project={project}
@@ -143,7 +152,8 @@ function ProjectEditorTab(props: EntityTabProps): React.JSX.Element | null {
 
 function WorkItemTab(props: EntityTabProps): React.JSX.Element | null {
   const { projects, ideas, conversations } = props.workbench
-  const workItem = projects.workItems.find(({ id }) => id === props.entityId)
+  const active = useTabActive()
+  const workItem = useEntity(workItemStore, props.entityId, active)
   if (!workItem) return null
   const { projectId } = workItem
   return (
@@ -213,12 +223,13 @@ function TabContentView({
   }
 }
 
-export function WorkbenchTabContent(
-  props: Parameters<typeof TabContentView>[0]
-): React.JSX.Element {
+function WorkbenchTabContentView(props: Parameters<typeof TabContentView>[0]): React.JSX.Element {
   return (
     <Suspense fallback={<Text p="md">Loading view...</Text>}>
       <TabContentView {...props} />
     </Suspense>
   )
 }
+
+// Keep unrelated records from invalidating tabs while preserving their local editor state.
+export const WorkbenchTabContent = memo(WorkbenchTabContentView, sameWorkbenchTabContent)

@@ -1,6 +1,7 @@
 import type { ConversationModelTarget } from '../../../../../shared/modelTargets'
 import { replyError } from '../../../../../shared/actionReply'
-import { useWorkbenchRecords } from '../../workbench/workbenchRecordsContext'
+import { conversationStore } from '../../workbench/entityStores'
+import { useCallback, useSyncExternalStore } from 'react'
 import type { ReportError } from '../useConversation'
 import { useConversationAction } from '../useConversationAction'
 import { StartReviewModal } from './StartReviewModal'
@@ -68,7 +69,22 @@ function useImplementationActions(
   review: ConversationSummary | undefined
 } {
   const openConversation = useOpenConversation()
-  const { conversations } = useWorkbenchRecords()
+  const tabActive = useTabActive()
+  const subscribe = useCallback(
+    (listener: () => void) => (tabActive ? conversationStore.subscribe(listener) : () => {}),
+    [tabActive]
+  )
+  const getReview = useCallback(
+    () =>
+      conversationStore
+        .getSnapshot()
+        .find(
+          ({ purpose, workItemId }) =>
+            purpose === 'review' && workItemId === conversation.workItemId
+        ),
+    [conversation.workItemId]
+  )
+  const review = useSyncExternalStore(subscribe, getReview)
   const { changes, error: changesError, clear } = useImplementationChanges(conversation)
   const action = useConversationAction(onError)
   const reviewStart = useConversationAction()
@@ -90,9 +106,7 @@ function useImplementationActions(
     resume: async () => {
       if (await action.run({ action: 'retryImplementation', conversationId })) clear()
     },
-    review: conversations.find(
-      ({ purpose, workItemId }) => purpose === 'review' && workItemId === conversation.workItemId
-    )
+    review
   }
 }
 

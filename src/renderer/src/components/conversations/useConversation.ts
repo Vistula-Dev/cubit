@@ -1,3 +1,4 @@
+import { preserveUnchangedTurns } from '../../utils/preserveUnchangedTurns'
 import { watchConversation } from './useConversationDetails'
 import {
   type ConversationModelTarget,
@@ -15,7 +16,7 @@ import {
   type ConversationTurn,
   type PermissionDecision
 } from '../../../../shared/conversations'
-import { useTabValue } from '../workbench/tabContext'
+import { useTabActive, useTabValue } from '../workbench/tabContext'
 
 type OpenConversationRequest = Extract<
   ConversationRequest,
@@ -122,7 +123,7 @@ export function useConversation(
         reportError(replyError(reply))
         if (!reply.ok) return reply.error
         if (reply.conversation) {
-          setConversation(reply.conversation)
+          setConversation((previous) => preserveUnchangedTurns(previous, reply.conversation))
           if (input.action === 'send')
             selectionChanged.current({
               conversationId: reply.conversation.id,
@@ -138,16 +139,23 @@ export function useConversation(
     [reportError]
   )
 
+  const visible = useTabActive()
   useEffect(() => {
-    if (!conversationId) return
+    if (!conversationId || !visible) return
     return watchConversation(conversationId, (reply) => {
-      if (reply.ok) setConversation(reply.conversation)
+      if (reply.ok)
+        setConversation((previous) => preserveUnchangedTurns(previous, reply.conversation))
       else setFailure({ message: reply.error })
     })
-  }, [conversationId])
+  }, [conversationId, visible])
 
+  const permissionRequest = useRef({ conversation, request })
+  useEffect(() => {
+    permissionRequest.current = { conversation, request }
+  }, [conversation, request])
   const respondToPermission = useCallback(
     async (activityId: string, decision: PermissionDecision): Promise<void> => {
+      const { conversation, request } = permissionRequest.current
       if (conversation)
         await request({
           action: 'respondToPermission',
@@ -156,7 +164,7 @@ export function useConversation(
           decision
         })
     },
-    [conversation, request]
+    []
   )
 
   const turns = conversation?.turns ?? []
@@ -182,6 +190,19 @@ export function useConversation(
         return Promise.resolve(message)
       }
       const selectedId = conversationId ?? conversation?.id
+      const newConversationId = crypto.randomUUID()
+      // A new Conversation is shown from its first event, so that it can be stopped while its Turn
+      // starts, and so that a retry continues it if the start fails.
+      let adopted = false
+      const unwatch = selectedId
+        ? undefined
+        : watchConversation(newConversationId, (reply) => {
+            if (adopted || !reply.ok || !reply.conversation) return
+            adopted = true
+            const { id, projectId } = reply.conversation
+            setConversation((previous) => preserveUnchangedTurns(previous, reply.conversation))
+            selectionChanged.current({ conversationId: id, projectId })
+          })
       setStarting({
         turn: startingTurn(prompt, options.attachments),
         previousTurnId: latestTurnId
@@ -192,11 +213,15 @@ export function useConversation(
           : {
               action: 'send',
               projectId: projectId!,
+              newConversationId,
               prompt,
               target: draftTarget ?? undefined,
               ...options
             }
-      ).finally(() => setStarting(null))
+      ).finally(() => {
+        unwatch?.()
+        setStarting(null)
+      })
     },
     restartMethod: async () => {
       if (conversation) await request({ action: 'restartMethod', conversationId: conversation.id })

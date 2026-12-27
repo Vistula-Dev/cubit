@@ -1,5 +1,6 @@
-import { readdirSync, readFileSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
 import babel from '@babel/core'
 
 interface CompilerBailout {
@@ -21,10 +22,51 @@ interface PerfBudgets {
   }
 }
 
+interface FileCacheEntry {
+  hash: string
+  compiledCount: number
+  bailouts: CompilerBailout[]
+}
+
+interface CompilerCache {
+  version: string
+  files: Record<string, FileCacheEntry>
+}
+
 const rootDir = resolve(import.meta.dirname, '../..')
 const rendererSrcDir = join(rootDir, 'src', 'renderer', 'src')
 const budgetsPath = join(rootDir, 'perf-budgets.json')
+const cachePath = join(rootDir, 'node_modules', '.cache', 'react-compiler', 'cache.json')
 const jsonMode = process.argv.includes('--json')
+const noCache = process.argv.includes('--no-cache')
+
+function readPackageVersion(packageName: string): string {
+  const pkgPath = join(rootDir, 'node_modules', ...packageName.split('/'), 'package.json')
+  if (!existsSync(pkgPath)) return 'unknown'
+  const parsed = JSON.parse(readFileSync(pkgPath, 'utf8')) as { version?: string }
+  return parsed.version ?? 'unknown'
+}
+
+function loadCache(version: string): Record<string, FileCacheEntry> {
+  if (noCache || !existsSync(cachePath)) return {}
+  try {
+    const parsed = JSON.parse(readFileSync(cachePath, 'utf8')) as CompilerCache
+    if (parsed.version !== version || typeof parsed.files !== 'object' || !parsed.files) return {}
+    return parsed.files
+  } catch {
+    return {}
+  }
+}
+
+function saveCache(version: string, files: Record<string, FileCacheEntry>): void {
+  if (noCache) return
+  try {
+    mkdirSync(dirname(cachePath), { recursive: true })
+    writeFileSync(cachePath, JSON.stringify({ version, files }), 'utf8')
+  } catch {
+    // Cache writes are best-effort; never fail the check over cache I/O.
+  }
+}
 
 function collectSourceFiles(dir: string): string[] {
   const files: string[] = []
@@ -47,13 +89,30 @@ const budgets = JSON.parse(readFileSync(budgetsPath, 'utf8')) as PerfBudgets
 const maxBailouts = budgets.reactCompiler?.maxBailouts ?? 0
 const targetIssue = budgets.reactCompiler?.targetIssue ?? ''
 
+const cacheVersion = `${readPackageVersion('@babel/core')}|${readPackageVersion('babel-plugin-react-compiler')}`
+const previousCache = loadCache(cacheVersion)
+const nextCache: Record<string, FileCacheEntry> = {}
+
 const files = collectSourceFiles(rendererSrcDir)
 let compiledCount = 0
+let cacheHits = 0
 const bailouts: CompilerBailout[] = []
 
 for (const filePath of files) {
   const code = readFileSync(filePath, 'utf8')
   const relPath = relative(rootDir, filePath).replaceAll('\\', '/')
+  const hash = createHash('sha256').update(code).digest('hex')
+  const cached = previousCache[relPath]
+  if (cached && cached.hash === hash) {
+    cacheHits++
+    compiledCount += cached.compiledCount
+    bailouts.push(...cached.bailouts)
+    nextCache[relPath] = cached
+    continue
+  }
+
+  let fileCompiledCount = 0
+  const fileBailouts: CompilerBailout[] = []
   babel.transformSync(code, {
     filename: filePath,
     babelrc: false,
@@ -69,10 +128,10 @@ for (const filePath of files) {
           logger: {
             logEvent(_filename: string | null, event: CompilerEvent): void {
               if (event.kind === 'CompileSuccess') {
-                compiledCount++
+                fileCompiledCount++
               } else if (event.kind === 'CompileError') {
                 const loc = event.fnLoc?.start ?? event.detail?.loc?.start
-                bailouts.push({
+                fileBailouts.push({
                   file: relPath,
                   line: loc?.line ?? null,
                   reason: event.detail?.reason ?? event.detail?.description ?? 'CompileError'
@@ -84,7 +143,13 @@ for (const filePath of files) {
       ]
     ]
   })
+
+  compiledCount += fileCompiledCount
+  bailouts.push(...fileBailouts)
+  nextCache[relPath] = { hash, compiledCount: fileCompiledCount, bailouts: fileBailouts }
 }
+
+saveCache(cacheVersion, nextCache)
 
 const passed = bailouts.length <= maxBailouts
 
@@ -94,6 +159,7 @@ if (jsonMode) {
       {
         passed,
         filesScanned: files.length,
+        cacheHits,
         compiledFunctions: compiledCount,
         bailoutCount: bailouts.length,
         maxBailouts,
@@ -106,7 +172,7 @@ if (jsonMode) {
   )
 } else {
   console.log(
-    `React Compiler check: ${compiledCount} compiled across ${files.length} files, ${bailouts.length} bailout(s) (budget: <= ${maxBailouts}${targetIssue ? `, target 0 in ${targetIssue}` : ''})`
+    `React Compiler check: ${compiledCount} compiled across ${files.length} files (${cacheHits} cached), ${bailouts.length} bailout(s) (budget: <= ${maxBailouts}${targetIssue ? `, target 0 in ${targetIssue}` : ''})`
   )
   if (bailouts.length > 0) {
     for (const item of bailouts) {

@@ -910,7 +910,8 @@ test('GitHub branch status follows the remote branch in the main window and side
       remote: 'origin',
       baseBranch: 'dev',
       mergeMethod: 'squash',
-      autoMerge: false
+      autoMerge: false,
+      pushTimeoutMinutes: 2
     })
     if (!bound.ok) throw new Error(bound.error)
   })
@@ -1000,7 +1001,8 @@ test('a merge on GitHub completes the Work Item with only the board open', async
       remote: 'origin',
       baseBranch: 'dev',
       mergeMethod: 'squash',
-      autoMerge: false
+      autoMerge: false,
+      pushTimeoutMinutes: 2
     })
     if (!bound.ok) throw new Error(bound.error)
     const linked = await github.request({

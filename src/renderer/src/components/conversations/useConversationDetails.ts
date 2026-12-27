@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Conversation, ConversationReply } from '../../../../shared/conversations'
+import { useTabActive } from '../workbench/tabContext'
 import { unavailableMessage } from '../../utils/useTrackedRequest'
 
 type DetailListener = (reply: ConversationReply<'read'>) => void
@@ -51,6 +52,7 @@ export function watchConversation(conversationId: string, listener: DetailListen
 }
 
 export function useConversationDetails(ids: string[]): Conversation[] {
+  const visible = useTabActive()
   const [details, setDetails] = useState<Conversation[]>([])
   const key = ids.join(',')
   const [selection, setSelection] = useState(key)
@@ -59,7 +61,7 @@ export function useConversationDetails(ids: string[]): Conversation[] {
     setDetails([])
   }
   useEffect(() => {
-    const selected = key ? key.split(',') : []
+    const selected = visible && key ? key.split(',') : []
     const releases = selected.map((id) =>
       watchConversation(id, (reply) => {
         if (!reply.ok || !reply.conversation) return
@@ -68,6 +70,6 @@ export function useConversationDetails(ids: string[]): Conversation[] {
       })
     )
     return () => releases.forEach((release) => release())
-  }, [key])
+  }, [key, visible])
   return ids.flatMap((id) => details.filter((item) => item.id === id))
 }

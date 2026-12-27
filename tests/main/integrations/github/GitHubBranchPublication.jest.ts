@@ -104,7 +104,10 @@ async function fixture(): Promise<BranchPublicationFixture> {
     owner: 'octocat',
     repository: 'repo',
     remote: 'origin',
-    baseBranch: 'main'
+    baseBranch: 'main',
+    mergeMethod: 'squash',
+    autoMerge: false,
+    pushTimeoutMinutes: 7
   }
   await store.update((document) => ({ ...document, projects: { [projectId]: binding } }))
   let accountId = 1
@@ -324,7 +327,7 @@ test('automatic publication is optional, runs in the background, and does not pu
   await started
   await f.publish()
   expect(create).toHaveBeenCalledTimes(1)
-  expect(create).toHaveBeenCalledWith(f.cwd, f.remote, f.branch, f.base)
+  expect(create).toHaveBeenCalledWith(f.cwd, f.remote, f.branch, f.base, 7)
 })
 
 test('configuration and identity failures preserve local work and never claim verified absence', async () => {

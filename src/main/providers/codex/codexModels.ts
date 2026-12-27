@@ -2,12 +2,14 @@ import type { ProviderModel } from '../../../shared/providers.ts'
 import { UserFacingError } from '../../UserFacingError.ts'
 import type { OwnedProcess } from '../OwnedProcess.ts'
 import { modelsPageSchema } from '../runtimeMessages.ts'
+import { readCodexContextConfig } from './codexContext.ts'
 
 /** Reads every page of the Codex model catalog and lists its default model first. */
 export async function listCodexModels(
   process: Pick<OwnedProcess, 'request'>,
   signal: AbortSignal
 ): Promise<ProviderModel[]> {
+  const { window } = await readCodexContextConfig(process, undefined, signal)
   const models = new Map<string, ProviderModel>()
   const cursors = new Set<string>()
   let count = 0
@@ -36,7 +38,7 @@ export async function listCodexModels(
           fileReferences: true,
           imageMimeTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'],
           maxContextTokens: null,
-          configuredContextTokens: null
+          configuredContextTokens: window ?? null
         }
       })
     count += page.data.length

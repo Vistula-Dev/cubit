@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { ConversationSummary } from '../../../shared/conversations'
 import { ConfirmationModal } from '../components/ConfirmationModal'
 import { RenameConversationModal } from '../components/conversations/RenameConversationModal'
@@ -21,6 +21,14 @@ export function WorkbenchNavigation({
   const [deleting, setDeleting] = useState<ConversationSummary | null>(null)
   const { projects, ideas, tabs } = workbench
   const { conversations, rename, remove } = workbench.conversations
+  const ideaConversations = useMemo(
+    () => conversations.filter(({ projectId }) => projectId === null),
+    [conversations]
+  )
+  const projectConversations = useMemo(
+    () => conversations.filter(({ projectId }) => projectId !== null),
+    [conversations]
+  )
   const renaming = conversations.find(({ id }) => id === renamingId)
   const active = activeContext(workbench)
   const content = active.tab?.content
@@ -30,8 +38,8 @@ export function WorkbenchNavigation({
     <>
       <Sidebar
         ideas={ideas.ideas}
-        ideaConversations={conversations.filter(({ projectId }) => projectId === null)}
-        conversations={conversations.filter(({ projectId }) => projectId !== null)}
+        ideaConversations={ideaConversations}
+        conversations={projectConversations}
         projects={projects.projects}
         workItems={projects.workItems}
         currentIdeaId={selected('idea')}

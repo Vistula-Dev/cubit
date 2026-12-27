@@ -1,4 +1,5 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { rmSync } from 'node:fs'
+import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
@@ -12,15 +13,35 @@ export interface TemporaryRepository {
   commit: (message: string) => Promise<string>
 }
 
+let templateRepoPromise: Promise<string> | undefined
+
+function getTemplateRepository(): Promise<string> {
+  if (!templateRepoPromise) {
+    templateRepoPromise = (async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'cubit-repo-template-'))
+      process.once('exit', () => {
+        try {
+          rmSync(dir, { recursive: true, force: true })
+        } catch {
+          // Best-effort temp cleanup at process exit.
+        }
+      })
+      await git(dir, ['init', '-b', 'main'])
+      await git(dir, ['config', 'user.name', 'Test'])
+      await git(dir, ['config', 'user.email', 'test@example.com'])
+      await git(dir, ['config', 'core.autocrlf', 'false'])
+      return dir
+    })()
+  }
+  return templateRepoPromise
+}
+
 /** An empty repository on `main` that is removed after the test. */
 export async function temporaryRepository(t: TestContext): Promise<TemporaryRepository> {
   const cwd = await mkdtemp(join(tmpdir(), 'cubit-repository-'))
   t.after(() => rm(cwd, { recursive: true, force: true, maxRetries: 3 }))
+  await cp(await getTemplateRepository(), cwd, { recursive: true })
   const run = (...args: string[]): Promise<string> => git(cwd, args)
-  await run('init', '-b', 'main')
-  await run('config', 'user.name', 'Test')
-  await run('config', 'user.email', 'test@example.com')
-  await run('config', 'core.autocrlf', 'false')
   return {
     cwd,
     git: run,

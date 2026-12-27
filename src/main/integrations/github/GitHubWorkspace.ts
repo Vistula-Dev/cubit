@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { DEFAULT_GITHUB_PUSH_TIMEOUT_MINUTES } from '../../../shared/integrations/github/contracts.ts'
 import type {
   GitHubApproval,
   GitHubCommit,
@@ -7,6 +8,8 @@ import type {
 import { parseGitNumstat } from './parseGitNumstat.ts'
 import { git, parseGitHubRemote, remoteOptions } from '../../repository/git.ts'
 import { GitHubError } from './GitHubError.ts'
+
+class PushTimeoutError extends Error {}
 
 export class GitHubWorkspace {
   async pushTarget(cwd: string, binding: GitHubBinding): Promise<string> {
@@ -53,10 +56,11 @@ export class GitHubWorkspace {
     cwd: string,
     target: string,
     branch: string,
-    baseCommit: string
+    baseCommit: string,
+    timeoutMinutes = DEFAULT_GITHUB_PUSH_TIMEOUT_MINUTES
   ): Promise<void> {
     try {
-      await git(
+      await this.pushGit(
         cwd,
         [
           'push',
@@ -66,9 +70,10 @@ export class GitHubWorkspace {
           target,
           `${baseCommit}:refs/heads/${branch}`
         ],
-        remoteOptions()
+        timeoutMinutes
       )
     } catch (cause) {
+      if (cause instanceof PushTimeoutError) throw this.timeoutError(timeoutMinutes, cause)
       throw new GitHubError(
         'Branch publication did not complete. Check Git credentials, push hooks, network, and whether this branch already exists. For HTTPS credentials, run gh auth setup-git. Refresh before retrying; local work is preserved.',
         'failed',
@@ -148,7 +153,7 @@ export class GitHubWorkspace {
 
   async push(cwd: string, approval: GitHubApproval): Promise<void> {
     try {
-      await git(
+      await this.pushGit(
         cwd,
         [
           'push',
@@ -157,14 +162,39 @@ export class GitHubWorkspace {
           approval.binding.remote,
           `${approval.headCommit}:refs/heads/${approval.branch}`
         ],
-        remoteOptions()
+        approval.binding.pushTimeoutMinutes ?? DEFAULT_GITHUB_PUSH_TIMEOUT_MINUTES
       )
     } catch (cause) {
+      if (cause instanceof PushTimeoutError)
+        throw this.timeoutError(
+          approval.binding.pushTimeoutMinutes ?? DEFAULT_GITHUB_PUSH_TIMEOUT_MINUTES,
+          cause
+        )
       throw new GitHubError(
         'Push did not complete. Check Git credentials, local push hooks, network, and non-fast-forward changes. For GitHub CLI HTTPS credentials, run gh auth setup-git. The remote may already have received the commit; refresh before retrying. Cubit never force-pushes.',
         'failed',
         { cause }
       )
     }
+  }
+  private async pushGit(cwd: string, args: string[], timeoutMinutes: number): Promise<void> {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMinutes * 60_000)
+    try {
+      await git(cwd, args, { ...remoteOptions(0), signal: controller.signal })
+    } catch (cause) {
+      if (controller.signal.aborted) throw new PushTimeoutError('Push timed out', { cause })
+      throw cause
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  private timeoutError(minutes: number, cause: unknown): GitHubError {
+    return new GitHubError(
+      `Push timed out after reaching the configured limit of ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}. If a longer push routine is expected, increase the limit in Project GitHub settings. The remote may already have received the commit; refresh before retrying. Local work is preserved.`,
+      'failed',
+      { cause }
+    )
   }
 }

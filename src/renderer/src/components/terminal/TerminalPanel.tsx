@@ -57,8 +57,8 @@ function TerminalPane({
     return () => instance.unmount()
   }, [instance])
   useEffect(() => {
+    instance.setVisible(visible)
     if (visible) {
-      instance.fit()
       if (active) instance.terminal.focus()
     }
   }, [instance, active, visible])

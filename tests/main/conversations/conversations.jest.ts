@@ -884,6 +884,37 @@ describe('public Conversation contract', () => {
     }
   })
 
+  test('announces a new Conversation under the id its sender chose, and continues it after a failed start', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-id-'))
+    const projectId = crypto.randomUUID()
+    const newConversationId = crypto.randomUUID()
+    const persistence = temporaryPersistence()
+    await saveProject(persistence, projectId, repository)
+    const events: ConversationEvent[] = []
+    const service = createConversationService({
+      persistence,
+      executionDirectory: async () => repository,
+      connect: async () => {
+        throw new Error('Provider is down.')
+      },
+      emit: (event) => events.push(event)
+    })
+    const send = { action: 'send', prompt: 'immediate' } as const
+    try {
+      const first = await service.request({ ...send, projectId, newConversationId })
+      expect(first.ok).toBe(false)
+      expect(events[0].conversation).toMatchObject({ id: newConversationId, status: 'starting' })
+      expect((await service.request({ ...send, projectId, newConversationId })).ok).toBe(false)
+      expect(events.at(-1)?.conversation.turns).toHaveLength(1)
+      await service.request({ ...send, conversationId: newConversationId })
+      const list = await service.request({ action: 'list', projectId })
+      expect(list.ok && list.conversations.map(({ id }) => id)).toEqual([newConversationId])
+      expect(events.at(-1)?.conversation.turns).toHaveLength(2)
+    } finally {
+      await rm(repository, { recursive: true, force: true })
+    }
+  })
+
   test('retains validated activity and runtime reasoning summaries', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-activity-'))
     const projectId = crypto.randomUUID()

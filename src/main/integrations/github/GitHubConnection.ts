@@ -94,7 +94,8 @@ export class GitHubConnection {
       remote: request.remote,
       baseBranch: request.baseBranch,
       mergeMethod: request.mergeMethod,
-      autoMerge: request.autoMerge
+      autoMerge: request.autoMerge,
+      pushTimeoutMinutes: request.pushTimeoutMinutes
     }
     if ((await this.client.account()).id !== account.id)
       throw new GitHubError('GitHub CLI account changed. Connect the repository again.')

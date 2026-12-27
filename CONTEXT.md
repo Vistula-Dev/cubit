@@ -168,8 +168,9 @@ _Avoid_: Guessed monetary cost, unbounded retry loop
 ## Current Invariants
 
 **Execution Slot**:
-The MVP permits one active Run application-wide. User-configurable concurrency is a later product
-capability, not part of the current Run contract.
+Work Item Runs share an application-wide capacity, configurable from 1 to 16 and defaulting to 4.
+Lowering the limit leaves active Runs uninterrupted and prevents new claims until capacity is available.
+Project and Idea Conversations do not consume this capacity.
 _Avoid_: Per-modal runner, implicit global lock
 
 **MVP Workflow**:

@@ -102,10 +102,11 @@ export class RuntimeConversation {
     emit: ChangeListener,
     saved?: ConversationRecord,
     initialTarget: ConversationModelTarget | null = null,
-    emitStream: (event: ConversationStreamEvent) => void = () => {}
+    emitStream: (event: ConversationStreamEvent) => void = () => {},
+    newId: string = randomUUID()
   ) {
     this.record = saved ?? {
-      id: randomUUID(),
+      id: newId,
       projectId,
       title: 'New Conversation',
       titleIsCustom: false,

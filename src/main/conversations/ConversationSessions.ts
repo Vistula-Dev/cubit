@@ -81,7 +81,8 @@ export class ConversationSessions {
   create(
     projectId: string | null,
     saved?: ConversationRecord,
-    target: Conversation['target'] = this.dependencies.defaultTarget()
+    target: Conversation['target'] = this.dependencies.defaultTarget(),
+    newId?: string
   ): RuntimeConversation {
     return new RuntimeConversation(
       projectId,
@@ -96,7 +97,8 @@ export class ConversationSessions {
       },
       saved,
       target,
-      this.dependencies.emitStream
+      this.dependencies.emitStream,
+      newId
     )
   }
 

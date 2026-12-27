@@ -272,6 +272,27 @@ test('stopping a runtime also terminates its child processes', async () => {
   }
 })
 
+test('Codex is busy from the start of a Turn until it ends', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'cubit-codex-busy-'))
+  const process = startFakeCodex('conversations', cwd)
+  try {
+    await process.initialize(AbortSignal.timeout(10_000))
+    const conversation = new RuntimeConversation(null, () => {})
+    await conversation.send({
+      prompt: 'stop',
+      cwd,
+      connect: async () => ({ process }),
+      permission: 'restricted'
+    })
+    assert.equal(process.busy, true)
+    await conversation.stop()
+    assert.equal(process.busy, false)
+  } finally {
+    await process.stop()
+    await rm(cwd, { recursive: true, force: true })
+  }
+})
+
 test('Codex reaches the network only in writing Turns that ask first or never ask', async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'cubit-codex-network-'))
   const process = startFakeCodex('sandboxPolicy', cwd)
@@ -291,6 +312,7 @@ test('Codex reaches the network only in writing Turns that ask first or never as
         permission
       })
       await waitFor(() => conversation.projection().turns.at(-1)?.status === 'completed')
+      assert.equal(process.busy, false)
       const { policy, config } = JSON.parse(conversation.projection().turns.at(-1)!.assistantText)
       assert.equal(policy.type, type, permission)
       assert.equal(policy.networkAccess, networkAccess, permission)

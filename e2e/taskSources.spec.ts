@@ -128,12 +128,11 @@ test('ClickUp journey connects, previews publication and import, and retains off
   })
   await details.getByRole('button', { name: 'Retry approved edit', exact: true }).click()
   await expect(details.getByLabel('Pending ClickUp edit')).toContainText('conflict')
-  await expect(details.getByLabel('Cubit description', { exact: true })).toContainText(
-    'It has not been adopted for execution.'
-  )
   const scopeCard = details.getByRole('region', { name: 'Cubit description', exact: true })
   await expect(scopeCard.locator('details')).not.toHaveAttribute('open')
+  await expect(scopeCard.locator('[aria-label="Retained Cubit description"]')).toHaveCount(0)
   await scopeCard.locator('summary').click()
+  await expect(scopeCard).toContainText('It has not been adopted for execution.')
   await expect(
     scopeCard.getByRole('region', { name: 'Retained Cubit description', exact: true })
   ).toContainText('Only the accepted local scope.')
@@ -638,6 +637,8 @@ test('GitHub Issues journey connects upstream, browses and imports reviewed work
     await expect(settings.getByRole('region', { name, exact: true })).toBeVisible()
   }
   await settings.getByRole('button', { name: 'Load repository remotes', exact: true }).click()
+  const repositories = settings.getByRole('combobox', { name: 'Issue repositories', exact: true })
+  await expect(repositories).toBeEnabled()
   await settings.locator('.mantine-MultiSelect-input').click()
   await page.getByRole('option', { name: 'team/upstream (upstream)', exact: true }).click()
   await page.keyboard.press('Escape')

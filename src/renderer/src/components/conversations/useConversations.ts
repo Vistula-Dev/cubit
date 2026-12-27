@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { conversationStore } from '../workbench/entityStores'
+import { useEntityList } from '../workbench/useEntityStore'
 import { replyError } from '../../../../shared/actionReply'
 import {
   summarizeConversation,
@@ -17,16 +19,19 @@ export interface ConversationsState {
   remove: (conversation: ConversationSummary) => Promise<void>
 }
 
-/** Lists Conversations again whenever Projects change, without losing newer events. */
+/** Lists Conversations again when the set of Projects changes, without losing newer events. */
 export function useConversations({ loaded: ready, projects }: ProjectsState): ConversationsState {
-  const [conversations, setConversations] = useState<ConversationSummary[]>([])
+  const conversations = useEntityList(conversationStore)
   const [loaded, setLoaded] = useState(false)
   const [listError, setListError] = useState<string | null>(null)
   const { error, run } = useConversationAction()
+  const projectIds = JSON.stringify(projects.map(({ id }) => id).sort())
   const revision = useRef(0)
   const receive = useCallback((conversation: ConversationSummary): void => {
     revision.current++
-    setConversations((current) => [
+    const previous = conversationStore.get(conversation.id)
+    if (previous && JSON.stringify(previous) === JSON.stringify(conversation)) return
+    conversationStore.update((current) => [
       conversation,
       ...current.filter(({ id }) => id !== conversation.id)
     ])
@@ -42,7 +47,7 @@ export function useConversations({ loaded: ready, projects }: ProjectsState): Co
         setListError(replyError(reply))
         if (!reply.ok) return
         const listed = reply.conversations
-        setConversations((current) =>
+        conversationStore.update((current) =>
           requestedRevision === revision.current
             ? listed
             : [
@@ -58,7 +63,7 @@ export function useConversations({ loaded: ready, projects }: ProjectsState): Co
     return () => {
       active = false
     }
-  }, [ready, projects])
+  }, [ready, projectIds])
   useEffect(() => window.api.conversations.onSummary(receive), [receive])
   const remember = (conversation: Conversation): void =>
     receive(summarizeConversation(conversation))
@@ -73,7 +78,7 @@ export function useConversations({ loaded: ready, projects }: ProjectsState): Co
   }
   const remove = async (conversation: ConversationSummary): Promise<void> => {
     if (await run({ action: 'delete', conversationId: conversation.id }))
-      setConversations((current) => current.filter(({ id }) => id !== conversation.id))
+      conversationStore.update((current) => current.filter(({ id }) => id !== conversation.id))
   }
   return { conversations, loaded, error: listError ?? error, remember, rename, remove }
 }

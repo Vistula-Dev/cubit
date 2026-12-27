@@ -65,17 +65,17 @@
         "targetIssue": "#104"
       },
       "typingP95Ms": {
-        "maxMs": 250,
+        "maxMs": 100,
         "targetMs": 32,
         "targetIssue": "#102"
       },
       "streamingFirstTokenMs": {
-        "maxMs": 5000,
+        "maxMs": 2000,
         "targetMs": 500,
         "targetIssue": "#98"
       },
       "streamingCompleteMs": {
-        "maxMs": 10000,
+        "maxMs": 6000,
         "targetMs": 2500,
         "targetIssue": "#105"
       }

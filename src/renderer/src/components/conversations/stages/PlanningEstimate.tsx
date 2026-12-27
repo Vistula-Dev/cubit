@@ -7,8 +7,50 @@ import {
   latestTimelineEntry,
   type WorkItemTimelineEntry
 } from '../../../../../shared/workItems/workItemTimeline'
+import { StartPlanningModal } from './StartPlanningModal'
 import { usePlanningStart } from './usePlanningStart'
 import { EstimateDetails, EstimateMetrics } from './DifficultyEstimateView'
+
+const retryButtonProps = {
+  variant: 'subtle',
+  size: 'xs',
+  radius: 'xl',
+  className: '!bg-transparent !text-foreground-secondary hover:!bg-background'
+} as const
+
+function EstimateRetryActions({
+  workItemId,
+  onRetry,
+  onStarted
+}: {
+  workItemId: string
+  onRetry: () => void
+  onStarted: () => void
+}): React.JSX.Element {
+  const [choosingModels, setChoosingModels] = useState(false)
+  return (
+    <Group gap="xs">
+      <Button
+        {...retryButtonProps}
+        leftSection={<ArrowClockwiseIcon aria-hidden size={14} />}
+        aria-label="Retry difficulty estimate"
+        onClick={onRetry}
+      >
+        Retry
+      </Button>
+      <Button {...retryButtonProps} onClick={() => setChoosingModels(true)}>
+        Retry with another model
+      </Button>
+      {choosingModels && (
+        <StartPlanningModal
+          workItemId={workItemId}
+          onClose={() => setChoosingModels(false)}
+          onStarted={onStarted}
+        />
+      )}
+    </Group>
+  )
+}
 
 function EstimateStatus({
   workItemId,
@@ -27,19 +69,13 @@ function EstimateStatus({
       <Group justify="space-between">
         <Text fw={600}>Difficulty estimate</Text>
         {message && request && (
-          <Button
-            variant="subtle"
-            size="xs"
-            radius="xl"
-            className="!bg-transparent !text-foreground-secondary hover:!bg-background"
-            leftSection={<ArrowClockwiseIcon aria-hidden size={14} />}
-            aria-label="Retry difficulty estimate"
-            onClick={() =>
+          <EstimateRetryActions
+            workItemId={workItemId}
+            onRetry={() =>
               void start(request.payload.estimateTarget, request.payload.planningTarget)
             }
-          >
-            Retry
-          </Button>
+            onStarted={() => setRetryStarted(true)}
+          />
         )}
       </Group>
       <Text

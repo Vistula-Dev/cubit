@@ -21,6 +21,11 @@ allowed values, and
 and description, which the Settings screen shows. The `providers` key holds the configuration of each
 provider.
 
+`agents.maxConcurrentRuns` limits concurrent Work Item Planning, Implementation, and Review Runs
+within this application instance. It defaults to 4 and accepts integers from 1 to 16. Lowering it
+does not interrupt active Runs; new Runs are rejected until capacity is available. Project and Idea
+Conversations do not count toward the limit.
+
 Provider configuration contains `enabled`, `executable`, `home`, `model`,
 and `effort`. The home directory applies to Codex, Claude Code, and
 Antigravity. Choose default models and efforts from each provider's

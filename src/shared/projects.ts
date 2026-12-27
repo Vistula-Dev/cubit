@@ -146,7 +146,6 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
       itemOrder: z.object({}).catchall(z.array(z.uuid()).max(10_000))
     })
     .strict(),
-  z.object({ action: z.literal('readRunDiff'), workItemId: z.uuid(), runId: z.uuid() }).strict(),
   z.object({ action: z.literal('state') }).strict()
 ])
 export type CreateProjectRequest = Extract<ProjectRequest, { action: 'create' }>
@@ -159,7 +158,6 @@ const projectReplies = {
   failure: {},
   actions: {
     state: { projects: z.array(projectSchema), workItems: z.array(workItemSchema) },
-    readRunDiff: { committedDiff: z.string(), workingTreeDiff: z.string() },
     create: { project: projectSchema },
     edit: { project: projectSchema }
   }

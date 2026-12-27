@@ -216,7 +216,8 @@ export class GitHubBranchPublication {
         local.cwd,
         remote.target,
         branch,
-        local.workspace.baseCommit
+        local.workspace.baseCommit,
+        remote.binding.pushTimeoutMinutes
       )
       this.failures.delete(key)
       return { ok: true, publication: await this.status(request, true) }

@@ -30,6 +30,7 @@ export function useWorkbenchSession(): {
   session: WorkbenchSession
   getSession: WorkbenchSessionStore['getSession']
   getDraft: WorkbenchSessionStore['getDraft']
+  queueDraft: WorkbenchSessionStore['queueDraft']
   setDraft: WorkbenchSessionStore['setDraft']
   getValue: WorkbenchSessionStore['getValue']
   getLatestValue: WorkbenchSessionStore['getLatestValue']
@@ -107,6 +108,7 @@ export function useWorkbenchSession(): {
     setSession,
     getSession: store.getSession,
     getDraft: store.getDraft,
+    queueDraft: store.queueDraft,
     setDraft: store.setDraft,
     getValue: store.getValue,
     getLatestValue: store.getLatestValue,

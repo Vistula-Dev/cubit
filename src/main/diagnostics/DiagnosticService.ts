@@ -1,7 +1,7 @@
 import { errorCode } from '../errorCode.ts'
 import { UserFacingError } from '../UserFacingError.ts'
 import { randomUUID } from 'node:crypto'
-import { readFile, rm } from 'node:fs/promises'
+import { readdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import {
@@ -116,6 +116,7 @@ export class DiagnosticService {
       this.writable = false
       this.failure = stored.error.message
     }
+    if (this.writable) await this.deleteReportFiles(await this.unlistedReports())
     await this.recoverFatalReport()
     const state = await this.persistence.load()
     this.evidenceUnavailable = !state.ok
@@ -461,6 +462,16 @@ export class DiagnosticService {
 
   private async writeReportFile(report: DiagnosticReport): Promise<void> {
     await writeFileAtomically(this.reportPath(report.id), JSON.stringify(report))
+  }
+
+  /** Reports whose files stayed behind when a fatal error dropped them from the index. */
+  private async unlistedReports(): Promise<string[]> {
+    const listed = new Set(this.reports.map(({ id }) => id))
+    const files = await readdir(join(this.path, reportsDirectoryName)).catch(() => [])
+    return files
+      .filter((name) => name.endsWith('.json'))
+      .map((name) => name.slice(0, -'.json'.length))
+      .filter((id) => !listed.has(id))
   }
 
   private async deleteReportFiles(ids: readonly string[]): Promise<void> {

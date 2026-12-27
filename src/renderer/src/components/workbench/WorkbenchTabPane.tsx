@@ -1,4 +1,4 @@
-import { useCallback, useContext, useLayoutEffect, useMemo, useRef } from 'react'
+import { memo, useCallback, useContext, useLayoutEffect, useMemo, useRef } from 'react'
 import { activeTabId, workbenchGroups, type WorkbenchTab } from '../../models/workbenchTabs'
 import { SupportingPanelContext, type SupportingPanelControls } from './supportingPanelContext'
 import { TabContext, type TabControls } from './tabContext'
@@ -47,10 +47,15 @@ function useTabControls(
     queueValue: queueTabValue,
     subscribeValues,
     getDraft: readDraft,
+    queueDraft: queueTabDraft,
     setDraft: writeDraft,
     registerGuard: registerTabGuard
   } = tabs
   const getDraft = useCallback(() => readDraft(tab.id, inner), [readDraft, tab.id, inner])
+  const queueDraft = useCallback(
+    (read: () => string) => queueTabDraft(tab.id, inner, read),
+    [queueTabDraft, tab.id, inner]
+  )
   const setDraft = useCallback(
     (html: string) => writeDraft(tab.id, inner, html),
     [writeDraft, tab.id, inner]
@@ -70,6 +75,7 @@ function useTabControls(
       active,
       focused,
       getDraft,
+      queueDraft,
       setDraft,
       queueValue: (key: string, value: unknown) => queueTabValue(tab.id, inner, key, value),
       getValue: (key: string) => readValue(tab.id, inner, key),
@@ -83,6 +89,7 @@ function useTabControls(
       active,
       focused,
       getDraft,
+      queueDraft,
       setDraft,
       readValue,
       readLatestValue,
@@ -97,6 +104,13 @@ function useTabControls(
     ]
   )
 }
+
+const VisibleContents = memo(
+  function VisibleContents({ children }: { active: boolean; children: React.ReactNode }) {
+    return <>{children}</>
+  },
+  (previous, next) => !previous.active && !next.active
+)
 
 export function WorkbenchTabPane({
   tab,
@@ -158,7 +172,7 @@ export function WorkbenchTabPane({
               controls.queueValue('scrollTop', event.currentTarget.scrollTop)
           }}
         >
-          {children}
+          <VisibleContents active={active}>{children}</VisibleContents>
         </div>
       </SupportingPanelContext.Provider>
     </TabContext.Provider>

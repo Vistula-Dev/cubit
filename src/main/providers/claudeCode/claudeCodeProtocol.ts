@@ -58,7 +58,10 @@ export const claudeStreamLineSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('system'),
     subtype: z.string(),
-    session_id: z.string().optional()
+    session_id: z.string().optional(),
+    status: z.string().nullish().catch(undefined),
+    compact_result: z.string().optional().catch(undefined),
+    compact_error: z.string().optional().catch(undefined)
   }),
   z.object({
     type: z.literal('stream_event'),

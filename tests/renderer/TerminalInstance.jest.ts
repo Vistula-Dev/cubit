@@ -26,6 +26,7 @@
       this.rows = rows
       this.resizeListener?.({ cols, rows })
     }
+    write = jest.fn()
     loadAddon = jest.fn()
     dispose = jest.fn()
   }
@@ -39,13 +40,39 @@ const scope = { projectId: 'project', workItemId: null }
 const shell = { id: 'powershell', name: 'PowerShell' }
 let request: jest.Mock
 let host: { clientWidth: number; clientHeight: number }
+let frames: Map<number, FrameRequestCallback>
+let nextFrame: number
+let onEvent: (event: { sessionId: string; data: string; finished?: boolean }) => void
+function flushFrames(): void {
+  const pending = [...frames.values()]
+  frames.clear()
+  for (const callback of pending) callback(0)
+}
 
 beforeEach(() => {
+  frames = new Map()
+  nextFrame = 0
   request = jest.fn(async (value: { action: string }) =>
     value.action === 'open' ? { ok: true, sessionId: 'session' } : { ok: true }
   )
   Object.assign(globalThis, {
-    window: { api: { terminal: { request, onEvent: () => () => {} } } },
+    window: {
+      api: {
+        terminal: {
+          request,
+          onEvent: (listener: typeof onEvent) => {
+            onEvent = listener
+            return () => {}
+          }
+        }
+      }
+    },
+    requestAnimationFrame: (callback: FrameRequestCallback) => {
+      const id = ++nextFrame
+      frames.set(id, callback)
+      return id
+    },
+    cancelAnimationFrame: (id: number) => frames.delete(id),
     ResizeObserver: class {
       observe = jest.fn()
       disconnect = jest.fn()
@@ -73,6 +100,7 @@ test('starts at measured dimensions and synchronizes a resize during startup bef
   const starting = instance.start()
   expect(request).not.toHaveBeenCalled()
   instance.mount(host as HTMLElement, jest.fn())
+  flushFrames()
   await Promise.resolve()
   expect(request).toHaveBeenCalledWith({
     action: 'open',
@@ -83,6 +111,7 @@ test('starts at measured dimensions and synchronizes a resize during startup bef
   })
   host.clientWidth = 1016
   instance.fit()
+  flushFrames()
   ;(instance.terminal as unknown as { dataListener: (data: string) => void }).dataListener('x')
   expect(request.mock.calls.map(([value]) => value.action)).toEqual(['open'])
   finishOpen({ ok: true, sessionId: 'session' })
@@ -128,10 +157,12 @@ test('guards input and synchronizes resizes that occur while attach is in flight
   const instance = new TerminalInstance(scope, shell, {})
   const starting = instance.start()
   instance.mount(host as HTMLElement, jest.fn())
+  flushFrames()
   await waitingForAttach
   expect(request.mock.calls.map(([value]) => value.action)).toEqual(['open', 'attach'])
   host.clientWidth = 1016
   instance.fit()
+  flushFrames()
   ;(instance.terminal as unknown as { dataListener: (data: string) => void }).dataListener('x')
   expect(request.mock.calls.map(([value]) => value.action)).toEqual(['open', 'attach'])
   finishAttach({ ok: true })
@@ -144,4 +175,58 @@ test('guards input and synchronizes resizes that occur while attach is in flight
     rows: 20
   })
   instance.dispose()
+})
+
+test('batches output and defers hidden terminal writes until shown', async () => {
+  const instance = new TerminalInstance(scope, shell, {})
+  const starting = instance.start()
+  instance.mount(host as HTMLElement, jest.fn())
+  flushFrames()
+  await starting
+  const terminal = instance.terminal as unknown as { write: jest.Mock }
+  onEvent({ sessionId: 'session', data: 'one' })
+  onEvent({ sessionId: 'session', data: 'two' })
+  flushFrames()
+  expect(terminal.write).not.toHaveBeenCalled()
+  instance.setVisible(true)
+  flushFrames()
+  expect(terminal.write).toHaveBeenCalledTimes(1)
+  expect(terminal.write).toHaveBeenCalledWith('onetwo')
+  instance.dispose()
+})
+
+test('coalesces fitting per frame and delays resize requests until resizing settles', async () => {
+  jest.useFakeTimers()
+  try {
+    const instance = new TerminalInstance(scope, shell, {})
+    const starting = instance.start()
+    instance.mount(host as HTMLElement, jest.fn())
+    instance.fit()
+    instance.fit()
+    expect(frames.size).toBe(1)
+    flushFrames()
+    await starting
+    flushFrames()
+    request.mockClear()
+    host.clientWidth = 916
+    instance.fit()
+    instance.fit()
+    expect(frames.size).toBe(1)
+    flushFrames()
+    host.clientWidth = 1016
+    instance.fit()
+    flushFrames()
+    expect(request).not.toHaveBeenCalled()
+    jest.advanceTimersByTime(100)
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request).toHaveBeenCalledWith({
+      action: 'resize',
+      sessionId: 'session',
+      columns: 100,
+      rows: 20
+    })
+    instance.dispose()
+  } finally {
+    jest.useRealTimers()
+  }
 })

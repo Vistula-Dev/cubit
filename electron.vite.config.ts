@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { defineConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import ts from 'typescript'
 import { eagerReactDomServerModules } from './scripts/perf/rendererEntryModules'
 
 export default defineConfig({
@@ -14,7 +15,26 @@ export default defineConfig({
           'persistence-worker': resolve('src/main/persistence/persistenceWorker.ts')
         }
       }
-    }
+    },
+    plugins: [
+      {
+        // The main process is not minified, so that stack traces stay readable.
+        name: 'main-without-comments',
+        apply: 'build',
+        renderChunk: (code) => ({
+          code: ts.transpileModule(code, {
+            fileName: 'chunk.js',
+            compilerOptions: {
+              allowJs: true,
+              removeComments: true,
+              module: ts.ModuleKind.ESNext,
+              target: ts.ScriptTarget.ESNext
+            }
+          }).outputText,
+          map: null
+        })
+      }
+    ]
   },
   preload: {
     build: { externalizeDeps: false },

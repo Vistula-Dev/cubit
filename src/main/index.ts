@@ -147,7 +147,7 @@ async function start(): Promise<void> {
   const settings = new SettingsStore(directory)
   await settings.load()
   performanceTracker.markStartup('settingsLoaded')
-  const runs = new AgentRunSlot()
+  const runs = new AgentRunSlot(() => settings.snapshot().settings['agents.maxConcurrentRuns'])
   const providers = await registerProviders(ipc, directory, settings, runs, performanceTracker)
   performanceTracker.markStartup('providersRegistered')
   const services = { ipc, directory, persistence, projects, settings, providers, runs }

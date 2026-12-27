@@ -3,10 +3,10 @@ import { Box, Stack, Text } from '@mantine/core'
 import { EditorControls } from './EditorControls'
 import { SkillMenu } from './SkillMenu'
 import { useDescriptionEditor, type DescriptionEditorOptions } from './useDescriptionEditor'
-import type { SkillContext } from './useConversationSkills'
 
 interface RichTextEditorProps extends DescriptionEditorOptions {
   hideLabel?: boolean
+  hideToolbar?: boolean
   inline?: boolean
 }
 
@@ -33,19 +33,14 @@ function EditorPlaceholder({
   ) : null
 }
 
-function skillMenuKey({ conversationId, projectId, target }: SkillContext): string {
-  return [conversationId ?? projectId, target?.providerId, target?.modelId, target?.effort].join(
-    ':'
-  )
-}
-
 export function RichTextEditor({
   hideLabel = false,
+  hideToolbar = false,
   inline = false,
   label = 'Description',
   ...options
 }: RichTextEditorProps): React.JSX.Element {
-  const { hideToolbar = false, placeholder, skillContext } = options
+  const { placeholder, skillContext } = options
   const editor = useDescriptionEditor({ ...options, label })
 
   return (
@@ -62,13 +57,8 @@ export function RichTextEditor({
         p="xs"
       >
         {placeholder && editor && <EditorPlaceholder editor={editor} placeholder={placeholder} />}
-        {editor && skillContext ? (
-          <SkillMenu key={skillMenuKey(skillContext)} editor={editor} context={skillContext}>
-            <EditorContent editor={editor} />
-          </SkillMenu>
-        ) : (
-          <EditorContent editor={editor} />
-        )}
+        {editor && skillContext && <SkillMenu editor={editor} context={skillContext} />}
+        <EditorContent editor={editor} />
       </Box>
     </Stack>
   )

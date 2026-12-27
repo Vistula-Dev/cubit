@@ -110,14 +110,6 @@ test('public Project commands reject unusable repositories and retain the canoni
       changedFiles: [],
       acceptedAt: now
     })
-    assert.deepEqual(
-      await projects.request({
-        action: 'readRunDiff',
-        workItemId: snapshot.workItems[0].id,
-        runId
-      }),
-      { ok: true, ...diff }
-    )
     assert.equal(workItem.ok && (await readWorkItems(projects)).length, 1)
     if (workItem.ok) {
       assert.equal(

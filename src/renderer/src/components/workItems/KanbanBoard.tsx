@@ -284,11 +284,12 @@ function useKanbanDrag(
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   )
 
+  const workItemsById = new Map(workItems.map((item) => [item.id, item]))
   const getColumnItems = (columnId: KanbanColumnId): WorkItem[] => {
     const itemIds = itemOrder?.[columnId]
     if (!itemIds) return getColumnWorkItems(workItems, columnId)
     return itemIds
-      .map((id) => workItems.find((workItem) => workItem.id === id))
+      .map((id) => workItemsById.get(id))
       .filter((workItem): workItem is WorkItem => Boolean(workItem))
   }
 
@@ -299,7 +300,7 @@ function useKanbanDrag(
   ): KanbanItemOrder => {
     const target = getDropTarget(workItems, String(active.id), String(over.id), currentOrder)
     if (!target) return currentOrder
-    const activeWorkItem = workItems.find(({ id }) => id === active.id)
+    const activeWorkItem = workItemsById.get(String(active.id))
     if (!activeWorkItem || !canMoveWorkItemToColumn(activeWorkItem, target.columnId))
       return currentOrder
     const sourceColumnId = kanbanColumns.find(({ id }) =>
@@ -350,7 +351,7 @@ function useKanbanDrag(
   }
 
   return {
-    activeWorkItem: workItems.find(({ id }) => id === activeWorkItemId),
+    activeWorkItem: workItemsById.get(activeWorkItemId ?? ''),
     draggedWorkItemIdRef,
     getColumnItems,
     handleDragEnd,

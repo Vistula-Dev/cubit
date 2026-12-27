@@ -51,7 +51,20 @@ export function useTerminals(
   const {
     reply: { settings }
   } = useSettings()
-  const options = useMemo(() => terminalOptions(settings), [settings])
+  const fontFamily = settings['terminal.fontFamily']
+  const fontSize = settings['terminal.fontSize']
+  const cursorBlink = settings['terminal.cursorBlink']
+  const scrollback = settings['terminal.scrollback']
+  const options = useMemo(
+    () =>
+      terminalOptions({
+        'terminal.fontFamily': fontFamily,
+        'terminal.fontSize': fontSize,
+        'terminal.cursorBlink': cursorBlink,
+        'terminal.scrollback': scrollback
+      }),
+    [fontFamily, fontSize, cursorBlink, scrollback]
+  )
   const projectGroups = layout.groups.filter(
     (group) => group.panes[0]?.scope.projectId === scope?.projectId
   )

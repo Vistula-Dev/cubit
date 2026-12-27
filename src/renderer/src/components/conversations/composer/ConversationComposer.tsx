@@ -11,10 +11,11 @@ import {
   type ConversationAttachment,
   type ConversationPermission
 } from '../../../../../shared/conversations'
-import { hasText } from '../../../utils/hasText'
+import type { Editor } from '@tiptap/react'
 import { ConfirmationModal } from '../../ConfirmationModal'
 import { ModelTargetSelect } from '../../modelTargets/ModelTargetSelect'
 import { RichTextEditor } from '../../richTextEditor/RichTextEditor'
+import { isEditorBlank } from '../../richTextEditor/useDescriptionEditor'
 import { useTabValue } from '../../workbench/tabContext'
 import { useWorkbenchCommands } from '../../workbench/useWorkbenchCommands'
 import type { ReportError, SendMessage } from '../useConversation'
@@ -97,7 +98,7 @@ function MessageInput({
   draft: MessageDraft
   files: MessageAttachments
   locked: boolean
-  onChange: (html: string) => void
+  onChange: (editor: Editor) => void
   onSend: () => void
 }): React.JSX.Element {
   return (
@@ -108,7 +109,7 @@ function MessageInput({
         hideLabel
         hideToolbar
         label="Message"
-        onDescriptionChange={onChange}
+        onDocumentChange={onChange}
         onSendShortcut={onSend}
         parseMarkdownPaste
         skillContext={
@@ -210,12 +211,12 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
 
   // Keep the derived button state current without rendering controls for text edits.
   const sendButton = useRef<HTMLButtonElement>(null)
-  const updateSendAvailability = (html: string): void => {
+  const updateSendAvailability = (empty: boolean): void => {
     if (sendButton.current)
       sendButton.current.disabled =
-        !active && (locked || files.pending || !(hasText(html) || files.ready.length))
+        !active && (locked || files.pending || (empty && !files.ready.length))
   }
-  useLayoutEffect(() => updateSendAvailability(draft.getHtml()))
+  useLayoutEffect(() => updateSendAvailability(draft.isEmpty()))
 
   return (
     <Stack
@@ -239,9 +240,9 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
             draft={draft}
             files={files}
             locked={locked}
-            onChange={(html) => {
-              draft.save(html)
-              updateSendAvailability(html)
+            onChange={(editor) => {
+              draft.save(editor)
+              updateSendAvailability(isEditorBlank(editor))
             }}
             onSend={() => void message.send()}
           />

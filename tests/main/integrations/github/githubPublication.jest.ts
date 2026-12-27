@@ -1,4 +1,8 @@
-import type { GitHubApproval } from '../../../../src/shared/integrations/github/contracts'
+import {
+  githubBindingSchema,
+  githubPullRequestRequestSchema,
+  type GitHubApproval
+} from '../../../../src/shared/integrations/github/contracts'
 
 const executeFile = jest.fn()
 jest.mock('node:child_process', () => ({ execFile: executeFile }))
@@ -15,7 +19,10 @@ const approval: GitHubApproval = {
     owner: 'octocat',
     repository: 'repo',
     remote: 'origin',
-    baseBranch: 'main'
+    baseBranch: 'main',
+    mergeMethod: 'squash',
+    autoMerge: false,
+    pushTimeoutMinutes: 2
   }
 }
 const child = { stdin: { on: jest.fn(), end: jest.fn() } }
@@ -91,4 +98,63 @@ test('gh process receives JSON on stdin instead of command arguments', async () 
   )
   expect(child.stdin.end).toHaveBeenCalledWith(payload)
   expect(executeFile.mock.calls[0][1]).not.toContain(payload)
+})
+
+test.each(['initial', 'subsequent'])(
+  '%s push reports its configured deadline safely',
+  async (path) => {
+    jest.useFakeTimers()
+    try {
+      executeFile.mockImplementation((_file, _args, options, callback) => {
+        options.signal.addEventListener('abort', () => callback(new Error('private-token'), '', ''))
+      })
+      const workspace = new GitHubWorkspace()
+      const operation =
+        path === 'initial'
+          ? workspace.createBranch('/workspace', 'origin', 'feature', 'a'.repeat(40), 5)
+          : workspace.push('/workspace', {
+              ...approval,
+              binding: { ...approval.binding, pushTimeoutMinutes: 5 }
+            })
+      const result = operation.catch((error: Error) => error.message)
+      await jest.advanceTimersByTimeAsync(299_999)
+      expect(executeFile.mock.calls[0][2].signal.aborted).toBe(false)
+      await jest.advanceTimersByTimeAsync(1)
+      const message = await result
+      expect(message).toContain('5 minutes')
+      expect(message).toContain('increase the limit')
+      expect(message).toContain('remote may already have received the commit')
+      expect(message).toContain('refresh before retrying')
+      expect(message).not.toContain('private-token')
+    } finally {
+      jest.useRealTimers()
+    }
+  }
+)
+
+test('binding and bind requests default and validate push timeout', () => {
+  const { pushTimeoutMinutes, ...oldBinding } = approval.binding
+  expect(pushTimeoutMinutes).toBe(2)
+  expect(githubBindingSchema.parse(oldBinding).pushTimeoutMinutes).toBe(2)
+  const request = {
+    action: 'bind',
+    projectId: '00000000-0000-4000-8000-000000000001',
+    remote: 'origin',
+    baseBranch: 'main',
+    mergeMethod: 'squash',
+    autoMerge: false
+  }
+  expect(githubPullRequestRequestSchema.parse(request)).toMatchObject({ pushTimeoutMinutes: 2 })
+  for (const value of [0, 16, 1.5]) {
+    expect(
+      githubBindingSchema.safeParse({ ...oldBinding, pushTimeoutMinutes: value }).success
+    ).toBe(false)
+    expect(
+      githubPullRequestRequestSchema.safeParse({ ...request, pushTimeoutMinutes: value }).success
+    ).toBe(false)
+  }
+  for (const value of [1, 15])
+    expect(
+      githubBindingSchema.parse({ ...oldBinding, pushTimeoutMinutes: value }).pushTimeoutMinutes
+    ).toBe(value)
 })

@@ -203,6 +203,57 @@ test('concurrent checks share one inspection, and stopping the provider ends the
   await assert.rejects(manager.check('claude'), /shutting down/)
 })
 
+test('a failed or abandoned check leaves the process of a running Turn alone', async (t) => {
+  const { manager, status } = await claudeFixture(t)
+  await manager.check('claude')
+  const { process } = await manager.connectConversation(opus, signal)
+  const inspect = t.mock.method(ClaudeCodeProvider.prototype, 'inspect', async () => {
+    throw new Error('Status timed out.')
+  })
+  const busy = t.mock.getter(process, 'busy', () => true)
+  await manager.check('claude')
+  assert.equal(status().health, 'unavailable')
+  assert.equal(process.running, true)
+
+  // An idle process survives a check that only its caller abandoned, but not a failed one.
+  busy.mock.mockImplementation(() => false)
+  await assert.rejects(manager.check('claude', AbortSignal.abort()), { name: 'AbortError' })
+  assert.equal(process.running, true)
+  await manager.check('claude')
+  assert.equal(process.running, false)
+  assert.equal(inspect.mock.callCount(), 2)
+})
+
+test('a check that joined an abandoned one checks the provider itself', async (t) => {
+  const { manager, status } = await claudeFixture(t)
+  let hang = true
+  const inspect = t.mock.method(
+    ClaudeCodeProvider.prototype,
+    'inspect',
+    async function (this: ClaudeCodeProvider, stopped: AbortSignal) {
+      if (hang)
+        await new Promise((_resolve, reject) =>
+          stopped.addEventListener('abort', () => reject(stopped.reason), { once: true })
+        )
+      await this.connect()
+      return { version: '1.0.0', authenticated: true, models: claudeCodeModels }
+    }
+  )
+  const caller = new AbortController()
+  const abandoned = assert.rejects(manager.check('claude', caller.signal), { name: 'AbortError' })
+  const joined = [
+    manager.connectConversation(opus, signal),
+    manager.connectConversation(opus, signal)
+  ]
+  await waitFor(() => inspect.mock.callCount() === 1)
+  hang = false
+  caller.abort()
+  await abandoned
+  for (const { process } of await Promise.all(joined)) assert.equal(process.running, true)
+  assert.equal(status().health, 'healthy')
+  assert.equal(inspect.mock.callCount(), 2)
+})
+
 test('a read-only run uses the runtime that the provider already started', async (t) => {
   const { manager, inspections } = await claudeFixture(t)
   await manager.check('claude')

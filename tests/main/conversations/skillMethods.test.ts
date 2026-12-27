@@ -73,6 +73,13 @@ test('a skill reached through a linked directory is captured from its real packa
       [join(root, 'package', 'SKILL.md'), join(root, 'package', 'contract.md')]
     )
     await methods.validate(pinned, [skill])
+    // Saving the same skill again repairs a damaged capture.
+    const { digest } = pinned.selected[0]
+    const files = await methods.captures.read(digest)
+    await writeFile(join(root, 'persistence', 'skill-captures', `${digest}.json`), '[')
+    await assert.rejects(methods.captures.read(digest))
+    assert.equal(await methods.captures.save(files), digest)
+    assert.deepEqual(await methods.captures.read(digest), files)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

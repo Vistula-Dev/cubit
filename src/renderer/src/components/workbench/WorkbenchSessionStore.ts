@@ -11,6 +11,10 @@ export class WorkbenchSessionStore {
     string,
     { id: string; inner: boolean; key: string; value: unknown }
   >()
+  private readonly pendingDrafts = new Map<
+    string,
+    { id: string; inner: boolean; read: () => string }
+  >()
   private readonly valueTimer = new SettleTimer(() => this.flushValues())
   private readonly valueListeners = new Set<() => void>()
   private readonly writers = new Set<(structural: boolean) => void>()
@@ -75,7 +79,10 @@ export class WorkbenchSessionStore {
     this.valueTimer.cancel()
     const pending = [...this.pendingValues.values()]
     this.pendingValues.clear()
+    const drafts = [...this.pendingDrafts.values()]
+    this.pendingDrafts.clear()
     for (const { id, inner, key, value } of pending) this.setValue(id, inner, key, value)
+    for (const { id, inner, read } of drafts) this.setValue(id, inner, 'message-html', read())
   }
   onChange = (listener: (structural: boolean) => void): (() => void) => {
     this.writers.add(listener)
@@ -100,11 +107,18 @@ export class WorkbenchSessionStore {
     )
   }
   getDraft = (id: string, inner: boolean): string => {
+    const pending = this.pendingDrafts.get(JSON.stringify([id, inner]))
+    if (pending) return pending.read()
     const tab = this.current.tabs.find((tab) => tab.id === id)
     const value = (inner ? tab?.innerView?.values : tab?.values)?.['message-html']
     return typeof value === 'string' ? value : ''
   }
+  queueDraft = (id: string, inner: boolean, read: () => string): void => {
+    this.pendingDrafts.set(JSON.stringify([id, inner]), { id, inner, read })
+    this.valueTimer.schedule()
+  }
   setDraft = (id: string, inner: boolean, html: string): void => {
+    this.pendingDrafts.delete(JSON.stringify([id, inner]))
     this.setValue(id, inner, 'message-html', html)
   }
 
