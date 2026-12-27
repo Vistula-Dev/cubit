@@ -375,7 +375,7 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 - **CHAT-09a · Keep** — Following stops when the user scrolls up and starts again at the bottom. The reading position returns after a restart. **Scroll to latest message** stays in place.
 - **CHAT-09b · Add** — When new content arrives below, change that button to **New output**. Do not count words or tokens. When a Turn needs an answer, show **Answer needed** instead.
 - **CHAT-09c · Change** — After the user sends a message, move to it even if they had scrolled up. Then follow the answer as usual.
-- **CHAT-09d · Add** — For a failed command, show **Exit code 1** and the last lines of output in the activity. Add **Show full output**, which opens the exact command in the **Agents** panel. Successful commands stay on one line.
+- **CHAT-09d · Add** — For a failed command, show **Exit code 1** and the last lines of output in the activity. Add **Show full output**, which opens the exact command in the **Activity** panel, today called **Agents** ([TOOL-03j](tools.md#tool-03-task-context-and-agents)). Successful commands stay on one line.
 - **CHAT-09e · Change** — Replace raw states such as "inProgress" with **Running**, **Waiting for you**, **Done**, **Failed**, **Declined** and **Stopped**. Do not rely on color alone.
 - **CHAT-09f · Change** — Confirm copying with the existing "Copied to clipboard" notice. If it fails, show "Could not copy. Select the text and try again." Apply this to messages and code blocks.
 - **CHAT-09g · Change** — Keep the message actions visible on the last answer and on touch input. Elsewhere they appear on hover and keyboard focus, as today.
@@ -392,7 +392,7 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 
 ### CHAT-09 examples to verify
 
-1. A Turn runs `pnpm test` with one failing test. After it ends, the activity shows **Failed**, **Exit code 1** and the last lines. **Show full output** opens the same command in the **Agents** panel. The full output is still there after a restart.
+1. A Turn runs `pnpm test` with one failing test. After it ends, the activity shows **Failed**, **Exit code 1** and the last lines. **Show full output** opens the same command in the **Activity** panel. The full output is still there after a restart.
 2. Open a finding's source message while the agent is streaming. The message is highlighted once. Scroll away and wait for more output. The view stays where the user put it. **Back** returns to the finding.
 
 ## CHAT-10 Permission pause

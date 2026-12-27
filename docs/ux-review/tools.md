@@ -6,24 +6,24 @@ Start with [supporting sections](../../src/renderer/src/app/workbenchSupportingS
 
 ### Review status and first questions
 
-All 17 sections contain recommendations for review. None is approved unless its **Your decision** line says so. The **Today** text was corrected from source at [development snapshot d4e0eda](https://github.com/Vistula-Dev/cubit/tree/d4e0eda). No one ran the app or its tests. Only two functions were run on their own: the one that reads a diff, and the one that removes secrets from a report. Statements about windows, focus, shells and web pages still need a run. Comparisons with T3 Code use [commit 089d27e](https://github.com/pingdotgg/t3code/tree/089d27e2fcca2ee0b73716728d0a1d9a0df2bb78).
+All 17 sections are decided. The user answered the questions below on 2026-12-27 and approved the other recommendations. Each **Your decision** line lists what was approved or deferred. The **Today** text was corrected from source at [development snapshot d4e0eda](https://github.com/Vistula-Dev/cubit/tree/d4e0eda). No one ran the app or its tests. Only two functions were run on their own: the one that reads a diff, and the one that removes secrets from a report. Statements about windows, focus, shells and web pages still need a run. Comparisons with T3 Code use [commit 089d27e](https://github.com/pingdotgg/t3code/tree/089d27e2fcca2ee0b73716728d0a1d9a0df2bb78).
 
-These questions affect several sections, so they are a good place to start.
+These answers affect several sections.
 
-| Question                                                   | Recommended answer                            | Where                                            |
-| ---------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------ |
-| Can you comment on a line in **Changes**?                  | Yes, collected in the draft and sent together | [TOOL-07j to TOOL-07l](#tool-07-inspect-changes) |
-| Should every diff open in one **Changes** tab?             | Yes, with **Open in separate tab**            | [TOOL-07d](#tool-07-inspect-changes)             |
-| Should **Agents** be renamed **Activity**?                 | Yes                                           | [TOOL-03j](#tool-03-task-context-and-agents)     |
-| How long does the browser keep sign-ins?                   | Per Project, until Cubit quits                | [TOOL-08g](#tool-08-embedded-browser)            |
-| Which local servers does the browser list?                 | Those started in Cubit's terminals            | [TOOL-08e](#tool-08-embedded-browser)            |
-| Where does a `localhost` link open?                        | In Cubit's Browser                            | [TOOL-08f](#tool-08-embedded-browser)            |
-| Does an open but empty terminal panel start a shell?       | No, only when you ask                         | [TERM-01b](#term-01-open-a-shell)                |
-| Which shell is the default on Windows?                     | PowerShell 7, then Windows PowerShell         | [TERM-01e](#term-01-open-a-shell)                |
-| What happens to the terminals of a closed floating window? | Ask about busy ones, then end them            | [TERM-02b](#term-02-select-split-and-close)      |
-| May Cubit add a package for searching the terminal?        | Yes, `@xterm/addon-search`                    | [TERM-03g](#term-03-keyboard-and-clipboard)      |
-| How does terminal output enter a message?                  | As text you can edit                          | [TERM-03c](#term-03-keyboard-and-clipboard)      |
-| What is preselected in a problem report?                   | No messages, task text or code                | [UI-06d](#ui-06-export-evidence)                 |
+| Question                                                   | Approved answer                                                              | Where                                            |
+| ---------------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------ |
+| Can you comment on a line in **Changes**?                  | Yes, collected in the draft and sent together                                | [TOOL-07j to TOOL-07l](#tool-07-inspect-changes) |
+| Should every diff open in one **Changes** tab?             | Yes, with **Open in separate tab**                                           | [TOOL-07d](#tool-07-inspect-changes)             |
+| Should **Agents** be renamed **Activity**?                 | Yes                                                                          | [TOOL-03j](#tool-03-task-context-and-agents)     |
+| How long does the browser keep sign-ins?                   | Per Project, until Cubit quits                                               | [TOOL-08g](#tool-08-embedded-browser)            |
+| Which local servers does the browser list?                 | Those of Cubit's terminals and agents, found by scanning ports as in T3 Code | [TOOL-08e](#tool-08-embedded-browser)            |
+| Where does a `localhost` link open?                        | In Cubit's Browser                                                           | [TOOL-08f](#tool-08-embedded-browser)            |
+| Does an open but empty terminal panel start a shell?       | No, only when you ask                                                        | [TERM-01b](#term-01-open-a-shell)                |
+| Which shell is the default on Windows?                     | The newest PowerShell, as in VS Code                                         | [TERM-01e](#term-01-open-a-shell)                |
+| What happens to the terminals of a closed floating window? | Ask about busy ones, then end them                                           | [TERM-02b](#term-02-select-split-and-close)      |
+| May Cubit add a package for searching the terminal?        | Yes, `@xterm/addon-search`                                                   | [TERM-03g](#term-03-keyboard-and-clipboard)      |
+| How does terminal output enter a message?                  | As a chip, as in T3 Code                                                     | [TERM-03c](#term-03-keyboard-and-clipboard)      |
+| What is preselected in a problem report?                   | No messages, task text or code                                               | [UI-06d](#ui-06-export-evidence)                 |
 
 ## TOOL-01 Discover supporting views
 
@@ -37,7 +37,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Related decision** — Show the owner above contextual tools. Follow the active editor by default and allow pinning the whole context. See [NAV-15](navigation.md#nav-15-panels-and-focus).
 
-**Your decision** —
+**Your decision** — Approved TOOL-01a to TOOL-01h.
 
 ### TOOL-01 recommendations for review
 
@@ -45,7 +45,7 @@ These questions affect several sections, so they are a good place to start.
 - **TOOL-01b · Add** — In a Work Item view, offer **Changes**, **Files** and **Browser** in the + menu. In a Project view, offer **Files**, **Changes** and **Browser** for the Project folder. They stay closed by default.
 - **TOOL-01c · Change** — When all tools are closed, list the available ones as buttons in the empty panel, as T3 Code does. Today the panel only says "Open a supporting tab to inspect this workbench."
 - **TOOL-01d · Explain** — If a view has no tools, say "No tools for this view." Today the same invitation to open a tab appears although the + button is missing.
-- **TOOL-01e · Change** — In a Conversation that has no message yet, disable **Agents** with "Available after the first message." Today it says "Open a conversation first." while a Conversation is open.
+- **TOOL-01e · Change** — In a Conversation that has no message yet, disable **Activity** (today **Agents**) with "Available after the first message." Today it says "Open a conversation first." while a Conversation is open.
 - **TOOL-01f · Change** — Make each count in **Overview** a button, for example "Show Review column, 2 Work Items". It scrolls the board to that column, opens it if collapsed and focuses its heading. It never filters the board.
 - **TOOL-01g · Change** — Replace "3 Work Items · 1 active" with "3 Work Items · 1 agent working" and count Reviews too. Today a running Review shows "0 active".
 - **TOOL-01h · Verify** — At the smallest window width, check that the + menu, its reasons and the empty panel are readable without sideways scrolling and can be used with the keyboard alone.
@@ -72,7 +72,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Related decision** — Distinguish Pin tab from Pin context. Remember tool state per view and offer configurable defaults for new views. See [NAV-15](navigation.md#nav-15-panels-and-focus).
 
-**Your decision** —
+**Your decision** — Approved TOOL-02a to TOOL-02h.
 
 ### TOOL-02 recommendations for review
 
@@ -105,12 +105,12 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Put what needs you at the top, group the rest by Turn with the newest first, and let Task context answer where the agent works. The trade-off is that older activity takes one more click.
 
-**Your decision** —
+**Your decision** — Approved TOOL-03a to TOOL-03j. **Agents** is renamed **Activity**, also in CHAT-09d. TOOL-03k is deferred.
 
 ### TOOL-03 recommendations for review
 
-- **TOOL-03a · Keep** — Task context stays read-only with **Open Work Item**. **Agents** shows the complete recorded output and stays available after a restart. Status and access words follow [RUN-06k](execution.md#run-06-inspect-implementation).
-- **TOOL-03b · Change** — Group **Agents** by Turn, newest first. Each heading shows the Turn number, the first words of the message, time and result. The current Turn is open and older ones are closed.
+- **TOOL-03a · Keep** — Task context stays read-only with **Open Work Item**. **Activity**, today called **Agents**, shows the complete recorded output and stays available after a restart. Status and access words follow [RUN-06k](execution.md#run-06-inspect-implementation).
+- **TOOL-03b · Change** — Group **Activity** by Turn, newest first. Each heading shows the Turn number, the first words of the message, time and result. The current Turn is open and older ones are closed.
 - **TOOL-03c · Change** — Show a waiting request first: "Waiting for your answer: Run command `pnpm test`" with **Go to request**. Answer it in the Conversation or [Inbox](navigation.md#nav-08-inbox-and-account), so there is no third set of buttons.
 - **TOOL-03d · Add** — Add **Failed only** when there are failures and show their number, "2 failed". With no failures, show nothing.
 - **TOOL-03e · Change** — **Show full output** from CHAT-09d opens the right Turn, expands that command, scrolls to it and highlights it once. Add **Copy output** to every entry with output.
@@ -118,7 +118,7 @@ These questions affect several sections, so they are a good place to start.
 - **TOOL-03g · Add** — Beside the working folder offer **Copy path** and **Open terminal here**. The second opens a new shell in that folder under the owner rules of [NAV-15n](navigation.md#nav-15-panels-and-focus).
 - **TOOL-03h · Change** — Show **Run status** only when a Run exists. In Planning and Project Conversations leave the line out. Show the model by its readable name, not only its ID.
 - **TOOL-03i · Protect** — Load the details of closed Turns only when opened. New activity must not close an entry, move the reading position or be announced line by line.
-- **TOOL-03j · Optional** — Rename the tab to **Activity**. It lists commands, file changes and tools, not agents you can manage. This would also change the label in CHAT-09d.
+- **TOOL-03j · Change** — Rename the tab **Agents** to **Activity**. It lists commands, file changes and tools, not agents you can manage. [CHAT-09d](execution.md#chat-09-read-output) uses the new name.
 - **TOOL-03k · Defer** — Starting, stopping or opening an agent's own subagents from this panel.
 
 **Application work** — The main process must report the folder it verified for the agent. Outputs of closed entries should not be kept on the page.
@@ -141,7 +141,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Say in plain words what was sent and what Cubit cannot know, once per attempt. The evidence stays one click deeper. The trade-off is that the exact path and code are less prominent.
 
-**Your decision** —
+**Your decision** — Approved TOOL-04a to TOOL-04g. TOOL-04h is deferred.
 
 ### TOOL-04 recommendations for review
 
@@ -152,7 +152,7 @@ These questions affect several sections, so they are a good place to start.
 - **TOOL-04e · Change** — Show the full box on the first Turn of an attempt and again when the method changes. On other Turns move it into **Worked for …**. Show the current method in Task context as well.
 - **TOOL-04f · Change** — Put path and content code under **Technical details** with **Copy**. The skill name, its source and the saved files are visible first.
 - **TOOL-04g · Recover** — If saved files cannot be read, say "The saved copy of code-review is missing" or "is damaged" and offer **Try again**. Keep name, source and path visible. Never show the installed version in its place.
-- **TOOL-04h · Optional** — Mark a saved skill **Installed version has changed** and offer a comparison. This helps to explain why two attempts differ.
+- **TOOL-04h · Defer** — Mark a saved skill **Installed version has changed** and offer a comparison. This helps to explain why two attempts differ.
 
 **Application work** — A missing copy and a damaged copy need different error reasons.
 
@@ -174,7 +174,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Approved for global Search** — Use the separate file-search mode to find and preview a file in its workspace. [NAV-07n](navigation.md#nav-07n-repository-file-search)
 
-**Your decision** —
+**Your decision** — Approved TOOL-05a to TOOL-05k. TOOL-05l is deferred.
 
 ### TOOL-05 recommendations for review
 
@@ -211,7 +211,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Show origin and time in the list and in the preview, and always offer a way to save the copy. The trade-off is a slightly taller row.
 
-**Your decision** —
+**Your decision** — Approved TOOL-06a to TOOL-06h.
 
 ### TOOL-06 recommendations for review
 
@@ -242,7 +242,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Use one Changes tab for all of them. It starts with exactly the files that acceptance covers, and you can comment on a line and send the comments together. The trade-off is a larger change to the panel and a bar to refresh when files change while you read.
 
-**Your decision** —
+**Your decision** — Approved TOOL-07a to TOOL-07m and TOOL-07o to TOOL-07p. All diffs open in one **Changes** tab. Comments on lines collect in the draft and are part of the first version. TOOL-07n is deferred.
 
 ### TOOL-07 recommendations for review
 
@@ -286,7 +286,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Make it a small, reliable preview for local apps that knows the servers you started in Cubit and can hand a screenshot to the agent. It does not become a full browser. The trade-off is that you sometimes continue in your own browser.
 
-**Your decision** —
+**Your decision** — Approved TOOL-08a to TOOL-08l. Sign-ins are separate per Project and forgotten when Cubit quits. Local servers are found as in T3 Code. `localhost` links open in Cubit's Browser. TOOL-08m and TOOL-08n are deferred.
 
 ### TOOL-08 recommendations for review
 
@@ -294,7 +294,7 @@ These questions affect several sections, so they are a good place to start.
 - **TOOL-08b · Change** — **Go** and Enter always load the typed address, even if it was used before. The field follows the page, including page changes inside an app. Typed text stays until Enter, and Escape restores the page's address. For an invalid address say "The page below is still localhost:5173."
 - **TOOL-08c · Recover** — Replace a failed page with a short explanation, "Nothing answers on localhost:5173. Is the development server running?" Offer **Try again** and **Open terminal**. Name an unknown host, a certificate problem and a lost connection separately. Remove the message once any page loads.
 - **TOOL-08d · Change** — Without a typed scheme, use HTTP for localhost and private network addresses and HTTPS for all others. If HTTPS fails, offer **Try with HTTP**. Never switch silently.
-- **TOOL-08e · Add** — In an empty browser list **Local servers**, such as "localhost:5173, started in this worktree". Use addresses printed in Cubit's own terminals and list one only if it answers. Show servers of other Work Items separately, with their name. Never open or start one automatically.
+- **TOOL-08e · Add** — In an empty browser list **Local servers**, such as "localhost:5173, started in this worktree". Find them as T3 Code does: look every three seconds which ports are in use, but only while the list is visible and Cubit has a terminal or agent open. Show only servers that belong to Cubit's terminals or agents and answer as a web page. Name the Work Item of each. A server from another program must be typed. Never open or start one automatically.
 - **TOOL-08f · Add** — Ctrl/Cmd+click on a `localhost` address in the terminal opens it in this browser. Other addresses still open in your own browser. The [link menu](#ui-02-text-context-menu) offers both. Always show **Open in your browser** in the toolbar.
 - **TOOL-08g · Protect** — Give each Project its own cookies and sign-ins. Today all Projects and windows share them until Cubit quits. Keep forgetting them at quit as the default. Offer **Keep sign-ins for this Project** and **Clear browsing data** in the menu.
 - **TOOL-08h · Add** — Offer **Add screenshot to message**, and **Add selection to message** for selected text. Both add the page address and time to the draft of the owning Conversation. The user can remove them and nothing is sent before **Send**. Without a Conversation, disable them with the reason.
@@ -302,10 +302,10 @@ These questions affect several sections, so they are a good place to start.
 - **TOOL-08j · Change** — Let the page fill the panel. Today it is always 512 pixels high. Keep the page and its form entries while you switch tabs or editors. After a restart offer **Reopen localhost:5173** and load nothing by itself.
 - **TOOL-08k · Explain** — When a page is refused something, say so: "Download blocked" or "This link opens a new window" with **Open here** and **Open in your browser**. Today such links do nothing.
 - **TOOL-08l · Protect** — The shortcuts for moving between areas from [NAV-15m](navigation.md#nav-15-panels-and-focus) also work while a page has the focus, so the keyboard cannot get stuck in it.
-- **TOOL-08m · Optional** — In a **More** menu add **Open developer tools**, **Reload without cache**, zoom and a page width of phone, tablet or desktop.
-- **TOOL-08n · Defer** — Picking single page elements, recording, several browser tabs, a scan of all ports on the computer and control by the agent.
+- **TOOL-08m · Defer** — In a **More** menu add **Open developer tools**, **Reload without cache**, zoom and a page width of phone, tablet or desktop.
+- **TOOL-08n · Defer** — Picking single page elements, recording, several browser tabs, listing servers of other programs and control by the agent.
 
-**Application work** — Each Project needs its own browser store with the same restrictions. Kept sign-ins must be deleted with the Project and by [SET-09](settings.md#set-09-erase-installation-data). Local addresses are collected from terminal output in the main process.
+**Application work** — Each Project needs its own browser store with the same restrictions. Kept sign-ins must be deleted with the Project and by [SET-09](settings.md#set-09-erase-installation-data). The list of ports comes from the operating system, on Windows through `netstat`, and must be matched to the processes of Cubit's terminals and agents. This runs in the main process, once for all windows. [T3 Code's scanner](https://github.com/pingdotgg/t3code/blob/089d27e2fcca2ee0b73716728d0a1d9a0df2bb78/apps/server/src/preview/PortScanner.ts) shows the cases to handle.
 
 **Still to verify** — **Reload browser** after a refused connection, a crashed page, and whether hiding the panel reloads a page.
 
@@ -314,8 +314,9 @@ These questions affect several sections, so they are a good place to start.
 1. Start the server in the worktree's terminal. **Local servers** shows localhost:5173. Open it, follow a link to `/settings`, type the first address and press Enter. The first page loads.
 2. Stop the server and choose **Reload**. The explanation appears and the address stays. Start the server and choose **Try again**. The page loads and the explanation is gone.
 3. Sign in on localhost:5173 in Daily Briefing. Open localhost:3000 in another Project. It is signed out. Quit and reopen Cubit. With the default, Daily Briefing is signed out too.
-4. Type half a message, add a screenshot and switch the editor. The draft holds the text and one picture, and no Turn started. Choose a model without image support. The picture shows its problem as in CHAT-05b.
-5. Open the same Conversation in two windows and add a screenshot in one. The shared draft shows it once in both. Close the first window. The picture stays.
+4. Start a server in Cubit's terminal that prints no address, and another one outside Cubit. Only the first appears in **Local servers**. Stop it. It disappears within a few seconds.
+5. Type half a message, add a screenshot and switch the editor. The draft holds the text and one picture, and no Turn started. Choose a model without image support. The picture shows its problem as in CHAT-05b.
+6. Open the same Conversation in two windows and add a screenshot in one. The shared draft shows it once in both. Close the first window. The picture stays.
 
 ## TERM-01 Open a shell
 
@@ -331,31 +332,31 @@ These questions affect several sections, so they are a good place to start.
 
 **Keyboard decision** — Ctrl+J toggles the bottom panel. Ctrl+backquote targets Terminal. Ctrl+Shift+backquote creates a terminal on Windows. See [NAV-16](navigation.md#nav-16-shortcut-conflicts).
 
-**Your decision** —
+**Your decision** — Approved TERM-01a to TERM-01h and TERM-01k to TERM-01l. A shell starts only when asked for. The default shell follows VS Code. TERM-01i and TERM-01j are deferred.
 
 ### TERM-01 recommendations for review
 
 - **TERM-01a · Keep** — Showing an empty terminal with the button, menu or shortcut starts one shell in the current workspace and puts the cursor in it. Hiding the panel or changing tabs leaves shells running. The plus opens another.
 - **TERM-01b · Change** — Start nothing when the panel is merely visible after a restart, a Project switch or opening a floating window. Show **Open terminal** instead, focused by the terminal shortcut. The alternative is today's automatic start, which saves a click but runs your shell profile unasked.
-- **TERM-01c · Explain** — Under **Open terminal** show the shell and folder, for example "PowerShell 7 in …\detect-first-launch". Session labels follow [NAV-15n](navigation.md#nav-15-panels-and-focus).
+- **TERM-01c · Explain** — Under **Open terminal** show the shell and folder, for example "PowerShell in …\detect-first-launch". Session labels follow [NAV-15n](navigation.md#nav-15-panels-and-focus).
 - **TERM-01d · Explain** — If the Work Item has no worktree yet, say "No worktree yet. Opens in the Project folder on `main`." When the worktree appears later, leave that shell where it is and offer **Open worktree terminal**.
-- **TERM-01e · Add** — Add **Default shell** to Settings → Terminal and use it after restarts. Until the user chooses, Windows tries PowerShell 7, then Windows PowerShell, then Command Prompt. macOS and Linux keep the login shell.
-- **TERM-01f · Change** — In the shell menu write **PowerShell 7**, **Windows PowerShell**, **Command Prompt** and **Git Bash** instead of `pwsh`, `powershell`, `cmd` and `bash`. Mark the default. Choosing another shell opens it once. Look for newly installed shells each time the menu opens.
+- **TERM-01e · Add** — Choose the shell as VS Code does. On Windows use the newest PowerShell found: PowerShell 7, then a preview version, then Windows PowerShell. macOS and Linux keep the login shell. The arrow menu beside the plus gets **Select default shell…**. The choice is saved, applies to new terminals only and is also shown in Settings → Terminal.
+- **TERM-01f · Change** — In the shell menu write **PowerShell**, **Windows PowerShell**, **Command Prompt** and **Git Bash** instead of `pwsh`, `powershell`, `cmd` and `bash`. As in VS Code, leave out Windows PowerShell when a newer PowerShell is installed, but offer it under **Select default shell…**. Mark the default. Choosing another shell opens it once. Look for newly installed shells each time the menu opens.
 - **TERM-01g · Add** — After a restart show "2 terminals ended when Cubit closed" with their labels, **Open again** and **Dismiss**. Open again starts the same shell in the same folder. It never repeats the last command.
-- **TERM-01h · Recover** — When a shell cannot start, name it and the cause: "PowerShell 7 could not start. The folder no longer exists." Offer **Try again** and **Choose another shell**. If none was found, offer **Look again**. Never retry in a loop.
+- **TERM-01h · Recover** — When a shell cannot start, name it and the cause: "PowerShell could not start. The folder no longer exists." Offer **Try again** and **Choose another shell**. If none was found, offer **Look again**. Never retry in a loop.
 - **TERM-01i · Defer** — Saving terminal output across restarts. It would put passwords and tokens printed in a shell on disk. A saved list of folders and shells is enough for TERM-01g.
 - **TERM-01j · Defer** — Named Project commands such as **Start development server**, as in T3 Code. Useful, but it needs its own rules for trust, editing and stopping.
 - **TERM-01k · Protect** — A terminal that becomes visible never takes the keyboard focus by itself. Only the button, its shortcut or a click does. Today it asks for the focus after a tab switch, so text meant for a message could run in a shell.
 - **TERM-01l · Explain** — In Settings → Terminal say "Terminals receive the same environment variables as Cubit, including keys you exported. Agents receive only a short list."
 
-**Application work** — The default shell becomes a setting. TERM-01g needs a small saved list with shell, folder and label. A failed start needs a specific reason.
+**Application work** — The default shell becomes a setting. The order for Windows follows [VS Code's search for PowerShell](https://github.com/microsoft/vscode/blob/cf7f2fc413db5784bb4b103ada8fa7b27cc3fbfb/src/vs/base/node/powershell.ts) and its [terminal profiles](https://code.visualstudio.com/docs/terminal/profiles). TERM-01g needs a small saved list with shell, folder and label. A failed start needs a specific reason.
 
 **Still to verify** — Whether text typed right after a tab switch can reach the shell today.
 
 ### TERM-01 examples to verify
 
 1. Open a terminal in Daily Briefing, then click a tab of a second Project. Verify the panel shows **Open terminal** and no new process exists. Press the terminal shortcut and verify exactly one shell starts in the named folder.
-2. Set **Default shell** to PowerShell 7, open two terminals and start a server in one. Restart Cubit. Verify "2 terminals ended when Cubit closed", nothing on port 5173 and no new shell. Choose **Open again** once and verify two idle shells in the old folders.
+2. Choose Command Prompt under **Select default shell…**, open two terminals and start a server in one. Restart Cubit. Verify "2 terminals ended when Cubit closed", nothing on port 5173 and no new shell. Choose **Open again** once and verify two idle shells in the old folders.
 3. Delete the worktree folder outside Cubit and choose **Open again**. Verify the message names the missing folder, the entry stays and no shell opens elsewhere.
 4. Leave the terminal open, switch to another Conversation tab and type at once. Verify the text is in the message field and nothing reached a shell.
 
@@ -373,17 +374,17 @@ These questions affect several sections, so they are a good place to start.
 
 **Keyboard decision** — With terminal focus, Ctrl+PageUp and Ctrl+PageDown select sessions. Retire Ctrl+Shift+W as a shell termination command. Route it to guarded window close on Windows. See [NAV-16](navigation.md#nav-16-shortcut-conflicts).
 
-**Your decision** —
+**Your decision** — Approved TERM-02a to TERM-02j and TERM-02l. Closing a floating window asks about busy terminals and then ends them. TERM-02k is deferred.
 
 ### TERM-02 recommendations for review
 
 - **TERM-02a · Keep** — New, split, select, cycle, Maximize and Restore work as today. Closing the last pane hides the panel. Hide, Terminate and the question for a busy shell follow [NAV-15q](navigation.md#nav-15-panels-and-focus).
 - **TERM-02b · Protect** — Before a floating window closes, list its busy terminals: "`pnpm dev` is still running in this window." Offer **End and close** and **Cancel**. End idle shells without asking. No process may continue without a window.
-- **TERM-02c · Recover** — If a shell ends with an error, keep its pane and output and show "PowerShell 7 ended with code 1" with **Open again** and **Close**. Enter closes it. Code 0 closes at once, as today. Some shells return the last command's code, so this can also appear after typing `exit`.
+- **TERM-02c · Recover** — If a shell ends with an error, keep its pane and output and show "PowerShell ended with code 1" with **Open again** and **Close**. Enter closes it. Code 0 closes at once, as today. Some shells return the last command's code, so this can also appear after typing `exit`.
 - **TERM-02d · Protect** — Cubit cannot always tell whether a shell is busy. If it does not know, ask "A command may still be running" instead of ending it silently. A shell that reports its prompt counts as idle.
 - **TERM-02e · Explain** — When the panel is hidden, say "3 terminals open, 1 busy" in the tooltip of the terminal button. Do not add a badge, because [FLOW-04](journeys.md#flow-04-pick-up-assigned-work) reserves badges for failures.
 - **TERM-02f · Change** — Keep **Split** and **Terminate session** in the toolbar for the active pane, however many sessions exist. Today they move into the session list, and become visible only on hover, once there are two.
-- **TERM-02g · Add** — Put the program's own window title in the session label, such as "pnpm dev · PowerShell 7", and offer **Rename…** in the row menu. Two shells in the same folder otherwise look alike. A given name lasts until the session ends.
+- **TERM-02g · Add** — Put the program's own window title in the session label, such as "pnpm dev · PowerShell", and offer **Rename…** in the row menu. Two shells in the same folder otherwise look alike. A given name lasts until the session ends.
 - **TERM-02h · Add** — Let the user resize split panes with a divider that follows [UI-01](#ui-01-dividers). Today all panes have equal width.
 - **TERM-02i · Explain** — Disable **Split** when a pane would become narrower than 240 px and say "Not enough room. Open a new terminal instead." In a narrow window replace the session list with one **Sessions** menu.
 - **TERM-02j · Protect** — If one window crashes, terminals of other windows keep running. Today a crash of the main window ends all of them, and the other windows are not told.
@@ -413,14 +414,14 @@ These questions affect several sections, so they are a good place to start.
 
 **Keyboard decision** — Windows Ctrl+C copies a selection or sends interrupt when none is selected. Ctrl+V pastes. Route chords and shell exceptions by platform. Retire Ctrl+Shift+K for Clear. See [NAV-16](navigation.md#nav-16-shortcut-conflicts).
 
-**Your decision** —
+**Your decision** — Approved TERM-03a to TERM-03l. Terminal output becomes a chip in the message. The package `@xterm/addon-search` may be added.
 
 ### TERM-03 recommendations for review
 
 - **TERM-03a · Keep** — Ctrl/Cmd+click opens a link, a plain click never does, and the hint shows the real address behind a labelled link. Page, top and bottom scrolling work in every shell. Keys follow [NAV-16n](navigation.md#nav-16-shortcut-conflicts).
 - **TERM-03b · Change** — Give the terminal its own right-click menu: **Add to message**, **Copy**, **Paste**, **Select all**, **Find…** and **Clear**, with shortcuts. Copy and Add to message need a selection. Today the menu for text fields opens, with Undo and Cut.
-- **TERM-03c · Add** — **Add to message** inserts the selected output as a code block into the draft and names its source: "Terminal · Detect first launch of the day · PowerShell 7". You can edit it, remove secrets and undo it in one step. Nothing is sent.
-- **TERM-03d · Explain** — Name the receiver in the menu: **Add to “Detect first launch of the day”**. Use the last focused Conversation of that workspace. If there is none, disable the item with "Open a Conversation first." Output of 32 KB or more becomes a text file, as in [CHAT-03j](execution.md#chat-03-compose).
+- **TERM-03c · Add** — **Add to message** puts the selected output into the draft as a small chip, as in T3 Code, for example **PowerShell lines 212-225**. Click it to read the full text and its source, "Terminal · Detect first launch of the day". The text is a copy and does not change later. It cannot be edited. To leave out a secret, remove the chip and select less, or paste the text. Nothing is sent.
+- **TERM-03d · Explain** — Name the receiver in the menu: **Add to “Detect first launch of the day”**. Use the last focused Conversation of that workspace. If there is none, disable the item with "Open a Conversation first." The agent receives the text as marked terminal output with its source, not as your instruction. Output of 32 KB or more becomes a text file, as in [CHAT-03j](execution.md#chat-03-compose).
 - **TERM-03e · Protect** — Before pasting several lines into a shell that would run them at once, show the text and ask "Paste 4 lines into Command Prompt? Each line runs immediately." Offer **Paste**, **Paste as one line** and **Cancel**. Do not ask when the shell itself holds pasted lines for review.
 - **TERM-03f · Explain** — Add **Do not ask again** to that question and **Ask before pasting several lines** to Settings → Terminal. The rule covers the shortcut, both menus and middle-click.
 - **TERM-03g · Add** — Ctrl/Cmd+F in the terminal opens **Find in terminal** with the number of matches, Enter and Shift+Enter to move, and Escape to return to the prompt. Search the kept lines of this pane only and start at the newest match.
@@ -430,13 +431,13 @@ These questions affect several sections, so they are a good place to start.
 - **TERM-03k · Protect** — Make terminal output readable for screen readers when one is active, with **Automatic**, **On** and **Off** in Settings → Terminal. Today this mode of the terminal component is not used.
 - **TERM-03l · Change** — Let Ctrl+R reach the shell, where it searches earlier commands. Installed versions of Cubit block it today. Which other keys Cubit keeps, such as Ctrl+P and Ctrl+K for Search, follows NAV-16n and is shown in the shortcut list.
 
-**Application work** — TERM-03g needs the package `@xterm/addon-search`, which requires permission under the project rules. TERM-03e can use the mode in which a shell reports that it holds pasted lines. Under [NAV-16n](navigation.md#nav-16-shortcut-conflicts) the terminal needs one list of keys that Cubit keeps.
+**Application work** — TERM-03g adds the package `@xterm/addon-search`, which the user approved. The chip is a new kind of message part. It must be saved with the shared draft and with the sent message. TERM-03e can use the mode in which a shell reports that it holds pasted lines. Under [NAV-16n](navigation.md#nav-16-shortcut-conflicts) the terminal needs one list of keys that Cubit keeps.
 
 **Still to verify** — The right-click finding above, multiline paste per shell, and keys inside full-screen programs such as `vim` and `less`.
 
 ### TERM-03 examples to verify
 
-1. Select 14 lines of a failed test and choose **Add to message**. Verify they appear once at the cursor with their source, nothing was sent, and one undo removes them. Restart and verify the draft still holds them.
+1. Select 14 lines of a failed test and choose **Add to message**. Verify one chip appears at the cursor, a click shows all 14 lines and their source, nothing was sent, and one undo removes it. Clear the terminal and restart. Verify the chip still holds the same lines.
 2. Copy `cd app`, `del *.log` and `dir` as three lines and paste them into Command Prompt by keyboard and by menu. Verify both ask first, and **Cancel** sends no character to the shell.
 3. Search for "Error" in 900 lines while the server keeps printing. Verify the view does not jump, the count updates on the next step, and Escape returns focus to the prompt.
 
@@ -452,7 +453,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Related decision** — For outer panels, show collapse feedback, cancel with Escape and double-click to reset the dimension. See [NAV-15](navigation.md#nav-15-panels-and-focus).
 
-**Your decision** —
+**Your decision** — Approved UI-01a to UI-01i.
 
 ### UI-01 recommendations for review
 
@@ -466,7 +467,7 @@ These questions affect several sections, so they are a good place to start.
 - **UI-01h · Add** — Home and End move a focused divider to its smallest and largest size. Enter resets it, so that double-click has a keyboard equivalent.
 - **UI-01i · Verify** — After releasing a sidebar divider, check that it does not jump back for a moment while the setting is being stored.
 
-**Application work** — UI-01f removes **Sidebar conversation space** from the section list in [SET-01](settings.md#set-01-find-a-setting). Sizes per window depend on NAV-15r.
+**Application work** — UI-01f removes the setting **Sidebar conversation space**. The Sidebar part of Appearance in [SET-01](settings.md#set-01-find-a-setting) then keeps only the grouping. Sizes per window depend on NAV-15r.
 
 **Still to verify** — How narrow the editors become when the window is made smaller.
 
@@ -486,7 +487,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Keep the present menu and its caution, explain a refused choice, and add the few actions that belong to links. The trade-off is a slightly longer menu.
 
-**Your decision** —
+**Your decision** — Approved UI-02a to UI-02g and UI-02i. UI-02h is deferred.
 
 ### UI-02 recommendations for review
 
@@ -496,8 +497,8 @@ These questions affect several sections, so they are a good place to start.
 - **UI-02d · Change** — Leave out **Add to dictionary** in the embedded Browser. It can never work there, because that browser keeps no data. Today it is always disabled without a reason.
 - **UI-02e · Add** — Right-click a link anywhere in Cubit for **Open in Cubit's Browser**, **Open in system browser** and **Copy link**, as in T3 Code. Show the full address at the top. Failures say "Could not open the link" and keep **Copy link** available.
 - **UI-02f · Change** — Open the menu with Shift+F10 or the menu key, placed at the text cursor. Show shortcuts in the rows. Arrow keys move, Enter chooses and Escape returns to the text.
-- **UI-02g · Add** — On selected text in an agent answer offer **Add to message**, which inserts it as a quotation into the draft. Use the same name and rules as [TERM-03c](#term-03-keyboard-and-clipboard).
-- **UI-02h · Optional** — Add **Spelling languages** to Settings → General. Today Windows and Linux follow the preferred languages of the system, so English text can look misspelled on a system that lists only Polish.
+- **UI-02g · Add** — On selected text in an agent answer offer **Add to message**, which inserts it as a quotation into the draft. You can edit it. Terminal output uses the same name but becomes a chip, see [TERM-03c](#term-03-keyboard-and-clipboard).
+- **UI-02h · Defer** — Add **Spelling languages** to Settings → General. Today Windows and Linux follow the preferred languages of the system, so English text can look misspelled on a system that lists only Polish.
 - **UI-02i · Verify** — Close the menu when the user switches tabs, or when its field or window disappears. Nothing may be changed in the new tab. **Paste as plain text** from [CHAT-03d](execution.md#chat-03-compose) appears here too.
 
 **Application work** — The menu message needs the address of the link and three new actions. Removing a word from the dictionary is possible in Electron.
@@ -520,7 +521,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — One rule for every control that hides, one visible focus mark and one way to explain a disabled control. The trade-off is slightly more visible icons on touch devices and in selected rows.
 
-**Your decision** —
+**Your decision** — Approved UI-03a to UI-03j.
 
 ### UI-03 recommendations for review
 
@@ -555,7 +556,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Keep the quiet streaming, make references to files work, and give long code its frame from the start. The trade-off is that file links need the workspace of the Conversation, so they cannot work in an Idea without a repository.
 
-**Your decision** —
+**Your decision** — Approved UI-04a to UI-04g and UI-04j to UI-04k. UI-04h and UI-04i are deferred.
 
 ### UI-04 recommendations for review
 
@@ -566,8 +567,8 @@ These questions affect several sections, so they are a good place to start.
 - **UI-04e · Change** — While a long code block is still being written, show it in its code frame with **Copy code** and "Formatting when finished". Large blocks may stay without other formatting until the answer ends.
 - **UI-04f · Explain** — Cubit does not load remote pictures in answers, which protects privacy. Show the description of the picture and **Open picture in browser** instead of a broken image.
 - **UI-04g · Protect** — Text selected in the paragraph that is still growing must stay selected until the user copies it or clicks elsewhere. If that is not possible, wait with updating that paragraph.
-- **UI-04h · Optional** — Add **Wrap lines** to code blocks and remember it for all of them. Off by default, because wrapping can hide indentation.
-- **UI-04i · Optional** — Add **Put in terminal** to shell code. It places the text at the prompt of the matching terminal without pressing Enter and follows the paste rule in [TERM-03e](#term-03-keyboard-and-clipboard). T3 Code runs such a block directly, which is faster but less careful.
+- **UI-04h · Defer** — Add **Wrap lines** to code blocks and remember it for all of them. Off by default, because wrapping can hide indentation.
+- **UI-04i · Defer** — Add **Put in terminal** to shell code. It places the text at the prompt of the matching terminal without pressing Enter and follows the paste rule in [TERM-03e](#term-03-keyboard-and-clipboard). T3 Code runs such a block directly, which is faster but less careful.
 - **UI-04j · Change** — Copied answers contain normal links with title and address. Today an answer from Codex with web sources is copied with invisible marks and internal codes instead. A mail link opens your mail program, or is shown as plain text.
 - **UI-04k · Protect** — Nothing in an answer may contact a website by itself, except the icon of a cited source as approved in [CHAT-09k](execution.md#chat-09-read-output). An image address must not be able to pass as such an icon.
 
@@ -592,7 +593,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Give each message one place: beside the action, in the corner for a moment, or in Inbox until it is solved. Diagnostics then holds only problems of Cubit itself. The trade-off is that failed Runs leave the diagnostics count and depend on Inbox.
 
-**Your decision** —
+**Your decision** — Approved UI-05a to UI-05j and UI-05l. UI-05k is deferred.
 
 ### UI-05 recommendations for review
 
@@ -630,7 +631,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Collect first, show exactly what will be saved, let the user leave parts out, then save that same text. The trade-off is one dialog instead of two system questions. A shorter report may also make some problems harder to solve.
 
-**Your decision** —
+**Your decision** — Approved UI-06a to UI-06f and UI-06h to UI-06m. Messages, task text and code are not preselected. UI-06g is deferred.
 
 ### UI-06 recommendations for review
 
@@ -640,7 +641,7 @@ These questions affect several sections, so they are a good place to start.
 - **UI-06d · Protect** — Preselect only **Cubit and system**, **Error**, **Status and steps** and **Timing**. The user adds messages, task text and code on purpose. The alternative is everything preselected, which helps the person who investigates but shares more by default.
 - **UI-06e · Protect** — Show the final text of each part, searchable. The saved file is exactly this text. Later changes in the Work Item do not enter it. **Refresh** collects again and says so.
 - **UI-06f · Explain** — Say what was replaced and what remains: "Replaced 4 possible secrets and 2 email addresses. Names, file names and code can still be private." Never call the report safe or anonymous.
-- **UI-06g · Optional** — Add **Also hide these words**, for example a customer's name. Cubit replaces them in all parts and updates the preview. The words are not stored.
+- **UI-06g · Defer** — Add **Also hide these words**, for example a customer's name. Cubit replaces them in all parts and updates the preview. The words are not stored.
 - **UI-06h · Explain** — Name what is missing before saving: "Code changes could not be read in time" with **Try again**, or "Messages were shortened to fit." For an active Run say "The agent was still working at 14:32."
 - **UI-06i · Change** — After saving show the full path with **Show in folder** and **Copy path**. **Cancel** changes nothing. If writing fails, name the folder and cause, keep the preview and offer **Choose another folder**.
 - **UI-06j · Add** — **Copy summary** copies a short text for an issue: versions, system, what failed and when. It never includes messages, task text, code or names of Projects. Do not open or fill in a website.
