@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import { CodexProcess } from '../../src/main/providers/codex/CodexProcess.ts'
 
 type FakeScenario =
+  | 'codexContext'
   | 'conversations'
   | 'difficultyEstimate'
   | 'ideaHandoff'

@@ -48,6 +48,10 @@ async function answer(
     startTurn: async () => ({ id: 'turn', status: 'inProgress' }),
     interruptTurn: async () => {},
     closeThread: async () => {},
+    readContext: async () => {
+      throw new Error('Not needed')
+    },
+    compactThread: async () => ({ status: 'unsupported' }),
     listSkills: async () => [],
     supportsDelegation: async () => false,
     approve: () => (result = 'approved'),

@@ -12,7 +12,7 @@ import {
   mergeTool,
   toolItem
 } from '../../../src/main/providers/openCode/openCodeItems.ts'
-import { openCodeModelIds } from '../../../src/main/providers/openCode/openCodeModels.ts'
+import { parseOpenCodeModels } from '../../../src/main/providers/openCode/openCodeModels.ts'
 import { OpenCodeProcess } from '../../../src/main/providers/openCode/OpenCodeProcess.ts'
 
 // A stand-in for `opencode acp` that replays a scripted ACP session for one prompt.
@@ -225,12 +225,36 @@ test('ACP prompts carry instructions, skills, images, and the output contract', 
 })
 
 test('OpenCode model ids are read from the models command', () => {
-  assert.deepEqual(
-    openCodeModelIds(
-      'opencode/big-pickle\r\nlmstudio/qwen/qwen3\n\nWarning: cache\nopencode/big-pickle\n'
-    ),
-    ['opencode/big-pickle', 'lmstudio/qwen/qwen3']
+  const details = (context: unknown): string =>
+    JSON.stringify({ api: { url: 'https://example.com/v1' }, limit: { context } }, null, 2)
+  const models = parseOpenCodeModels(
+    [
+      'opencode/big-pickle',
+      details(200_000).replaceAll('\n', '\r\n'),
+      'lmstudio/qwen/qwen3',
+      // OpenCode prints zero for a model whose limit it does not know.
+      details(0),
+      '',
+      'Warning: cache',
+      'opencode/big-pickle',
+      'local/without-details',
+      'local/broken',
+      '{',
+      '  "limit": oops',
+      '}'
+    ].join('\n')
   )
+  assert.deepEqual(
+    models.map(({ id, capabilities }) => [id, capabilities?.maxContextTokens]),
+    [
+      ['opencode/big-pickle', 200_000],
+      ['lmstudio/qwen/qwen3', null],
+      ['local/without-details', null],
+      ['local/broken', null]
+    ]
+  )
+  // Whether a model takes images is not judged from this list.
+  assert.equal(models[0].capabilities?.images, null)
 })
 
 test('OpenCode Windows shims resolve to the executable they launch', async () => {

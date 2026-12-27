@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { UserFacingError } from '../../UserFacingError.ts'
 import { AcpClient, type AcpIncomingMessage } from '../acp/AcpClient.ts'
+import { acpThreadContext, trackAcpContext } from '../acp/acpContext.ts'
 import { buildAcpPrompt } from '../acp/acpPrompt.ts'
 import type {
   OpenedThread,
@@ -16,7 +17,14 @@ import type {
 import { listClaudeSkills } from '../claudeCode/claudeCodeSkills.ts'
 import { idleThreads } from '../idleThreads.ts'
 import { RuntimeAdapter } from '../RuntimeAdapter.ts'
+import { isNewerRelease } from '../ProviderUpdates.ts'
 import type { RuntimeSkill } from '../runtimeMessages.ts'
+import type {
+  CompactionOutcome,
+  RuntimeSupport,
+  ThreadContext,
+  ThreadContextRequest
+} from '../threadContext.ts'
 import { OpenCodeTurn } from './OpenCodeTurn.ts'
 import {
   acpInitializeSchema,
@@ -26,6 +34,8 @@ import {
 } from './openCodeProtocol.ts'
 
 const requestTimeoutMs = 30_000
+// OpenCode does not announce `/compact` over ACP. This is the oldest version known to take it.
+const compactMinVersion = '1.19.6'
 
 interface OpenCodeThread {
   id: string
@@ -92,6 +102,7 @@ export class OpenCodeProcess extends RuntimeAdapter {
       this.keepThread(Object.assign(existing, { cwd, sandbox }))
       return { id: existing.id, cwd }
     }
+    if (threadId) this.contexts.open(threadId)
     const id = await this.openSession(threadId, cwd, signal)
     this.keepThread({
       id,
@@ -111,7 +122,35 @@ export class OpenCodeProcess extends RuntimeAdapter {
       this.threads,
       ({ turn, instructions, deleteAfter }) => !turn && !instructions && !deleteAfter
     ))
-      this.threads.delete(idle)
+      this.forgetThread(idle)
+  }
+
+  private forgetThread(id: string): void {
+    this.threads.delete(id)
+    this.contexts.close(id)
+  }
+
+  async readContext(request: ThreadContextRequest): Promise<ThreadContext> {
+    this.assertUsable()
+    return acpThreadContext(this.contexts, request, this.manualCompaction(request.threadId))
+  }
+
+  protected manualCompaction(threadId: string): RuntimeSupport {
+    const known =
+      this.contexts.offersCompaction(threadId) ||
+      this.version === compactMinVersion ||
+      isNewerRelease(compactMinVersion, this.version ?? '')
+    return known ? 'supported' : 'unknown'
+  }
+
+  override async compactThread(
+    request: ThreadContextRequest,
+    signal?: AbortSignal
+  ): Promise<CompactionOutcome> {
+    // Pending instructions go ahead of the first prompt, where they would hide the command.
+    if (this.threads.get(request.threadId)?.instructions)
+      return { status: 'failed', message: 'The Thread has nothing to compact yet.' }
+    return super.compactThread(request, signal)
   }
 
   async startTurn(request: StartTurnRequest, signal?: AbortSignal): Promise<StartedTurn> {
@@ -130,7 +169,10 @@ export class OpenCodeProcess extends RuntimeAdapter {
         signal
       )
       thread.model = request.model
+      this.contexts.selectModel(thread.id, request.model)
     }
+    // Another Turn or a compaction can have started during the requests above.
+    if (thread.turn) throw new UserFacingError('OpenCode Thread already has an active Turn.')
     const prompt = buildAcpPrompt(
       // OpenCode loads skills by name; their files may lie outside the workspace it may read.
       request.input.map((item) => (item.type === 'skill' ? { ...item, path: undefined } : item)),
@@ -173,7 +215,7 @@ export class OpenCodeProcess extends RuntimeAdapter {
     const thread = this.threads.get(threadId)
     if (!thread || thread.turn?.active) return
     if (thread.deleteAfter) this.deleteSession(threadId)
-    else this.threads.delete(threadId)
+    else this.forgetThread(threadId)
   }
 
   /** OpenCode loads the same personal and project `.claude/skills` as Claude Code. */
@@ -230,7 +272,7 @@ export class OpenCodeProcess extends RuntimeAdapter {
 
   /** Removes a session from OpenCode's own history, for which ACP has no request. */
   private deleteSession(id: string): void {
-    this.threads.delete(id)
+    this.forgetThread(id)
     const { executable, args = [], env } = this.options
     // Best effort: after a failure, OpenCode only keeps listing the session.
     execFile(
@@ -272,7 +314,11 @@ export class OpenCodeProcess extends RuntimeAdapter {
   private receive({ method, id, params }: AcpIncomingMessage): boolean {
     if (method === 'session/update') {
       const parsed = acpSessionUpdateSchema.safeParse(params)
-      if (parsed.success) this.threads.get(parsed.data.sessionId)?.turn?.update(parsed.data.update)
+      if (parsed.success) {
+        const { sessionId, update } = parsed.data
+        trackAcpContext(this.contexts, sessionId, update)
+        this.threads.get(sessionId)?.turn?.update(update)
+      }
       return true
     }
     if (method !== 'session/request_permission' || id === undefined) return false

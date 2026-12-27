@@ -1,4 +1,5 @@
 import type { FinishedTurnStatus, RuntimeSkill } from './runtimeMessages.ts'
+import type { CompactionOutcome, ThreadContext, ThreadContextRequest } from './threadContext.ts'
 
 export type RuntimeMessageListener = (message: unknown) => boolean | void
 
@@ -72,6 +73,13 @@ export interface AgentRuntimeProcess extends ProviderProcess {
   startTurn: (request: StartTurnRequest, signal?: AbortSignal) => Promise<StartedTurn>
   interruptTurn: (threadId: string, turnId: string) => Promise<void>
   closeThread: (threadId: string) => Promise<void>
+  /** Reads how full the context of an open Thread is, without a model request. */
+  readContext: (request: ThreadContextRequest, signal?: AbortSignal) => Promise<ThreadContext>
+  /**
+   * Has the runtime compact an open Thread between Turns, which costs a model request. Aborting
+   * cancels it. The outcome is `unsupported` unless the runtime is known to be able to.
+   */
+  compactThread: (request: ThreadContextRequest, signal?: AbortSignal) => Promise<CompactionOutcome>
   listSkills: (cwd: string, reload: boolean) => Promise<RuntimeSkill[]>
   /** Whether agents can start other agents, which some skills depend on. */
   supportsDelegation: () => Promise<boolean>
