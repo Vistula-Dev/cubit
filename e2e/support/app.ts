@@ -44,7 +44,9 @@ export async function launchApp(): Promise<void> {
   await app.firstWindow()
   // Restored floating windows can finish loading before the main window.
   await expect
-    .poll(() => app!.windows().some((window) => window.url().endsWith('/index.html')))
+    .poll(() => app!.windows().some((window) => window.url().endsWith('/index.html')), {
+      intervals: [50, 100, 100, 200]
+    })
     .toBe(true)
   page = app.windows().find((window) => window.url().endsWith('/index.html'))!
 }
@@ -115,11 +117,13 @@ export async function closeAndCheckProcesses(): Promise<void> {
 /** New Conversations take the default Model Target only once the provider has listed its models. */
 async function waitForModels(): Promise<void> {
   await expect
-    .poll(() =>
-      page.evaluate(async () => {
-        const { statuses } = await window.api.providers.request({ action: 'state' })
-        return statuses.some(({ models }) => models.length > 0)
-      })
+    .poll(
+      () =>
+        page.evaluate(async () => {
+          const { statuses } = await window.api.providers.request({ action: 'state' })
+          return statuses.some(({ models }) => models.length > 0)
+        }),
+      { intervals: [50, 100, 100, 200] }
     )
     .toBe(true)
 }

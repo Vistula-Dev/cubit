@@ -1,0 +1,694 @@
+import { mkdir, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
+import { expect } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
+import { PERSISTENCE_SCHEMA_VERSION } from '../src/main/persistence/schemas'
+import { restoreProjectConversation } from './support/restoreProjectConversation'
+import { app, closeApp, launchApp, page, test, userData } from './support/app'
+import { createProject } from './support/steps'
+
+test('chat composer stays at the panel bottom while messages scroll and the terminal opens', async () => {
+  await createProject()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await restoreProjectConversation(page)
+  const main = page.getByRole('main')
+  const composer = page.getByRole('region', { name: 'Message composer', exact: true })
+  const messages = page.getByRole('region', { name: 'Conversation messages', exact: true })
+  const expectAtBottom = async (): Promise<void> => {
+    const mainBox = (await main.boundingBox())!
+    const composerBox = (await composer.boundingBox())!
+    expect(Math.abs(mainBox.y + mainBox.height - composerBox.y - composerBox.height)).toBeLessThan(
+      2
+    )
+    await expect(page.getByRole('combobox', { name: 'Model Target' })).toBeInViewport({ ratio: 1 })
+    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeInViewport({
+      ratio: 1
+    })
+  }
+  await expectAtBottom()
+  const input = page.getByRole('textbox', { name: 'Message', exact: true })
+  await input.fill('A long conversation line.\n'.repeat(80))
+  await expectAtBottom()
+  await input.press('Enter')
+  await expect(page.getByText('Retained response')).toBeVisible({ timeout: 15_000 })
+  expect(await messages.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(
+    true
+  )
+  await messages.evaluate((element) => {
+    element.scrollTop = element.scrollHeight
+  })
+  await expectAtBottom()
+  await messages.evaluate((element) => {
+    element.scrollTop = 0
+  })
+  await expectAtBottom()
+  await page.getByRole('button', { name: 'Show terminal panel (Ctrl+`)' }).click()
+  await expectAtBottom()
+  const composerBox = (await composer.boundingBox())!
+  const terminalBox = (await page.getByRole('region', { name: 'Terminal panel' }).boundingBox())!
+  expect(composerBox.y + composerBox.height).toBeLessThan(terminalBox.y)
+  const savedOffset = 160
+  await messages.evaluate((element, offset) => {
+    element.scrollTop = offset
+  }, savedOffset)
+  await expect(page.getByRole('button', { name: 'Scroll to latest message' })).toBeVisible()
+  await expect.poll(() => messages.evaluate((element) => element.scrollTop)).toBe(savedOffset)
+  await app!.close()
+  await launchApp()
+  await expect(page.getByText('Retained response')).toBeVisible()
+  // Chromium can round the restored offset by one CSS pixel after layout.
+  await expect
+    .poll(() =>
+      page
+        .getByRole('region', { name: 'Conversation messages', exact: true })
+        .evaluate((element, offset) => Math.abs(element.scrollTop - offset), savedOffset)
+    )
+    .toBeLessThanOrEqual(1)
+})
+
+test('a long conversation keeps its reading position across a restart', async () => {
+  await closeApp()
+  const projectId = randomUUID()
+  const now = new Date().toISOString()
+  const persistence = join(userData, 'persistence')
+  await mkdir(persistence, { recursive: true })
+  await writeFile(
+    join(persistence, 'app-state.json'),
+    JSON.stringify({
+      schemaVersion: PERSISTENCE_SCHEMA_VERSION,
+      ideas: [],
+      projects: [
+        {
+          id: projectId,
+          name: 'Long project',
+          description: '',
+          color: 'var(--color-foreground)',
+          repositoryLocation: process.cwd()
+        }
+      ],
+      workItems: [],
+      conversations: [
+        {
+          id: randomUUID(),
+          projectId,
+          title: 'Long history',
+          titleIsCustom: false,
+          turns: Array.from({ length: 10 }, (_, index) => {
+            const id = randomUUID()
+            return {
+              id,
+              messages: [
+                { id: randomUUID(), role: 'user', content: `Question ${index}`, createdAt: now },
+                {
+                  id: randomUUID(),
+                  role: 'assistant',
+                  content: `Answer ${index}\n\n`.repeat(60),
+                  createdAt: now
+                }
+              ],
+              activities: [],
+              attachmentNames: [],
+              attachmentMimeTypes: [],
+              status: 'completed',
+              error: null,
+              createdAt: now,
+              updatedAt: now
+            }
+          }),
+          selectedTurnId: null,
+          status: 'completed',
+          error: null,
+          createdAt: now,
+          updatedAt: now,
+          provider: { threadId: 'thread', turnId: 'turn' }
+        }
+      ]
+    })
+  )
+  await launchApp()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'Long project', exact: true })
+    .click()
+  await restoreProjectConversation(page)
+  await page.getByRole('button', { name: 'Recent conversations' }).click()
+  await page.locator('[data-sidebar-row]').filter({ hasText: 'Long history' }).click()
+  const messages = (): Locator =>
+    page.getByRole('region', { name: 'Conversation messages', exact: true })
+  const top = (): Promise<number> => messages().evaluate((element) => element.scrollTop)
+  await expect(messages().locator('.measured-turns')).toBeAttached()
+  const offset = await messages().evaluate(
+    (element) => (element.scrollTop = Math.round(element.scrollHeight * 0.7))
+  )
+  expect(offset).toBeGreaterThan(5000)
+  await expect(page.getByRole('button', { name: 'Scroll to latest message' })).toBeVisible()
+  await expect.poll(top).toBe(offset)
+  await app!.close()
+  await launchApp()
+  await expect(messages().locator('.measured-turns')).toBeAttached()
+  await expect.poll(async () => Math.abs((await top()) - offset)).toBeLessThanOrEqual(1)
+})
+
+test('pasted Markdown is in the composer before the next key press', async () => {
+  await createProject()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await restoreProjectConversation(page)
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true })
+  await composer.click()
+  const paste = (): Promise<string> =>
+    composer.evaluate((element) => {
+      const clipboardData = new DataTransfer()
+      clipboardData.setData('text/plain', '# Plan\n\n- step')
+      element.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true })
+      )
+      return element.innerHTML
+    })
+  // A paste before the converter has loaded stays plain text, but is never delayed.
+  expect(await paste()).toContain('step')
+  await expect.poll(paste).toMatch(/<h1>Plan<\/h1>.*<li>/s)
+})
+
+test('file drag overlays only the composer input without shifting controls or reaching the editor', async () => {
+  await createProject()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await restoreProjectConversation(page)
+  const composer = page.getByRole('region', { name: 'Message composer', exact: true })
+  const input = page.getByRole('textbox', { name: 'Message', exact: true })
+  const model = page.getByRole('combobox', { name: 'Model Target' })
+  const worktree = page.getByRole('combobox', { name: 'Worktree' })
+  await expect(worktree).not.toHaveValue('')
+  await input.fill('Keep this draft in place.')
+  await input.evaluate((element) => {
+    element.setAttribute('data-file-drag-events', '0')
+    for (const type of ['dragover', 'drop'])
+      element.addEventListener(type, () => {
+        element.setAttribute(
+          'data-file-drag-events',
+          String(Number(element.getAttribute('data-file-drag-events')) + 1)
+        )
+      })
+  })
+  const boxes = await Promise.all(
+    [composer, input, model, worktree].map((element) => element.boundingBox())
+  )
+  const transfer = await page.evaluateHandle(() => {
+    const data = new DataTransfer()
+    data.items.add(new File(['A dropped note'], 'drag-note.txt', { type: 'text/plain' }))
+    return data
+  })
+  await input.dispatchEvent('dragenter', { dataTransfer: transfer })
+  await input.dispatchEvent('dragover', { dataTransfer: transfer })
+  await expect(page.getByText('Drop to attach', { exact: true })).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: 'Drop to attach' })).toHaveText(
+    'Drop to attach'
+  )
+  const overlayBox = await page
+    .getByRole('status')
+    .filter({ hasText: 'Drop to attach' })
+    .boundingBox()
+  const modelBox = await model.boundingBox()
+  const worktreeBox = await worktree.boundingBox()
+  if (!overlayBox || !modelBox || !worktreeBox) throw new Error('Missing composer bounds')
+  expect(overlayBox.y + overlayBox.height).toBeLessThanOrEqual(modelBox.y)
+  expect(overlayBox.y + overlayBox.height).toBeLessThanOrEqual(worktreeBox.y)
+  await expect(input).toHaveCSS('pointer-events', 'none')
+  expect(
+    await Promise.all([composer, input, model, worktree].map((element) => element.boundingBox()))
+  ).toEqual(boxes)
+  await expect(input).toHaveText('Keep this draft in place.')
+  await expect(input).toHaveAttribute('data-file-drag-events', '0')
+  await model.dispatchEvent('dragenter', { dataTransfer: transfer })
+  await input.dispatchEvent('dragleave', { dataTransfer: transfer })
+  await expect(page.getByText('Drop to attach', { exact: true })).toBeVisible()
+  await model.dispatchEvent('dragleave', { dataTransfer: transfer })
+  await expect(page.getByText('Drop to attach', { exact: true })).toHaveCount(0)
+  await expect(input).toHaveCSS('pointer-events', 'auto')
+  await worktree.dispatchEvent('dragenter', { dataTransfer: transfer })
+  await worktree.dispatchEvent('drop', { dataTransfer: transfer })
+  await expect(page.getByText('Drop to attach', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('drag-note.txt', { exact: true })).toBeVisible()
+  await expect(page.getByText('Ready to send', { exact: true })).toBeVisible()
+  await expect(input).toHaveText('Keep this draft in place.')
+  await transfer.dispose()
+})
+
+test('model changes retain attachments and enforce capabilities in the UI and backend', async () => {
+  await createProject()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await restoreProjectConversation(page)
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'diagram.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==',
+      'base64'
+    )
+  })
+  await expect(page.getByText('Ready to send', { exact: true })).toBeVisible()
+  const send = page.getByRole('button', { name: 'Send', exact: true })
+  await expect(send).toBeEnabled()
+  const picker = page.getByRole('combobox', { name: 'Model Target' })
+  await picker.click()
+  await page.getByRole('option', { name: /Text Only/ }).click()
+  await expect(page.getByRole('alert').filter({ hasText: 'does not support images' })).toBeVisible()
+  await expect(send).toBeDisabled()
+  await expect(page.getByText('diagram.png', { exact: true })).toBeVisible()
+  const rejected = await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    const project = state.ok ? state.projects[0] : undefined
+    if (!project) throw new Error('Missing test project')
+    return window.api.conversations.request({
+      action: 'send',
+      projectId: project.id,
+      target: { providerId: 'codex', modelId: 'text-model', effort: null },
+      prompt: 'Inspect image',
+      attachments: [{ name: 'diagram.png', mimeType: 'image/png', data: 'YQ==' }]
+    })
+  })
+  expect(rejected).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('does not support images')
+  })
+  await picker.click()
+  await page.getByRole('option', { name: /Fake Model/ }).click()
+  await expect(page.getByText('Ready to send', { exact: true })).toBeVisible()
+  await expect(page.getByText('diagram.png', { exact: true })).toBeVisible()
+  await expect(send).toBeEnabled()
+})
+
+test('providers without image or filesystem capabilities disable attachments and reject file drops', async () => {
+  // Every current provider can read files, so this one is described to the renderer by hand.
+  const state = await page.evaluate(() => window.api.providers.request({ action: 'state' }))
+  const model = {
+    id: 'no-files',
+    name: 'No Attachments',
+    efforts: null,
+    defaultEffort: null,
+    thinking: null,
+    capabilities: {
+      images: false,
+      fileReferences: false,
+      maxContextTokens: null,
+      configuredContextTokens: null
+    }
+  }
+  const statuses = state.statuses.map((status) =>
+    status.id === 'opencode'
+      ? { ...status, health: 'healthy', available: true, models: [model] }
+      : status
+  )
+  await app!.evaluate(
+    ({ ipcMain }, reply) => {
+      ipcMain.removeHandler('providers:request')
+      ipcMain.handle('providers:request', () => reply)
+    },
+    { ok: true, statuses }
+  )
+  await createProject()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await restoreProjectConversation(page)
+  await page.getByRole('combobox', { name: 'Model Target' }).click()
+  await page.getByRole('option', { name: /No Attachments/ }).click()
+  await expect(page.getByRole('button', { name: 'Attach files' })).toBeDisabled()
+  const transfer = await page.evaluateHandle(() => {
+    const data = new DataTransfer()
+    data.items.add(new File(['Test file'], 'note.txt', { type: 'text/plain' }))
+    return data
+  })
+  const input = page.getByRole('textbox', { name: 'Message', exact: true })
+  await input.dispatchEvent('dragenter', { dataTransfer: transfer })
+  await expect(page.getByText('Attachments unavailable for this model')).toBeVisible()
+  await input.dispatchEvent('drop', { dataTransfer: transfer })
+  await expect(page.getByRole('alert')).toContainText('filesystem tools')
+  await transfer.dispose()
+})
+
+test('app attachment limits apply without provider limits and accepted files survive restart', async () => {
+  await createProject()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await restoreProjectConversation(page)
+  await page.locator('input[type="file"]').setInputFiles(
+    Array.from({ length: 9 }, (_, index) => ({
+      name: `note-${index}.txt`,
+      mimeType: 'text/plain',
+      buffer: Buffer.from('A note')
+    }))
+  )
+  await expect(page.getByText('Attach at most 8 files.', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Remove note-0.txt' })).toHaveCount(0)
+  const rejected = await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error('Missing project')
+    return window.api.conversations.request({
+      action: 'send',
+      projectId: state.projects[0].id,
+      prompt: 'Inspect files',
+      attachments: Array.from({ length: 9 }, (_, index) => ({
+        name: `note-${index}.txt`,
+        mimeType: 'text/plain',
+        data: 'YQ=='
+      }))
+    })
+  })
+  expect(rejected).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('Invalid Conversation request.')
+  })
+  await page.locator('input[type="file"]').setInputFiles(
+    Array.from({ length: 8 }, (_, index) => ({
+      name: `note-${index}.txt`,
+      mimeType: 'text/plain',
+      buffer: Buffer.from('A note')
+    }))
+  )
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled()
+  await expect(page.getByText('Ready to send', { exact: true })).toHaveCount(8)
+  const grid = page.locator('[data-attachment-grid]')
+  const originalWidth = await grid.evaluate((element) => {
+    const container = element.parentElement!
+    const previous = container.style.width
+    container.style.width = '1040px'
+    return previous
+  })
+  await expect
+    .poll(() =>
+      grid.evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length)
+    )
+    .toBe(4)
+  const cardRows = await grid
+    .locator(':scope > *')
+    .evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().top))
+  expect(new Set(cardRows).size).toBe(2)
+  await grid.evaluate((element) => {
+    element.parentElement!.style.width = '680px'
+  })
+  await expect
+    .poll(() =>
+      grid.evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length)
+    )
+    .toBe(2)
+  await grid.evaluate((element, width) => {
+    element.parentElement!.style.width = width
+  }, originalWidth)
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByText('Retained response')).toBeVisible({ timeout: 15000 })
+  await expect(page.getByRole('button', { name: 'Remove note-0.txt' })).toHaveCount(0)
+  await app!.close()
+  await launchApp()
+  const restored = await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error('Missing project')
+    const listed = await window.api.conversations.request({
+      action: 'list',
+      projectId: state.projects[0].id
+    })
+    if (!listed.ok) throw new Error(listed.error)
+    const detail = await window.api.conversations.request({
+      action: 'read',
+      conversationId: listed.conversations[0].id
+    })
+    if (!detail.ok) throw new Error(detail.error)
+    const conversation = detail.conversation
+    if (!conversation) throw new Error('Missing conversation')
+    return window.api.conversations.request({
+      action: 'readAttachment',
+      conversationId: conversation.id,
+      turnId: conversation.turns[0].id,
+      index: 7
+    })
+  })
+  expect(restored).toMatchObject({
+    ok: true,
+    attachment: { name: 'note-7.txt', data: Buffer.from('A note').toString('base64') }
+  })
+})
+
+test('slash skills stay visible while typing a hyphenated name', async () => {
+  await createProject()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await restoreProjectConversation(page)
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true })
+  await composer.focus()
+  const option = page.getByRole('option', { name: /\$ask-matt/ })
+  for (const character of '/ask-matt') {
+    await composer.pressSequentially(character)
+    await expect(option).toBeVisible()
+    await expect(option).toBeInViewport({ ratio: 1 })
+    await expect(composer).toBeFocused()
+  }
+  await composer.press('Enter')
+  await expect(composer.locator('[data-skill="ask-matt"]')).toHaveText('$ask-matt · repo')
+})
+
+test('model provider collapse preferences survive an application restart', async () => {
+  await createProject()
+  const openModels = async (): Promise<void> => {
+    await page
+      .getByRole('region', { name: 'Projects', exact: true })
+      .getByRole('button', { name: 'E2E project', exact: true })
+      .click()
+    await restoreProjectConversation(page)
+    await page.getByRole('combobox', { name: 'Model Target' }).click()
+  }
+  await openModels()
+  const header = (): ReturnType<Page['getByRole']> =>
+    page.getByRole('button', { name: 'Codex', exact: true })
+  await expect(header()).toHaveAttribute('aria-expanded', 'true')
+  await header().click()
+  await expect(header()).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByRole('option', { name: /Fake Model/ })).toHaveCount(0)
+  await page.getByRole('textbox', { name: 'Search models' }).press('Escape')
+  await page.getByRole('combobox', { name: 'Model Target' }).click()
+  await expect(header()).toHaveAttribute('aria-expanded', 'false')
+  await app!.close()
+  await launchApp()
+  await openModels()
+  await expect(header()).toHaveAttribute('aria-expanded', 'false')
+  await header().focus()
+  await page.keyboard.press('Enter')
+  await expect(header()).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.getByRole('option', { name: /Fake Model/ })).toBeVisible()
+  await app!.close()
+  await launchApp()
+  await openModels()
+  await expect(header()).toHaveAttribute('aria-expanded', 'true')
+})
+
+test('Conversation renders safe GFM, activity, and a visible attachment preview', async () => {
+  await closeApp()
+  const projectId = randomUUID()
+  const conversationId = randomUUID()
+  const turnId = randomUUID()
+  const now = new Date().toISOString()
+  const persistence = join(userData, 'persistence')
+  await mkdir(persistence, { recursive: true })
+  const attachmentDirectory = join(userData, 'attachments', conversationId, turnId)
+  await mkdir(attachmentDirectory, { recursive: true })
+  await writeFile(join(attachmentDirectory, '0'), 'name,note\nAda,hello')
+  await writeFile(
+    join(persistence, 'app-state.json'),
+    JSON.stringify({
+      schemaVersion: PERSISTENCE_SCHEMA_VERSION,
+      ideas: [],
+      projects: [
+        {
+          id: projectId,
+          name: 'Markdown project',
+          description: '',
+          color: 'var(--color-foreground)',
+          repositoryLocation: process.cwd()
+        }
+      ],
+      workItems: [],
+      conversations: [
+        {
+          id: conversationId,
+          projectId,
+          title: 'Safe output',
+          titleIsCustom: false,
+          turns: [
+            {
+              id: turnId,
+              messages: [
+                { id: randomUUID(), role: 'user', content: 'Show Markdown', createdAt: now },
+                {
+                  id: randomUUID(),
+                  role: 'assistant',
+                  content:
+                    '# Level one\n\n## Level two\n\n### Level three\n\n#### Level four\n\n##### Level five\n\n###### Level six\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\n- [x] done\n\n[safe](https://example.com) [unsafe](javascript:alert(1)) [path](src/main.ts)\n\nInline <strong>HTML inline content</strong>\n\n<div onclick="alert(1)">HTML block content</div>\n\n<p><custom-tag>HTML custom tag content</custom-tag></p>\n\n<p><a href="javascript:alert(2)">HTML unsafe link</a></p>\n\n<script>alert(1)</script>' +
+                    '\n\nMore conversation content.\n\n'.repeat(80),
+                  createdAt: now
+                }
+              ],
+              activities: [
+                {
+                  id: randomUUID(),
+                  providerItemId: 'command',
+                  type: 'command',
+                  status: 'completed',
+                  title: 'pnpm test',
+                  detail: 'passing',
+                  createdAt: now,
+                  updatedAt: now
+                }
+              ],
+              attachmentNames: ['notes.csv'],
+              attachmentMimeTypes: ['text/csv'],
+              status: 'completed',
+              error: null,
+              createdAt: now,
+              updatedAt: now
+            }
+          ],
+          selectedTurnId: turnId,
+          status: 'completed',
+          error: null,
+          createdAt: now,
+          updatedAt: now,
+          provider: { threadId: 'thread', turnId: 'turn' }
+        }
+      ]
+    })
+  )
+  await launchApp()
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 1200))
+
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'Markdown project', exact: true })
+    .click()
+  await restoreProjectConversation(page)
+  await page.getByRole('button', { name: 'Recent conversations' }).click()
+  await page.locator('[data-sidebar-row]').filter({ hasText: 'Safe output' }).click()
+  await expect(page.getByRole('heading', { name: 'Safe output' })).toBeVisible()
+  const messages = page.getByRole('region', { name: 'Conversation messages' })
+  await expect
+    .poll(() => messages.evaluate((node) => node.scrollHeight - node.clientHeight))
+    .toBeGreaterThan(0)
+  await expect
+    .poll(() => messages.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
+    .toBeLessThan(5)
+  await messages
+    .locator('summary')
+    .filter({ hasText: 'Worked for' })
+    .evaluate((node) => {
+      ;(node.parentElement as HTMLDetailsElement).open = true
+    })
+  await expect
+    .poll(() => messages.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
+    .toBeLessThan(5)
+  await messages
+    .locator('summary')
+    .filter({ hasText: 'Worked for' })
+    .evaluate((node) => {
+      ;(node.parentElement as HTMLDetailsElement).open = false
+    })
+  await messages.hover()
+  await page.mouse.wheel(0, -10000)
+  await expect(page.getByRole('button', { name: 'Scroll to latest message' })).toBeVisible()
+  await page.getByRole('button', { name: 'Scroll to latest message' }).click()
+  await expect
+    .poll(() => messages.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
+    .toBeLessThan(5)
+  const headings = messages.locator('.assistant-markdown :is(h1, h2, h3, h4, h5, h6)')
+  await expect(headings).toHaveText([
+    'Level one',
+    'Level two',
+    'Level three',
+    'Level four',
+    'Level five',
+    'Level six'
+  ])
+  const sizes = await headings.evaluateAll((elements) =>
+    elements.map((element) => parseFloat(getComputedStyle(element).fontSize))
+  )
+  expect(sizes.every((size, index) => index === 0 || size < sizes[index - 1])).toBe(true)
+  await expect(page.getByRole('table')).toBeVisible()
+  await expect(page.getByRole('checkbox')).toBeChecked()
+  await expect(page.getByRole('link', { name: 'safe' })).toHaveAttribute(
+    'href',
+    'https://example.com'
+  )
+  await expect(page.locator('.assistant-markdown a')).toHaveCount(1)
+  await expect(page.getByText(/unsafe path/)).toBeVisible()
+  await expect(page.locator('.assistant-markdown script')).toHaveCount(0)
+  await expect(messages.getByText('HTML block content', { exact: true })).toBeVisible()
+  await expect(messages.locator('strong')).toHaveText('HTML inline content')
+  await expect(messages.getByText('Inline HTML inline content', { exact: true })).toBeVisible()
+  await expect(messages.getByText('HTML custom tag content', { exact: true })).toBeVisible()
+  await expect(messages.getByText('HTML unsafe link', { exact: true })).toBeVisible()
+  await expect(messages.locator('[onclick]')).toHaveCount(0)
+  await expect(page.getByText('alert(1)')).toHaveCount(0)
+  await page.getByRole('heading', { name: 'Level one', exact: true }).scrollIntoViewIfNeeded()
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'markdown-headings-html.png')
+  })
+
+  await expect(page.getByText('passing')).not.toBeVisible()
+  await page.locator('summary').filter({ hasText: 'Worked for' }).click()
+  await expect(page.getByText('pnpm test')).toBeVisible()
+  await expect(page.getByText('passing')).not.toBeVisible()
+  const conversationWidth = await page
+    .getByRole('main')
+    .locator(':scope > div')
+    .first()
+    .evaluate((element) => element.clientWidth)
+  await page.getByRole('button', { name: 'notes.csv' }).click()
+  const supportingPanel = page.getByRole('complementary', { name: 'Supporting panel' })
+  await expect(supportingPanel).toContainText('notes.csv')
+  await expect(supportingPanel.getByRole('cell', { name: 'Ada' })).toBeVisible()
+  await expect(
+    supportingPanel.getByRole('tab', { name: 'notes.csv', exact: true })
+  ).toHaveAttribute('aria-selected', 'true')
+  await supportingPanel.getByRole('button', { name: 'Close preview' }).click()
+  await supportingPanel.getByRole('tab', { name: 'Files', exact: true }).click()
+  await supportingPanel.getByRole('button', { name: 'notes.csv', exact: true }).click()
+  await expect(supportingPanel.getByRole('cell', { name: 'Ada' })).toBeVisible()
+  await supportingPanel.getByRole('tab', { name: 'Changes', exact: true }).click()
+  await supportingPanel.getByText('Changes by turn', { exact: true }).click()
+  await expect(supportingPanel.getByText('No recorded changes yet.', { exact: true })).toBeVisible()
+  await supportingPanel.getByRole('tab', { name: 'Task context', exact: true }).click()
+  await expect(supportingPanel).toContainText('Markdown project')
+  await expect(
+    supportingPanel.getByRole('button', { name: 'Open Work Item', exact: true })
+  ).toHaveCount(0)
+  expect(
+    await page
+      .getByRole('main')
+      .locator(':scope > div')
+      .first()
+      .evaluate((element) => element.clientWidth)
+  ).toBe(conversationWidth)
+  await page
+    .getByRole('complementary', { name: 'Main navigation' })
+    .getByRole('button', { name: 'Markdown project', exact: true })
+    .last()
+    .click()
+  await expect(supportingPanel.getByRole('tab', { name: 'Files', exact: true })).toHaveCount(0)
+  await expect(supportingPanel.getByRole('tab', { name: 'Turn 1 diff', exact: true })).toHaveCount(
+    0
+  )
+})

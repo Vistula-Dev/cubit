@@ -1,5 +1,7 @@
 out
 dist
+output
+.desloppify
 pnpm-lock.yaml
 LICENSE.md
 tsconfig.json
