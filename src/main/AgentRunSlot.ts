@@ -1,21 +1,30 @@
 import { UserFacingError } from './UserFacingError.ts'
+import { defaultSettings } from '../shared/settings.ts'
 
-/** The one Agent Run the application allows at a time. */
+/** Application-wide capacity for Work Item Runs. */
 export class AgentRunSlot {
-  private runId: string | undefined
+  private readonly runIds = new Set<string>()
+  private readonly limit: () => number
   private closed = false
 
+  constructor(limit: () => number = () => defaultSettings['agents.maxConcurrentRuns']) {
+    this.limit = limit
+  }
+
   get active(): boolean {
-    return this.runId !== undefined
+    return this.runIds.size > 0
   }
 
   claim(runId: string): void {
-    if (this.closed || this.active) throw new UserFacingError('An Agent Run is already active.')
-    this.runId = runId
+    if (this.closed) throw new UserFacingError('Cannot start an Agent Run while Cubit is closing.')
+    if (this.runIds.has(runId)) throw new UserFacingError('This Agent Run is already active.')
+    if (this.runIds.size >= this.limit())
+      throw new UserFacingError('The concurrent Agent Run limit has been reached.')
+    this.runIds.add(runId)
   }
 
   release(runId: string): void {
-    if (this.runId === runId) this.runId = undefined
+    this.runIds.delete(runId)
   }
 
   /** Refuses new Runs while the application shuts down. */

@@ -10,6 +10,12 @@ export interface PreferenceField {
 }
 export const preferenceFields: PreferenceField[] = [
   {
+    key: 'agents.maxConcurrentRuns',
+    label: 'Maximum concurrent Runs',
+    description:
+      'Maximum number of Work Item Planning, Implementation, and Review Runs active at once.'
+  },
+  {
     key: 'projects.defaultRepositoryLocation',
     label: 'Default repository location',
     description: 'Parent folder for new repositories. ~ refers to your home directory.'
