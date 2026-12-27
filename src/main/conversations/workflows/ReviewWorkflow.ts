@@ -277,6 +277,7 @@ export class ReviewWorkflow {
         }))
       )
       await sessions.announce(session)
+      if (outcome === 'pullRequest') dependencies.emitPublicationChanged?.()
     })
     return sessions.reply(session)
   }

@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { reviewEvidence } from '../../../src/main/integrations/github/publishableWork.ts'
 import {
   ImplementationFixture,
   otherTarget,
@@ -151,10 +152,16 @@ test.each(['finalizeReview', 'completeReview'] as const)(
     } finally {
       clock.mockRestore()
     }
-    const item = await fixture.workItem()
+    const state = await fixture.state()
+    const item = state.workItems[0]
     const prepared = item.timeline.findLast(({ type }) => type === 'review_prepared')
     expect(prepared).toBeDefined()
     expect(prepared!.timestamp).toBe(item.reviewRuns.at(-1)!.stageResult!.acceptedAt)
+    expect(reviewEvidence(item, state.conversations)).toMatchObject({
+      required: false,
+      reviewedCommit: prepared!.payload.commit
+    })
+    expect(fixture.publicationChanges).toBe(action === 'finalizeReview' ? 1 : 0)
     if (action === 'completeReview')
       expect(item.timeline.findLast(({ type }) => type === 'task_completed')?.timestamp).toBe(
         prepared!.timestamp
