@@ -74,6 +74,7 @@ async function fixture(): Promise<{
           repositoryLocation: directory,
           checks: [],
           commitInstructions: '',
+          branchInstructions: '',
           taskSource: {
             vendor: 'clickup',
             accountId: 7,

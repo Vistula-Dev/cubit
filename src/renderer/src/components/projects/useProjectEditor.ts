@@ -9,6 +9,7 @@ const projectDraftSchema = z.object({
   description: z.string(),
   color: z.string(),
   commitInstructions: z.string(),
+  branchInstructions: z.string().default(''),
   checks: z.array(z.object({ id: z.string(), name: z.string(), script: z.string() })),
   standardsFiles: z.array(z.string())
 })
@@ -29,6 +30,7 @@ function sameDraft(a: ProjectDraft, b: ProjectDraft): boolean {
     a.description === b.description &&
     a.color === b.color &&
     a.commitInstructions === b.commitInstructions &&
+    a.branchInstructions === b.branchInstructions &&
     a.standardsFiles.length === b.standardsFiles.length &&
     a.standardsFiles.every((file, index) => file === b.standardsFiles[index]) &&
     a.checks.length === b.checks.length &&
@@ -47,6 +49,7 @@ export function useProjectEditor(project: Project, onEdit: EditProject): Project
       color: project.color,
       checks: project.checks,
       standardsFiles: project.standardsFiles ?? [],
+      branchInstructions: project.branchInstructions,
       commitInstructions: project.commitInstructions
     }),
     [project]

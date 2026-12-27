@@ -1,6 +1,7 @@
 import type { AppServices } from '../AppServices.ts'
 import { ConversationSubscriptions } from './ConversationSubscriptions.ts'
 import { estimateDifficulty } from './difficultyEstimate.ts'
+import { runRestrictedPrompt } from './runRestrictedPrompt.ts'
 import { ConversationService } from './ConversationService.ts'
 
 export async function registerConversations({
@@ -16,7 +17,18 @@ export async function registerConversations({
     persistence,
     executionDirectory: (projectId) => projects.executionDirectory(projectId),
     workItemDirectory: (workItemId) => projects.workspaces.directory(workItemId),
-    prepareWorkItemDirectory: (workItemId) => projects.workspaces.prepare(workItemId),
+    prepareWorkItemDirectory: (workItemId, target) =>
+      projects.workspaces.prepare(
+        workItemId,
+        target &&
+          ((request) =>
+            runRestrictedPrompt({
+              ...request,
+              target,
+              connect: (selected, signal) => providers.connectConversation(selected, signal),
+              subject: 'Branch name generation'
+            }))
+      ),
     prepareWorkItemForExecution: (workItemId) =>
       projects.workspaces.prepareForExecution(workItemId),
     connect: (target, signal) => providers.connectConversation(target, signal),

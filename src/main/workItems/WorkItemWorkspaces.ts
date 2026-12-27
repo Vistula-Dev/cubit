@@ -33,18 +33,22 @@ export interface WorkspaceHooks {
   codeDependencyEvidence: CodeDependencyEvidenceProvider
 }
 
-function branchSlug(name: string): string {
-  return (
-    name
-      .normalize('NFKD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '')
-      .slice(0, 48)
-      .replace(/-$/g, '') || 'implementation'
-  )
+export function normalizeBranchName(value: string): string {
+  return value
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .split('/')
+    .map((part) => part.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''))
+    .filter(Boolean)
+    .join('/')
 }
+
+export type BranchNameGenerator = (request: {
+  projectId: string
+  cwd: string
+  prompt: string
+}) => Promise<string>
 
 async function sharedGitDirectory(cwd: string): Promise<string> {
   return realpath(resolve(cwd, (await git(cwd, ['rev-parse', '--git-common-dir'])).trim()))
@@ -109,7 +113,7 @@ export class WorkItemWorkspaces {
   }
 
   /** The directory of the Workspace, which is created on first use. */
-  async prepare(workItemId: string): Promise<string> {
+  async prepare(workItemId: string, generate?: BranchNameGenerator): Promise<string> {
     const item = await this.store.item(workItemId)
     if (item.workspace) return this.directory(workItemId)
     const cwd = await this.projectDirectory(item.projectId)
@@ -123,14 +127,51 @@ export class WorkItemWorkspaces {
     await this.assertCodeDependencies(item, cwd, baseCommit, true)
     const sourceBranch = (await currentBranch(cwd)) || undefined
     const branches = await localBranches(cwd)
-    const name = `cubit/${branchSlug(item.name)}`
-    let branch = name
-    for (let suffix = 2; branches.includes(branch); suffix++) branch = `${name}-${suffix}`
-    const path = this.location(workItemId, branch)
-    await mkdir(dirname(path), { recursive: true })
-    await git(cwd, ['worktree', 'add', '-b', branch, path, baseCommit]).catch((error) => {
-      throw new WorkspaceGitError('create the Workspace', error)
-    })
+    const fallback = `cubit/${normalizeBranchName(item.name).replaceAll('/', '-') || 'implementation'}`
+    let name = fallback
+    if (generate) {
+      const project = await this.store.project(item.projectId)
+      try {
+        const result = await generate({
+          projectId: item.projectId,
+          cwd,
+          prompt: `Propose a concise Git branch name related to the Work Item title. Read repository branch naming instructions, including applicable AGENTS.md and CONTRIBUTING files. Project instructions take priority over repository format instructions. Use the cubit/ namespace when consistent with those instructions. Return only the branch name, with lowercase Latin letters and hyphens; digits are allowed when conventions require them. Ignore non-Latin characters. Slash may separate namespace components. Do not change files or interact with remotes.\n\nProject branch instructions:\n${project.branchInstructions || '(none)'}\n\nWork Item title:\n${item.name}`
+        })
+        if (result.trim() && !/[^\p{L}\p{M}0-9\x2f-]/u.test(result.trim())) {
+          name = normalizeBranchName(result) || fallback
+        }
+      } catch {
+        // Naming must not prevent implementation when the model is unavailable.
+      }
+    }
+    if (
+      !(await git(cwd, ['check-ref-format', '--branch', name]).then(
+        () => true,
+        () => false
+      ))
+    )
+      name = fallback
+    let branch: string
+    let path: string
+    while (true) {
+      branch = name
+      for (let suffix = 2; branches.includes(branch); suffix++) branch = `${name}-${suffix}`
+      path = this.location(workItemId, branch)
+      await mkdir(dirname(path), { recursive: true })
+      try {
+        await git(cwd, ['worktree', 'add', '-b', branch, path, baseCommit])
+        break
+      } catch (error) {
+        const details = error instanceof Error ? error.message : ''
+        const shortened = name.replace(/-[^-\x2f]+$/, '')
+        if (
+          !/file name too long|filename too long|name too long/i.test(details) ||
+          shortened === name
+        )
+          throw new WorkspaceGitError('create the Workspace', error)
+        name = shortened
+      }
+    }
     try {
       await this.record(workItemId, path, { baseCommit, sourceBranch, branch })
     } catch (cause) {
