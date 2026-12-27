@@ -4,6 +4,13 @@ require('./tests/support/canonicalTemp.cjs')
 module.exports = {
   testEnvironment: 'node',
   testMatch: ['<rootDir>/tests/**/*.jest.ts'],
+  testPathIgnorePatterns: [
+    '/node_modules/',
+    '<rootDir>/dist/',
+    '<rootDir>/out/',
+    '<rootDir>/output/'
+  ],
+  modulePathIgnorePatterns: ['<rootDir>/dist/', '<rootDir>/out/', '<rootDir>/output/'],
   testTimeout: 15_000,
   transform: { '^.+\\.tsx?$': '<rootDir>/tests/jest-transform.cjs' }
 }
