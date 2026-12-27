@@ -314,41 +314,184 @@ See [workflow recovery examples](execution.md#automatic-compaction-across-workfl
 
 ## IDEA-05 Extract suggestions
 
-**Today** — Pick a discovery model and Refresh from discussion. Inspect suggested findings and questions. Keep a finding or discard a suggestion. Adjust a suggested review blocker before tracking the question. Source controls return to evidence. Pending and archived states limit writes. [Trace](evidence/ideas.md#ideadiscussionsuggestionstsx)
+**Today** — Choose a discovery model and click **Refresh from discussion**. [Extraction](../../src/renderer/src/components/ideas/useIdeaDiscussion.ts) also runs automatically when completed Turns change and all discussions are idle. Active discussions hide suggestions. Refresh clears previous results before the request succeeds. Archived Ideas and pending requests restrict controls.
 
-**Possible problem** — A generated suggestion, a retained finding and an adopted decision can read as equivalent.
+**Today’s actions** — Hover a source icon for a preview or click to open the message. **Keep finding** saves a proposal under Findings to review. Suggested findings have no direct dismissal action. **Track question** accepts the suggested blocker flag without an edit step. Discarding a question suppresses its exact wording. [Suggested answers](../../src/main/ideas/extractDiscussion.ts) must cite human messages and target existing unanswered questions. **Confirm answer** saves the answer. [Trace](evidence/ideas.md#ideadiscussionsuggestionstsx)
 
-**Option** — Label the three states with verbs and show the source excerpt alongside each. Preserve dispositions when refreshing the same discussion.
+**Possible problem** — A plus icon can mean saving a proposal or accepting a question that blocks Specification review. A paraphrase can revive a dismissed question. A failed refresh can interrupt review and hide the last useful results.
 
-**Your decision** —
+**Option** — Show the consequence of each action next to its evidence. Keep review progress between extractions and let the user confirm changes individually or together.
 
-**Related context decision** — Retain the research context behind each finding and distinguish evidence freshness from acceptance. See [IDEA-02](#idea-02-context).
+**Your decision** — Approved. Let AI organize the discussion. Keep the human in control of which proposals become decisions, which questions block review and which answers resolve them.
 
-**Discussion decision** — Retain message and passage citations when extracting suggestions. See [IDEA-03](#idea-03-discuss).
+### Review a suggestion
+
+- **IDEA-05a · Extract** — Retain AI extraction of findings, proposed decisions, unresolved questions and possible answers from authorized discussions.
+- **IDEA-05b · Distinguish** — Label an AI suggestion as unreviewed. **Save for later** keeps a finding for consideration. **Adopt** makes it an agreed decision. Show its current state wherever it appears.
+- **IDEA-05c · Adopt** — Offer **Adopt** directly on a suggestion without requiring a separate save first.
+- **IDEA-05d · Edit** — Let the user correct wording before adoption or tracking. Show the final text before confirmation.
+- **IDEA-05e · Cite** — Display the relevant passage beside the interpretation with speaker, discussion and a link to the original message. Carry forward [research context and freshness](#idea-02-context) independently of approval.
+- **IDEA-05f · Preserve** — Retain the original evidence, extracted wording and human revision together. Keep passage citations available after compaction.
+
+### Remember review choices
+
+- **IDEA-05g · Separate** — **Dismiss** hides an item from the current review. **Defer** keeps it for reconsideration. **Reject** explicitly excludes it from agreed scope.
+- **IDEA-05h · Reconcile** — Remember each choice across refreshes and rewordings. Compare meaning and source evidence. Flag uncertain matches for review so distinct requirements stay separate.
+- **IDEA-05i · Reconsider** — Resurface a rejection only with relevant new evidence. Show the earlier decision, date and what changed. Offer **Reconsider** and **Keep rejected**. Preserve the rejection until explicitly changed.
+
+### Track questions and answers
+
+- **IDEA-05j · Control** — Make **Blocks Specification review** editable before and after tracking. A suggestion alone cannot block review. Show the consequence before saving.
+- **IDEA-05k · Explain** — Show why the AI proposes a blocker and what depends on the answer.
+- **IDEA-05l · Group** — Separate blocking and optional questions with counts. Surface unanswered blockers prominently.
+- **IDEA-05m · Discover** — Retain answer discovery for existing unanswered questions. Require evidence from the human’s own messages.
+- **IDEA-05n · Confirm** — Offer **Confirm answer**, **Edit answer** and **Dismiss**. Only a confirmed answer resolves the question.
+- **IDEA-05o · Compare** — Flag conflicting answers or decisions side by side with their sources and dates. Offer **Use latest**, **Keep previous** or **Write a replacement** for explicit resolution.
+
+### Control extraction and review
+
+- **IDEA-05p · Configure** — Default to extraction during suitable existing AI operations with manual extraction always available. Offer manual only, after configurable inactivity, after completed exchanges or before Specification generation. Avoid an additional request after every exchange by default, consistent with [IDEA-03](#idea-03-discuss).
+- **IDEA-05q · Reuse** — Prefer **Extract new suggestions** for new or changed material. Keep earlier evidence available and offer **Reanalyze everything**. Reconcile results with existing review choices.
+- **IDEA-05r · Separate** — Configure extraction independently of [automatic compaction](#idea-04-evidence-budget). Enabling one must never implicitly enable the other.
+- **IDEA-05s · Confirm batches** — Interpret conversational agreement as proposed changes. Show each recommendation, the human reply, exceptions and counts by action. Allow individual edits and exclusions before explicit batch confirmation. Leave ambiguous items unresolved.
+- **IDEA-05t · Navigate** — Keep quick actions and counts in the sidebar. **Review suggestions** opens a dedicated view with filters by kind, discussion and provider. Show the selected suggestion beside evidence, interpretations and related decisions.
+- **IDEA-05u · Recover** — Retain the last successful results, edits and review position through active discussions, refresh failures, restarts and model changes. Mark stale results and offer **Retry**, **Change model** or **Continue reviewing**.
+- **IDEA-05v · Report** — Show last successful extraction time, provider, model and number of messages still awaiting analysis. Identify which results belong to the previous model after a switch.
+- **IDEA-05w · Protect** — Never silently adopt, reject or overwrite a human decision. Refresh, model changes and conflicting evidence cannot grant approval.
+
+### Examples to verify
+
+1. The user says “Exclude external tasks unless imported.” The model suggests “Exclude ClickUp tasks.” Edit to “Include imported ClickUp tasks,” adopt directly and verify all three versions remain linked.
+2. Dismiss “Email the briefing?” and refresh with “Send a daily email digest?” Verify it stays dismissed. Separately reject email delivery, then add a new customer request. Show the new evidence without changing the rejection.
+3. Track “Which tasks are eligible?” as optional despite the proposed lock. Verify review remains available if all other conditions are met. Make it blocking, then confirm a cited human answer.
+4. For 12 recommendations, reply “Agree with all except 4, reject that one and defer 7.” Preview ten adoptions, one rejection and one deferral. Cancel and verify nothing changed.
+5. Interrupt refresh with 20 previous suggestions and eight new messages. Restart, continue at the same item and retry with another model without losing edits or repeating settled suggestions.
 
 ## IDEA-06 Decide
 
-**Today** — Save finding from a message or add through the decisions area. Adopt, return to unresolved or reject. Decisions, findings to review and rejected findings are grouped separately. Status menus allow reconsideration. [Trace](evidence/ideas.md#ideadialogstsx)
+**Today** — Save a finding from a message or use **Save a reply** after a completed assistant reply exists. Edit the proposed wording and retain source links. **Adopt decision** moves it from Findings to review to Decisions. **Leave unresolved** returns it to review. **Reject** moves it into the collapsed Rejected findings group. Expand it and choose **Change status** to reconsider. [Save dialog](evidence/ideas.md#ideadialogstsx) · [Status controls](../../src/renderer/src/components/ideas/IdeaSidebar.tsx)
 
-**Possible problem** — A rejected item disappearing from the main group can look permanently lost.
+**Today’s revision behavior** — [Saving the form](../../src/renderer/src/components/ideas/ideaForms.ts) includes all adopted decision IDs. [Saved revisions](../../src/main/ideas/ideaChanges.ts) snapshot the referenced decisions. The [stale check](../../src/main/ideas/specificationIsStale.ts) detects withdrawal of a referenced decision but misses a new adoption by itself.
 
-**Option** — Show counts and a short undo action. Link revisions that relied on a decision when its status changes.
+**Possible problem** — A rejected item can look lost. A factual observation can be mistaken for an instruction. A saved revision can list a new decision even though its requirements never implement it.
 
-**Your decision** —
+**Option** — Preserve the evidence and history behind each choice. Show what changes in the Specification and linked work before applying downstream updates.
 
-**Discussion decision** — Review proposed decisions and exceptions before adoption, including batch approvals. See [IDEA-03](#idea-03-discuss).
+**Your decision** — Approved. Make decisions traceable from discussion through implementation. Keep routine choices reversible and require explicit approval for consequential changes.
+
+### Capture and reconsider
+
+- **IDEA-06a · Keep** — Retain proposed, adopted and rejected states. Support returning to review, restoring a rejected item and [direct adoption from suggestions](#idea-05-extract-suggestions).
+- **IDEA-06b · Capture** — Select a passage, an entire human or AI message, multiple messages, an AI suggestion or an authorized research source. Offer **Save as finding**, **Adopt as decision**, **Create question** and **Discuss selection** where relevant. Preserve precise citations.
+- **IDEA-06c · Add manually** — From a new Idea, add a decision, finding, constraint or rejected alternative without a provider or prior discussion. Mark human authorship. Allow optional reasons and evidence.
+- **IDEA-06d · Distinguish** — Keep research findings as observations. Offer **View evidence**, **Create decision** and **Create question**. Label constraints and proposed, adopted or rejected directions distinctly.
+- **IDEA-06e · Derive** — Link several decisions to one finding or several findings to one decision. Retain the original observations when the product direction changes.
+- **IDEA-06f · Count** — Show counts for adopted, awaiting review, deferred and rejected items, including collapsed groups.
+- **IDEA-06g · Undo** — Apply routine status changes immediately. Show the outcome and a short-lived **Undo** that restores the prior state. Keep a permanent route to reconsider. Preview significant downstream consequences before confirmation.
+- **IDEA-06h · Explain** — Allow optional adoption and rejection reasons. Offer quick rejection reasons such as out of scope, technical limitations, cost, privacy or duplicate. Keep free text available and record who decided and when.
+- **IDEA-06i · Defer** — Keep a deliberate postponement separate from undecided work and rejected scope. Exclude deferred items from current commitments.
+- **IDEA-06j · Revisit** — Offer manual reconsideration, a date, a milestone or completion of a related Work Item. When due, invite review without automatically adopting the proposal.
+- **IDEA-06k · Split** — Convert a deferred proposal into a separate linked Idea. Preserve its evidence, origin and relationship to the original scope.
+
+### Change a decision and inspect its impact
+
+- **IDEA-06l · Version** — **Edit decision** shows a wording diff, an optional reason and **Save new version**. Keep the decision identity and record author and date.
+- **IDEA-06m · Compare** — Mark earlier versions superseded. Compare versions and open the exact wording and evidence relied on by each saved Specification or accepted Work Item.
+- **IDEA-06n · Detect** — Compare the current adopted set and versions with each relevant Specification snapshot. Show linked additions, edits and withdrawals since that revision. Preserve historical snapshots.
+- **IDEA-06o · Verify** — Check what requirements and acceptance criteria actually cover. Flag missing, partial or contradictory coverage and withdrawn scope still present in the text. An ID alone cannot establish coverage. Resolve material gaps before final approval. See [IDEA-04](#idea-04-evidence-budget).
+- **IDEA-06p · Amend** — From **Review changes**, edit manually, request a targeted AI amendment for review, confirm an existing requirement covers the decision or explicitly exclude it from this revision with a reason.
+- **IDEA-06q · Preview** — Before confirming a consequential change, list affected revisions, requirements and Work Items by state. Distinguish confirmed links from possible effects. Let the user inspect each and save the decision separately from downstream edits.
+- **IDEA-06r · Protect** — Propose changes to unstarted work. Flag plans for revision, offer replanning at a safe point during implementation and highlight affected criteria during Review. Offer follow-up work for completed items. Preserve accepted inputs and require separate confirmation before modifying active instructions or publishing external updates. See [IDEA-14](#idea-14-change-accepted-scope).
+- **IDEA-06s · Resolve** — Show potential conflicts side by side with IDs, dates, sources and an explanation. Offer **Keep both**, **Revise**, **Replace existing** or **Discuss**. Treat AI detection as advisory.
+
+### Find and reuse decisions
+
+- **IDEA-06t · Identify** — Expose stable IDs such as D-014 within each Idea. Keep them through edits, rejection, restoration and reordering.
+- **IDEA-06u · Link** — Copy a decision link, cite it in a Conversation, search by ID and follow links in both directions between evidence, decisions, requirements and Work Items.
+- **IDEA-06v · Inspect** — Provide a dedicated searchable Decisions view alongside suggestion review. Show status, category, coverage, author, version, reason, evidence, linked work and history in the detail panel.
+- **IDEA-06w · Keep quick actions** — Retain sidebar counts and common review actions. Open the full view at the selected item.
+- **IDEA-06x · Organize** — Filter by status, category and coverage. Select items to adopt, defer, reject or categorize together. Preview counts, conflicts, exceptions and impact before confirmation, including [conversational batches](#idea-03-discuss).
+- **IDEA-06y · Remember** — Preserve rejected alternatives and reasons across restarts, provider switches, compaction and regeneration. Include relevant rejections in authorized shared context. Respect Decisions only, Independent assessment and explicit exclusions under [IDEA-03](#idea-03-discuss).
+- **IDEA-06z · Relate** — Optionally link decisions using Depends on, Supersedes, Conflicts with, Related to or Derived from. Show affected dependents before withdrawal. Require confirmation for AI-suggested links.
+- **IDEA-06aa · Protect human authority** — Only the user can adopt, reject, revise or resolve conflicts. A reminder, dependency warning, extraction or model change cannot silently alter a decision or its dependents.
+
+### Examples to verify
+
+1. Before starting a chat, record “Never send email.” Undo an accidental rejection. Defer weekly reports until the first release and later create a linked Idea. Verify the original scope stays intact.
+2. Save “The provider lacks historical usage” as a finding. Derive local snapshots and a 30-day trend decision. Withdraw snapshots and check that Cubit flags the dependency while retaining both the observation and the trend decision.
+3. Save revision 1 with automatic opening. Then adopt D-014, “Allow disabling automatic opening.” Verify the missing setting is flagged even if a later save includes D-014 in its ID list. Review a targeted amendment and compare the old revision.
+4. Revise D-014 while a modal is in progress and launch detection is complete. Inspect the active plan and proposed follow-up. Save only the decision. Verify the running agent, completed work and external tasks remain unchanged.
+5. Compare “Open offline” with “Fetch live usage before opening.” Resolve by allowing cached data and background refresh. Switch providers after compaction and verify shared context retains the rejection of cloud storage while independent assessment respects its exclusions.
 
 ## IDEA-07 Resolve questions
 
-**Today** — Add question includes a Blocks specification review switch. Enter a human answer, edit an answer in a dialog or research the question. Changed questions can require a fresh saved draft before review. [Trace](evidence/ideas.md#ideasidebartsx)
+**Today** — Add a question with **Blocks specification review** unchecked by default, or track a suggestion with its proposed flag. Expand a question to research it, confirm a suggested answer from human messages or open **Edit answer** even for the first answer. Saving replaces the current answer. [Question controls](evidence/ideas.md#ideasidebartsx)
 
-**Possible problem** — Answering one blocker may leave Review disabled with the reason elsewhere.
+**Research today** — [Research this question](../../src/renderer/src/views/IdeaView.tsx) creates and selects a discussion titled from the first 200 characters, requests the current discussion’s target when available and immediately sends the full question with restricted permissions. The request supplies no originating question ID.
 
-**Option** — Place a linked checklist beside Review showing unanswered blockers and changed inputs. Research should propose an answer for explicit confirmation.
+**Review today** — [Mark reviewed](../../src/renderer/src/components/ideas/IdeaSpecification.tsx) checks unanswered blockers and compares the entire question list against the saved revision. After the last blocker is answered, the user may still need to save again. Even adding an optional question changes that comparison.
 
-**Your decision** —
+**Possible problem** — Users can finish research, answer every blocker and still have to work out why Review is unavailable. Saving again can capture the answer while leaving the actual requirements unchanged.
 
-**Discussion decision** — Link each research attempt to the question and exact reply. Only human confirmation resolves a blocker. See [IDEA-03](#idea-03-discuss).
+**Option** — Bring research back to each question. Link every outstanding review condition to the action that resolves it.
+
+**Your decision** — Approved. Let users resolve questions individually, in a guided session or through discussion. Keep human confirmation separate from research completion and show exactly which changes affect the Specification.
+
+### Ask and answer
+
+- **IDEA-07a · Keep** — Allow manual questions and [AI suggestions](#idea-05-extract-suggestions). Keep adding a question quick.
+- **IDEA-07b · Explain** — Beside the blocking control, explain that discussion, drafting and saving remain available. An unresolved blocker prevents marking the Specification reviewed and therefore delays work requiring that review.
+- **IDEA-07c · Change** — Allow editing the blocking flag before and after tracking. Show the effect on readiness before saving.
+- **IDEA-07d · Classify** — Optional, editable types guide the primary action. Offer choices for product decisions, research for technical questions, investigation for feasibility, comparison for design preferences, evidence search for existing knowledge and free text for general questions.
+- **IDEA-07e · Identify** — Give questions stable IDs such as Q-003 within each Idea. Use them in search, links, discussions and research history.
+- **IDEA-07f · Write** — Show **Answer** inline for open questions and **Edit answer** for existing answers. Offer an expanded Markdown editor.
+- **IDEA-07g · Preserve** — Keep unfinished answers across navigation and restarts. Ctrl+Enter saves and Escape leaves editing with the draft intact. Respect configured shortcuts. Never overwrite edits with late results.
+- **IDEA-07h · Advance** — **Save & next** moves to the next unanswered question only after a successful save. On error, retain input and focus.
+- **IDEA-07i · Choose** — Support yes/no, single choice, multiple selections, numbers, ranges and free text. Allow custom alternatives and written exceptions alongside selections.
+- **IDEA-07j · Compare** — Label AI recommendations, explain trade-offs and show alternatives and evidence. A recommendation alone selects no human answer.
+
+### Research and return
+
+- **IDEA-07k · Configure** — Offer **Research** with provider, model, context, repository access, documentation, prior research and additional instructions. Respect permissions and capabilities. **Quick research** uses visible saved defaults.
+- **IDEA-07l · Link** — Keep each attempt linked by question ID to the exact discussion, Turn and reply, with provider, time, status and evidence. **View response** and **Back to question** restore the relevant selection as agreed in [IDEA-03](#idea-03-discuss).
+- **IDEA-07m · Summarize** — Show conclusions, limitations, sources and a link to the full response inside the question.
+- **IDEA-07n · Draft** — **Use as draft answer** copies editable wording and evidence. Protect existing drafts before replacement. Keep **Write my own answer** available.
+- **IDEA-07o · Confirm** — Only explicit human saving or confirmation resolves a question as answered. Research, extraction and draft insertion leave blockers active.
+- **IDEA-07p · Investigate independently** — Offer second opinions across providers in fresh sessions without previous recommendations. Retain all original attempts.
+- **IDEA-07q · Compare** — Compare selected responses, assumptions, sources and disagreements side by side. Request synthesis explicitly after previewing scope, model and potential usage. Retain originals and allow further investigation.
+- **IDEA-07r · Queue** — Research selected questions in the background. Show queued, running, completed and failed attempts. Respect account availability, known allowance, permissions and concurrency limits. Support serial execution, pause, cancellation and returning later.
+- **IDEA-07s · Notify** — Group batch completion in [Inbox](navigation.md#nav-08-inbox-and-account). Show totals and exceptions. **Review results** returns to the batch.
+- **IDEA-07t · Reuse** — Search authorized decisions, answers, findings, requirements, discussions and Project documentation locally first where practical. Offer optional AI matching. Let users inspect, use or decline an existing answer before spending more provider allowance.
+- **IDEA-07u · Deduplicate** — Offer **Merge**, **Link** or **Keep separate** for possible duplicates. Preserve both histories, evidence and research. Keep old references navigable and resolve conflicting answers or blocker flags explicitly.
+
+### Maintain answers over time
+
+- **IDEA-07v · Connect** — Save a clarification alone or explicitly create or link a decision, finding or constraint. Preview proposed wording before **Save answer and decision**.
+- **IDEA-07w · Keep one source** — Reference the authoritative record instead of maintaining independently editable copies. Show linked changes and invite reassessment while preserving earlier revision snapshots.
+- **IDEA-07x · Version** — Compare answer versions with dates and downstream effects. Reuse linked decision history and [IDEA-06 impact review](#idea-06-decide) where applicable.
+- **IDEA-07y · Reopen** — Retain previous answers, attempts and links. Offer an optional reason and restoration of the previous blocking flag. Flag dependent decisions for review. A warning about outdated evidence alone leaves the answer intact.
+- **IDEA-07z · Organize** — Distinguish open, answered, deferred, duplicate and no-longer-applicable questions. Derive researching and awaiting confirmation indicators from actual work and proposals.
+- **IDEA-07aa · Defer safely** — Deferring cannot silently remove a blocker. Explicitly keep it blocking, exclude the related scope from this revision or make it optional for this revision. Record the rationale and preserve the original question.
+
+### Check readiness and work through the queue
+
+- **IDEA-07ab · Explain readiness** — Beside **Mark reviewed**, list saved and current revision status, outstanding blockers, changed answers, decision coverage and optional questions. Show all outstanding conditions together. Link each to its question, comparison or corrective action.
+- **IDEA-07ac · Assess changes** — Separate administrative changes from material behavior changes. Adding an unrelated optional question alone should not force another save. Surface material changes even when the question was optional.
+- **IDEA-07ad · Amend** — Compare saved and current answers alongside affected requirements. Offer manual edits or a targeted amendment for approval. Verify actual coverage before clearing the discrepancy.
+- **IDEA-07ae · Discover gaps** — Offer **Find unanswered questions** on demand or optionally during review. Check edge cases, contradictions, errors, offline behavior, accessibility, permissions, persistence, performance, integrations and recovery. Explain why each matters and link affected decisions.
+- **IDEA-07af · Protect** — Offer **Track as blocker**, **Track as optional** or **Dismiss**. Respect previous dismissals. AI cannot impose a blocker.
+- **IDEA-07ag · Navigate** — Provide searchable Questions with status, type and provider filters, detail panel, evidence, linked decisions and affected requirements. Keep sidebar counts and shortcuts. Count each question once in totals even when activity and blocker indicators overlap.
+- **IDEA-07ah · Integrate** — Share an Idea review workspace across Suggestions, Decisions and Questions with access to Specification readiness.
+- **IDEA-07ai · Guide** — **Resolve outstanding questions** prioritizes blockers, prerequisite questions, completed research and remaining optional items. Show progress, evidence, alternatives, **Previous**, **Skip**, **Defer** and **Confirm & next**. Resume at the saved position. Skipping leaves the question open.
+- **IDEA-07aj · Discuss** — Guide users conversationally through questions one at a time with examples and reasoning. Preview proposed answers, exceptions and remaining blockers. Require explicit individual or reviewed batch confirmation.
+
+### Examples to verify
+
+1. Save Daily Briefing revision 1 with Q-003 unanswered. Research retention, draft “90 days” and confirm. Verify the checklist links to the missing retention requirement. Review its amendment, then add an optional icon question without forcing another revision.
+2. Run four investigations with two available slots. Pause the queue, cancel a queued attempt and leave the Idea. Return through one grouped notification. Compare independent replies and verify synthesis leaves the question open.
+3. Link “Should imported tasks appear?” to an existing decision. Revise that decision and verify reassessment, original evidence and historical wording remain accessible without a conflicting copy.
+4. Defer a blocking email question. Keep it blocking until explicitly excluding email from this revision. Reopen later and inspect the earlier rationale.
+5. Leave guided review after 16 of 25 questions with an unfinished answer. Resume, skip one and confirm a conversational batch with an exception. Verify skipped and unconfirmed items remain open.
 
 ## IDEA-08 Generate or write
 
@@ -378,6 +521,8 @@ See [workflow recovery examples](execution.md#automatic-compaction-across-workfl
 
 **Related decision** — Automatically recovering unfinished Specification edits must never create a numbered revision. See [NAV-14](navigation.md#nav-14-leaving-a-draft).
 
+**Decision history** — Compare the exact decision versions used by each revision and highlight later additions, edits and withdrawals. See [IDEA-06](#idea-06-decide).
+
 ## IDEA-10 Review specification
 
 **Today** — Review acts on a particular revision. Unresolved blockers, changed questions, pending requests and archival constrain progression. A reviewed Specification makes breakdown generation possible. [Trace](evidence/ideas.md#ideaspecificationtsx)
@@ -389,6 +534,8 @@ See [workflow recovery examples](execution.md#automatic-compaction-across-workfl
 **Related Inbox decision** — Link pending Specification decisions from [Inbox](navigation.md#nav-08-inbox-and-account) to the precise revision and its blockers.
 
 **Your decision** —
+
+**Question resolution** — [IDEA-07](#idea-07-resolve-questions) requires a linked readiness checklist and assessment of material answer changes. Optional administrative changes alone should not require another revision.
 
 ## IDEA-11 Draft tickets
 
@@ -409,6 +556,8 @@ See [workflow recovery examples](execution.md#automatic-compaction-across-workfl
 **Option** — Recompute after structural edits, flag stale previews and link each uncovered requirement or dependency cycle to its editor.
 
 **Your decision** —
+
+**Decision history** — Verify coverage from decisions to requirements before evaluating ticket coverage. Flag missing behavior even when an ID is linked. See [IDEA-06](#idea-06-decide).
 
 ## IDEA-13 Approve and materialize
 
@@ -431,6 +580,8 @@ See [workflow recovery examples](execution.md#automatic-compaction-across-workfl
 **Your decision** —
 
 **Related context decision** — Preserve reviewed revisions when the objective or repository changes. Reassessment proposes changes for review. See [IDEA-02](#idea-02-context).
+
+**Decision history** — Preview affected work before confirming consequential changes. Saving a decision alone leaves accepted inputs, active Runs and external tasks unchanged. See [IDEA-06](#idea-06-decide).
 
 ## IDEA-15 Archive and return
 

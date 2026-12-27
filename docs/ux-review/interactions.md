@@ -586,21 +586,21 @@ A warning begins at 80,000 bytes. Above 100,000 bytes generation is blocked whil
 
 ### IDEA-06 · Refresh suggestions and keep a finding or track a question.
 
-The model proposes material. Keeping or tracking it brings the selected evidence into the Idea. [Details](ideas.md#idea-05-extract-suggestions)
+Extraction can run automatically or on refresh. Keep finding saves a proposal. Track question accepts the suggested blocker flag. [Details](ideas.md#idea-05-extract-suggestions)
 
-**Your notes** —
+**Your notes** — Approved in [IDEA-05](ideas.md#idea-05-extract-suggestions). Compare saving with direct adoption, edit a blocker before tracking, confirm a cited answer and verify a failed refresh preserves the review position.
 
 ### IDEA-07 · Save a finding from a message, adopt it and then mark it unresolved.
 
 The source is retained as the finding moves between decisions and review groups. [Details](ideas.md#idea-06-decide)
 
-**Your notes** —
+**Your notes** — Approved in [IDEA-06](ideas.md#idea-06-decide). Save a passage, adopt the proposal, return it to review and undo. Verify the evidence and ID survive. Revise it after saving a Specification and inspect affected work without changing it.
 
 ### IDEA-08 · Mark a question as blocking and choose Research.
 
 Research opens a discussion path. The human answer and its edit dialog remain distinct controls. [Details](ideas.md#idea-07-resolve-questions)
 
-**Your notes** — Verify the provider before sending, navigate back to the question and review the linked reply. A draft answer must leave the blocker active. See [IDEA-03](ideas.md#idea-03-discuss).
+**Your notes** — Verify the provider before sending, navigate back to the question and review the linked reply. A draft answer must leave the blocker active. See [IDEA-03](ideas.md#idea-03-discuss). Approved in [IDEA-07](ideas.md#idea-07-resolve-questions). Confirm the answer, follow the readiness link to the affected requirement and verify that skipping or deferring never silently clears a blocker.
 
 ### IDEA-09 · Generate a Specification directly from discussion.
 
