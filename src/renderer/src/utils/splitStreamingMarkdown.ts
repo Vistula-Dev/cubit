@@ -39,3 +39,25 @@ export function splitStreamingMarkdown(content: string): StreamingMarkdownParts 
   }
   return { completed, current: content.slice(start) }
 }
+
+/** Reuse completed blocks when the stream appends to its previous value. */
+export function createStreamingMarkdownSplitter(): (content: string) => StreamingMarkdownParts {
+  let previous = ''
+  let offset = 0
+  let completed: string[] = []
+  return (content) => {
+    if (!content.startsWith(previous)) {
+      offset = 0
+      completed = []
+    }
+    const next = splitStreamingMarkdown(content.slice(offset))
+    const result = { completed: [...completed, ...next.completed], current: next.current }
+    // The first line after a blank can still become a list marker while it is incomplete.
+    if (next.current.includes('\n')) {
+      completed = result.completed
+      offset = content.length - next.current.length
+    }
+    previous = content
+    return result
+  }
+}

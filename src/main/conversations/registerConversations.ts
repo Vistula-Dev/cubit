@@ -34,7 +34,8 @@ export async function registerConversations({
     releaseRun: (runId) => runs.release(runId),
     emit: (event) => subscriptions.emit(event),
     emitStream: (event) => subscriptions.stream(event),
-    emitSkills: (event) => ipc.broadcast('conversations:skills', event)
+    emitSkills: (event) => ipc.broadcast('conversations:skills', event),
+    emitPublicationChanged: () => ipc.broadcast('integrations:github-changed')
   })
   await conversations.load()
   ipc.handle('conversations:request', (input) => conversations.request(input))

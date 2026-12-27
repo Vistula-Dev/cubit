@@ -41,4 +41,5 @@ export interface ConversationDependencies {
   emit: (event: ConversationEvent) => void
   emitStream: (event: ConversationStreamEvent) => void
   emitSkills: (event: ConversationSkillsEvent) => void
+  emitPublicationChanged?: () => void
 }

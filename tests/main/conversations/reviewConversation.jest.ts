@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { reviewEvidence } from '../../../src/main/integrations/github/publishableWork.ts'
 import {
   ImplementationFixture,
   otherTarget,
@@ -136,6 +137,37 @@ test('Review cannot be prepared when its checks change files', async () => {
   expect(await fixture.lifecycle()).toBe('review')
   expect(fixture.slot).toBeNull()
 })
+
+test.each(['finalizeReview', 'completeReview'] as const)(
+  '%s uses the same timestamp for the prepared event and Review result',
+  async (action) => {
+    const reviewId = await fixture.review(await fixture.implement())
+    const original = Date.prototype.toISOString
+    let tick = 0
+    const clock = jest
+      .spyOn(Date.prototype, 'toISOString')
+      .mockImplementation(() => original.call(new Date(Date.UTC(2026, 0, 1) + tick++)))
+    try {
+      await fixture.run({ action, conversationId: reviewId })
+    } finally {
+      clock.mockRestore()
+    }
+    const state = await fixture.state()
+    const item = state.workItems[0]
+    const prepared = item.timeline.findLast(({ type }) => type === 'review_prepared')
+    expect(prepared).toBeDefined()
+    expect(prepared!.timestamp).toBe(item.reviewRuns.at(-1)!.stageResult!.acceptedAt)
+    expect(reviewEvidence(item, state.conversations)).toMatchObject({
+      required: false,
+      reviewedCommit: prepared!.payload.commit
+    })
+    expect(fixture.publicationChanges).toBe(action === 'finalizeReview' ? 1 : 0)
+    if (action === 'completeReview')
+      expect(item.timeline.findLast(({ type }) => type === 'task_completed')?.timestamp).toBe(
+        prepared!.timestamp
+      )
+  }
+)
 
 test('completing Review merges it locally unless the Project uses GitHub', async () => {
   const id = await fixture.implement()

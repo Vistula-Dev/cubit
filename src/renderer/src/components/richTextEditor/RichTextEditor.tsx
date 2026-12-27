@@ -6,6 +6,7 @@ import { useDescriptionEditor, type DescriptionEditorOptions } from './useDescri
 
 interface RichTextEditorProps extends DescriptionEditorOptions {
   hideLabel?: boolean
+  hideToolbar?: boolean
   inline?: boolean
 }
 
@@ -34,11 +35,12 @@ function EditorPlaceholder({
 
 export function RichTextEditor({
   hideLabel = false,
+  hideToolbar = false,
   inline = false,
   label = 'Description',
   ...options
 }: RichTextEditorProps): React.JSX.Element {
-  const { hideToolbar = false, placeholder, skillContext } = options
+  const { placeholder, skillContext } = options
   const editor = useDescriptionEditor({ ...options, label })
 
   return (
@@ -55,13 +57,8 @@ export function RichTextEditor({
         p="xs"
       >
         {placeholder && editor && <EditorPlaceholder editor={editor} placeholder={placeholder} />}
-        {editor && skillContext ? (
-          <SkillMenu editor={editor} context={skillContext}>
-            <EditorContent editor={editor} />
-          </SkillMenu>
-        ) : (
-          <EditorContent editor={editor} />
-        )}
+        {editor && skillContext && <SkillMenu editor={editor} context={skillContext} />}
+        <EditorContent editor={editor} />
       </Box>
     </Stack>
   )
