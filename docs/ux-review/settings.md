@@ -6,21 +6,21 @@ Use the [preference schema](../../src/shared/settings.ts), [field labels](../../
 
 ### Review status and first questions
 
-All 23 sections contain recommendations for review. None is approved unless its **Your decision** line says so. The **Today** text was corrected from source at [development snapshot d4e0eda](https://github.com/Vistula-Dev/cubit/tree/d4e0eda). No one ran the app or its tests. Two things were measured on one Windows computer with Claude Code 2.1.358: the free usage request that Cubit sends, and the answer of a signed-out Claude Code. Everything else about how a provider reacts still needs a test. Comparisons with T3 Code use [commit 089d27e](https://github.com/pingdotgg/t3code/tree/089d27e2fcca2ee0b73716728d0a1d9a0df2bb78).
+All 23 sections are decided. The user answered the eleven questions below on 2026-12-27 and approved the other recommendations. Each **Your decision** line lists what was approved or deferred. The **Today** text was corrected from source at [development snapshot d4e0eda](https://github.com/Vistula-Dev/cubit/tree/d4e0eda). No one ran the app or its tests. Two things were measured on one Windows computer with Claude Code 2.1.358: the free usage request that Cubit sends, and the answer of a signed-out Claude Code. Everything else about how a provider reacts still needs a test. Comparisons with T3 Code use [commit 089d27e](https://github.com/pingdotgg/t3code/tree/089d27e2fcca2ee0b73716728d0a1d9a0df2bb78).
 
-These questions affect several sections, so they are a good place to start.
+These answers affect several sections.
 
-| Question                                                      | Recommended answer                                                      | Where                                                                                                         |
+| Question                                                      | Approved answer                                                         | Where                                                                                                         |
 | ------------------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | Should simple settings apply at once?                         | Yes, with **Undo**. Provider connections, JSON and tokens keep a button | [SET-02b to SET-02d](#set-02-save-or-reset-a-preference)                                                      |
 | Should Settings stay a dialog?                                | Yes, with a grouped section list                                        | [SET-01b](#set-01-find-a-setting)                                                                             |
 | Where does the default model live?                            | One picker in **Agents**                                                | [SET-06b](#set-06-model-defaults)                                                                             |
-| What happens to people who switched automatic publishing off? | Their existing Projects get **Never push automatically**                | [SET-03i](#set-03-general-and-git)                                                                            |
+| What happens to people who switched automatic publishing off? | Their Projects get the new default, without a conversion                | [SET-03i](#set-03-general-and-git)                                                                            |
 | Should erasing everything keep a copy?                        | Yes, for 30 days                                                        | [SET-09f](#set-09-erase-installation-data)                                                                    |
 | What if an update is ready while agents work?                 | Offer **Restart when finished**                                         | [UPD-01c to UPD-01e](#upd-01-cubit-itself)                                                                    |
 | Should Cubit offer sign-in for the coding agents?             | Yes                                                                     | [PROV-03b](#prov-03-codex-and-chatgpt), [PROV-04c](#prov-04-claude-code) and [PROV-05e](#prov-05-antigravity) |
 | May **Stop** end an agent's work?                             | Yes, after a question that names the work                               | [PROV-02e](#prov-02-refresh-and-process-ownership)                                                            |
-| Should the model picker show the remaining limits?            | Yes, the tightest one per provider                                      | [PROV-07b](#prov-07-model-picker)                                                                             |
+| Should the model picker show the remaining limits?            | Only below 10% or when a limit is used up                               | [PROV-07b and PROV-07c](#prov-07-model-picker)                                                                |
 | Should the last usage reading survive a restart?              | Yes, with its day and time                                              | [USE-01i](#use-01-opening-usage)                                                                              |
 | May a Codex API key be pasted?                                | Yes, as for ClickUp                                                     | [PROV-03i](#prov-03-codex-and-chatgpt)                                                                        |
 
@@ -42,7 +42,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Related capture decision** — Under Ideas, expose title generation and the optional active-Project default for global capture. See [IDEA-01](ideas.md#idea-01-capture).
 
-**Your decision** —
+**Your decision** — Approved SET-01a to SET-01i. Settings stays a dialog. SET-01j is deferred.
 
 ### SET-01 proposed section list
 
@@ -74,7 +74,7 @@ These questions affect several sections, so they are a good place to start.
 - **SET-01g · Add** — Mark a section in the list only when something in it failed, for example **Providers** when Claude Code is signed out. Its tooltip names the problem. Healthy sections stay unmarked, as in [FLOW-04](journeys.md#flow-04-pick-up-assigned-work).
 - **SET-01h · Change** — Put the description under each setting as text. Today it is only a tooltip on a question mark. Move the technical key, such as `terminal.scrollback`, into the setting's menu as **Copy setting key**.
 - **SET-01i · Protect** — In a narrow window replace the section list with one **Section** menu above the content. No setting may need sideways scrolling at 400 px, the smallest window Cubit allows.
-- **SET-01j · Optional** — Show settings in the Command Palette under a **Settings** heading, as T3 Code does. Choosing one opens Settings at that place.
+- **SET-01j · Defer** — Show settings in the Command Palette under a **Settings** heading, as T3 Code does. Choosing one opens Settings at that place.
 
 **Application work** — Commands and links need to name a section and a setting. An event for **Open Provider Settings** exists, but it opens **General** and nothing sends it. Search needs one index for all sections.
 
@@ -94,7 +94,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Apply simple settings at once, as T3 Code does, with **Undo** beside each change. Keep a button only where a half-typed value would do harm: provider connection, JSON and account tokens. The trade-off is that a mistaken click takes effect immediately. The alternative is one **Save changes** bar for the whole dialog. It is familiar, but every switch then takes two steps, and today one rejected provider value would block all other changes too.
 
-**Your decision** —
+**Your decision** — Approved SET-02a to SET-02k. Simple settings apply at once with **Undo**. Connections, JSON and tokens keep a button and ask before closing.
 
 ### SET-02 recommendations for review
 
@@ -110,7 +110,7 @@ These questions affect several sections, so they are a good place to start.
 - **SET-02j · Add** — In **Advanced** offer **Reset all preferences…**. It lists the changed settings with old and default values. Projects, accounts and provider connections stay. **Undo** follows SET-02c. This gives people a safe choice before [SET-09](#set-09-erase-installation-data).
 - **SET-02k · Protect** — Save a connection change first and stop the provider afterwards. Today a save that fails, for example because the file changed, can already have stopped the provider.
 
-**Application work** — Errors must belong to one setting instead of the whole request. Drafts of a connection or of the JSON text need recovery without secrets. [NAV-14](navigation.md#nav-14-leaving-a-draft) example 3 saves a preference while closing. With SET-02b this applies only to connections and JSON.
+**Application work** — Errors must belong to one setting instead of the whole request. Drafts of a connection or of the JSON text need recovery without secrets. [NAV-14](navigation.md#nav-14-leaving-a-draft) example 3 saves a preference in a Settings tab while closing. Settings stays a dialog, and with SET-02b that question appears only for connections, JSON and tokens.
 
 **Still to verify** — Whether an emptied number field silently keeps its earlier value.
 
@@ -132,7 +132,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Approved for global Search** — The global Search toggle and Settings share one persisted fuzzy preference. [NAV-07e](navigation.md#nav-07e-remember-the-toggle)
 
-**Your decision** —
+**Your decision** — Approved SET-03a to SET-03i. Existing Projects get the default from GH-05, without a conversion, also if publishing had been switched off.
 
 ### SET-03 recommendations for review
 
@@ -144,16 +144,16 @@ These questions affect several sections, so they are a good place to start.
 - **SET-03f · Change** — Update the text of **Remove agent credits** to name what it covers: commits, pull request descriptions and merge messages, including automatic merge after [GH-13](github.md#gh-13-auto-merge-per-pr). Rebase merges keep their messages. Existing commits are never rewritten.
 - **SET-03g · Change** — Rename **Work item rich text controls** to **Show formatting buttons** and say "In Work Items and Project descriptions. Markdown works either way."
 - **SET-03h · Change** — Describe **Fuzzy search** as one shared choice: "Also changes with the switch in Search." Today the text says that switch affects only the current search, which [NAV-07e](navigation.md#nav-07e-remember-the-toggle) replaced.
-- **SET-03i · Protect** — When GH-05 arrives, give existing Projects **Never push automatically** if the user had switched automatic publishing off. Everyone else gets the GH-05 default. Without this, Cubit would start pushing for people who had said no.
+- **SET-03i · Explain** — When GH-05 arrives, every existing Project gets its normal default, **When the agent finishes**, also if the user had switched automatic publishing off. There is no conversion. Say this under **What's new** and link to the list from SET-03c, so that nobody is surprised by a push.
 
-**Application work** — SET-03c and SET-03i ship together with [GH-05](github.md#gh-05-automatic-branch-publication). SET-03i is a one-time conversion, which needs explicit approval under the project rules.
+**Application work** — SET-03c and SET-03i ship together with [GH-05](github.md#gh-05-automatic-branch-publication). The old value is not converted. The removed key must not make the settings file invalid, see SET-08e.
 
 ### SET-03 examples to verify
 
 1. Set the location to a new folder on drive D and create a repository. Verify the folder is created there and that Daily Briefing did not move.
 2. Turn off **Remove agent credits**, then commit and open a pull request for "Detect first launch of the day". Verify the credits stay in both, and that the setting has the same value in a second window.
 3. Unplug the drive of the default location and open **General**. Verify a visible error, an unchanged saved path and a working **Choose folder…**.
-4. Start with automatic publishing off and install the version with GH-05. Verify that Daily Briefing says **Never push automatically**, that a new Project has the normal default and that nothing was pushed.
+4. Start with automatic publishing off and install the version with GH-05. Verify that Daily Briefing says **When the agent finishes**, that **What's new** explains it and that nothing is pushed until an agent finishes new work.
 
 ## SET-04 Type and scale
 
@@ -165,7 +165,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Show the result immediately, offer an easy way back and ask only when the size becomes extreme. The trade-off is a short question after a very large zoom.
 
-**Your decision** —
+**Your decision** — Approved SET-04a to SET-04g. SET-04h is deferred.
 
 ### SET-04 recommendations for review
 
@@ -202,7 +202,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Keyboard decision** — Expose shell routing, command exceptions and chord handling alongside terminal preferences. See [NAV-16](navigation.md#nav-16-shortcut-conflicts).
 
-**Your decision** —
+**Your decision** — Approved SET-05a to SET-05f.
 
 ### SET-05 recommendations for review
 
@@ -237,7 +237,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Related compaction decision** — [IDEA-04](ideas.md#idea-04-evidence-budget) applies across [agent workflows](execution.md#automatic-compaction-across-workflows). Later, expose Settings → Agents → Context & Compaction with automatic mode on by default and per-provider overrides. Explain native behavior that cannot be disabled. In manual mode warn before capacity runs out and offer Compact now or Continue in new chat. Keep subscription usage separate.
 
-**Your decision** —
+**Your decision** — Approved SET-06a to SET-06g. One **Default model** in **Agents** replaces the defaults on the provider cards. SET-06h is deferred.
 
 ### SET-06 recommendations for review
 
@@ -248,7 +248,7 @@ These questions affect several sections, so they are a good place to start.
 - **SET-06e · Protect** — If a saved model is unavailable, keep it and say "Claude Code is signed out" with **Open Provider Settings**. Never fall back silently. Today a new Idea discussion quietly uses the default model instead, which [IDEA-03](ideas.md#idea-03-discuss) rules out.
 - **SET-06f · Explain** — Say "Changes apply to new work. 2 active Runs keep their model." The start dialogs name the source, as decided in [RUN-01](execution.md#run-01-start-planning) and [CHAT-02](execution.md#chat-02-select-a-target). A choice made there never changes these defaults.
 - **SET-06g · Change** — Allow changing the default model while a Run works. Today Cubit refuses with "Provider is busy. Stop it before changing settings", although nothing has to stop. Keep the refusal for connection changes only.
-- **SET-06h · Optional** — In the start dialogs offer **Use for future implementations** beside a changed model. It saves that step's default without opening Settings.
+- **SET-06h · Defer** — In the start dialogs offer **Use for future implementations** beside a changed model. It saves that step's default without opening Settings.
 
 **Application work** — SET-06b can write the two values that exist today, the default provider and its model. SET-06g needs the busy check to look only at connection changes. [RUN-03g](execution.md#run-03-plan-iterations) already changes the default for implementation.
 
@@ -268,7 +268,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Replace the automatic dialog with a quiet notice and one comparison table that can also change steps you already set. The trade-off is that some people will overlook the notice.
 
-**Your decision** —
+**Your decision** — Approved SET-07a to SET-07h.
 
 ### SET-07 recommendations for review
 
@@ -301,7 +301,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Keyboard decision** — Give keybindings.json a dedicated editor sharing its overrides with Keyboard Shortcuts. Keep shortcut rules separate from general settings JSON. See [NAV-16](navigation.md#nav-16-shortcut-conflicts).
 
-**Your decision** —
+**Your decision** — Approved SET-08a to SET-08i.
 
 ### SET-08 recommendations for review
 
@@ -335,7 +335,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Move it to **Advanced**, show exactly what would go, require typing and keep a recovery copy for 30 days. The trade-off is that disk space is freed later, unless you explicitly delete at once.
 
-**Your decision** —
+**Your decision** — Approved SET-09a to SET-09i. Cubit keeps a recovery copy for 30 days unless the user chooses immediate deletion.
 
 ### SET-09 recommendations for review
 
@@ -370,7 +370,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Treat path and home folder as one small form, as in [SET-02d](#set-02-save-or-reset-a-preference). Typing and picking change the form, **Apply connection** saves it, and Cubit checks the result right away. The trade-off is one more click after choosing a file.
 
-**Your decision** —
+**Your decision** — Approved PROV-01a to PROV-01i.
 
 ### PROV-01 recommendations for review
 
@@ -404,7 +404,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Separate checking a provider from working with it, and ask before anything ends an agent's work. The trade-off is one confirmation when you do want to stop everything.
 
-**Your decision** —
+**Your decision** — Approved PROV-02a to PROV-02k. **Stop** asks first and names the affected work.
 
 ### PROV-02 recommendations for review
 
@@ -441,7 +441,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Offer the ChatGPT sign-in in Cubit and always show which of the two ways is active. The sign-in request already exists in Cubit, but no button uses it.
 
-**Your decision** —
+**Your decision** — Approved PROV-03a to PROV-03i. Sign-in opens the browser. An API key can be pasted or imported from a file.
 
 ### PROV-03 recommendations for review
 
@@ -475,7 +475,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Recognize a signed-out Claude Code reliably, sign in from Cubit, and describe the four names as what they are. The sign-in reuses the built-in terminal already used for GitHub.
 
-**Your decision** —
+**Your decision** — Approved PROV-04a to PROV-04g. Sign-in runs in the built-in terminal. PROV-04h is deferred.
 
 ### PROV-04 recommendations for review
 
@@ -508,7 +508,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Name the step that is running and treat "no models" as a problem with its own message. No extra requests are needed.
 
-**Your decision** —
+**Your decision** — Approved PROV-05a to PROV-05h. Sign-in runs in the built-in terminal.
 
 ### PROV-05 recommendations for review
 
@@ -540,7 +540,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Offer two clear ways forward, one for online accounts and one for local models, and say that Cubit shows what OpenCode lists. Testing every model would be slow and could cost money.
 
-**Your decision** —
+**Your decision** — Approved PROV-06a to PROV-06g.
 
 ### PROV-06 recommendations for review
 
@@ -569,14 +569,14 @@ These questions affect several sections, so they are a good place to start.
 
 **Possible problem** — You are about to start work on "Detect first launch of the day" and want to know whether Claude Code has enough left. The picker shows names only, so you close it, open Usage, compare, and return. If you mistype "opsu" you read "No models found". The same words appear when no agent is ready at all.
 
-**Option** — Show the remaining allowance per provider and what a model cannot do with this message, inside the picker. It uses readings that Cubit already has, so opening the picker stays instant. The trade-off is one more piece of text per group. This applies [FLOW-09](journeys.md#flow-09-choose-an-agent-under-quota-pressure). Unavailable providers, search in collapsed groups and the default model are already decided in [CHAT-02](execution.md#chat-02-select-a-target).
+**Option** — Warn inside the picker when a provider is nearly or fully used up, and say what a model cannot do with this message. It uses readings that Cubit already has, so opening the picker stays instant. The trade-off is that you still open Usage to compare providers with enough left. This applies [FLOW-09](journeys.md#flow-09-choose-an-agent-under-quota-pressure). Unavailable providers, search in collapsed groups and the default model are already decided in [CHAT-02](execution.md#chat-02-select-a-target).
 
-**Your decision** —
+**Your decision** — Approved PROV-07a to PROV-07j. Limits appear in the picker only below 10% or when used up. PROV-07k is deferred.
 
 ### PROV-07 recommendations for review
 
 - **PROV-07a · Keep** — Groups by provider with icon and model count, remembered open and closed groups, the check mark on the current model, and Escape to leave without a change. The button keeps showing the current model while you search.
-- **PROV-07b · Add** — Show the tightest limit at the right of each group header, such as **38% left · weekly**. If the reading is older than ten minutes, write **38% left at 09:41**. Show nothing for providers without limits.
+- **PROV-07b · Add** — Show a limit in the group header only when the tightest one is below 10%, such as **8% left · weekly**. If the reading is older than ten minutes, write **8% left at 09:41**. Otherwise show nothing. All numbers stay in Usage.
 - **PROV-07c · Explain** — At 0% show **Used up until 14:00**. The models stay selectable, because the reading may be old or extra usage may apply. Never choose another provider for the user.
 - **PROV-07d · Explain** — If a limit applies to one model and carries exactly its name, show it on that model's row. Otherwise leave it in Usage. Do not guess the match.
 - **PROV-07e · Explain** — When the message has an image and a model is known not to read images, show **No images** on its row. If the provider does not report this, show nothing. Sending follows [CHAT-05](execution.md#chat-05-attach).
@@ -584,14 +584,14 @@ These questions affect several sections, so they are a good place to start.
 - **PROV-07g · Change** — Search also matches the technical model name, so a name copied from a log finds its row. Fuzzy matching follows the shared preference from [NAV-07](navigation.md#nav-07-search).
 - **PROV-07h · Change** — Use this picker everywhere, also for **Default model** and the steps in **Agents** from SET-06. Today the default on a provider card is a different, plainer list.
 - **PROV-07i · Protect** — Opening the picker starts no check and no usage read. If new data arrives while it is open, update text in place. Do not move rows, clear the search or change the highlighted model.
-- **PROV-07j · Verify** — Arrow keys move through models. Tab reaches the group headers, and Enter opens or closes them. A screen reader hears provider, model, remaining allowance and any restriction. Test at the narrowest window width.
+- **PROV-07j · Verify** — Arrow keys move through models. Tab reaches the group headers, and Enter opens or closes them. A screen reader hears provider, model, a low limit and any restriction. Test at the narrowest window width.
 - **PROV-07k · Defer** — Favorite models as in T3 Code. Four groups with remembered state are enough until lists become long.
 
 **Application work** — Usage readings must reach the picker with their time. Links to a provider card need the change in SET-01c.
 
 ### PROV-07 examples to verify
 
-1. Claude Code has 38% left this week and 80% in its 5-hour window. The header shows **38% left · weekly**. Choose Opus. The Conversation saves Claude Code and Opus, and no usage request was sent.
+1. Claude Code has 8% left this week and 80% in its 5-hour window. The header shows **8% left · weekly**. Codex has 38% left and shows nothing. Choose Opus. The Conversation saves Claude Code and Opus, and no usage request was sent.
 2. Attach a screenshot and open the picker. A model reported as text only shows **No images**. Remove the screenshot and the note disappears.
 3. Search "opsu", choose **Clear search** and press Escape. The previous model is still saved and focus is back on the picker button.
 
@@ -607,7 +607,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Related Inbox decision** — Keep on-demand Usage available. The [Daily briefing](navigation.md#nav-08u--daily-briefing) adds yesterday, today and historical trends across providers.
 
-**Your decision** —
+**Your decision** — Approved USE-01a to USE-01j. The last reading survives a restart with its day and time. USE-01k is deferred.
 
 ### USE-01 recommendations for review
 
@@ -621,7 +621,7 @@ These questions affect several sections, so they are a good place to start.
 - **USE-01h · Change** — Leave out disabled providers. List enabled providers without limits in one last line: "No limits to show: OpenCode".
 - **USE-01i · Add** — Keep the last reading per account after a restart and show its day and time. Use the stored readings already planned for the [Daily briefing](navigation.md#nav-08u--daily-briefing), not a second store.
 - **USE-01j · Verify** — After a manual refresh, announce one result, such as "Usage updated. Claude Code could not be read." Automatic updates are silent and never move focus or the scroll position. Escape returns focus to **Usage**.
-- **USE-01k · Optional** — Put a small warning icon on the **Usage** button when a limit of a provider used by your defaults is used up. Its tooltip names the provider and the reset time.
+- **USE-01k · Defer** — Put a small warning icon on the **Usage** button when a limit of a provider used by your defaults is used up. Its tooltip names the provider and the reset time.
 
 **Application work** — The reading must stay when a check starts, fails or stops, and it needs a typed reason. All callers must share one read per provider. Codex and Claude Code give Cubit no account name today, so key the reading by provider, home folder and type of sign-in, and drop it when one of them changes.
 
@@ -644,7 +644,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Accept a live message only when it brings a changed value, as T3 Code does, and label groups so that nobody adds them up. The remaining rules come from USE-01.
 
-**Your decision** —
+**Your decision** — Approved USE-02a to USE-02f. USE-02g is deferred.
 
 ### USE-02 recommendations for review
 
@@ -675,7 +675,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Separate three answers: this account has no limits, there was no answer this time, and the read failed. Only the first may remove rows. Keep the same request, but start it without personal hooks and MCP servers, as T3 Code does.
 
-**Your decision** —
+**Your decision** — Approved USE-03a to USE-03i. Usage is read without personal hooks and MCP servers, as in T3 Code.
 
 ### USE-03 recommendations for review
 
@@ -710,7 +710,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Keep the cause that Cubit already sees and offer the matching step. T3 Code uses separate messages for an old version, a missing sign-in and a failed read.
 
-**Your decision** —
+**Your decision** — Approved USE-04a to USE-04g.
 
 ### USE-04 recommendations for review
 
@@ -744,7 +744,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Related Inbox decision** — Use the same limit labels and remaining percentages in the [Daily briefing](navigation.md#nav-08u--daily-briefing). Mark stale data, history gaps and resets before comparing periods.
 
-**Your decision** —
+**Your decision** — Approved USE-05a to USE-05h. USE-05i is deferred.
 
 ### USE-05 recommendations for review
 
@@ -778,7 +778,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Never interrupt work without naming it, and offer to restart when it is finished. The trade-off is that an update may wait for hours, for example while an agent waits for your permission.
 
-**Your decision** —
+**Your decision** — Approved UPD-01a to UPD-01j. Cubit offers **Restart when finished** and counts down 60 seconds.
 
 ### UPD-01 recommendations for review
 
@@ -814,7 +814,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Say "Up to date" only after a real check, and give each update its own visible result. The trade-off is a longer list with less reassuring words.
 
-**Your decision** —
+**Your decision** — Approved UPD-02a to UPD-02i. UPD-02j is deferred.
 
 ### UPD-02 recommendations for review
 
@@ -827,7 +827,7 @@ These questions affect several sections, so they are a good place to start.
 - **UPD-02g · Verify** — After an update read the version again. If it did not change, say "Still 0.50.1. The update may have gone to another installation" and show the folder Cubit uses. Today Cubit says "Up to date" when the command ends without an error.
 - **UPD-02h · Recover** — If an update fails, show the reason in this row, **Try again** and **Copy command**. If the CLI is open elsewhere, suggest closing it. Do not offer **Cancel** during the installation, because Cubit can only wait for it to end or time out after five minutes.
 - **UPD-02i · Protect** — After an update reload the models. If a saved model is gone, keep the choice and mark it unavailable, as in [CHAT-02h](execution.md#chat-02-select-a-target).
-- **UPD-02j · Optional** — **Update coding agents automatically when no agent is working**, as T3 Code offers. Off by default, because it changes programs you also use outside Cubit.
+- **UPD-02j · Defer** — **Update coding agents automatically when no agent is working**, as T3 Code offers. Off by default, because it changes programs you also use outside Cubit.
 
 **Application work** — Each check needs a result with a reason. **Update when finished** needs a queue. [Provider Settings](../provider-settings.md) promises today that updates wait, but the code refuses them.
 
