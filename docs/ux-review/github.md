@@ -6,22 +6,23 @@ Read [connection and API calls](../../src/main/integrations/github/GitHubClient.
 
 ### Review status and first questions
 
-All 14 sections contain recommendations for review. None is approved unless its **Your decision** line says so. The **Today** text was corrected from source at [development snapshot d4e0eda](https://github.com/Vistula-Dev/cubit/tree/d4e0eda). No one ran the app or its tests, and no one contacted GitHub. Statements about how GitHub itself reacts still need a test.
+All 14 sections are decided. The user answered the questions below on 2026-12-27 and approved the other recommendations. Each **Your decision** line lists what was approved or deferred. The **Today** text was corrected from source at [development snapshot d4e0eda](https://github.com/Vistula-Dev/cubit/tree/d4e0eda). No one ran the app or its tests, and no one contacted GitHub. Statements about how GitHub itself reacts still need a test.
 
-These questions affect several sections, so they are a good place to start.
+These answers affect several sections.
 
-| Question                                                            | Recommended answer                        | Where                                                                          |
-| ------------------------------------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------ |
-| Should Cubit push a new branch when implementation starts?          | Only if the Project turns it on           | [GH-05a and GH-05b](#gh-05-automatic-branch-publication)                       |
-| May Cubit merge at once when GitHub has nothing to wait for?        | No, offer the manual merge                | [GH-04d](#gh-04-standing-merge-choices) and [GH-13c](#gh-13-auto-merge-per-pr) |
-| Should a new pull request start as a draft?                         | Only without a successful Review          | [GH-09i](#gh-09-create)                                                        |
-| Should every manual merge be confirmed?                             | Yes                                       | [GH-12d](#gh-12-merge-method)                                                  |
-| May Cubit cancel automatic merge when an unreviewed commit appears? | Yes, if Cubit turned it on                | [GH-13e](#gh-13-auto-merge-per-pr)                                             |
-| May accepted code be pushed before Review finishes?                 | Only through the recorded exception       | [GH-07k](#gh-07-publish-manually) and [GH-10j](#gh-10-review-override)         |
-| Should Cubit watch Projects whose tab is closed?                    | Yes, every 5 minutes                      | [GH-11c](#gh-11-watch-for-changes)                                             |
-| Should ClickUp be updated right after a merge?                      | Yes, for saved mappings after asking once | [GH-14d](#gh-14-downstream-completion)                                         |
-| May the repository change while pull requests are open?             | Yes, after listing them                   | [GH-02e](#gh-02-detect-repository)                                             |
-| What if a pull request carries commits from another branch?         | Warn and offer that branch as target      | [GH-03f](#gh-03-resolve-target)                                                |
+| Question                                                            | Approved answer                                 | Where                                                                          |
+| ------------------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------ |
+| When does Cubit push by itself?                                     | When the agent finishes, changeable per Project | [GH-05a and GH-05b](#gh-05-automatic-branch-publication)                       |
+| What if a pull request is already open?                             | Push only after acceptance                      | [GH-05k](#gh-05-automatic-branch-publication)                                  |
+| May Cubit merge at once when GitHub has nothing to wait for?        | No, offer the manual merge                      | [GH-04d](#gh-04-standing-merge-choices) and [GH-13c](#gh-13-auto-merge-per-pr) |
+| Should a new pull request start as a draft?                         | Only without a successful Review                | [GH-09i](#gh-09-create)                                                        |
+| Should every manual merge be confirmed?                             | Yes                                             | [GH-12d](#gh-12-merge-method)                                                  |
+| May Cubit cancel automatic merge when an unreviewed commit appears? | Yes, if Cubit turned it on                      | [GH-13e](#gh-13-auto-merge-per-pr)                                             |
+| May code be pushed before Review finishes?                          | Yes. Review decides about merging, not pushing  | [GH-07k](#gh-07-publish-manually)                                              |
+| Should Cubit watch Projects whose tab is closed?                    | Yes, every 5 minutes                            | [GH-11c](#gh-11-watch-for-changes)                                             |
+| Should ClickUp be updated right after a merge?                      | Yes, for saved mappings after asking once       | [GH-14d](#gh-14-downstream-completion)                                         |
+| May the repository change while pull requests are open?             | Yes, after listing them                         | [GH-02e](#gh-02-detect-repository)                                             |
+| What if a pull request carries commits from another branch?         | Warn and offer that branch as target            | [GH-03f](#gh-03-resolve-target)                                                |
 
 ## GH-01 Sign in
 
@@ -33,7 +34,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Keep the built-in terminal sign-in. Afterwards show account and push access as two separate results, and offer the one step that is still missing. This adds a push test that can take a few seconds.
 
-**Your decision** —
+**Your decision** — Approved GH-01a to GH-01k. GH-01l is deferred.
 
 ### GH-01 recommendations for review
 
@@ -71,7 +72,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Keep automatic detection and one repository per Project. Changing or disconnecting it becomes an explicit step that lists the affected pull requests. Ordinary fields keep saving when you leave them.
 
-**Your decision** —
+**Your decision** — Approved GH-02a to GH-02m. The repository may change while pull requests are open, after a warning that lists them.
 
 ### GH-02 recommendations for review
 
@@ -110,7 +111,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Keep one preselected target and say where it came from. Warn when it is not the branch the work started from. Never guess a replacement. This can add one extra choice before creating.
 
-**Your decision** —
+**Your decision** — Approved GH-03a to GH-03j. Warn about commits from another branch and offer that branch as the target. GH-03k is deferred.
 
 ### GH-03 recommendations for review
 
@@ -147,7 +148,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Treat the switch as permission to change `main` later without asking. Explain its real effect for this repository before it is enabled, and let only GitHub perform the merge. Repositories without required checks then keep a manual merge.
 
-**Your decision** —
+**Your decision** — Approved GH-04a to GH-04k. Cubit never merges by itself. If GitHub has nothing to wait for, it offers the manual merge.
 
 ### GH-04 recommendations for review
 
@@ -182,34 +183,36 @@ These questions affect several sections, so they are a good place to start.
 
 **Possible problem** — Your local `main` has two private commits that you never pushed. You start "Detect first launch of the day" in a Project that uses pull requests. In the background Cubit pushes the starting commit to GitHub under the new branch name. The two private commits go with it, because Git sends the full history of that commit. The global switch that caused this is on by default, and the agent has not written a line yet.
 
-**Option** — Make early publication a Project choice next to delivery, off by default. The first push then happens when you choose it. Teammates no longer see a branch when work begins unless the Project opts in.
+**Option** — Push finished work instead of an empty branch. When the agent finishes, Cubit commits the files as a saved version and pushes it as a backup. Others can then see code that you have not accepted, and each push can start checks on GitHub.
 
-**Your decision** —
+**Your decision** — Approved GH-05a to GH-05k as rewritten after the user's answer. By default Cubit commits and pushes when the agent finishes, before acceptance. A Project setting changes this. Once a pull request is open, work is pushed only after acceptance.
 
 ### GH-05 recommendations for review
 
-- **GH-05a · Change** — Replace the global preference with a Project setting in the GitHub section: **Publish task branches when work starts**. Show it only for **GitHub pull request** delivery. A Project that merges locally never publishes, as decided in [RUN-04i](execution.md#run-04-workspace-and-dependencies).
-- **GH-05b · Change** — Set it to off for every Project until the user enables it. Normal delivery does not depend on it, because the first push after Review creates the branch.
-- **GH-05c · Explain** — Under the switch say "Creates the branch on GitHub when implementation starts. It contains the starting commit, not agent changes. Pushing can run your Git hooks and may start checks on GitHub."
-- **GH-05d · Protect** — If the starting commit contains commits that are not in `owner/repo`, do not publish it automatically. Say "Not published. It would share 2 commits that exist only on this computer." Offer **View commits** and **Publish anyway…**.
-- **GH-05e · Keep** — Publish in the background and never delay or stop the agent. Create the branch only if it does not exist, never overwrite it and never force-push. Two windows produce one publication.
-- **GH-05f · Explain** — After publishing show **Published, no agent changes yet** instead of a green **Published**. State and next steps follow [GH-06](#gh-06-inspect-state).
-- **GH-05g · Protect** — If the branch name already exists on GitHub, say "This branch already exists on GitHub and was not changed." Show its commit and whether it matches. Do not report it as a successful publication by Cubit.
-- **GH-05h · Recover** — Apply the retry rule in [RUN-04j](execution.md#run-04-workspace-and-dependencies). Keep the failure reason after a restart. Today it is held only in memory and the branch then looks as if publishing was never tried.
-- **GH-05i · Explain** — Changing the switch affects only branches created later. Existing remote branches stay. For an unpublished branch the user can still push after acceptance under [GH-07](#gh-07-publish-manually).
+- **GH-05a · Change** — Replace the global preference with a Project setting beside **Delivery**: **Save and push work**. Choices are **When the agent finishes** (default), **When I accept** and **Never push automatically**. A **Merge locally** Project shows only the first two and saves on this computer without pushing, as decided in [RUN-04i](execution.md#run-04-workspace-and-dependencies).
+- **GH-05b · Change** — Push each version saved under [RUN-06n](execution.md#run-06-inspect-implementation). The first push creates the branch on GitHub. Push the commit that finishes a Review too. Push nothing when work starts, and nothing automatically after a stopped or failed Turn. A push never accepts work and never creates a pull request.
+- **GH-05c · Explain** — Under the setting say "Cubit commits and pushes the work when the agent finishes, before you accept it. Everyone who can read `owner/repo` can see it. Each push runs your Git hooks and may start checks on GitHub."
+- **GH-05d · Protect** — If the branch contains commits from before this Work Item that are not in `owner/repo`, do not push it automatically. Say "Saved, not pushed. It would share 2 earlier commits that exist only on this computer." Offer **View commits** and **Push anyway…**. Ask once per Work Item.
+- **GH-05e · Keep** — Push in the background and never delay the agent. Never overwrite commits on GitHub and never force-push. Two windows produce one push. If a newer version is saved while a push runs, push it next.
+- **GH-05f · Explain** — In the Conversation show "Saved and pushed version 2" with **View changes** and **View on GitHub**. Add "Not accepted yet" until the user accepts it. State and next steps follow [GH-06](#gh-06-inspect-state).
+- **GH-05g · Protect** — If the branch name already exists on GitHub before the first push, say "This branch already exists on GitHub and was not changed." Show its commit and whether it matches. Do not report it as a push by Cubit.
+- **GH-05h · Recover** — If a push fails, say "Saved on this computer, not pushed" with the reason and **Try again**, following [RUN-04j](execution.md#run-04-workspace-and-dependencies). Keep this after a restart. Today the reason is held only in memory. The next successful push includes the earlier versions.
+- **GH-05i · Explain** — Changing the setting affects only later work. Branches on GitHub stay. The user can always push by hand under [GH-07](#gh-07-publish-manually).
 - **GH-05j · Explain** — When a Work Item with a published branch is deleted or abandoned, say "The branch remains on GitHub" and link to it. Never delete it as a side effect.
-- **GH-05k · Defer** — Pushing each accepted commit automatically. That would share agent code without a separate decision and needs its own approval.
+- **GH-05k · Protect** — While a pull request is open for the branch, save versions only on this computer and push them after acceptance. Say "Saved. Pull request #42 changes when you accept." Automatic merge is turned off before that push, as described in [GH-13d](#gh-13-auto-merge-per-pr).
 
-**Application work** — GH-05a needs a Project setting. GH-05d needs a comparison with the commits on GitHub before pushing. GH-05h needs a saved failure and a retry request, which does not exist today.
+**Application work** — GH-05a needs a Project setting. GH-05b needs a push that is started by a saved version instead of a new worktree. GH-05d needs a comparison with the commits on GitHub before pushing. GH-05h needs a saved failure and a retry request, which does not exist today. [CONTEXT.md](../../CONTEXT.md) must change as well: it allows commits only on acceptance or when preparing Review changes, and it says external changes need Publication Approval.
 
-**Still to verify** — Whether publishing the starting commit starts checks on GitHub. This depends on each repository.
+**Still to verify** — Whether a slow pre-push hook, such as a full test run, disturbs an agent that has started the next Turn in the same worktree.
 
 ### GH-05 examples to verify
 
-1. Connect a new Project and start work with the default. The worktree exists, the GitHub section says **Branch not published**, no failure is recorded and GitHub has no new branch.
-2. Enable the setting, keep two local commits on `main` and start. Nothing is pushed. The section lists both commits. Choose **Publish anyway…** and verify the branch points at the starting commit.
-3. Lose the network while publishing. The agent keeps working. Restart Cubit and verify the reason is still shown. **Try again** checks GitHub first and creates one branch.
+1. Start work with the default setting. GitHub has no branch yet. Let the agent finish with three changed files. One commit exists, GitHub has the branch, the item is still in Implementation and no pull request exists.
+2. Keep two private commits on `main`, start work and let the agent finish. The version is saved and nothing is pushed. The section lists both commits. Choose **Push anyway…** and verify that later versions are pushed without another question.
+3. Lose the network before the agent finishes. The Conversation says **Saved on this computer, not pushed**. Restart Cubit and verify the reason is still shown. **Try again** checks GitHub first and pushes once.
 4. Create a branch with the same name on GitHub first. Cubit leaves it unchanged and shows that it already existed.
+5. Open #42 and ask the agent for a fix. The new version stays on this computer and #42 does not change. Accept it. Automatic merge is off and #42 has the new commit.
+6. Set the Project to **When I accept** and let the agent finish. Nothing is committed or pushed. Accept, and one commit is pushed. Repeat with **Never push automatically** and verify that nothing is pushed.
 
 ## GH-06 Inspect state
 
@@ -221,13 +224,13 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Show one plain sentence for the branch, one for unaccepted files and one next action. Commit IDs stay in the details. Never turn a failed check into "nothing found".
 
-**Your decision** —
+**Your decision** — Approved GH-06a to GH-06l.
 
 ### GH-06 recommendations for review
 
 - **GH-06a · Keep** — Show branch and pull request state in the Work Item, with full details in the side panel. Both use the same data. Checking never fetches, pushes or changes files.
-- **GH-06b · Change** — Use one label per situation: **Branch not published**, **Publishing…**, **Published, no agent changes yet**, **2 commits not pushed**, **Up to date on GitHub**, **GitHub has newer commits**, **Branches have diverged** and **Could not check GitHub**. Use green only for **Up to date on GitHub**.
-- **GH-06c · Change** — Show unaccepted files on a separate line: "3 files changed since the last accepted commit". Do not mix them with commits that are ready to push. Link to **View changes**.
+- **GH-06b · Change** — Use one label per situation: **Branch not published**, **Pushing…**, **2 commits not pushed**, **Up to date on GitHub**, **GitHub has newer commits**, **Branches have diverged** and **Could not check GitHub**. Use green only for **Up to date on GitHub**.
+- **GH-06c · Change** — Show unaccepted work on a separate line: "Version 3 is not accepted yet" or "3 files changed since the last saved version". Do not mix this with commits that are ready to push. Link to **View changes**. Versions are described in [RUN-06n](execution.md#run-06-inspect-implementation).
 - **GH-06d · Protect** — While loading show **Checking for a pull request…**. If the check fails, keep the last known pull request and say "Could not check GitHub. Showing the state from 10:42." Reserve **No pull request found** for a successful check.
 - **GH-06e · Add** — Under **Commit details** list **Accepted**, **On this branch** and **On GitHub** with short IDs and a copy button for each full ID. Highlight only the row that differs.
 - **GH-06f · Change** — Show one main action that fits the state: **Accept changes**, **Finish Review**, **Push 2 commits…**, **Create pull request…**, **View on GitHub** or **Set up pull requests**. Rename **Open Pull Request**, which opens a creation form today.
@@ -244,7 +247,7 @@ These questions affect several sections, so they are a good place to start.
 
 ### GH-06 examples to verify
 
-1. Accept two commits after the branch was published. The section says **2 commits not pushed**. Edit one file. A second line says "1 file changed since the last accepted commit". Saved acceptance is unchanged.
+1. Set the Project to **Never push automatically**. Push the branch, then accept two more commits. The section says **2 commits not pushed**. Edit one file. A second line says "1 file changed since the last saved version". Saved acceptance is unchanged.
 2. Open an item with #42 and disconnect the network for two minutes. #42 stays visible with the time of the last check. Reconnect and choose **Check GitHub now**. The warning disappears and no second pull request is linked.
 3. Push a commit from another computer. The section says **GitHub has newer commits**, names it and does not offer a push. The local worktree is unchanged.
 4. Keep the section open for two minutes with **Push 2 commits…** focused. The button stays enabled and keeps focus during background checks. The main window and side panel agree.
@@ -259,21 +262,21 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Show a fast preview of exactly what this push adds and send that commit only. After an unclear result check GitHub before offering another push. A changed preview needs one more click.
 
-**Your decision** —
+**Your decision** — Approved GH-07a to GH-07o. A push no longer waits for Review.
 
 ### GH-07 recommendations for review
 
-- **GH-07a · Keep** — Push only a clean, accepted commit, only to the connected repository, only after a preview. Run Git hooks and never force-push. The main process checks everything again when the user confirms.
+- **GH-07a · Keep** — Push only committed work, only to the connected repository, only after a preview. Run Git hooks and never force-push. The main process checks everything again when the user confirms.
 - **GH-07b · Change** — Use one verb for this action. The button is **Push 2 commits…**, the dialog is **Push to GitHub** and the confirmation is **Push 2 commits**. Replace **Publish branch**, **Push changes** and **Review and push changes**. The last one sounds like an agent Review.
 - **GH-07c · Change** — Do not generate a pull request description for a push. The preview must open without a model, a model sign-in or the Run slot. Generate the text only in [GH-09](#gh-09-create).
 - **GH-07d · Explain** — Show `owner/repo`, the branch, whether it is new on GitHub, and the resulting commit. Separate **New in this push** from a collapsed **Already on GitHub**. Keep files and line counts per commit.
 - **GH-07e · Explain** — State the effect: "Shares these commits with everyone who can read `owner/repo`. No pull request is created." If #42 is open, say "Updates pull request #42" instead. Mention that Git hooks will run.
-- **GH-07f · Protect** — If the accepted commit, branch or destination changes while the dialog is open, keep the old preview visible, disable the push and offer **Show new preview**. Never replace the commit under an active button.
+- **GH-07f · Protect** — If the commit, branch or destination changes while the dialog is open, keep the old preview visible, disable the push and offer **Show new preview**. Never replace the commit under an active button.
 - **GH-07g · Add** — Show **Checking**, **Pushing** and **Confirming on GitHub**. If the dialog is closed, the push continues and its progress and result stay in the GitHub section of every window.
 - **GH-07h · Recover** — If the result is unclear, check the remote branch first. Report **Pushed**, with a receipt, or **Not pushed**, with **Try again**. If GitHub cannot be reached, say **Result unknown** and offer only **Check GitHub**.
 - **GH-07i · Recover** — If GitHub has commits that are not here, say "Not pushed. `cubit/detect-first-launch-of-the-day` has 1 newer commit on GitHub." Offer **View on GitHub** and **Check again**. Bringing those commits into the worktree from Cubit is deferred.
 - **GH-07j · Recover** — Give different messages for missing credentials, no permission, a rejected hook, a protected branch and no network. Credentials link to [GH-01e](#gh-01-sign-in). For a hook offer **View hook output** with secrets removed.
-- **GH-07k · Protect** — In an assisted Work Item, wait for the finished Review before a normal push. Pushing earlier belongs only to the explicit exception in [GH-10](#gh-10-review-override), which must also work when the branch was never published.
+- **GH-07k · Change** — A push does not wait for acceptance or Review. While a pull request is open, only accepted commits can be pushed, as in [GH-05k](#gh-05-automatic-branch-publication). Review still decides about automatic merge and whether a new pull request counts as reviewed.
 - **GH-07l · Add** — Afterwards keep a receipt: "Pushed 2 commits to `owner/repo` at `a1b2c3d`". Record it once in the timeline and offer **Create pull request…** if none exists. A repeated push of the same commit adds nothing.
 - **GH-07m · Protect** — If another GitHub action is running, name it instead of showing the generic wait message. A double-click or a second window joins the same push. Keep the choices in the blocked dialog.
 - **GH-07n · Change** — Move focus to the dialog title first, not to the push button. Expanded commits show the full title and a copyable ID. Announce the final result, not every step.
@@ -303,7 +306,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Show the matching pull request first, explain why others cannot be linked, and allow the link to be changed later. This adds one more action to the panel, but it removes a dead end.
 
-**Your decision** —
+**Your decision** — Approved GH-08a to GH-08m. GH-08n is deferred.
 
 ### GH-08 recommendations for review
 
@@ -345,7 +348,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Open an editable form at once, generate the summary as a separate step and keep the text until it is sent. Label the button with everything it will do. The cost is a saved draft per Work Item.
 
-**Your decision** —
+**Your decision** — Approved GH-09a to GH-09o. A new pull request is ready after a successful Review and a draft otherwise. GH-09p is deferred.
 
 ### GH-09 recommendations for review
 
@@ -389,7 +392,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Offer the normal step first and keep the exception for work that really has no Review. Record it where nobody can edit it away. The exception takes one more click than today.
 
-**Your decision** —
+**Your decision** — Approved GH-10a to GH-10l. If the same commit passes a Review later, it may merge automatically again.
 
 ### GH-10 recommendations for review
 
@@ -415,7 +418,7 @@ These questions affect several sections, so they are a good place to start.
 1. Finish a Review but do not prepare it. Verify the GitHub section offers **Finish Review…** and no exception.
 2. Accept an implementation and skip Review. Confirm with a reason. Verify a draft pull request, **Not reviewed** after a restart, one timeline entry, the notice on GitHub and no automatic merge.
 3. Choose **Continue to pull request**, then close the next dialog. Verify nothing was pushed, created or recorded.
-4. Turn automatic publication off and use the exception. Verify the branch is published once and the pull request is created.
+4. Set the Project to **Never push automatically** and use the exception. Verify the branch is published once and the pull request is created.
 5. Start a Review in another window while the confirmation is open. Verify the confirmation closes or updates and explains why.
 
 ## GH-11 Watch for changes
@@ -430,7 +433,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Related Inbox decision** — Surface actionable PR changes in [Inbox](navigation.md#nav-08-inbox-and-account). An observed merge clears the pending merge decision and appears in Activity.
 
-**Your decision** —
+**Your decision** — Approved GH-11a to GH-11k. Closed Projects and minimized windows are checked every 5 minutes. GH-11l is deferred.
 
 ### GH-11 recommendations for review
 
@@ -469,7 +472,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Name method and target in the button, then confirm with a short summary of commit, Review and GitHub state. This adds one click to an action that cannot be undone from Cubit. Merging later through GitHub is covered in [GH-13](#gh-13-auto-merge-per-pr).
 
-**Your decision** —
+**Your decision** — Approved GH-12a to GH-12o. Every manual merge is confirmed.
 
 ### GH-12 recommendations for review
 
@@ -512,7 +515,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Automatic merge always means that GitHub waits and merges, and it applies to one reviewed commit. Cubit never merges by itself. Repositories without required checks then need one manual click. Merging now is covered in [GH-12](#gh-12-merge-method).
 
-**Your decision** —
+**Your decision** — Approved GH-13a to GH-13m. Cubit cancels automatic merge that it enabled when an unreviewed commit appears, and tells the user. GH-13n is deferred.
 
 ### GH-13 recommendations for review
 
@@ -554,7 +557,7 @@ These questions affect several sections, so they are a good place to start.
 
 **Option** — Keep the merge as the only condition for Done and show a lasting receipt with one line for every follow-up. A failed task update stays visible but never reopens the work.
 
-**Your decision** —
+**Your decision** — Approved GH-14a to GH-14m. ClickUp is updated right after a merge, after asking once per Project. GH-14n is deferred.
 
 ### GH-14 recommendations for review
 
@@ -571,7 +574,7 @@ These questions affect several sections, so they are a good place to start.
 - **GH-14k · Explain** — Say "Your local `main` has not been updated." The next Work Item starts from the newest remote commit anyway, under [RUN-04c](execution.md#run-04-workspace-and-dependencies).
 - **GH-14l · Keep** — Posting delivery evidence to ClickUp stays a separate manual action with a preview, described in [TASK-20](tasks.md#task-20-delivery-evidence). Offer a link to it, but never post it because of a merge.
 - **GH-14m · Verify** — Announce the merge and any failed update once. Failures use the badge from [FLOW-04](journeys.md#flow-04-pick-up-assigned-work). Successful updates go to Activity without a notification.
-- **GH-14n · Optional** — **Delete branch on GitHub** in the receipt, with a confirmation and never automatic. Many repositories already do this after a merge. The local branch is kept.
+- **GH-14n · Defer** — **Delete branch on GitHub** in the receipt, with a confirmation and never automatic. Many repositories already do this after a merge. The local branch is kept.
 
 **Application work** — GH-14b needs the merge commit, target, method and origin saved. GH-14d needs ClickUp to react to a completed item as GitHub Issues already do. GH-14h needs a comparison between the worktree and the merged pull request.
 

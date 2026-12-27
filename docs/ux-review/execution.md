@@ -6,7 +6,7 @@ Follow [the Conversation view](../../src/renderer/src/views/ConversationView.tsx
 
 ### Review status and first questions
 
-All 21 sections contain recommendations. The user answered the 12 questions below on 2026-12-27 and chose the recommended answer each time. The user then decided every remaining recommendation. Each **Your decision** line lists what was approved, deferred or declined. The **Today** text was corrected from source at [development snapshot d4e0eda](https://github.com/Vistula-Dev/cubit/tree/d4e0eda). No one ran the app, its tests or a live provider for this review.
+All 21 sections contain recommendations. The user answered the 12 questions below on 2026-12-27 and chose the recommended answer each time. The user then decided every remaining recommendation. Each **Your decision** line lists what was approved, deferred or declined. The later decision in [GH-05](github.md#gh-05-automatic-branch-publication) to save and push finished work changed parts of RUN-04, RUN-06 and RUN-07. The **Today** text was corrected from source at [development snapshot d4e0eda](https://github.com/Vistula-Dev/cubit/tree/d4e0eda). No one ran the app, its tests or a live provider for this review.
 
 | Question                                                                        | Approved answer                                                  | Where                                                   |
 | ------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------- |
@@ -588,7 +588,7 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 
 **Option** — Show a compact workspace summary in the start confirmation and recheck it on confirm. A preview needs a fetch to be exact, so it may take a moment or fall back to "last known".
 
-**Your decision** — Approved RUN-04a to RUN-04n. Start from the newest remote commit without touching the user's checkout. Uncommitted files are listed but do not block the start. A Project may define a setup command for new worktrees. RUN-04o is deferred.
+**Your decision** — Approved RUN-04a to RUN-04n. Start from the newest remote commit without touching the user's checkout. Uncommitted files are listed but do not block the start. A Project may define a setup command for new worktrees. RUN-04o is deferred. RUN-04h to RUN-04j were later changed by the decision in [GH-05](github.md#gh-05-automatic-branch-publication): nothing is pushed at the start.
 
 ### RUN-04 recommendations for review
 
@@ -599,9 +599,9 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 - **RUN-04e · Explain** — Give separate messages for no commits yet, fetch failed, diverged branch and changed submodule. State the branch, the reason and the next step. Keep the plan and model choice intact.
 - **RUN-04f · Protect** — If no branch is checked out and the Project uses **Merge locally**, block the start with "Check out the branch that should receive this work." Today the missing branch surfaces only when finishing.
 - **RUN-04g · Explain** — List required Work Items with one status each: **Delivered and included**, **Delivered, not in the starting commit** or **Not delivered**. Link to each blocker. See [IDEA-12n](ideas.md#idea-12-coverage) for how these requirements are defined.
-- **RUN-04h · Explain** — When automatic publication applies, add "Publishes this branch name and its starting commit to `owner/repo`. Agent changes are not published." Link to the setting in [GH-05](github.md#gh-05-automatic-branch-publication).
-- **RUN-04i · Protect** — Skip automatic publication for a Project set to **Merge locally** or without a connected repository. Do not record a publication failure for a push the user never asked for.
-- **RUN-04j · Recover** — A failed publication never stops implementation. Show "Branch not published" with the reason and **Try again** in the GitHub section, after checking whether the branch already exists.
+- **RUN-04h · Explain** — Starting pushes nothing. If the Project saves and pushes work when the agent finishes, add "When the agent finishes, Cubit commits the work and pushes it to `cubit/detect-first-launch-of-the-day` in `owner/repo`." Link to the setting in [GH-05](github.md#gh-05-automatic-branch-publication).
+- **RUN-04i · Protect** — Never push for a Project set to **Merge locally** or without a connected repository. Do not record a failure for a push that never applied.
+- **RUN-04j · Recover** — A failed push never stops implementation. Show "Saved on this computer, not pushed" with the reason and **Try again** in the GitHub section, after checking what GitHub already has.
 - **RUN-04k · Verify** — Repeat the checks on confirm. If the base commit or blocker status differs from the preview, stop, show old and new values and ask again. Nothing may be created before that point.
 - **RUN-04l · Recover** — If a worktree was created but not saved, show its path and branch with **Use this worktree** or **Remove**. Retrying must not leave a second numbered branch unnoticed. Do the same for a moved or missing worktree.
 - **RUN-04m · Explain** — Say that a new worktree contains only committed files. Ignored files such as `node_modules` or `.env` are absent, so the first check may fail until dependencies are installed.
@@ -614,9 +614,9 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 
 ### RUN-04 examples to verify
 
-1. Be three commits behind with a clean checkout. Confirm implementation. Verify the confirmation named the remote starting commit and GitHub destination, and that the saved item records the same commit. Local `main` has not moved.
+1. Be three commits behind with a clean checkout. Confirm implementation. Verify the confirmation named the remote starting commit and GitHub destination, and that the saved item records the same commit. Local `main` has not moved and nothing was pushed.
 2. Edit `startup.ts` without committing and leave `notes.txt` untracked. Verify the confirmation lists both as not included. Continue. The new worktree contains neither change and the checkout still has both.
-3. Lose the network after the worktree is created. Verify the agent keeps working, the branch shows "not published", and a later retry creates only one remote branch.
+3. Lose the network after the worktree is created. Verify the agent keeps working. When it finishes, the version shows "Saved on this computer, not pushed", and a later retry creates only one remote branch.
 4. Start with a detached checkout in a **Merge locally** Project. Verify the start is refused before any agent runs.
 5. Set the setup command to `pnpm install` and make it fail. Verify its output is shown and the agent has not started. Choose **Run again** after fixing it. It runs in the same worktree.
 
@@ -666,7 +666,7 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 
 **Option** — Show one status line above the buttons and tie acceptance to the change set the user can see. The trade-off is a refresh when files changed since viewing.
 
-**Your decision** — Approved RUN-06a to RUN-06m.
+**Your decision** — Approved RUN-06a to RUN-06q. RUN-06n to RUN-06q were added with the decision in [GH-05](github.md#gh-05-automatic-branch-publication). Going back restores both files and Conversation. A file that looks like a secret or is very large stops the save until the user decides.
 
 ### RUN-06 recommendations for review
 
@@ -674,7 +674,7 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 - **RUN-06b · Explain** — Show one plain status: **Checking changes**, **3 files ready to accept**, **No new changes**, **Agent is working** or **Changes unavailable** with the reason. Read it out when it changes.
 - **RUN-06c · Recover** — For **Changes unavailable**, add **Check again** and keep **Resume** visible for a failed Turn. Today a failed status check hides Retry. Never describe an unavailable result as "no changes".
 - **RUN-06d · Change** — Rename the button to **View changes (3 files)**. Group the view into **New since last acceptance** and **Already accepted**. Mark new files, deletions and renames.
-- **RUN-06e · Explain** — State above the list: "Accepting commits every file below, whether staged or not." List untracked files by name.
+- **RUN-06e · Explain** — State above the list: "Accepting covers every file below." If some files are not in a saved version yet, add "1 file will be committed when you accept, whether staged or not." List untracked files by name.
 - **RUN-06f · Protect** — Bind acceptance to the listed change set. If a file changed after the view opened, show "2 files changed since you looked" and require **Refresh changes** before accepting.
 - **RUN-06g · Change** — Add **All changes** as the default in the Changes side panel. Its current default, **Unstaged**, leaves out new untracked files that acceptance would commit. Keep the narrower filters. Settle this together with [TOOL-07](tools.md#tool-07-inspect-changes).
 - **RUN-06h · Explain** — For a file too large to display, show its name, size and "Content not shown". Require one explicit acknowledgment before accepting unseen content. Offer **Open in editor**.
@@ -682,9 +682,13 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 - **RUN-06j · Change** — Never show a newly picked model as active when the Run will still use its original one. After a failure offer **Resume with original model** or **New attempt with…**, following [FLOW-09](journeys.md#flow-09-choose-an-agent-under-quota-pressure).
 - **RUN-06k · Change** — Replace raw status words in the side panel. Use **Working**, **Ready for your review**, **Stopped**, **Failed** and **Accepted**. Show access as **Can edit this worktree**.
 - **RUN-06l · Recover** — If the worktree is on another branch, name both branches beside the disabled action. Offer **Switch back to `cubit/…`** only when the worktree is clean. Otherwise explain what to do first.
-- **RUN-06m · Protect** — Discarding the implementation is not available here. Do not label Stop or Cancel in a way that suggests files are rolled back. See [CHAT-11](#chat-11-stop-retry-and-quit).
+- **RUN-06m · Protect** — Do not label Stop or Cancel in a way that suggests files are rolled back. Undoing work is possible only through **Go back…** in RUN-06p. See [CHAT-11](#chat-11-stop-retry-and-quit).
+- **RUN-06n · Add** — When the agent finishes an implementation Turn normally and files changed, Cubit commits them to the Work Item's branch as a numbered **saved version**. The agent itself never commits. After a stopped or failed Turn offer **Save version** instead. The setting, and when versions are pushed, are in [GH-05](github.md#gh-05-automatic-branch-publication). Saving is not acceptance.
+- **RUN-06o · Protect** — If a new file looks like a secret, such as `.env` or a private key, or is very large, save and push nothing. Name the file and offer **Add to `.gitignore`**, **Include it** and **View file**. Say that this check finds common cases, not every secret.
+- **RUN-06p · Add** — Offer **Go back…** on every saved version. It restores the files and removes the later messages from the Conversation. Show both before confirming, including the user's own edits. Save those edits as a version first. Restore the files with a new commit and never force-push. Keep the removed messages readable under **Earlier attempt**, with a way to return to the later version. Disable it while the agent works.
+- **RUN-06q · Recover** — If a Git hook rejects a saved version, keep the files and show "Not saved" with the hook output and **Try again**. Never skip hooks. If only the commit message cannot be generated, use the Work Item name and version number.
 
-**Application work** — RUN-06b to RUN-06f need a status reply with the file list, counts and an identifier for the exact change set, and acceptance must check it. RUN-06j needs a new-attempt action.
+**Application work** — RUN-06b to RUN-06f need a status reply with the file list, counts and an identifier for the exact change set, and acceptance must check it. RUN-06j needs a new-attempt action. RUN-06n needs a saved list of versions, separate from acceptance. RUN-06p needs a rewind of the provider session. Where a provider has none, start a new session with the shortened history, as for a lost session in [COMPACT-01](#automatic-compaction-across-workflows), and check this before touching files. [CONTEXT.md](../../CONTEXT.md) allows commits only on acceptance today and must change.
 
 **Still to verify** — The message and recovery for a moved worktree or a very large staged file.
 
@@ -694,6 +698,9 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 2. Open the changes, then edit a file in the terminal. Choose **Accept implementation**. Verify nothing is committed until the refreshed list is shown.
 3. Let the provider run out of allowance, pick another model and return. Verify the screen states which model Resume will use and that a different model starts a separate attempt in the same worktree.
 4. Rename the worktree folder. Verify **Changes unavailable** with a reason, no false "No new changes", and recovery after the folder returns.
+5. Save two versions, edit `startup.ts` yourself and go back to version 1. The files match version 1, your edit is kept as its own version, the later messages are under **Earlier attempt**, and GitHub lost no commit. Return to the later version and verify your edit is back.
+6. Let the agent create `.env` without ignoring it. Nothing is committed or pushed. Add it to `.gitignore` and verify the other files are saved.
+7. Add a pre-commit hook that fails. The version is **Not saved**, the files are unchanged and the hook output is shown.
 
 ## RUN-07 Accept and review
 
@@ -705,34 +712,35 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 
 **Option** — Name the commit in the title and button, and make each step visible and resumable. This adds one more state, "Accepted, Review not started".
 
-**Your decision** — Approved RUN-07a to RUN-07m. The commit message stays automatic, with a setting to review it first. The reviewer may start as the implementation model if this is clearly labelled.
+**Your decision** — Approved RUN-07a to RUN-07m. The commit message stays automatic, with a setting to review it first. The reviewer may start as the implementation model if this is clearly labelled. The decision in [GH-05](github.md#gh-05-automatic-branch-publication) later changed RUN-07a to RUN-07c, RUN-07g and RUN-07m: work is committed when the agent finishes, and acceptance starts Review.
 
 ### RUN-07 recommendations for review
 
-- **RUN-07a · Keep** — Require human acceptance before the commit. Agents never commit. Reuse the same Review Conversation and model for later acceptances, and refuse if files change while the message is written.
-- **RUN-07b · Change** — Title the dialog **Accept and start Review**. Label the button **Commit 3 files and start Review**. Keep the explanatory sentence in the dialog today.
-- **RUN-07c · Add** — List what will happen: branch, number of files with **View changes**, the checks by name, and the review model. Say "Nothing is pushed or merged." The file set follows [RUN-06f](#run-06-inspect-implementation).
+- **RUN-07a · Change** — Human acceptance still decides when Review starts, but no longer when the first commit is made. Accept the latest saved version from [RUN-06n](#run-06-inspect-implementation) and commit only what changed since. Agents never commit. Reuse the same Review Conversation and model for later acceptances, and refuse if files change while the message is written.
+- **RUN-07b · Change** — Title the dialog **Accept and start Review**. Label the button **Accept 3 files and start Review**. If some files are not saved yet, say "Also commits 1 file" in the dialog. Keep the explanatory sentence in the dialog today.
+- **RUN-07c · Add** — List what will happen: branch, number of files with **View changes**, the checks by name, and the review model. Say "Nothing is merged." If accepting also pushes, name the branch, and pull request #42 if it is open. Otherwise say "Nothing is pushed." The file set follows [RUN-06f](#run-06-inspect-implementation).
 - **RUN-07d · Explain** — Say which model writes the commit message and that it follows the Project's commit instructions. Show the resulting message and commit ID in the Review Conversation and timeline as readable text.
 - **RUN-07e · Explain** — When no Review default is saved, the reviewer starts as the same model that wrote the code. Say "Same model as implementation" beside the picker. Do not block it or switch automatically.
 - **RUN-07f · Explain** — With no checks configured, show "No automated checks. Only the agent will review." Link to [Project checks](projects.md#prj-09-automated-checks). Never present an empty list as passed.
-- **RUN-07g · Change** — On a repeat acceptance skip the model dialog but show the effect beside the button: "Commits 2 files and repeats Review with the same model." The existing Review model stays fixed.
+- **RUN-07g · Change** — On a repeat acceptance skip the model dialog but show the effect beside the button: "Accepts 2 changed files and repeats Review with the same model." The existing Review model stays fixed.
 - **RUN-07h · Add** — Show the current step: **Writing commit message**, **Committing**, **Starting Review**. Allow Stop until committing begins. The step stays visible after closing and reopening the view.
 - **RUN-07i · Recover** — If anything fails before the commit, state "Nothing was committed" and keep **Accept implementation** available. For a rejected Git hook show its output. For a failed message offer **Try again** or **Write it myself**.
 - **RUN-07j · Recover** — If the commit exists but acceptance was not saved, show the commit ID and **Finish acceptance**. Verify the branch still points to that commit first. Never create a second commit for the same files.
 - **RUN-07k · Recover** — If acceptance is saved but Review could not start, show **Accepted, Review not started** with **Start Review** and a model choice. It must work without new file changes.
 - **RUN-07l · Protect** — Treat the button, **Run → Accept Implementation…** and Inbox as the same action with the same dialog and result. A second click or window reports the acceptance in progress.
-- **RUN-07m · Add** — Add a setting to read and edit the generated commit message before committing. Off by default, because it adds a wait and a second confirmation to every acceptance.
+- **RUN-07m · Add** — Add a setting to read and edit the generated commit message before committing on acceptance. Off by default, because it adds a wait and a second confirmation. Saved versions never wait for it.
 
-**Application work** — RUN-07h and RUN-07j need saved acceptance steps. RUN-07k needs a request that starts Review for an accepted commit. RUN-07i needs an optional message written by the user.
+**Application work** — RUN-07a must allow acceptance when everything is already committed. Today it is refused without uncommitted changes. RUN-07h and RUN-07j need saved acceptance steps. RUN-07k needs a request that starts Review for an accepted commit. RUN-07i needs an optional message written by the user.
 
 **Still to verify** — What a rejected Git hook leaves on screen, and how often another Run takes the slot between commit and Review.
 
 ### RUN-07 examples to verify
 
-1. Accept three files with `pnpm test` configured. Verify the dialog names the commit, check and reviewer. Afterwards one commit exists, the message is readable, and Review opens with the check running.
-2. Make the commit message model time out. Verify "Nothing was committed", the same three files are still listed and a retry produces one commit.
+1. Set the Project to save **When I accept**. Accept three files with `pnpm test` configured. Verify the dialog names the commit, check and reviewer. Afterwards one commit exists, the message is readable, and Review opens with the check running.
+2. With the same setting, make the commit message model time out. Verify "Nothing was committed", the same three files are still listed and a retry produces one commit.
 3. Occupy the Run slot from another Project between the commit and the Review start. Verify the item shows **Accepted, Review not started**, and **Start Review** works later without touching a file.
 4. Double-click the confirm button while a second window shows the same Conversation. Verify one commit and one Review Run.
+5. Use the default setting and accept a version that is already saved. Review starts for exactly that commit and no second commit is created.
 
 ## RUN-08 Checks and verdict
 
