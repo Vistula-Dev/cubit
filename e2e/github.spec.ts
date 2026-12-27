@@ -78,7 +78,14 @@ const emptyGitHub: FakeGitHubState = {
 test('GitHub integration reuses the CLI account, pushes the branch, and creates a draft PR', async () => {
   test.setTimeout(60_000)
   const repository = await createRepository({ 'src/example.ts': 'one\ntwo\nthree\n' })
-  const bare = connectGitHubRemote(repository, 'octocat/repo', ['main', 'dev', 'release'])
+  const longTarget =
+    'release/a-very-long-target-branch-name-that-must-remain-visible-in-the-selector'
+  const bare = connectGitHubRemote(repository, 'octocat/repo', [
+    'main',
+    'dev',
+    'release',
+    longTarget
+  ])
   await createWorkItem('GitHub feature', repository)
   await closeApp()
   const commit = await acceptImplementation(
@@ -183,10 +190,39 @@ test('GitHub integration reuses the CLI account, pushes the branch, and creates 
     name: 'Pull request target branch',
     exact: true
   })
-  await expect(targetBranch).toHaveValue('dev')
+  await expect(targetBranch).toHaveText('dev')
+  const source = publication.getByText('cubit/github-feature', { exact: true })
+  const arrow = publication.getByLabel('into', { exact: true })
+  const layout = source.locator('..').locator('..')
+  await expect
+    .poll(async () => (await targetBranch.boundingBox())!.y - (await source.boundingBox())!.y)
+    .toBeLessThan(20)
+  await layout.evaluate((element) => {
+    element.style.width = '200px'
+  })
+  await expect
+    .poll(async () => (await targetBranch.boundingBox())!.y - (await source.boundingBox())!.y)
+    .toBeGreaterThan(20)
+  expect(Math.abs((await arrow.boundingBox())!.y - (await source.boundingBox())!.y)).toBeLessThan(
+    20
+  )
   await targetBranch.click()
-  await page.getByRole('option', { name: 'release', exact: true }).click()
-  await expect(targetBranch).toHaveValue('release')
+  const longOption = page.getByRole('option', { name: longTarget, exact: true })
+  await expect(longOption).toBeVisible()
+  expect(await longOption.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+    true
+  )
+  await longOption.click()
+  await expect(targetBranch).toHaveText(longTarget)
+  expect(
+    await targetBranch.evaluate(
+      (element) =>
+        element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight
+    )
+  ).toBe(true)
+  await layout.evaluate((element) => {
+    element.style.width = ''
+  })
   await publication.getByRole('textbox', { name: 'Pull request title' }).fill('Reviewed feature')
   await publication
     .getByRole('textbox', { name: 'Pull request description' })
@@ -217,7 +253,7 @@ test('GitHub integration reuses the CLI account, pushes the branch, and creates 
   await expect(github.getByRole('heading', { name: 'Verification', exact: true })).toBeVisible()
   await expect(github.locator('strong')).toHaveText('Tested changes')
   await expect(github.getByRole('listitem')).toHaveText(['Build passed', 'Tests passed'])
-  await expect(github).toContainText('release')
+  await expect(github).toContainText(longTarget)
   await page.screenshot({
     path: join(process.cwd(), 'output', 'playwright', 'github-pull-request.png')
   })
