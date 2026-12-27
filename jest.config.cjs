@@ -3,6 +3,7 @@ require('./tests/support/canonicalTemp.cjs')
 
 module.exports = {
   testEnvironment: 'node',
+  cacheDirectory: '<rootDir>/node_modules/.cache/jest',
   testMatch: ['<rootDir>/tests/**/*.jest.ts'],
   testPathIgnorePatterns: [
     '/node_modules/',

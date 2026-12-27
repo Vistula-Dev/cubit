@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { rmSync } from 'node:fs'
+import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -45,25 +46,45 @@ export const reviewChecks: ProjectCheck[] = [
   }
 ]
 
-async function createRepository(repository: string): Promise<void> {
-  for (const name of ['method', 'alternative']) {
-    await mkdir(join(repository, name), { recursive: true })
-    await writeFile(join(repository, name, 'SKILL.md'), '# Implement accepted scope')
-    await writeFile(
-      join(repository, name, 'cubit-skill.json'),
-      JSON.stringify({ slots: ['implementation'] })
-    )
+let templateRepositoryPromise: Promise<string> | undefined
+
+function getTemplateRepository(): Promise<string> {
+  if (!templateRepositoryPromise) {
+    templateRepositoryPromise = (async () => {
+      const repository = await mkdtemp(join(tmpdir(), 'cubit-impl-repo-template-'))
+      process.once('exit', () => {
+        try {
+          rmSync(repository, { recursive: true, force: true })
+        } catch {
+          // Best-effort temp cleanup at process exit.
+        }
+      })
+      for (const name of ['method', 'alternative']) {
+        await mkdir(join(repository, name), { recursive: true })
+        await writeFile(join(repository, name, 'SKILL.md'), '# Implement accepted scope')
+        await writeFile(
+          join(repository, name, 'cubit-skill.json'),
+          JSON.stringify({ slots: ['implementation'] })
+        )
+      }
+      await writeFile(join(repository, 'base.txt'), 'base')
+      await writeFile(join(repository, 'AGENTS.md'), 'Use project standards.')
+      for (const args of [
+        ['init'],
+        ['config', 'user.name', 'Test'],
+        ['config', 'user.email', 'test@example.com'],
+        ['add', '.'],
+        ['commit', '-m', 'Base']
+      ])
+        await execute('git', args, { cwd: repository, windowsHide: true })
+      return repository
+    })()
   }
-  await writeFile(join(repository, 'base.txt'), 'base')
-  await writeFile(join(repository, 'AGENTS.md'), 'Use project standards.')
-  for (const args of [
-    ['init'],
-    ['config', 'user.name', 'Test'],
-    ['config', 'user.email', 'test@example.com'],
-    ['add', '.'],
-    ['commit', '-m', 'Base']
-  ])
-    await execute('git', args, { cwd: repository, windowsHide: true })
+  return templateRepositoryPromise
+}
+
+async function createRepository(repository: string): Promise<void> {
+  await cp(await getTemplateRepository(), repository, { recursive: true })
 }
 
 /** An assisted Work Item with a plan proposal, in a Project with its own repository and checks. */

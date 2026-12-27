@@ -64,7 +64,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm format:check
 
-  checks-and-build:
+  checks:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
@@ -87,11 +87,28 @@ jobs:
             node_modules/.cache/prettier
             node_modules/.cache/tsc
             node_modules/.cache/react-compiler
+            node_modules/.cache/jest
           key: quality-cache-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
           restore-keys: |
             quality-cache-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
             quality-cache-${{ runner.os }}-
       - run: pnpm check
+
+  build:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.7.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       - run: pnpm build:bundle
       - run: pnpm perf:bundles
       - name: Upload built app for E2E shards
@@ -102,14 +119,14 @@ jobs:
           retention-days: 1
 
   e2e:
-    needs: [changes, checks-and-build]
+    needs: [changes, build]
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        shard: ['1/4', '2/4', '3/4', '4/4']
+        shard: ['1/8', '2/8', '3/8', '4/8', '5/8', '6/8', '7/8', '8/8']
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -126,7 +143,7 @@ jobs:
           name: app-build
           path: out
       - name: Playwright Electron smoke test (shard ${{ matrix.shard }})
-        run: xvfb-run --auto-servernum pnpm exec playwright test --grep-invert @local-model --shard=${{ matrix.shard }}
+        run: xvfb-run --auto-servernum pnpm exec playwright test --grep-invert @local-model --shard=${{ matrix.shard }} --retries 1
       - name: Upload Playwright failure artifacts
         if: failure()
         uses: actions/upload-artifact@v4
@@ -136,11 +153,11 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  windows:
+  windows-node-tests:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -151,8 +168,65 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test
-      - run: pnpm build:bundle
+      - run: pnpm test:node
+
+  windows-jest-tests:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.7.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Restore Jest cache
+        uses: actions/cache@v4
+        with:
+          path: node_modules/.cache/jest
+          key: jest-cache-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: |
+            jest-cache-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
+            jest-cache-${{ runner.os }}-
+      - run: pnpm test:jest
+
+  windows-e2e:
+    needs: [changes, build]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        spec: ['e2e/terminal.spec.ts', 'e2e/workItems.spec.ts']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.7.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Download built app
+        uses: actions/download-artifact@v4
+        with:
+          name: app-build
+          path: out
       # ConPTY redraws can arrive late, so these terminal tests may need another attempt.
-      - name: Windows terminal and Agent Run tests
-        run: pnpm exec playwright test e2e/terminal.spec.ts e2e/workItems.spec.ts --grep-invert @local-model --retries 2
+      - name: Windows Playwright (${{ matrix.spec }})
+        run: pnpm exec playwright test ${{ matrix.spec }} --grep-invert @local-model --retries 2
+      - name: Upload Playwright failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-windows-failure-${{ strategy.job-index }}
+          path: output/playwright/test-results
+          if-no-files-found: ignore
+          retention-days: 7

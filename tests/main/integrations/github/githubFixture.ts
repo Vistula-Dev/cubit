@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { rmSync } from 'node:fs'
+import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -25,6 +26,41 @@ import { createWorkItemTimelineEntry } from '../../../../src/shared/workItems/wo
 import { readWorkItems } from '../../../support/readWorkItems.ts'
 
 const execute = promisify(execFile)
+
+let templateRepositoryPromise: Promise<string> | undefined
+
+function getTemplateGitHubRepository(): Promise<string> {
+  if (!templateRepositoryPromise) {
+    templateRepositoryPromise = (async () => {
+      const repository = await mkdtemp(join(tmpdir(), 'cubit-gh-repo-template-'))
+      process.once('exit', () => {
+        try {
+          rmSync(repository, { recursive: true, force: true })
+        } catch {
+          // Best-effort temp cleanup at process exit.
+        }
+      })
+      const runGit = async (...args: string[]): Promise<void> => {
+        await execute('git', args, { cwd: repository, windowsHide: true })
+      }
+      await execute('git', ['init', '-b', 'main', repository], { windowsHide: true })
+      await writeFile(join(repository, 'example.txt'), 'base')
+      await runGit('add', '.')
+      await runGit(
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.com',
+        'commit',
+        '-m',
+        'base'
+      )
+      await runGit('remote', 'add', 'origin', 'git@github.com:octocat/repo.git')
+      return repository
+    })()
+  }
+  return templateRepositoryPromise
+}
 
 export const githubAccount = {
   id: 1,
@@ -109,22 +145,9 @@ export function createGitHubTestContext(): GitHubTestContext {
 
   const fixture = async (defaultBranch = 'main'): Promise<GitHubFixture> => {
     const repository = join(directory, 'repository')
-    await execute('git', ['init', '-b', 'main', repository])
+    await cp(await getTemplateGitHubRepository(), repository, { recursive: true })
     const git = async (cwd: string, ...args: string[]): Promise<string> =>
       (await execute('git', args, { cwd, windowsHide: true })).stdout.trim()
-    await writeFile(join(repository, 'example.txt'), 'base')
-    await git(repository, 'add', '.')
-    await git(
-      repository,
-      '-c',
-      'user.name=Test',
-      '-c',
-      'user.email=test@example.com',
-      'commit',
-      '-m',
-      'base'
-    )
-    await git(repository, 'remote', 'add', 'origin', 'git@github.com:octocat/repo.git')
     const persistence = new PersistenceService(join(directory, 'app'))
     const projects = new ProjectService(persistence)
     const created = await projects.request({
