@@ -6,9 +6,7 @@ Follow [the Conversation view](../../src/renderer/src/views/ConversationView.tsx
 
 ### Review status and first questions
 
-All 21 sections contain recommendations. The user answered the 12 questions below on 2026-12-27 and chose the recommended answer each time. The user then decided COMPACT-01, CHAT-01 to CHAT-11 and RUN-01 to RUN-05 in full. In RUN-09 and RUN-10 only the IDs listed here are decided. Everything else is still open. The **Today** text was corrected from source at [development snapshot d4e0eda](https://github.com/Vistula-Dev/cubit/tree/d4e0eda). No one ran the app, its tests or a live provider for this review.
-
-To decide the rest, write “Approved” or list the IDs you accept, for example “Accept RUN-10a to RUN-10d, defer the rest”.
+All 21 sections contain recommendations. The user answered the 12 questions below on 2026-12-27 and chose the recommended answer each time. The user then decided every remaining recommendation. Each **Your decision** line lists what was approved, deferred or declined. The **Today** text was corrected from source at [development snapshot d4e0eda](https://github.com/Vistula-Dev/cubit/tree/d4e0eda). No one ran the app, its tests or a live provider for this review.
 
 | Question                                                                        | Approved answer                                                  | Where                                                   |
 | ------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------- |
@@ -668,7 +666,7 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 
 **Option** — Show one status line above the buttons and tie acceptance to the change set the user can see. The trade-off is a refresh when files changed since viewing.
 
-**Your decision** —
+**Your decision** — Approved RUN-06a to RUN-06m.
 
 ### RUN-06 recommendations for review
 
@@ -707,7 +705,7 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 
 **Option** — Name the commit in the title and button, and make each step visible and resumable. This adds one more state, "Accepted, Review not started".
 
-**Your decision** —
+**Your decision** — Approved RUN-07a to RUN-07m. The commit message stays automatic, with a setting to review it first. The reviewer may start as the implementation model if this is clearly labelled.
 
 ### RUN-07 recommendations for review
 
@@ -723,7 +721,7 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 - **RUN-07j · Recover** — If the commit exists but acceptance was not saved, show the commit ID and **Finish acceptance**. Verify the branch still points to that commit first. Never create a second commit for the same files.
 - **RUN-07k · Recover** — If acceptance is saved but Review could not start, show **Accepted, Review not started** with **Start Review** and a model choice. It must work without new file changes.
 - **RUN-07l · Protect** — Treat the button, **Run → Accept Implementation…** and Inbox as the same action with the same dialog and result. A second click or window reports the acceptance in progress.
-- **RUN-07m · Optional** — Let users read and edit the generated commit message before committing. Off by default, because it adds a wait and a second confirmation to every acceptance.
+- **RUN-07m · Add** — Add a setting to read and edit the generated commit message before committing. Off by default, because it adds a wait and a second confirmation to every acceptance.
 
 **Application work** — RUN-07h and RUN-07j need saved acceptance steps. RUN-07k needs a request that starts Review for an accepted commit. RUN-07i needs an optional message written by the user.
 
@@ -746,7 +744,7 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 
 **Related Inbox decision** — Surface failures and actionable findings in [Inbox](navigation.md#nav-08-inbox-and-account) with links to the affected check or Review.
 
-**Your decision** —
+**Your decision** — Approved RUN-08a to RUN-08n. Store the verdict first. Separate findings, RUN-08o, are deferred.
 
 ### RUN-08 recommendations for review
 
@@ -785,7 +783,7 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 
 **Option** — Make **Request changes** a visible next step, keep the draft, and always provide a way back to Review. The trade-off is one more button next to the finish action.
 
-**Your decision** — Approved RUN-09i and RUN-09j. Warn before reopening Implementation and allow a return to Review without changes. The other recommendations in this section are still open.
+**Your decision** — Approved RUN-09a to RUN-09m. Warn before reopening Implementation and allow a return to Review without changes.
 
 ### RUN-09 recommendations for review
 
@@ -824,16 +822,16 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 
 **Option** — Follow the Project's saved delivery setting and show one summary before finishing. Stop on failing checks unless the user explicitly overrides. This is stricter than today and adds one confirmation to an important action.
 
-**Your decision** — Approved RUN-10e to RUN-10g. Failed checks or unresolved findings stop finishing unless the user records an override. The other recommendations in this section are still open.
+**Your decision** — Approved RUN-10a to RUN-10p. Failed checks, **Changes needed** or **No verdict** stop finishing unless the user records an override. Offer to remove the worktree afterwards, but never remove it automatically.
 
 ### RUN-10 recommendations for review
 
 - **RUN-10a · Keep** — Merge locally only into the recorded source branch, only when that checkout is clean, and test for conflicts before touching it. Agents never merge, push or commit by themselves.
 - **RUN-10b · Change** — Choose the action from the Project's delivery setting in [FLOW-05](journeys.md#flow-05-deliver-locally-or-through-github). Show **Merge into `main`…** or **Prepare pull request…**. Adding a remote changes neither the button nor the result.
-- **RUN-10c · Add** — Open a short summary first: destination, commits, files edited during Review that will be committed, checks to run, reviewer verdict and what happens next. Confirm with **Merge into `main`** or **Prepare pull request**.
+- **RUN-10c · Add** — Open a short summary first: destination, commits, files edited during Review that will be committed, checks to run, reviewer verdict and what happens next. Confirm with **Merge into `main`** or **Prepare pull request**. For a local merge, also list newer remote commits that it brings into `main`, as described in [RUN-04c](#run-04-workspace-and-dependencies).
 - **RUN-10d · Verify** — Check the destination before committing or running tests. For a local merge confirm the branch, clean checkout and conflicts. For GitHub confirm the repository connection. Repeat these checks just before the merge.
 - **RUN-10e · Protect** — Stop if a final check fails. Keep any commit made, show the output and offer **Request changes**, **Run checks again** or **Finish anyway…**. Today a failing check does not stop a local merge.
-- **RUN-10f · Protect** — **Finish anyway…** requires naming what is being accepted, such as "1 failed check, 1 unresolved finding". Record the override in the timeline and later pull request text. It never counts as a successful Review.
+- **RUN-10f · Protect** — **Finish anyway…** requires naming what is being accepted, such as "1 failed check, reviewer says Changes needed". Findings are not counted until [RUN-08o](#run-08-checks-and-verdict) exists. Record the override in the timeline and later pull request text. It never counts as a successful Review.
 - **RUN-10g · Protect** — Allow automatic merge only when the final checks passed and the verdict is **No changes needed** for that exact commit. An override or **No verdict** requires a manual merge under [GH-12](github.md#gh-12-merge-method).
 - **RUN-10h · Add** — Show the current step: **Committing Review edits**, **Running checks 2 of 4**, **Merging**. Offer Stop until the merge begins. The progress survives closing the view and appears in every window.
 - **RUN-10i · Change** — After preparation, offer **View pull request details** without repeating work. Prepare again only if files, the commit, the verdict or the checks changed. Pull request creation and pushing stay in [GH-07](github.md#gh-07-publish-manually) and GH-09.
@@ -843,9 +841,9 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 - **RUN-10m · Explain** — When finishing is unavailable, show why beside the button: Review is running, the last response was stopped, or there is no report yet. Link to the action that fixes it.
 - **RUN-10n · Add** — Leave a lasting receipt in Review and on the Work Item: **Merged into `main` at `a1b2c3d`**, or **Ready for pull request at `a1b2c3d`**. Done for GitHub still waits for the observed merge.
 - **RUN-10o · Recover** — If the merge happened but saving failed, detect that `main` already contains the commit and offer **Mark as done**. Do not merge again. Apply the receipt rules in [FLOW-08](journeys.md#flow-08-recover-from-a-partial-remote-write).
-- **RUN-10p · Defer** — Removing the worktree and local branch after completion. State in the receipt that both are kept and where they are.
+- **RUN-10p · Add** — Once the item is Done, offer **Remove worktree** in the receipt. Show its path and size. Refuse while it contains uncommitted files, a terminal is open in it or an agent is using it. Keep the branch. Never remove a worktree automatically. Afterwards say "Worktree removed. The branch is kept."
 
-**Application work** — RUN-10b needs the FLOW-05 setting in the main process as well as the button. Today remote discovery also decides the finalization, the merge check and the dependency check. RUN-10e to RUN-10g need blocking final checks, a recorded override and the saved verdict from RUN-08c. RUN-10d and RUN-10i need a preflight and reuse of a prepared commit.
+**Application work** — RUN-10b needs the FLOW-05 setting in the main process as well as the button. Today remote discovery also decides the finalization, the merge check and the dependency check. RUN-10e to RUN-10g need blocking final checks, a recorded override and the saved verdict from RUN-08c. RUN-10d and RUN-10i need a preflight and reuse of a prepared commit. RUN-10p needs Work Items, Changes and Conversations to stay readable without a worktree.
 
 **Still to verify** — Publishing requires two separately recorded times to match to the millisecond. If they differ, the panel asks the user to prepare the Review again although they just did. How often this happens is unknown. Comparing the Run and commit would remove the risk.
 
@@ -856,3 +854,4 @@ The [provider rules](../provider-settings.md#network-access) explain the network
 3. Have another branch checked out in the main folder. Verify the problem appears before any commit or check. Switch back, choose **Check again** and finish once.
 4. Prepare a pull request, close the view and open it again. Verify **View pull request details** opens at once and no check runs a second time. Edit a file and verify preparation is required again.
 5. Start finishing in two windows. Verify both show the same progress and one result.
+6. Finish an item and leave an uncommitted file in its worktree. **Remove worktree** is refused and names the file. Commit or delete it and try again. The folder is gone, the branch remains and the Conversations still open.
