@@ -172,6 +172,9 @@ export class ConversationTurns {
         ...methods.turnOptions(session, method, readSkills),
         executionInput: run ? run.executionInput : item?.executionInput,
         developerInstructions: this.instructions(subject, conversation),
+        contextTokens:
+          available?.capabilities?.configuredContextTokens ??
+          available?.capabilities?.maxContextTokens,
         planningIsAbsurd:
           !!item &&
           latestTimelineEntry(item.timeline, 'planning_started')?.payload.difficulty === 'absurd',

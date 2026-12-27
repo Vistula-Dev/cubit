@@ -306,7 +306,8 @@ export class PlanningWorkflow {
     runId: string,
     signal: AbortSignal
   ): Promise<void> {
-    const { store, directories, methods, dependencies } = this.context
+    const { store, directories, models, methods, dependencies } = this.context
+    const capabilities = models.find(request.planningTarget)?.capabilities
     const item = await store.item(request.workItemId)
     const cwd = await directories.forConversation(session.projection())
     const method = await methods.prepare(session, {
@@ -349,7 +350,8 @@ export class PlanningWorkflow {
       executionInput: item.executionInput,
       promptOrigin: 'injected',
       planningIsAbsurd: estimate.difficulty === 'absurd',
-      developerInstructions: planningConversationInstructions
+      developerInstructions: planningConversationInstructions,
+      contextTokens: capabilities?.configuredContextTokens ?? capabilities?.maxContextTokens
     })
   }
 

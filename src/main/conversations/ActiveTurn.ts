@@ -20,7 +20,31 @@ import type {
 } from '../providers/runtimeMessages.ts'
 import { isInsideWorkspace } from '../repository/isInsideWorkspace.ts'
 import { describeActivityItem, type ActivityDescription } from './describeActivityItem.ts'
+import type {
+  ContextBudgetEstimate,
+  ContinuationRequirement,
+  TurnFailureKind
+} from './CompactionPolicy.ts'
 import type { TurnRequest } from './TurnRequest.ts'
+import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
+import type { RuntimeConnection } from '../providers/RuntimeConnection.ts'
+import type { RuntimeInput } from '../providers/AgentRuntimeProcess.ts'
+import type { ThreadContext } from '../providers/threadContext.ts'
+import type { ConversationSkill } from '../../shared/conversations.ts'
+
+export interface PreparedTurnDispatch {
+  readonly request: TurnRequest
+  readonly connection: RuntimeConnection
+  readonly threadId: string
+  readonly hasExistingSession: boolean
+  readonly expectedTarget: ConversationModelTarget | null
+  readonly sessionEpoch: number
+  readonly input: RuntimeInput[]
+  readonly skills: readonly (ConversationSkill & { path: string })[]
+  context: ThreadContext
+  pending: ContextBudgetEstimate
+  readonly computePendingBudget: (hasExistingSession: boolean) => ContextBudgetEstimate
+}
 
 type RequestId = number | string
 type MessagePhase = 'commentary' | 'final_answer'
@@ -51,11 +75,21 @@ export class ActiveTurn {
   readonly pendingPermissions = new Map<string, { requestId: RequestId; key: string }>()
   /** Cancels the steps before the provider has the Turn. */
   startup?: AbortController
+  /** Cancels an asynchronous overflow recovery attempt for this Turn. */
+  recoveryController?: AbortController
+  /** Tracks an in-flight asynchronous overflow recovery before `finishTurn` runs. */
+  recovery?: Promise<void>
   /** Set once a stop was asked for. An error means that Cubit, not the user, stopped the Turn. */
   stop?: { error: unknown }
   finishing?: Promise<void>
   attachmentDirectory?: string
   outputLimitExceeded = false
+  compactionAttempts = 0
+  recoveryAttempts = 0
+  continuationRequirement?: ContinuationRequirement
+  lastFailureKind?: TurnFailureKind
+  dispatchState?: PreparedTurnDispatch
+  private executed = false
   private readonly planningIsAbsurd: boolean
   private readonly assistantItems = new Map<string, string>()
   private lastAssistantItem?: string
@@ -93,6 +127,16 @@ export class ActiveTurn {
     return this.assistantItems.size > 0
   }
 
+  /** Whether this Turn already produced output, tool activity, or interactive requests. */
+  get hasExecutionEvidence(): boolean {
+    return this.executed
+  }
+
+  /** Records that the runtime already started executing or producing output for this Turn. */
+  noteExecution(): void {
+    this.executed = true
+  }
+
   get finalAssistantText(): string {
     const id =
       this.finalItemId ??
@@ -117,6 +161,7 @@ export class ActiveTurn {
     text: string,
     append: boolean
   ): { append: boolean; text: string } | null {
+    this.executed = true
     const previous = this.assistantItems.get(itemId)
     const assistant = this.assistantMessage
     const separator = previous === undefined && assistant ? '\n\n' : ''
@@ -139,6 +184,7 @@ export class ActiveTurn {
   }
 
   recordPlan(text: string): void {
+    this.executed = true
     const plan = implementationPlanSchema.safeParse(text)
     this.planError = plan.success
       ? undefined
@@ -171,6 +217,7 @@ export class ActiveTurn {
   }
 
   recordItem(item: RuntimeActivityItem, completed: boolean): void {
+    this.executed = true
     if (item.type === 'fileChange')
       this.changedPaths.set(
         item.id,
@@ -201,6 +248,7 @@ export class ActiveTurn {
   }
 
   appendActivity({ method, params }: ProgressMessage): boolean {
+    this.executed = true
     const existing = this.findActivity(params.itemId)
     if (existing && existing.detail.length >= conversationTextMax) return false
     const text = 'delta' in params ? params.delta : `\n${params.message}`
