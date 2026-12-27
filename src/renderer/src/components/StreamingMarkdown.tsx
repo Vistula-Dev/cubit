@@ -1,5 +1,6 @@
+import { useState } from 'react'
 import type { ConversationCitation } from '../../../shared/conversations'
-import { splitStreamingMarkdown } from '../utils/splitStreamingMarkdown'
+import { createStreamingMarkdownSplitter } from '../utils/splitStreamingMarkdown'
 import { AssistantMarkdown } from './AssistantMarkdown'
 
 const maxLiveMarkdownLength = 4096
@@ -32,7 +33,8 @@ export function StreamingMarkdown({
   content: string
   citations?: ConversationCitation[]
 }): React.JSX.Element {
-  const { completed, current } = splitStreamingMarkdown(content)
+  const [split] = useState(createStreamingMarkdownSplitter)
+  const { completed, current } = split(content)
   return (
     <div className="space-y-2">
       {completed.map((part, index) => (

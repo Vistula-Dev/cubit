@@ -1,3 +1,4 @@
+import { preserveUnchangedTurns } from '../../utils/preserveUnchangedTurns'
 import { watchConversation } from './useConversationDetails'
 import {
   type ConversationModelTarget,
@@ -122,7 +123,7 @@ export function useConversation(
         reportError(replyError(reply))
         if (!reply.ok) return reply.error
         if (reply.conversation) {
-          setConversation(reply.conversation)
+          setConversation((previous) => preserveUnchangedTurns(previous, reply.conversation))
           if (input.action === 'send')
             selectionChanged.current({
               conversationId: reply.conversation.id,
@@ -142,13 +143,19 @@ export function useConversation(
   useEffect(() => {
     if (!conversationId || !visible) return
     return watchConversation(conversationId, (reply) => {
-      if (reply.ok) setConversation(reply.conversation)
+      if (reply.ok)
+        setConversation((previous) => preserveUnchangedTurns(previous, reply.conversation))
       else setFailure({ message: reply.error })
     })
   }, [conversationId, visible])
 
+  const permissionRequest = useRef({ conversation, request })
+  useEffect(() => {
+    permissionRequest.current = { conversation, request }
+  }, [conversation, request])
   const respondToPermission = useCallback(
     async (activityId: string, decision: PermissionDecision): Promise<void> => {
+      const { conversation, request } = permissionRequest.current
       if (conversation)
         await request({
           action: 'respondToPermission',
@@ -157,7 +164,7 @@ export function useConversation(
           decision
         })
     },
-    [conversation, request]
+    []
   )
 
   const turns = conversation?.turns ?? []
@@ -193,7 +200,7 @@ export function useConversation(
             if (adopted || !reply.ok || !reply.conversation) return
             adopted = true
             const { id, projectId } = reply.conversation
-            setConversation(reply.conversation)
+            setConversation((previous) => preserveUnchangedTurns(previous, reply.conversation))
             selectionChanged.current({ conversationId: id, projectId })
           })
       setStarting({

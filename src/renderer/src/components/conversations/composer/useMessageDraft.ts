@@ -1,4 +1,13 @@
-import { useContext, useEffect, useRef, useState, type RefObject } from 'react'
+import type { Editor } from '@tiptap/react'
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject
+} from 'react'
 import { hasText } from '../../../utils/hasText'
 import type { DescriptionEditorHandle } from '../../richTextEditor/useDescriptionEditor'
 import { TabContext, type TabGuard } from '../../workbench/tabContext'
@@ -8,7 +17,8 @@ export interface MessageDraft {
   editor: RefObject<DescriptionEditorHandle | null>
   initialHtml: string
   getHtml: () => string
-  save: (html: string) => void
+  isEmpty: () => boolean
+  save: (source?: Editor) => void
   /** Empties the message after it was sent or discarded. */
   clear: () => void
   /** Empties the message to send it. The returned function puts it back before any newer text. */
@@ -45,9 +55,31 @@ export function useMessageDraft({
   const tab = useContext(TabContext)
   const [initialHtml] = useState(() => tab?.getDraft() ?? '')
   const editor = useRef<DescriptionEditorHandle>(null)
-  const getHtml = (): string => editor.current?.getHTML() ?? initialHtml
+  const latestEditor = useRef<Editor | null>(null)
+  const pendingDraft = useRef(false)
+  const readDraft = useCallback((): string => {
+    pendingDraft.current = false
+    if (latestEditor.current && !latestEditor.current.isDestroyed)
+      return latestEditor.current.getHTML()
+    return editor.current?.getHTML() ?? initialHtml
+  }, [initialHtml])
+  const getHtml = (): string => editor.current?.getHTML() ?? readDraft()
+  const save = (source?: Editor): void => {
+    if (source) latestEditor.current = source
+    pendingDraft.current = true
+    tab?.queueDraft(readDraft)
+  }
+  useLayoutEffect(
+    () => () => {
+      if (pendingDraft.current) tab?.setDraft(readDraft())
+    },
+    [tab, readDraft]
+  )
   const clear = (): void => {
+    pendingDraft.current = false
     editor.current?.clear()
+    pendingDraft.current = false
+    tab?.setDraft('')
     queue.clear()
   }
   const take = (): (() => void) => {
@@ -70,5 +102,13 @@ export function useMessageDraft({
       ),
     [tab, transferError, pending, items, initialHtml, queue]
   )
-  return { editor, initialHtml, getHtml, save: (html) => tab?.setDraft(html), clear, take }
+  return {
+    editor,
+    initialHtml,
+    getHtml,
+    isEmpty: () => editor.current?.isEmpty() ?? !hasText(initialHtml),
+    save,
+    clear,
+    take
+  }
 }

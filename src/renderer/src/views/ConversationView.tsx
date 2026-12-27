@@ -125,7 +125,8 @@ function ConversationTurns({
           className={isConversationTurnActive(turn) ? undefined : 'completed-turn'}
         >
           <TurnView
-            conversation={(workItem && conversation) || undefined}
+            purpose={workItem ? conversation?.purpose : undefined}
+            hasWorkItem={Boolean(workItem && conversation)}
             conversationId={conversationId ?? ''}
             streamRevision={
               isConversationTurnActive(turn) ? (conversation?.streamRevision ?? 0) : 0

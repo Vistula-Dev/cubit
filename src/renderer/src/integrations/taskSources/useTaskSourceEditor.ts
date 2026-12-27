@@ -97,8 +97,9 @@ export function useTaskSourceEditor(
         metadata: { ...stored.metadata, status: current.metadata.status }
       }
     : stored
+  const baselineContent = useMemo(() => taskEditorContent(stored.baseline), [stored.baseline])
   const dirty =
-    (!sameTaskContent(normalized.content, taskEditorContent(normalized.baseline)) ||
+    (!sameTaskContent(normalized.content, baselineContent) ||
       !sameMetadata(normalized.metadata, normalized.initialMetadata)) &&
     (!sameTaskContent(normalized.content, current.content) ||
       !sameMetadata(normalized.metadata, current.metadata))

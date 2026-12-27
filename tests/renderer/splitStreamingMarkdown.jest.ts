@@ -1,4 +1,7 @@
-import { splitStreamingMarkdown } from '../../src/renderer/src/utils/splitStreamingMarkdown.ts'
+import {
+  createStreamingMarkdownSplitter,
+  splitStreamingMarkdown
+} from '../../src/renderer/src/utils/splitStreamingMarkdown.ts'
 
 test('seals complete paragraphs while keeping the current paragraph editable', () => {
   expect(splitStreamingMarkdown('# Heading\n\nFirst **paragraph**.\n\nStill writing')).toEqual({
@@ -28,4 +31,14 @@ test('keeps list and quoted continuations in the same section', () => {
     completed: ['> One\n\n> Two'],
     current: 'Next'
   })
+})
+
+test('incremental splits match a fresh scan for appends and replacements', () => {
+  const split = createStreamingMarkdownSplitter()
+  const content = 'Before\n\n```ts\nfirst\n\nlast\n```\n\n- item\n\n  continuation\n\nAfter'
+  for (let index = 0; index <= content.length; index++) {
+    const next = content.slice(0, index)
+    expect(split(next)).toEqual(splitStreamingMarkdown(next))
+  }
+  expect(split('Replacement\n\ntext')).toEqual(splitStreamingMarkdown('Replacement\n\ntext'))
 })

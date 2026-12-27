@@ -45,6 +45,7 @@ export function useGitHubSignInTerminal(onFinished: () => void): {
         2,
         Math.min(1000, Math.floor(host.current.clientWidth / (screen.width / terminal.cols)))
       )
+      if (columns === terminal.cols) return
       terminal.resize(columns, 16)
       if (sessionId)
         void request({ action: 'resize', sessionId, columns, rows: 16 }).catch(() => undefined)

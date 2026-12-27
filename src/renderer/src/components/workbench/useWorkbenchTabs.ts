@@ -38,6 +38,7 @@ export interface WorkbenchTabs
   session: WorkbenchSession
   getSession: WorkbenchSessionStore['getSession']
   getDraft: WorkbenchSessionStore['getDraft']
+  queueDraft: WorkbenchSessionStore['queueDraft']
   setDraft: WorkbenchSessionStore['setDraft']
   getValue: WorkbenchSessionStore['getValue']
   getLatestValue: WorkbenchSessionStore['getLatestValue']

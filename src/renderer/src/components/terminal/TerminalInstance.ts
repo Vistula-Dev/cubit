@@ -35,6 +35,11 @@ export class TerminalInstance {
   private host?: HTMLElement
   private onLinkHint?: (hint: string | null) => void
   private observer?: ResizeObserver
+  private fitFrame?: number
+  private outputFrame?: number
+  private output = ''
+  private visible = false
+  private resizeTimer?: ReturnType<typeof setTimeout>
 
   constructor(scope: TerminalScope, shell: TerminalShell, options: ITerminalOptions) {
     this.scope = scope
@@ -55,8 +60,11 @@ export class TerminalInstance {
     )
     this.unsubscribe = window.api.terminal.onEvent((event) => {
       if (event.sessionId !== this.sessionId) return
-      this.terminal.write(event.data)
-      if (event.finished) this.onExit?.()
+      this.output += event.data
+      if (event.finished) {
+        this.flushOutput()
+        this.onExit?.()
+      } else this.scheduleOutput()
     })
     this.terminal.onData((data) => {
       if (!this.sessionId || !this.ready) return
@@ -64,13 +72,17 @@ export class TerminalInstance {
         void this.send(data.slice(offset, offset + 100_000))
     })
     this.terminal.onResize(({ cols, rows }) => {
-      if (this.sessionId && this.ready)
-        void window.api.terminal.request({
-          action: 'resize',
-          sessionId: this.sessionId,
-          columns: cols,
-          rows
-        })
+      if (!this.sessionId || !this.ready) return
+      clearTimeout(this.resizeTimer)
+      this.resizeTimer = setTimeout(() => {
+        if (this.sessionId && !this.disposed)
+          void window.api.terminal.request({
+            action: 'resize',
+            sessionId: this.sessionId,
+            columns: cols,
+            rows
+          })
+      }, 100)
     })
     // shortcut: command jumps require OSC 133 shell integration; shells without it retain normal scrollback navigation.
     this.terminal.parser.registerOscHandler(133, (data) => {
@@ -158,18 +170,48 @@ export class TerminalInstance {
     this.observer?.disconnect()
     this.observer = new ResizeObserver(() => this.fit())
     this.observer.observe(host)
-    const screen = this.terminal.element?.querySelector('.xterm-screen')
-    if (screen) this.observer.observe(screen)
     this.fit()
   }
 
   unmount(): void {
+    this.visible = false
     this.observer?.disconnect()
     this.host = undefined
     this.onLinkHint = undefined
   }
 
+  setVisible(visible: boolean): void {
+    this.visible = visible
+    if (visible) {
+      this.scheduleOutput()
+      this.fit()
+    }
+  }
+
+  private scheduleOutput(): void {
+    if (!this.visible || !this.output || this.outputFrame !== undefined || this.disposed) return
+    this.outputFrame = requestAnimationFrame(() => {
+      this.outputFrame = undefined
+      if (this.visible && !this.disposed) this.flushOutput()
+    })
+  }
+
+  private flushOutput(): void {
+    if (this.outputFrame !== undefined) cancelAnimationFrame(this.outputFrame)
+    this.outputFrame = undefined
+    if (this.output && !this.disposed) this.terminal.write(this.output)
+    this.output = ''
+  }
+
   fit(): void {
+    if (this.fitFrame !== undefined || this.disposed) return
+    this.fitFrame = requestAnimationFrame(() => {
+      this.fitFrame = undefined
+      this.measure()
+    })
+  }
+
+  private measure(): void {
     if (!this.host || this.host.clientWidth === 0 || this.host.clientHeight === 0) return
     const screen = this.terminal.element?.querySelector('.xterm-screen')
     const bounds = screen?.getBoundingClientRect()
@@ -237,6 +279,10 @@ export class TerminalInstance {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    if (this.fitFrame !== undefined) cancelAnimationFrame(this.fitFrame)
+    if (this.outputFrame !== undefined) cancelAnimationFrame(this.outputFrame)
+    clearTimeout(this.resizeTimer)
+    this.output = ''
     this.firstMeasurement?.()
     this.firstMeasurement = undefined
     this.unmount()

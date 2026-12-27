@@ -22,6 +22,7 @@ export interface TabControls {
   active: boolean
   focused: boolean
   getDraft: () => string
+  queueDraft: (read: () => string) => void
   setDraft: (html: string) => void
   queueValue: (key: string, value: unknown) => void
   getValue: (key: string) => unknown

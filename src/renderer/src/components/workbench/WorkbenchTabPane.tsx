@@ -47,10 +47,15 @@ function useTabControls(
     queueValue: queueTabValue,
     subscribeValues,
     getDraft: readDraft,
+    queueDraft: queueTabDraft,
     setDraft: writeDraft,
     registerGuard: registerTabGuard
   } = tabs
   const getDraft = useCallback(() => readDraft(tab.id, inner), [readDraft, tab.id, inner])
+  const queueDraft = useCallback(
+    (read: () => string) => queueTabDraft(tab.id, inner, read),
+    [queueTabDraft, tab.id, inner]
+  )
   const setDraft = useCallback(
     (html: string) => writeDraft(tab.id, inner, html),
     [writeDraft, tab.id, inner]
@@ -70,6 +75,7 @@ function useTabControls(
       active,
       focused,
       getDraft,
+      queueDraft,
       setDraft,
       queueValue: (key: string, value: unknown) => queueTabValue(tab.id, inner, key, value),
       getValue: (key: string) => readValue(tab.id, inner, key),
@@ -83,6 +89,7 @@ function useTabControls(
       active,
       focused,
       getDraft,
+      queueDraft,
       setDraft,
       readValue,
       readLatestValue,
