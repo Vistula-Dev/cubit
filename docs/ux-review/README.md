@@ -16,17 +16,20 @@ Use **Keep**, **Change**, **Discuss** or **Defer** if useful. For a smaller deta
 
 ## Chapters
 
-| Follow the user                                 | Decisions | What to look for                                                       |
-| ----------------------------------------------- | --------: | ---------------------------------------------------------------------- |
-| [Complete a task across screens](journeys.md)   |        11 | First use, Idea delivery, interruptions, parallel work, partial writes |
-| [Navigate and manage views](navigation.md)      |        16 | Menus, search, sidebar, previews, splits, windows, keyboard            |
-| [Create a Project or Work Item](projects.md)    |        18 | Repository setup, checks, presets, board, assistance and deletion      |
-| [Develop an Idea](ideas.md)                     |        15 | Evidence, questions, revision review, dependencies and accepted scope  |
-| [Run and review work](execution.md)             |        21 | Composer, files, permissions, execution, retry and completion          |
-| [Work with ClickUp and GitHub Issues](tasks.md) |        20 | Accounts, import, editing, mapping, conflicts and delivery             |
-| [Publish code on GitHub](github.md)             |        14 | Branches, targets, PR creation, standing approvals and merges          |
-| [Configure Cubit and agents](settings.md)       |        23 | Preferences, runtime discovery, model selection, allowance and updates |
-| [Inspect work and recover](tools.md)            |        17 | Contextual tools, terminal, browser, hover, keyboard and diagnostics   |
+| Follow the user                                   | Decisions | What to look for                                                       |
+| ------------------------------------------------- | --------: | ---------------------------------------------------------------------- |
+| [Complete a task across screens](journeys.md)     |        11 | First use, Idea delivery, interruptions, parallel work, partial writes |
+| [Navigate and manage views](navigation.md)        |        16 | Menus, search, sidebar, previews, splits, windows, keyboard            |
+| [Create a Project or Work Item](projects.md)      |        18 | Repository setup, checks, presets, board, assistance and deletion      |
+| [Develop an Idea](ideas.md)                       |        15 | Evidence, questions, revision review, dependencies and accepted scope  |
+| [Run and review work](execution.md)               |        21 | Composer, files, permissions, execution, retry and completion          |
+| [Work with ClickUp and GitHub Issues](tasks.md)   |        20 | Accounts, import, editing, mapping, conflicts and delivery             |
+| [Publish code on GitHub](github.md)               |        14 | Branches, targets, PR creation, standing approvals and merges          |
+| [Configure Cubit and agents](settings.md)         |        23 | Preferences, runtime discovery, model selection, allowance and updates |
+| [Inspect work and recover](tools.md)              |        17 | Contextual tools, terminal, browser, hover, keyboard and diagnostics   |
+| [Compare with T3 Code and VS Code](comparison.md) |        28 | Where Cubit differs, which solution is better and what to change       |
+
+The comparison reviews the approved decisions of the other chapters again. Its sections use **Cubit**, **T3 Code**, **VS Code** and **Better solution** instead of **Today** and **Option**. An answer there can replace an earlier decision.
 
 ## Where a redesign changes application behavior
 
