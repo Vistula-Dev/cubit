@@ -10,6 +10,7 @@ import type {
 } from '../AgentRuntimeProcess.ts'
 import type { ProviderInspection } from '../Provider.ts'
 import { OwnedProcess, type OwnedProcessOptions } from '../OwnedProcess.ts'
+import { isNewerRelease } from '../ProviderUpdates.ts'
 import {
   accountSchema,
   codexInitializeParams,
@@ -24,15 +25,32 @@ import {
   turnStartSchema,
   type RuntimeSkill
 } from '../runtimeMessages.ts'
+import { UserFacingError, userMessage } from '../../UserFacingError.ts'
+import {
+  compactionEnd,
+  tokenReading,
+  type CompactionOutcome,
+  type RuntimeSupport,
+  type ThreadContext,
+  type ThreadContextRequest
+} from '../threadContext.ts'
+import { ContextMeasurements } from '../ContextMeasurements.ts'
+import { CodexCompactions } from './CodexCompactions.ts'
+import {
+  codexContextMessageSchema,
+  isUnknownCodexRequest,
+  readCodexContextConfig,
+  type CodexContextMessage
+} from './codexContext.ts'
 import { listCodexModels } from './codexModels.ts'
 import { packageCacheEnvironment, preparePackageCaches } from './packageCaches.ts'
 
 const requestTimeoutMs = 15_000
 const shortTimeoutMs = 5000
-const turnCompletedSchema = z.object({
-  method: z.literal('turn/completed'),
-  params: z.object({ threadId: z.string() })
-})
+const compactionTimeoutMs = 10 * 60 * 1000
+// The oldest version known to compact on request. Others are asked, and may refuse.
+const compactMinVersion = '0.180.0'
+const threadMessageSchema = z.object({ params: z.object({ threadId: z.string() }) })
 
 /** The Codex app-server, whose protocol is the one that Cubit uses for every runtime. */
 export class CodexProcess implements AgentRuntimeProcess {
@@ -42,13 +60,58 @@ export class CodexProcess implements AgentRuntimeProcess {
   private readonly rpc: OwnedProcess
   /** The Threads with a Turn that is starting or running. */
   private readonly busyThreads = new Set<string>()
+  private readonly contexts = new ContextMeasurements()
+  private readonly compactions: CodexCompactions
+  private readonly listeners = new Set<RuntimeMessageListener>()
+  /** Whether this Codex took or refused a request to compact, once it was asked. */
+  private compactsOnRequest?: boolean
 
   constructor(options: Omit<OwnedProcessOptions, 'output'>) {
-    this.rpc = new OwnedProcess({ ...options, output: 'rpc' })
-    this.rpc.onMessage((message) => {
-      const completed = turnCompletedSchema.safeParse(message)
-      if (completed.success) this.setBusy(completed.data.params.threadId, false)
+    this.compactions = new CodexCompactions({
+      report: (update) => void this.emit(update),
+      // A refused interrupt leaves the compaction running, which then reports its own end.
+      interrupt: (threadId, turnId) =>
+        void this.interruptTurn(threadId, turnId).catch(() => undefined)
     })
+    this.rpc = new OwnedProcess({
+      ...options,
+      output: 'rpc',
+      onExit: () => {
+        this.compactions.exited()
+        options.onExit?.()
+      }
+    })
+    this.rpc.onMessage((message) => {
+      const { data } = threadMessageSchema.safeParse(message)
+      // Asked first, because the message may be the one that ends the compaction.
+      const compacting = !!data && !!this.compactions.ended(data.params.threadId)
+      const parsed = codexContextMessageSchema.safeParse(message)
+      if (parsed.success) this.receive(parsed.data)
+      // Listeners would take the Turn of a compaction for one of their own.
+      return compacting ? false : this.emit(message)
+    })
+  }
+
+  private receive(message: CodexContextMessage): void {
+    const { method, params } = message
+    if (method === 'thread/tokenUsage/updated') {
+      // Codex repeats the usage of an earlier Turn, maybe of another model, for a resumed Thread.
+      if (!this.busyThreads.has(params.threadId)) return
+      const { last, modelContextWindow } = params.tokenUsage
+      this.contexts.report(params.threadId, {
+        used: last.totalTokens,
+        maximum: modelContextWindow ?? undefined
+      })
+      return
+    }
+    if (method === 'turn/completed') this.setBusy(params.threadId, false)
+    this.compactions.receive(message)
+  }
+
+  private emit(message: unknown): boolean {
+    let handled = false
+    for (const listener of this.listeners) handled = listener(message) === true || handled
+    return handled
   }
 
   private setBusy(threadId: string, busy: boolean): void {
@@ -67,7 +130,8 @@ export class CodexProcess implements AgentRuntimeProcess {
   }
 
   onMessage(listener: RuntimeMessageListener): () => void {
-    return this.rpc.onMessage(listener)
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
   }
 
   stop(): Promise<void> {
@@ -134,6 +198,7 @@ export class CodexProcess implements AgentRuntimeProcess {
     { threadId, temporary, singleTurn, ...options }: OpenThreadRequest,
     signal?: AbortSignal
   ): Promise<OpenedThread> {
+    if (threadId) await compactionEnd(this.compactions.ended(threadId), signal)
     const { thread } = await this.rpc.request(
       threadId ? 'thread/resume' : 'thread/start',
       {
@@ -156,6 +221,7 @@ export class CodexProcess implements AgentRuntimeProcess {
       requestTimeoutMs,
       signal
     )
+    this.contexts.open(thread.id, options.model)
     return thread
   }
 
@@ -163,38 +229,40 @@ export class CodexProcess implements AgentRuntimeProcess {
     { cwd, sandbox, metadata, ...options }: StartTurnRequest,
     signal?: AbortSignal
   ): Promise<StartedTurn> {
-    if (sandbox === 'workspace-write') await preparePackageCaches(cwd)
     const { threadId } = options
+    if (this.compactions.ended(threadId))
+      throw new UserFacingError('Codex is compacting this Thread.')
     // Set before the request, because the Turn can complete before its answer is read.
     this.setBusy(threadId, true)
-    const request = this.rpc.request(
-      'turn/start',
-      {
-        ...options,
-        ...(sandbox === 'read-only'
-          ? { sandboxPolicy: { type: 'readOnly', networkAccess: false } }
-          : {}),
-        ...(sandbox === 'workspace-write'
-          ? {
-              sandboxPolicy: {
-                type: 'workspaceWrite',
-                writableRoots: [cwd],
-                // With `on-request` Codex would go online without asking.
-                networkAccess:
-                  options.approvalPolicy === 'never' || options.approvalPolicy === 'untrusted',
-                excludeTmpdirEnvVar: true,
-                excludeSlashTmp: true
-              }
-            }
-          : {}),
-        ...(metadata ? { responsesapiClientMetadata: metadata } : {})
-      },
-      turnStartSchema,
-      requestTimeoutMs,
-      signal
-    )
     try {
-      const { turn } = await request
+      if (sandbox === 'workspace-write') await preparePackageCaches(cwd)
+      this.contexts.selectModel(threadId, options.model)
+      const { turn } = await this.rpc.request(
+        'turn/start',
+        {
+          ...options,
+          ...(sandbox === 'read-only'
+            ? { sandboxPolicy: { type: 'readOnly', networkAccess: false } }
+            : {}),
+          ...(sandbox === 'workspace-write'
+            ? {
+                sandboxPolicy: {
+                  type: 'workspaceWrite',
+                  writableRoots: [cwd],
+                  // With `on-request` Codex would go online without asking.
+                  networkAccess:
+                    options.approvalPolicy === 'never' || options.approvalPolicy === 'untrusted',
+                  excludeTmpdirEnvVar: true,
+                  excludeSlashTmp: true
+                }
+              }
+            : {}),
+          ...(metadata ? { responsesapiClientMetadata: metadata } : {})
+        },
+        turnStartSchema,
+        requestTimeoutMs,
+        signal
+      )
       if (turn.status !== 'inProgress') this.setBusy(threadId, false)
       return turn
     } catch (error) {
@@ -213,7 +281,80 @@ export class CodexProcess implements AgentRuntimeProcess {
   }
 
   async closeThread(threadId: string): Promise<void> {
+    this.compactions.cancel(threadId)
+    await this.compactions.ended(threadId)
     await this.rpc.request('thread/unsubscribe', { threadId }, emptyResultSchema, shortTimeoutMs)
+    this.contexts.close(threadId)
+  }
+
+  private get manualCompaction(): RuntimeSupport {
+    if (this.compactsOnRequest === false) return 'unsupported'
+    const known =
+      this.compactsOnRequest ||
+      this.version === compactMinVersion ||
+      isNewerRelease(compactMinVersion, this.version ?? '')
+    return known ? 'supported' : 'unknown'
+  }
+
+  async readContext(
+    { threadId, cwd, model }: ThreadContextRequest,
+    signal?: AbortSignal
+  ): Promise<ThreadContext> {
+    const config = await readCodexContextConfig(this.rpc, cwd, signal)
+    const { maximum, used } = this.contexts.read(threadId, model)
+    return {
+      // With a configured window, Codex reports that one instead of what the model can hold.
+      maximum: tokenReading(config.window ? null : maximum),
+      configured: tokenReading(config.window),
+      // Codex may lower the configured limit, and does not report its own default.
+      threshold: tokenReading(config.compactionLimit, 'estimated'),
+      used: tokenReading(used),
+      compaction: {
+        automatic: 'supported',
+        manual: this.manualCompaction,
+        background: 'unknown'
+      }
+    }
+  }
+
+  async compactThread(
+    { threadId }: ThreadContextRequest,
+    signal?: AbortSignal
+  ): Promise<CompactionOutcome> {
+    if (signal?.aborted) return { status: 'cancelled' }
+    if (this.compactsOnRequest === false) return { status: 'unsupported' }
+    if (this.busyThreads.has(threadId))
+      return { status: 'failed', message: 'Codex Thread already has an active Turn.' }
+    this.setBusy(threadId, true)
+    const outcome = this.compactions.expect(threadId)
+    const cancel = (): void => this.compactions.cancel(threadId)
+    signal?.addEventListener('abort', cancel, { once: true })
+    const deadline = setTimeout(cancel, compactionTimeoutMs)
+    // Its messages tell how the compaction ends. Without a refusal, Codex may have accepted it.
+    this.rpc
+      .request('thread/compact/start', { threadId }, emptyResultSchema, compactionTimeoutMs)
+      .then(
+        () => (this.compactsOnRequest = true),
+        (error: unknown) => {
+          if (isUnknownCodexRequest(error)) this.compactsOnRequest = false
+          this.compactions.finish(
+            threadId,
+            this.compactsOnRequest === false
+              ? { status: 'unsupported' }
+              : {
+                  status: 'failed',
+                  message: userMessage(error, 'Codex could not compact the Thread.')
+                }
+          )
+        }
+      )
+    try {
+      return await outcome
+    } finally {
+      clearTimeout(deadline)
+      signal?.removeEventListener('abort', cancel)
+      this.setBusy(threadId, false)
+    }
   }
 
   async listSkills(cwd: string, reload: boolean): Promise<RuntimeSkill[]> {

@@ -36,6 +36,58 @@ known to be ready. A Turn starts without a check when the last one succeeded wit
 listed the requested model and effort, and the provider process still runs. A check
 reuses account limits that were read within the last 15 seconds.
 
+## Context limits and native compaction
+
+An Agent Runtime reports how full the working context of a Thread is through `readContext`, and
+compacts it through `compactThread` where the harness can. Nothing in Cubit calls them yet, and
+the user cannot see them. The types are in `src/main/providers/threadContext.ts`.
+
+A reading keeps the model's maximum, the window configured by the user, the threshold of automatic
+compaction, and the current usage apart. Each is one of:
+
+- `measured`, with the quality `reported` (stated by the harness) or `estimated`;
+- `unknown`: the harness can report it, but has not for this model and session; or
+- `unsupported`: the harness has no way to report it, or it does not apply.
+
+Subscription allowance is never used to derive any of them.
+
+|                      | Codex                                        | Claude Code                   | OpenCode                  | Antigravity                             |
+| -------------------- | -------------------------------------------- | ----------------------------- | ------------------------- | --------------------------------------- |
+| Source               | `config/read`, `thread/tokenUsage/updated`   | `get_context_usage`           | ACP `usage_update`        | ACP `usage_update`                      |
+| Maximum              | After a Turn, unless a window is configured  | Reported                      | After a Turn              | After a Turn                            |
+| Configured           | `model_context_window`                       | When smaller than the maximum | Unsupported               | Unsupported                             |
+| Threshold            | `model_auto_compact_token_limit`, estimated  | Reported                      | Unsupported               | Unsupported                             |
+| Usage                | After a Turn                                 | Estimated                     | After a Turn              | After a Turn                            |
+| Automatic compaction | Supported, with events                       | As configured, with events    | Supported, without events | Supported, without events               |
+| Manual compaction    | `thread/compact/start`, unless Codex refuses | `/compact`                    | `/compact`, from 1.19.6   | `/compact`, if the session announces it |
+| Background           | Unknown                                      | Unknown                       | Unknown                   | Unknown                                 |
+
+The Codex, Claude Code, and OpenCode columns were checked against Codex 0.180.0, Claude Code
+2.1.358, and OpenCode 1.19.6 with a local stand-in for the model. The Antigravity column follows
+the ACP messages in its 1.6.4 executable and was not checked in a session. The Codex maximum is the
+part of the window that Codex uses, which is slightly smaller than the window itself. A Claude Code
+reading starts a short-lived process that makes no model request.
+
+The model catalog holds what is known before a Thread exists: `maxContextTokens` comes from
+`opencode models --verbose`, and `configuredContextTokens` from the Codex configuration. Both also
+set the request size for Idea specifications.
+
+Readings belong to one runtime process, and so to one installation and account. They are dropped
+when the model changes, when a session is opened or resumed, and when the Thread closes. Pass the
+model of the next Turn to `readContext`; a size measured with another model reads as `unknown`.
+
+`compactThread` costs a model request. It holds the Thread like a Turn, is cancelled through its
+abort signal, and resolves to `completed`, `cancelled`, `failed` with a message, or `unsupported`.
+Opening the Thread again waits for the compaction, and listeners do not see its Turn. OpenCode and
+Antigravity are only asked when they are known to accept the command; Codex is always asked, because
+it refuses a request that it does not have. Codex compacts with the model that the Thread uses. Both requested and
+automatic compactions are announced as `thread/compaction/updated` messages. OpenCode ends a
+compaction without saying whether it worked, so its `completed` only means that the command ended.
+
+To add a runtime, extend `RuntimeAdapter`, implement `readContext` and `manualCompaction`, and call
+`reportCompaction` for what the harness announces. Runtimes that speak ACP can use
+`acp/acpContext.ts`. Override `compactThread` if the harness has no `/compact` command.
+
 ## CLI updates
 
 Codex, Claude Code, and Antigravity CLIs can be updated from their provider card or from **Settings → Updates** (**Update all**). This follows T3 Code's approach: Cubit works out how the discovered executable was installed from its resolved path. In the background, after startup, every 12 hours, and after the user refreshes a provider, it looks up the newest release and offers the command that updates that same installation:

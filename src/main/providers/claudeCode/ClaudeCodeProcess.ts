@@ -13,7 +13,15 @@ import type {
 import { idleThreads } from '../idleThreads.ts'
 import { RuntimeAdapter } from '../RuntimeAdapter.ts'
 import type { RuntimeSkill } from '../runtimeMessages.ts'
+import type {
+  CompactionOutcome,
+  RuntimeSupport,
+  ThreadContext,
+  ThreadContextRequest
+} from '../threadContext.ts'
 import { ClaudeCodeTurn } from './ClaudeCodeTurn.ts'
+import { claudeThreadContext } from './claudeCodeContext.ts'
+import { ClaudeContextQuery } from './ClaudeContextQuery.ts'
 import { listClaudeSkills } from './claudeCodeSkills.ts'
 
 const efforts = ['low', 'medium', 'high', 'xhigh', 'max']
@@ -91,6 +99,7 @@ export class ClaudeCodeProcess extends RuntimeAdapter {
   private readonly threads = new Map<string, ClaudeThread>()
   /** Turns whose process still runs, also after they completed. */
   private readonly runningTurns = new Set<ClaudeCodeTurn>()
+  private readonly contextQueries = new Set<ClaudeContextQuery>()
 
   constructor(options: ClaudeCodeProcessOptions) {
     super()
@@ -131,7 +140,9 @@ export class ClaudeCodeProcess extends RuntimeAdapter {
 
   async stop(): Promise<void> {
     this.stopped = true
-    await Promise.all([...this.runningTurns].map((turn) => turn.stop()))
+    await Promise.all(
+      [...this.runningTurns, ...this.contextQueries].map((running) => running.stop())
+    )
     this.threads.clear()
   }
 
@@ -140,6 +151,7 @@ export class ClaudeCodeProcess extends RuntimeAdapter {
   }
 
   async openThread(request: OpenThreadRequest, signal?: AbortSignal): Promise<OpenedThread> {
+    await this.compactionEnd(request.threadId, signal)
     this.assertUsable(signal)
     const id = request.threadId ? z.uuid().parse(request.threadId) : randomUUID()
     const existing = this.threads.get(id)
@@ -161,15 +173,13 @@ export class ClaudeCodeProcess extends RuntimeAdapter {
     return { id, cwd: request.cwd }
   }
 
-  async startTurn(params: StartTurnRequest, signal?: AbortSignal): Promise<StartedTurn> {
-    this.assertUsable(signal)
-    const thread = this.threads.get(params.threadId)
-    if (!thread) throw new UserFacingError('Claude Code Thread is not open.')
-    if (thread.turn?.active)
-      throw new UserFacingError('Claude Code Thread already has an active Turn.')
-    const sandbox = params.sandbox ?? thread.sandbox
-    const model = params.model ?? thread.model
-    const args = [
+  /** The arguments that decide what is in the context of a session. */
+  private sessionArguments(
+    thread: ClaudeThread,
+    sandbox: RuntimeSandbox,
+    model = thread.model
+  ): string[] {
+    return [
       ...(this.options.args ?? []),
       '--print',
       '--verbose',
@@ -191,8 +201,61 @@ export class ClaudeCodeProcess extends RuntimeAdapter {
       unsupportedTools.join(','),
       ...(sandbox === 'read-only' ? ['--tools', readOnlyTools.join(',')] : []),
       ...(model ? ['--model', model] : []),
+      ...(thread.instructions ? ['--append-system-prompt', thread.instructions] : [])
+    ]
+  }
+
+  /** Asks a process of its own, so a Turn that runs meanwhile is not disturbed. */
+  async readContext(
+    { threadId, model }: ThreadContextRequest,
+    signal?: AbortSignal
+  ): Promise<ThreadContext> {
+    this.assertUsable(signal)
+    const thread = this.threads.get(threadId)
+    if (!thread) throw new UserFacingError('Claude Code Thread is not open.')
+    const { executable, env } = this.options
+    const query = new ClaudeContextQuery({
+      executable,
+      args: [
+        ...this.sessionArguments(thread, thread.sandbox, model),
+        ...(thread.singleTurn ? [] : ['--no-session-persistence'])
+      ],
+      env,
+      cwd: thread.cwd
+    })
+    this.contextQueries.add(query)
+    try {
+      return claudeThreadContext(await query.read(signal))
+    } finally {
+      this.contextQueries.delete(query)
+    }
+  }
+
+  protected manualCompaction(): RuntimeSupport {
+    return 'supported'
+  }
+
+  /** Claude Code also completes the command when there was nothing to compact. */
+  protected override compactionOutcome(
+    ...[turn, reported]: Parameters<RuntimeAdapter['compactionOutcome']>
+  ): CompactionOutcome {
+    return super.compactionOutcome(
+      turn,
+      reported ?? { status: 'failed', message: 'Claude Code did not compact the Thread.' }
+    )
+  }
+
+  async startTurn(params: StartTurnRequest, signal?: AbortSignal): Promise<StartedTurn> {
+    this.assertUsable(signal)
+    const thread = this.threads.get(params.threadId)
+    if (!thread) throw new UserFacingError('Claude Code Thread is not open.')
+    if (thread.turn?.active)
+      throw new UserFacingError('Claude Code Thread already has an active Turn.')
+    const sandbox = params.sandbox ?? thread.sandbox
+    thread.model = params.model ?? thread.model
+    const args = [
+      ...this.sessionArguments(thread, sandbox),
       ...(params.effort ? ['--effort', params.effort] : []),
-      ...(thread.instructions ? ['--append-system-prompt', thread.instructions] : []),
       // Claude Code exits at startup when `$schema` names a draft it cannot resolve, such as 2020-12.
       ...(params.outputSchema
         ? ['--json-schema', JSON.stringify({ ...params.outputSchema, $schema: undefined })]
@@ -218,6 +281,7 @@ export class ClaudeCodeProcess extends RuntimeAdapter {
       onSessionStarted: () => {
         thread.started = true
       },
+      onCompaction: (step) => this.reportCompaction(thread.id, step),
       onExit: (exited) => this.runningTurns.delete(exited)
     })
     this.runningTurns.add(turn)

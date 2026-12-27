@@ -90,6 +90,7 @@ async function runTurn(
           return true
         },
         onSessionStarted: () => {},
+        onCompaction: () => {},
         onExit: () => {}
       })
     })

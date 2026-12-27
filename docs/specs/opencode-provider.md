@@ -67,7 +67,7 @@ src/main/providers/openCode/
   OpenCodeTurn.ts        one session/prompt. Translates its updates and permission requests into
                          the notifications that Cubit reads from every runtime.
   openCodeItems.ts       ACP tool_call → activity item.
-  openCodeModels.ts      Reads `opencode models`.
+  openCodeModels.ts      Reads `opencode models --verbose`.
   openCodeProtocol.ts    Zod schemas for the ACP messages listed above.
 ```
 
@@ -86,8 +86,8 @@ Mapping:
 | process exit during a Turn  | `turn/completed` with status `failed`.                                                                                                           |
 
 `OpenCodeProvider.inspect()` is the health check. It starts the ACP process, takes the
-version from `initialize`, and reads model ids from `opencode models`, which prints one
-`provider/model` per line. A `session/new` would also list models, but every check would then
+version from `initialize`, and reads the models from `opencode models --verbose`, which prints one
+`provider/model` per line, each followed by its details as JSON. A `session/new` would also list models, but every check would then
 leave an empty session in the user's OpenCode history. OpenCode has many credential
 sources, so the model list decides whether it counts as signed in. A check with zero models reports "OpenCode has no
 models. Run opencode auth login, then refresh."

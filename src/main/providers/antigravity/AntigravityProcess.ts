@@ -19,7 +19,9 @@ import type {
   RuntimeSkill,
   TurnNotification
 } from '../runtimeMessages.ts'
+import type { RuntimeSupport, ThreadContext, ThreadContextRequest } from '../threadContext.ts'
 import { AcpClient, type AcpIncomingMessage } from '../acp/AcpClient.ts'
+import { acpThreadContext, trackAcpContext } from '../acp/acpContext.ts'
 import { acpPermissionOutcome } from '../acp/acpPermissionOutcome.ts'
 import { buildAcpPrompt, extractJsonText } from '../acp/acpPrompt.ts'
 import { AcpRequestError } from '../acp/AcpRequestError.ts'
@@ -277,10 +279,12 @@ export class AntigravityProcess extends RuntimeAdapter {
 
   /** Closes a session without waiting, because nothing depends on the answer. */
   private closeSession(sessionId: string): void {
+    this.contexts.close(sessionId)
     this.client?.request('session/close', { sessionId }, z.unknown(), 5_000).catch(() => undefined)
   }
 
   async openThread(params: OpenThreadRequest, signal?: AbortSignal): Promise<OpenedThread> {
+    await this.compactionEnd(params.threadId, signal)
     this.assertUsable(signal)
     const { threadId: resumeId } = params
     const client = await this.ensureConnected(signal)
@@ -299,6 +303,7 @@ export class AntigravityProcess extends RuntimeAdapter {
     let sessionId: string
     let configOptions: AcpConfigOption[]
     if (resumeId) {
+      this.contexts.open(resumeId, params.model)
       let resumed: z.infer<typeof acpSessionResumeSchema>
       try {
         resumed = await client.request(
@@ -328,6 +333,7 @@ export class AntigravityProcess extends RuntimeAdapter {
         signal
       )
       sessionId = setup.sessionId
+      this.contexts.open(sessionId, params.model)
       configOptions = setup.configOptions ?? []
     }
     // Deleted first, so that the order of the Threads is the order in which they were last used.
@@ -348,6 +354,19 @@ export class AntigravityProcess extends RuntimeAdapter {
       this.closeSession(idle)
     }
     return { id: sessionId, cwd: params.cwd }
+  }
+
+  async readContext(request: ThreadContextRequest): Promise<ThreadContext> {
+    this.assertUsable()
+    return acpThreadContext(this.contexts, request, this.manualCompaction(request.threadId))
+  }
+
+  protected manualCompaction(threadId: string): RuntimeSupport {
+    return this.contexts.offersCompaction(threadId) ? 'supported' : 'unknown'
+  }
+
+  protected override hasPendingInstructions(threadId: string): boolean {
+    return !!this.threads.get(threadId)?.pendingInstructions
   }
 
   async startTurn(params: StartTurnRequest, signal?: AbortSignal): Promise<StartedTurn> {
@@ -385,7 +404,9 @@ export class AntigravityProcess extends RuntimeAdapter {
     params: StartTurnRequest
   ): Promise<void> {
     try {
-      await this.applyTurnConfig(client, thread, params.model ?? thread.model, params.effort)
+      thread.model = params.model ?? thread.model
+      await this.applyTurnConfig(client, thread, thread.model, params.effort)
+      this.contexts.selectModel(thread.id, thread.model)
       if (thread.turn !== turn) return
       if (turn.interruptRequested) {
         this.finalizeTurn(thread, turn, 'interrupted')
@@ -519,6 +540,7 @@ export class AntigravityProcess extends RuntimeAdapter {
     const parsed = acpSessionUpdateNotificationSchema.safeParse(rawParams)
     if (!parsed.success) return
     const { sessionId, update } = parsed.data
+    trackAcpContext(this.contexts, sessionId, update)
     const thread = this.threads.get(sessionId)
     if (!thread) return
     if (update.sessionUpdate === 'config_option_update' && update.configOptions) {

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { allowanceSchema } from '../../shared/providers.ts'
 import type { rateLimitsUpdatedSchema } from './allowance.ts'
+import type { CompactionUpdated } from './threadContext.ts'
 import packageJson from '../../../package.json' with { type: 'json' }
 
 export const rpcMessageSchema = z.union([
@@ -314,7 +315,8 @@ export type EmittedActivityItem =
   Exclude<RuntimeActivityItem, CommandItem> | (CommandItem & RuntimeCommandExecution)
 
 /** What an adapter may report to Cubit about its runtime. */
-export type EmittedRuntimeMessage = RuntimeMessage | z.infer<typeof rateLimitsUpdatedSchema>
+export type EmittedRuntimeMessage =
+  RuntimeMessage | CompactionUpdated | z.infer<typeof rateLimitsUpdatedSchema>
 
 type WithoutTurnIds<Message> = Message extends { params: infer Params }
   ? Omit<Message, 'params'> & { params: Omit<Params, 'threadId' | 'turnId'> }
