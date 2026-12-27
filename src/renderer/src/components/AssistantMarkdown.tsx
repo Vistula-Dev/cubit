@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import ReactMarkdown, { type UrlTransform } from 'react-markdown'
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
 import remarkGfm from 'remark-gfm'
@@ -24,8 +24,10 @@ const sanitizeSchema = {
   }
 }
 
+const streamingTokenFadeMs = 180
+const streamingTokenFadeFallbackMs = streamingTokenFadeMs + 50
+
 function useStreamingFadePlugin(
-  _content: string,
   fade: boolean
 ): (() => (tree: Parameters<typeof fadeStreamingText>[0]) => void) | null {
   const previousText = useRef('')
@@ -71,14 +73,30 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
   className?: string
   fade?: boolean
 }): React.JSX.Element {
-  const fadePlugin = useStreamingFadePlugin(content, fade)
+  const container = useRef<HTMLDivElement>(null)
+  const fadePlugin = useStreamingFadePlugin(fade)
+  useEffect(() => {
+    if (!fade) return
+    const timer = setTimeout(() => {
+      for (const node of container.current?.querySelectorAll('.streaming-token-fade') ?? [])
+        node.classList.remove('streaming-token-fade')
+    }, streamingTokenFadeFallbackMs)
+    return () => clearTimeout(timer)
+  }, [content, fade])
   return (
-    <div className={`assistant-markdown ${className}`}>
+    <div ref={container} className={`assistant-markdown ${className}`}>
       <ReactMarkdown
         components={{
           pre: CodeBlock,
-          span: ({ node, ...props }) => (
-            <span key={node?.properties?.['data-streaming-fade']?.toString()} {...props} />
+          span: ({ node, onAnimationEnd, ...props }) => (
+            <span
+              key={node?.properties?.['data-streaming-fade']?.toString()}
+              {...props}
+              onAnimationEnd={(event) => {
+                event.currentTarget.classList.remove('streaming-token-fade')
+                onAnimationEnd?.(event)
+              }}
+            />
           ),
           a: ({ children, href, className }) =>
             href ? (

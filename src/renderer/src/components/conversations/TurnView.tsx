@@ -10,6 +10,7 @@ import {
 } from '../../../../shared/conversations'
 import { getPlanningMessage } from '../../../../shared/workItems/planning'
 import { getReviewMessage } from '../../../../shared/workItems/review'
+import { splitGitDiffSections, summarizeGitDiff } from '../../utils/diffExpansion'
 import { formatMessageTimestamp } from '../../utils/formatMessageTimestamp'
 import { useStreamingText } from '../../utils/useStreamingText'
 import { AssistantMarkdown } from '../AssistantMarkdown'
@@ -74,18 +75,9 @@ function TurnDiff({
   diff: string
   onOpen: (diff: string, file?: string) => void
 }): React.JSX.Element | null {
-  const files = diff
-    .split(/(?=^diff --git )/m)
-    .filter((section) => section.startsWith('diff --git '))
-    .map((section) => {
-      const name = section.match(/^diff --git a\/.+ b\/(.+)$/m)?.[1] ?? 'File'
-      const lines = section.split(/\r?\n/)
-      return {
-        name,
-        added: lines.filter((line) => line.startsWith('+') && !line.startsWith('+++ ')).length,
-        removed: lines.filter((line) => line.startsWith('-') && !line.startsWith('--- ')).length
-      }
-    })
+  const files = splitGitDiffSections(diff)
+    .filter(({ section }) => section.startsWith('diff --git '))
+    .map(({ name, section }) => ({ name, ...summarizeGitDiff(section) }))
   if (!files.length) return null
   const added = files.reduce((sum, file) => sum + file.added, 0)
   const removed = files.reduce((sum, file) => sum + file.removed, 0)
@@ -145,6 +137,11 @@ function StartingStatus({
   )
 }
 
+function formatElapsed(startedAt: string, endedAt: number): { elapsed: number; label: string } {
+  const elapsed = Math.max(0, Math.floor((endedAt - Date.parse(startedAt)) / 1000))
+  return { elapsed, label: `${Math.floor(elapsed / 60)}min ${elapsed % 60}s` }
+}
+
 function TurnTimer({
   startedAt,
   starting
@@ -157,16 +154,41 @@ function TurnTimer({
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
   }, [])
-  const elapsed = Math.max(0, Math.floor((now - Date.parse(startedAt)) / 1000))
-  const elapsedLabel = `${Math.floor(elapsed / 60)}min ${elapsed % 60}s`
-  if (starting) return <StartingStatus elapsed={elapsed} elapsedLabel={elapsedLabel} />
+  const { elapsed, label } = formatElapsed(startedAt, now)
+  if (starting) return <StartingStatus elapsed={elapsed} elapsedLabel={label} />
   return (
     <Group gap="xs" wrap="nowrap">
       <Loader size="xs" color="var(--color-foreground-secondary)" aria-hidden />
       <Text className="!text-foreground-secondary tabular-nums" size="sm">
-        Working for {elapsedLabel}
+        Working for {label}
       </Text>
     </Group>
+  )
+}
+
+function CompletedTurnActivity({
+  activities,
+  elapsedLabel,
+  onPermission
+}: {
+  activities: ConversationTurn['activities']
+  elapsedLabel: string
+  onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
+}): React.JSX.Element {
+  const [expanded, setExpanded] = useState(false)
+  return (
+    <details
+      className="my-2 text-sm text-foreground-secondary"
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
+    >
+      <summary className="cursor-pointer">Worked for {elapsedLabel}</summary>
+      {expanded &&
+        (activities.length > 0 ? (
+          <ConversationActivityTimeline activities={activities} onPermission={onPermission} />
+        ) : (
+          <Text size="sm">No activity</Text>
+        ))}
+    </details>
   )
 }
 
@@ -181,12 +203,6 @@ function TurnActivity({
   startedAt: string
   onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
 }): React.JSX.Element {
-  const [expanded, setExpanded] = useState(false)
-  const elapsed = Math.max(
-    0,
-    Math.floor((Date.parse(turn.updatedAt) - Date.parse(startedAt)) / 1000)
-  )
-  const elapsedLabel = `${Math.floor(elapsed / 60)}min ${elapsed % 60}s`
   const activities = turn.activities
     .filter(({ type }) => type !== 'reasoning')
     .map((activity) =>
@@ -194,38 +210,31 @@ function TurnActivity({
         ? { ...activity, detail: '' }
         : activity
     )
+  if (!active) {
+    const { label } = formatElapsed(startedAt, Date.parse(turn.updatedAt))
+    return (
+      <CompletedTurnActivity
+        activities={activities}
+        elapsedLabel={label}
+        onPermission={onPermission}
+      />
+    )
+  }
   const status =
     turn.activities.findLast(({ status }) => status === 'inProgress')?.title ?? 'Thinking...'
   return (
     <>
-      {active ? (
-        <>
-          <TurnTimer startedAt={startedAt} starting={turn.status === 'starting'} />
-          {turn.status !== 'starting' && (
-            <Text className="animate-pulse text-foreground-secondary" size="sm">
-              {status}
-            </Text>
-          )}
-          <ConversationActivityTimeline
-            allowForRun={Boolean(turn.runId)}
-            activities={activities.filter(({ status }) => status === 'pending')}
-            onPermission={onPermission}
-          />
-        </>
-      ) : (
-        <details
-          className="my-2 text-sm text-foreground-secondary"
-          onToggle={(event) => setExpanded(event.currentTarget.open)}
-        >
-          <summary className="cursor-pointer">Worked for {elapsedLabel}</summary>
-          {expanded &&
-            (activities.length > 0 ? (
-              <ConversationActivityTimeline activities={activities} onPermission={onPermission} />
-            ) : (
-              <Text size="sm">No activity</Text>
-            ))}
-        </details>
+      <TurnTimer startedAt={startedAt} starting={turn.status === 'starting'} />
+      {turn.status !== 'starting' && (
+        <Text className="animate-pulse text-foreground-secondary" size="sm">
+          {status}
+        </Text>
       )}
+      <ConversationActivityTimeline
+        allowForRun={Boolean(turn.runId)}
+        activities={activities.filter(({ status }) => status === 'pending')}
+        onPermission={onPermission}
+      />
     </>
   )
 }

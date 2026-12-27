@@ -15,6 +15,7 @@ import type { Editor } from '@tiptap/react'
 import { ConfirmationModal } from '../../ConfirmationModal'
 import { ModelTargetSelect } from '../../modelTargets/ModelTargetSelect'
 import { RichTextEditor } from '../../richTextEditor/RichTextEditor'
+import { isEditorBlank } from '../../richTextEditor/useDescriptionEditor'
 import { useTabValue } from '../../workbench/tabContext'
 import { useWorkbenchCommands } from '../../workbench/useWorkbenchCommands'
 import type { ReportError, SendMessage } from '../useConversation'
@@ -108,7 +109,6 @@ function MessageInput({
         hideLabel
         hideToolbar
         label="Message"
-        onDescriptionChange={() => {}}
         onDocumentChange={onChange}
         onSendShortcut={onSend}
         parseMarkdownPaste
@@ -241,8 +241,8 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
             files={files}
             locked={locked}
             onChange={(editor) => {
-              draft.save()
-              updateSendAvailability(editor.isEmpty)
+              draft.save(editor)
+              updateSendAvailability(isEditorBlank(editor))
             }}
             onSend={() => void message.send()}
           />

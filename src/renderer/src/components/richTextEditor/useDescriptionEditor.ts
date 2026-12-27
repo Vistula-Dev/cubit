@@ -1,6 +1,7 @@
 import { useEditor, type Editor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { useEffect, useImperativeHandle, useRef, type Ref } from 'react'
+import { hasText } from '../../utils/hasText'
 import { registerRichEditor } from '../workbench/useWorkbenchEditing'
 import { handleSendKey, loadMarkdownPaste, pasteMarkdown } from './editorEvents'
 import { handleMarkdownTextInput } from './MarkdownTextInput'
@@ -18,14 +19,31 @@ export interface DescriptionEditorHandle {
 export interface DescriptionEditorOptions {
   editorRef?: Ref<DescriptionEditorHandle>
   description: string
-  onDescriptionChange: (description: string) => void
+  onDescriptionChange?: (description: string) => void
   onDocumentChange?: (editor: Editor) => void
   label?: string
-  hideToolbar?: boolean
   placeholder?: string
   onSendShortcut?: () => void
   parseMarkdownPaste?: boolean
   skillContext?: SkillContext
+}
+
+/** Whether a ProseMirror document has no visible text or inline atom content (such as skill mentions). */
+export function isEditorBlank(editor: Editor): boolean {
+  let blank = true
+  editor.state.doc.descendants((node) => {
+    if (!blank) return false
+    if (node.isText && node.text && /\S/.test(node.text)) {
+      blank = false
+      return false
+    }
+    if (node.isInline && node.isAtom && !node.isText) {
+      blank = false
+      return false
+    }
+    return true
+  })
+  return blank
 }
 
 /** The editor of one description, kept in step with the text its owner holds. */
@@ -74,7 +92,7 @@ export function useDescriptionEditor({
       if (onDocumentChange) onDocumentChange(editor)
       else {
         editorContent.current = editor.getHTML()
-        onDescriptionChange(editorContent.current)
+        onDescriptionChange?.(editorContent.current)
       }
     },
     shouldRerenderOnTransaction: false
@@ -90,7 +108,7 @@ export function useDescriptionEditor({
     editorRef,
     () => ({
       getHTML: () => editor?.getHTML() ?? editorContent.current,
-      isEmpty: () => editor?.isEmpty ?? true,
+      isEmpty: () => (editor ? isEditorBlank(editor) : !hasText(editorContent.current)),
       clear: () => {
         editor?.commands.clearContent()
       },

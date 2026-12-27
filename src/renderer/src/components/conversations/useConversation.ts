@@ -1,4 +1,4 @@
-import { shareConversation } from '../../utils/shareConversation'
+import { preserveUnchangedTurns } from '../../utils/preserveUnchangedTurns'
 import { watchConversation } from './useConversationDetails'
 import {
   type ConversationModelTarget,
@@ -123,7 +123,7 @@ export function useConversation(
         reportError(replyError(reply))
         if (!reply.ok) return reply.error
         if (reply.conversation) {
-          setConversation((previous) => shareConversation(previous, reply.conversation))
+          setConversation((previous) => preserveUnchangedTurns(previous, reply.conversation))
           if (input.action === 'send')
             selectionChanged.current({
               conversationId: reply.conversation.id,
@@ -143,7 +143,8 @@ export function useConversation(
   useEffect(() => {
     if (!conversationId || !visible) return
     return watchConversation(conversationId, (reply) => {
-      if (reply.ok) setConversation((previous) => shareConversation(previous, reply.conversation))
+      if (reply.ok)
+        setConversation((previous) => preserveUnchangedTurns(previous, reply.conversation))
       else setFailure({ message: reply.error })
     })
   }, [conversationId, visible])
@@ -199,7 +200,7 @@ export function useConversation(
             if (adopted || !reply.ok || !reply.conversation) return
             adopted = true
             const { id, projectId } = reply.conversation
-            setConversation((previous) => shareConversation(previous, reply.conversation))
+            setConversation((previous) => preserveUnchangedTurns(previous, reply.conversation))
             selectionChanged.current({ conversationId: id, projectId })
           })
       setStarting({

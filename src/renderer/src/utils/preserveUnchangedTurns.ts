@@ -1,6 +1,6 @@
 import type { Conversation } from '../../../shared/conversations'
 
-export function shareConversation(
+export function preserveUnchangedTurns(
   previous: Conversation | null,
   next: Conversation | null
 ): Conversation | null {

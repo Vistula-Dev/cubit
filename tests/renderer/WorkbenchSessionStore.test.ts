@@ -113,3 +113,30 @@ test('queued values flush before structural close and before the current session
   store.setSession((session) => ({ ...session, closedTabs: session.tabs, tabs: [] }))
   assert.equal(store.getSession().closedTabs?.[0].values.scrollTop, 48)
 })
+
+test('queued drafts defer HTML serialization until flushed and cancel when cleared', () => {
+  const store = new WorkbenchSessionStore()
+  store.setSession((session) =>
+    openTab(session, { kind: 'conversation', entityId: 'c', projectId: 'p' }, 'tab', {
+      permanent: true
+    })
+  )
+  let reads = 0
+  let html = '<p>Keep this draft</p>'
+  store.queueDraft('tab', false, () => {
+    reads++
+    return html
+  })
+  assert.equal(reads, 0)
+  html = '<p>Updated draft</p>'
+  assert.equal(store.getSession().tabs[0].values['message-html'], '<p>Updated draft</p>')
+  assert.equal(reads, 1)
+  store.queueDraft('tab', false, () => {
+    reads++
+    return '<p>Stale draft</p>'
+  })
+  store.setDraft('tab', false, '')
+  store.flushValues()
+  assert.equal(reads, 1)
+  assert.equal(store.getDraft('tab', false), '')
+})

@@ -1,24 +1,15 @@
 import { useMemo, useState } from 'react'
-import { initialDiffExpansion } from '../../utils/diffExpansion'
+import { initialDiffExpansion, splitGitDiffSections } from '../../utils/diffExpansion'
 import { GitDiff } from '../GitDiff'
 
 export function DiffPreview({ diff, file }: { diff: string; file?: string }): React.JSX.Element {
-  return <DiffPreviewContent key={JSON.stringify([diff, file])} diff={diff} file={file} />
-}
-
-function DiffPreviewContent({ diff, file }: { diff: string; file?: string }): React.JSX.Element {
-  const sections = useMemo(
-    () =>
-      diff
-        .split(/(?=^diff --git )/m)
-        .filter(Boolean)
-        .map((section) => ({
-          section,
-          name: section.match(/^diff --git a\/.+ b\/(.+)$/m)?.[1] ?? 'File'
-        })),
-    [diff]
-  )
+  const sections = useMemo(() => splitGitDiffSections(diff), [diff])
+  const [source, setSource] = useState({ diff, file })
   const [expanded, setExpanded] = useState<Set<number>>(() => initialDiffExpansion(sections, file))
+  if (source.diff !== diff || source.file !== file) {
+    setSource({ diff, file })
+    setExpanded(initialDiffExpansion(sections, file))
+  }
   return (
     <>
       {sections.map(({ section, name }, index) => (
@@ -32,7 +23,14 @@ function DiffPreviewContent({ diff, file }: { diff: string; file?: string }): Re
             empty="No diff."
             fileName={name}
             open={expanded.has(index)}
-            onOpenChange={(open) => setExpanded(open ? new Set([index]) : new Set())}
+            onOpenChange={(open) =>
+              setExpanded((current) => {
+                const next = new Set(current)
+                if (open) next.add(index)
+                else next.delete(index)
+                return next
+              })
+            }
           />
         </div>
       ))}
