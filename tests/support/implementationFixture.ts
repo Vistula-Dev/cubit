@@ -77,6 +77,7 @@ export class ImplementationFixture {
   /** The Agent Run that holds the only slot. */
   slot: string | null = null
   executionBlocked = false
+  publicationChanges = 0
   private readonly directory: string
   private readonly repository: string
   private readonly persistence: PersistenceService
@@ -252,7 +253,7 @@ export class ImplementationFixture {
     return conversation!.id
   }
 
-  private async state(): Promise<PersistedAppState> {
+  async state(): Promise<PersistedAppState> {
     const state = await this.persistence.load()
     if (!state.ok) throw new Error(state.error.message)
     return state.value
@@ -312,6 +313,9 @@ export class ImplementationFixture {
         return { process: child }
       },
       emit: ({ conversation }) => this.current.set(conversation.id, conversation),
+      emitPublicationChanged: () => {
+        this.publicationChanges++
+      },
       persistence: this.persistence,
       targets: () =>
         [target, otherTarget].map((option) => ({

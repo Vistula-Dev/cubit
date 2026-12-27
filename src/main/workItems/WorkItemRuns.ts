@@ -275,9 +275,20 @@ export function appendToTimeline(
   item: WorkItemData,
   ...entries: WorkItemTimelineEntryInput[]
 ): WorkItemData {
+  return appendToTimelineAt(item, new Date().toISOString(), ...entries)
+}
+
+export function appendToTimelineAt(
+  item: WorkItemData,
+  timestamp: string,
+  ...entries: WorkItemTimelineEntryInput[]
+): WorkItemData {
   return {
     ...item,
-    timeline: [...item.timeline, ...entries.map((entry) => createWorkItemTimelineEntry(entry))]
+    timeline: [
+      ...item.timeline,
+      ...entries.map((entry) => createWorkItemTimelineEntry(entry, timestamp))
+    ]
   }
 }
 
