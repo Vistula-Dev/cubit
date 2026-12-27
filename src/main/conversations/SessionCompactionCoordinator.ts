@@ -3,6 +3,7 @@ import type { AgentRuntimeProcess } from '../providers/AgentRuntimeProcess.ts'
 import type {
   CompactionOutcome,
   CompactionUpdated,
+  ThreadContext,
   ThreadContextRequest
 } from '../providers/threadContext.ts'
 import { UserFacingError } from '../UserFacingError.ts'
@@ -18,214 +19,174 @@ export type NativeCompactionWaitResult =
 
 interface InProgressCompaction {
   threadId: string
-  trigger: CompactionUpdated['params']['trigger']
-  ownedByCubit: boolean
+  owned: boolean
   settled: PromiseWithResolvers<NativeCompactionWaitResult>
 }
 
-interface SentInstructionsState {
-  threadId: string
-  developerInstructions: string
-}
-
-const defaultCompactionWaitTimeoutMs = 30_000
-
-/**
- * Tracks per-session compaction lifecycle, observed native compaction work, stale-result epochs,
- * and previously sent developer instructions for one `RuntimeConversation`.
- */
 export class SessionCompactionCoordinator {
-  private readonly defaultWaitTimeoutMs: number
-  private currentSessionEpoch = 0
-  private currentCompactionEpoch = 0
-  private inProgress?: InProgressCompaction
-  private manualCompactionInFlight = false
-  private lastInstructions?: SentInstructionsState
+  private readonly waitMs: number
+  private sEpoch = 0
+  private cEpoch = 0
+  private active?: InProgressCompaction
+  private manual = false
+  private prevInstr?: { threadId: string; text: string }
 
-  constructor(compactionWaitTimeoutMs = defaultCompactionWaitTimeoutMs) {
-    this.defaultWaitTimeoutMs = compactionWaitTimeoutMs
+  constructor(compactionWaitTimeoutMs = 30_000) {
+    this.waitMs = compactionWaitTimeoutMs
   }
 
-  /** Bumped whenever the thread, process, or provider target changes so stale prep is discarded. */
   get sessionEpoch(): number {
-    return this.currentSessionEpoch
+    return this.sEpoch
   }
 
-  /** Bumped whenever any compaction starts or finishes on this session. */
   get compactionEpoch(): number {
-    return this.currentCompactionEpoch
+    return this.cEpoch
   }
 
-  /** Whether native compaction is currently observed in progress for the given thread. */
-  isNativeCompactionInProgress(threadId: string | null): boolean {
-    return (
-      !!threadId &&
-      !!this.inProgress &&
-      this.inProgress.threadId === threadId &&
-      !this.inProgress.ownedByCubit
-    )
+  isNativeCompacting(threadId: string | null): boolean {
+    return !!threadId && this.active?.threadId === threadId && !this.active.owned
   }
 
-  /** Observes a `thread/compaction/updated` event for this Conversation's current thread. */
   observeCompaction(update: CompactionUpdated, expectedThreadId: string | null): boolean {
     const { threadId, trigger, status } = update.params
     if (!expectedThreadId || threadId !== expectedThreadId) return false
-    this.currentCompactionEpoch++
+    this.cEpoch++
     if (status === 'started') {
-      if (!this.inProgress || this.inProgress.threadId !== threadId) {
-        this.resolveInProgress('session_replaced')
-        this.inProgress = {
+      if (this.active?.threadId !== threadId) {
+        this.resolveActive('session_replaced')
+        this.active = {
           threadId,
-          trigger,
-          ownedByCubit: this.manualCompactionInFlight && trigger === 'manual',
+          owned: this.manual && trigger === 'manual',
           settled: Promise.withResolvers<NativeCompactionWaitResult>()
         }
       }
       return true
     }
-    this.lastInstructions = undefined
-    if (this.inProgress?.threadId === threadId) {
-      this.resolveInProgress(status)
-    }
+    this.prevInstr = undefined
+    if (this.active?.threadId === threadId) this.resolveActive(status)
     return true
   }
 
-  /**
-   * Holds a Turn dispatch until an observed in-progress native compaction completes, fails,
-   * cancels, or hits the missed-event timeout. Rejects immediately if `signal` aborts.
-   */
-  async waitForNativeCompaction(
+  async waitForNative(
     threadId: string,
     signal: AbortSignal,
-    timeoutMs = this.defaultWaitTimeoutMs
+    timeoutMs = this.waitMs
   ): Promise<NativeCompactionWaitResult> {
     if (signal.aborted) throw new UserFacingError('Conversation Turn was cancelled.')
-    const active = this.inProgress
-    if (!active || active.threadId !== threadId || active.ownedByCubit) return 'idle'
-
+    const active = this.active
+    if (!active || active.threadId !== threadId || active.owned) return 'idle'
     let timer: ReturnType<typeof setTimeout> | undefined
-    const outcome = await new Promise<NativeCompactionWaitResult>((resolve, reject) => {
-      const cleanup = (): void => {
-        if (timer) clearTimeout(timer)
-        timer = undefined
+    return await new Promise<NativeCompactionWaitResult>((resolve, reject) => {
+      const done = (): void => {
+        clearTimeout(timer)
         signal.removeEventListener('abort', onAbort)
       }
       const onAbort = (): void => {
-        cleanup()
+        done()
         reject(new UserFacingError('Conversation Turn was cancelled.'))
       }
       signal.addEventListener('abort', onAbort, { once: true })
       timer = setTimeout(() => {
-        cleanup()
-        if (this.inProgress === active) {
-          this.currentCompactionEpoch++
-          this.inProgress = undefined
+        done()
+        if (this.active === active) {
+          this.cEpoch++
+          this.active = undefined
           active.settled.resolve('timed_out')
         }
         resolve('timed_out')
       }, timeoutMs)
-      timer.unref()
-      void active.settled.promise.then((result) => {
-        cleanup()
-        resolve(result)
+      void active.settled.promise.then((res) => {
+        done()
+        resolve(res)
       })
     })
-    return outcome
   }
 
-  /**
-   * Runs Cubit-requested native manual compaction via `compactThread`, coordinating with observed
-   * events so a missed terminal event never leaves the session stuck.
-   */
-  async runManualCompaction(
+  async readContext(
     process: AgentRuntimeProcess,
-    request: ThreadContextRequest,
+    req: ThreadContextRequest,
+    signal: AbortSignal
+  ): Promise<ThreadContext | null> {
+    if (typeof process.readContext !== 'function') return null
+    try {
+      return await process.readContext(req, signal)
+    } catch (error) {
+      if (signal.aborted) throw error
+      return null
+    }
+  }
+
+  async compact(
+    process: AgentRuntimeProcess,
+    req: ThreadContextRequest,
     signal: AbortSignal
   ): Promise<CompactionOutcome> {
     if (signal.aborted) return { status: 'cancelled' }
     if (typeof process.compactThread !== 'function') return { status: 'unsupported' }
-    this.manualCompactionInFlight = true
-    this.currentCompactionEpoch++
+    this.manual = true
+    this.cEpoch++
     try {
-      const outcome = await process.compactThread(request, signal)
-      if (outcome.status === 'completed') {
-        this.lastInstructions = undefined
-      }
-      return outcome
+      const res = await process.compactThread(req, signal)
+      if (res.status === 'completed') this.prevInstr = undefined
+      return res
     } catch (error) {
-      if (signal.aborted) return { status: 'cancelled' }
-      return {
-        status: 'failed',
-        message: error instanceof Error && error.message ? error.message : 'Compaction failed.'
-      }
+      return signal.aborted
+        ? { status: 'cancelled' }
+        : {
+            status: 'failed',
+            message: error instanceof Error && error.message ? error.message : 'Compaction failed.'
+          }
     } finally {
-      this.manualCompactionInFlight = false
-      this.currentCompactionEpoch++
-      if (this.inProgress?.threadId === request.threadId && this.inProgress.ownedByCubit) {
-        this.resolveInProgress('completed')
-      }
+      this.manual = false
+      this.cEpoch++
+      if (this.active?.threadId === req.threadId && this.active.owned)
+        this.resolveActive('completed')
     }
   }
 
-  /**
-   * Computes the instruction text that is NOT already accounted for in `used` tokens on this
-   * thread. A fresh session includes both custom and Cubit method instructions; a resumed session
-   * only counts developer instructions that are new or grew since the previous Turn on this thread.
-   */
-  incrementalInstructions(
+  pendingInstructions(
     threadId: string | null,
     developerInstructions: string | undefined,
-    hasExistingSession: boolean
+    existing: boolean
   ): string {
     const custom = developerInstructions ?? ''
-    if (!hasExistingSession) {
-      return [custom, cubitMethodInstructions].filter(Boolean).join('\n\n')
-    }
+    if (!existing) return [custom, cubitMethodInstructions].filter(Boolean).join('\n\n')
     if (!custom) return ''
-    if (this.lastInstructions && this.lastInstructions.threadId === threadId) {
-      if (this.lastInstructions.developerInstructions === custom) return ''
-      const deltaChars = custom.length - this.lastInstructions.developerInstructions.length
-      if (deltaChars > 0 && custom.startsWith(this.lastInstructions.developerInstructions)) {
-        return custom.slice(this.lastInstructions.developerInstructions.length)
-      }
+    if (this.prevInstr?.threadId === threadId) {
+      if (this.prevInstr.text === custom) return ''
+      if (custom.startsWith(this.prevInstr.text)) return custom.slice(this.prevInstr.text.length)
     }
     return custom
   }
 
-  recordSentInstructions(threadId: string, developerInstructions: string | undefined): void {
-    this.lastInstructions = {
-      threadId,
-      developerInstructions: developerInstructions ?? ''
-    }
+  noteInstructions(threadId: string, developerInstructions: string | undefined): void {
+    this.prevInstr = { threadId, text: developerInstructions ?? '' }
   }
 
-  /** Invalidates prepared context snapshots without cancelling in-progress compaction on the same thread. */
   invalidatePrepared(): void {
-    this.currentSessionEpoch++
-    this.lastInstructions = undefined
+    this.sEpoch++
+    this.prevInstr = undefined
   }
 
-  /** Invalidates all prepared context and in-progress compaction tracking after session change. */
   resetSession(): void {
-    this.currentSessionEpoch++
-    this.lastInstructions = undefined
-    this.resolveInProgress('session_replaced')
+    this.sEpoch++
+    this.prevInstr = undefined
+    this.resolveActive('session_replaced')
   }
 
-  /** Unblocks any waiting sends when the underlying runtime process exits. */
   processStopped(): void {
-    this.currentCompactionEpoch++
-    this.resolveInProgress('process_stopped')
+    this.cEpoch++
+    this.resolveActive('process_stopped')
   }
 
   dispose(): void {
     this.resetSession()
   }
 
-  private resolveInProgress(result: NativeCompactionWaitResult): void {
-    const active = this.inProgress
-    if (!active) return
-    this.inProgress = undefined
-    active.settled.resolve(result)
+  private resolveActive(res: NativeCompactionWaitResult): void {
+    const cur = this.active
+    if (!cur) return
+    this.active = undefined
+    cur.settled.resolve(res)
   }
 }

@@ -36,14 +36,14 @@ export interface PreparedTurnDispatch {
   readonly request: TurnRequest
   readonly connection: RuntimeConnection
   readonly threadId: string
-  readonly hasExistingSession: boolean
-  readonly expectedTarget: ConversationModelTarget | null
-  readonly sessionEpoch: number
+  readonly existing: boolean
+  readonly target: ConversationModelTarget | null
+  readonly epoch: number
   readonly input: RuntimeInput[]
   readonly skills: readonly (ConversationSkill & { path: string })[]
   context: ThreadContext
   pending: ContextBudgetEstimate
-  readonly computePendingBudget: (hasExistingSession: boolean) => ContextBudgetEstimate
+  readonly budget: (existing: boolean) => ContextBudgetEstimate
 }
 
 type RequestId = number | string
