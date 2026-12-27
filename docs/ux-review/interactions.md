@@ -606,55 +606,55 @@ Research opens a discussion path. The human answer and its edit dialog remain di
 
 Manually saving findings is optional. Generation produces a draft that can be edited before review. [Details](ideas.md#idea-08-generate-or-write)
 
-**Your notes** — Check contributing discussion and message counts before generating. Switching the active chat must preserve the chosen sources. See [IDEA-03](ideas.md#idea-03-discuss).
+**Your notes** — Check contributing discussion and message counts before generating. Switching the active chat must preserve the chosen sources. See [IDEA-03](ideas.md#idea-03-discuss). Approved in [IDEA-08](ideas.md#idea-08-generate-or-write). Open the workspace without triggering a request. Generate explicitly, edit during generation and apply only selected changes. Verify that applying a proposal neither saves a numbered revision nor marks it reviewed.
 
 ### IDEA-10 · Edit requirements, save and select two revisions.
 
 A changed draft creates a numbered revision. The comparison shows the selected earlier and later versions. [Details](ideas.md#idea-09-save-and-compare)
 
-**Your notes** —
+**Your notes** — Approved in [IDEA-09](ideas.md#idea-09-save-and-compare). Save an incomplete working draft without creating a revision. Create one deliberately after validation. Compare live changes with the reviewed baseline, restore one criterion and verify historical approvals and accepted inputs stay intact.
 
 ### IDEA-11 · Attempt review after changing a question.
 
 The review control can require an updated saved draft. Approval applies to a particular revision. [Details](ideas.md#idea-10-review-specification)
 
-**Your notes** —
+**Your notes** — Approved in IDEA-10. Approve the exact revision for drafting. Verify no provider, Work Item or Run starts. Recheck if the revision changed.
 
 ### IDEA-12 · Generate a breakdown and navigate tickets with the arrows.
 
 One ticket is in focus. Hover shows its ID. Previous and Next stop at the ends. [Details](ideas.md#idea-11-draft-tickets)
 
-**Your notes** —
+**Your notes** — Approved in IDEA-11. Use the outline or keyboard to locate a stable ticket ID. Switching views preserves unfinished work. Test manual drafting offline.
 
 ### IDEA-13 · Enter editing and split or merge a ticket.
 
 Merge requires a destination. Removing the only ticket is unavailable. Finishing editing and saving are separate controls. [Details](ideas.md#idea-11-draft-tickets)
 
-**Your notes** —
+**Your notes** — Approved in IDEA-11. Distinguish Duplicate from Split. Preview reassigned criteria and dependencies before a merge, then undo and verify identities and focus.
 
 ### IDEA-14 · Change references, exclusions, blockers or coverage and refresh the preview.
 
 The preview reflects draft coverage. Validation errors can prevent review. [Details](ideas.md#idea-12-coverage)
 
-**Your notes** —
+**Your notes** — Approved in IDEA-12. Remove a prerequisite, inspect the affected chain and repair a missing criterion. A stale preview or unexplained gap cannot pass approval.
 
 ### IDEA-15 · Review a breakdown and create its local batch.
 
 A Project is required. The batch creates linked local work and locks editing of that breakdown. Reconciliation is available afterward. [Details](ideas.md#idea-13-approve-and-materialize)
 
-**Your notes** —
+**Your notes** — Approved in IDEA-13. Preview the Project and exact count. Retry after a lost response and inspect the same IDs. Verify missing records before proposing repair. Publish separately.
 
 ### IDEA-16 · Review a newer Specification after work has been accepted.
 
 Unstarted work can adopt a changed input. Started work has a follow-up path. [Details](ideas.md#idea-14-change-accepted-scope)
 
-**Your notes** —
+**Your notes** — Approved in IDEA-14. Compare accepted and reviewed scope. Inspect plan invalidation before adoption. Keep a started Run intact and preview a linked follow-up.
 
 ### IDEA-17 · Archive an Idea, open Archived ideas and reopen it.
 
 Archived content remains accessible with editing restricted. Reopen returns it to active use. [Details](ideas.md#idea-15-archive-and-return)
 
-**Your notes** —
+**Your notes** — Approved in IDEA-15. Inspect active discussions and downstream work. Archive without cancelling linked Runs. Restore the same draft and location without restarting jobs.
 
 ## Conversations and execution
 

@@ -495,102 +495,471 @@ See [workflow recovery examples](execution.md#automatic-compaction-across-workfl
 
 ## IDEA-08 Generate or write
 
-**Today** — Open the specification editor, choose the stage model and generate when eligible. Pending work offers cancellation. Dirty edits prevent generation. Edit problem, intended behavior, constraints, non-goals and repeatable requirements with one acceptance criterion per line. [Trace](evidence/ideas.md#ideaspecificationtsx)
+**Today** — First-draft entry requires a completed Turn and a discussion within the byte limit. Opening the active Specification view can [start generation automatically](../../src/renderer/src/components/ideas/useSpecificationGeneration.ts) once discussions are idle. New completed Turns can trigger replacement of an unedited, unsaved AI proposal. Manual edits block generation. The stage model selector and **Cancel generation** are available in the workspace.
 
-**Possible problem** — A generated document can appear authoritative before anyone checks it. Removing a requirement may affect later references.
+**Editor today** — Edit the problem, intended behavior, requirements, constraints, non-goals and evidence. At least one requirement must remain. [The form](../../src/renderer/src/components/ideas/ideaForms.ts) splits criteria at line breaks. Requirements have internal IDs but display position numbers. [Preview](../../src/renderer/src/components/ideas/SpecificationDocument.tsx) groups source messages at the end. [Editor controls](evidence/ideas.md#ideaspecificationtsx)
 
-**Option** — Mark generated content as draft, show source messages and preview removed references before applying changes.
+**Possible problem** — Opening the editor can consume provider allowance before the user chooses a model. A replacement draft can hide useful earlier wording. An authoritative-looking requirement may lack support, and removing one can leave decisions or tickets without coverage.
 
-**Your decision** —
+**Option** — Make generation explicit. Let users write locally, inspect evidence and apply selected AI changes to a protected working draft.
 
-**Discussion decision** — Offer Review sources before generation. Changing the visible discussion preserves explicit source choices. See [IDEA-03](#idea-03-discuss).
+**Your decision** — Approved. Support conversational, document, structured and hybrid workflows. Prioritize writing and refining the same draft with selective AI assistance. Keep proposal acceptance, saving a revision and formal review separate.
 
-**Related compaction decision** — [IDEA-04](#idea-04-evidence-budget) removes the aggregate discussion gate. Preserve edits and revision history through generation, check coverage before approval and keep manual drafting available offline.
+### Start a Specification
+
+- **IDEA-08a · Open** — Opening the workspace never starts a provider request. Show creation choices or resume the existing draft.
+- **IDEA-08b · Choose** — Offer **Generate with AI**, **Write manually**, **Start from decisions** and **Import existing document**.
+- **IDEA-08c · Write offline** — Always allow manual drafting for editable Ideas, including without discussion, a provider, connectivity or quota, after failure and with extensive history.
+- **IDEA-08d · Outline** — Locally assemble the objective, decisions, constraints, non-goals and unresolved questions with source links. Leave missing criteria editable and put ambiguous material under **Awaiting organization**.
+- **IDEA-08e · Generate quickly** — Offer an explicit **Quick generate** action using visible saved defaults and the chosen source scope.
+- **IDEA-08f · Select** — Show the effective provider and model before sending. Allow a per-request choice without changing defaults.
+
+### Review generation inputs
+
+- **IDEA-08g · Preview** — Show contributing discussions, eligible messages, decisions, findings, answered and open questions, rejected alternatives and the base revision. Explain what still blocks formal review.
+- **IDEA-08h · Select sources** — **Review sources** exposes inclusions, exclusions and their effect. Preserve choices across chat switches. Excluding a discussion leaves adopted scope intact while respecting restrictions on the original evidence. See [IDEA-03](#idea-03-discuss).
+- **IDEA-08i · Respect authority** — Use adopted decisions, confirmed answers, constraints and explicit human corrections within scope. Treat research as evidence. Keep rejected and deferred alternatives outside current commitments, unanswered questions open and unaccepted suggestions separate.
+- **IDEA-08j · Resolve conflicts** — Show conflicting records side by side with their sources. Allow unaffected work to continue. Require human resolution of material contradictions before approval.
+
+### Request and apply amendments
+
+- **IDEA-08k · Scope** — Offer complete generation, incremental updates from recent discussions or decisions, and targeted changes for selected text or missing coverage.
+- **IDEA-08l · Focus** — Generate one section or suggest acceptance criteria for one requirement. Let users select and edit individual criteria before applying them.
+- **IDEA-08m · Protect edits** — Allow requests against the current unsaved draft. Capture the request’s starting version and keep the user’s work recoverable without forcing a save or discard.
+- **IDEA-08n · Compare** — Present amendments as a separate diff showing additions, edits, removals and changed links against the starting version.
+- **IDEA-08o · Apply** — Accept, reject or edit individual changes. Offer explicit bulk acceptance of non-conflicting changes, review of remaining items and discard of the proposal alone.
+- **IDEA-08p · Reconcile** — Detect edits made during generation. For overlapping changes offer **Keep mine**, **Use proposal** or **Compare and merge**. Preserve both versions until resolved.
+- **IDEA-08q · Retain** — Never silently replace a proposal, even if unedited. Retain the previous one until explicit replacement or discard.
+- **IDEA-08r · Notify** — Count new messages, decisions and resolved questions. Offer **Review changes**, **Update proposal** and **Dismiss**. Optional automatic preparation is off by default and respects provider usage preferences.
+
+### Edit one structured document
+
+- **IDEA-08s · Navigate** — Provide independently collapsible outline and details panels around the editor. Selecting a requirement reveals its evidence, decisions, questions and linked work.
+- **IDEA-08t · Switch views** — Offer **Document** for inline editing, **Structured** for fields and relationships, and **Markdown** for direct text editing.
+- **IDEA-08u · Synchronize** — Use one authoritative structured Specification. Preserve formatting, unsaved edits, IDs, criteria, evidence and relationships across views.
+- **IDEA-08v · Recover Markdown** — Keep incomplete or ambiguous input, explain conversion errors at their location and protect the last valid structure. Never silently drop metadata.
+- **IDEA-08w · Separate criteria** — Give each acceptance criterion its own multiline editor. A line break within it stays part of that criterion.
+- **IDEA-08x · Organize criteria** — Support drag and keyboard reordering, duplication, deletion with undo, bulk list paste and optional Given/When/Then formatting.
+- **IDEA-08y · Verify** — Provide stable criterion IDs such as AC-012, evidence and requirement links. Distinguish an agent’s assessment from automated test results and human verification.
+- **IDEA-08z · Identify** — Expose stable requirement IDs such as R-014. Keep IDs through edits, regeneration, reordering and removal of neighboring records.
+- **IDEA-08aa · Manage** — Copy links, cite requirements in discussion, search by ID, move between sections, reorder and duplicate with fresh IDs.
+- **IDEA-08ab · Restructure** — Support splitting, merging and superseding. Preview where criteria and references move and keep historical links navigable.
+- **IDEA-08ac · Undo** — Remove routine unreferenced draft items immediately with **Undo**.
+- **IDEA-08ad · Inspect impact** — Before consequential manual or AI removal, show affected decisions, criteria, tickets and Work Items. Offer removal from this draft, replacement, deferral or supersession. Preserve historical revisions and accepted inputs. See [IDEA-06](#idea-06-decide).
+
+### Verify evidence and scope
+
+- **IDEA-08ae · Trace** — Expand a requirement to see related decisions, questions, relevant passages and links to the original messages.
+- **IDEA-08af · Attribute** — Distinguish human authorship, adoption, research support, AI proposals, missing evidence and conflicts. Show actual provenance without invented confidence scores.
+- **IDEA-08ag · Separate proposals** — Keep AI additions outside agreed requirements until accepted. Flag conflicts with rejected scope and offer rejection, discussion or conflict review.
+- **IDEA-08ah · Summarize** — After generation, link counts of supported requirements, additional proposals, conflicts and uncovered decisions to the affected records. Check actual behavior against decisions, beyond the presence of IDs.
+
+### Follow progress and recover
+
+- **IDEA-08ai · Report** — Show provider, model, elapsed time and observable stages such as evidence processing, drafting and coverage checks. Use measured counts when available and indeterminate progress otherwise.
+- **IDEA-08aj · Continue in background** — Allow navigation and tab closure while generation continues. Return to the proposal via [Inbox](navigation.md#nav-08-inbox-and-account) with a summary of outstanding issues.
+- **IDEA-08ak · Detect changes** — Flag source changes during generation. Identify affected inputs and compare against the latest state before applying results.
+- **IDEA-08al · Resume** — Follow [IDEA-04](#idea-04-evidence-budget) for provider-native compaction and checkpoint recovery. Show completed and remaining work. Offer resume, authorized provider handoff, review of incomplete results or manual continuation. Keep partial results clearly unreviewed.
+- **IDEA-08am · Stop safely** — Distinguish stopping with progress retained, discarding the proposal and returning to the earlier working draft. Keep original edits safe in every path.
+
+### Templates and exchange
+
+- **IDEA-08an · Customize** — Offer Minimal, Standard feature, UI/UX change, Technical architecture, Integration, Bug investigation and Custom templates. Tailor sections, guidance, questions and checks while retaining common requirements and criteria.
+- **IDEA-08ao · Default** — Support Project-level template defaults with a per-Specification choice.
+- **IDEA-08ap · Import** — Accept one or more Markdown files, pasted text, authorized Project documents and existing exports. Keep ordinary Markdown parsing local and AI interpretation optional.
+- **IDEA-08aq · Map** — Preview sections, candidate requirements, unanswered questions, ambiguous mappings and unconfirmed decisions. Allow correction before importing as a draft.
+- **IDEA-08ar · Export** — Offer Markdown, structured JSON, copy as Markdown and copying selected requirements. Select IDs, evidence, decisions, questions, criteria and revision metadata. Preview and exclude sensitive excerpts before sharing. Consider PDF later.
+- **IDEA-08as · Publish** — Require explicit repository publication with a path and change preview. Identify the authoritative record and compare external edits before reconciliation.
+
+### Discuss and validate
+
+- **IDEA-08at · Discuss selection** — Open a contextual discussion for selected text or requirements. Explain evidence, explore removal, improve criteria or propose restructuring. Revise the proposal conversationally and review the diff before applying authorized changes.
+- **IDEA-08au · Check quality** — Continuously validate required fields, criteria, IDs, references, blockers and missing links locally. Offer configurable or on-demand AI checks for ambiguity, overlap, contradictions, missing edge cases and unsupported assumptions.
+- **IDEA-08av · Preserve authority** — Keep AI warnings advisory. Explain each issue and offer improvement, discussion or dismissal. Distinguish confirmed approval blockers from suggestions. Generation and applying edits never grant formal review.
+
+### Examples to verify
+
+1. Open a new Idea offline without a discussion. Write a shortcut requirement and preview it. Create a separate outline from decisions and verify neither action calls a provider.
+2. Exclude the future-features chat, switch discussions and generate. Keep an adopted UTC constraint without sharing excluded passages. Flag proposed email delivery against its rejection.
+3. Request criteria for R-014, edit the same requirement while waiting and receive a conflicting proposal. Merge one criterion, reject another and verify unrelated sections and the original edits survive.
+4. Move a multiline Given/When/Then criterion through all three editor views. Introduce invalid Markdown, recover it and verify AC-012, its evidence and R-014 remain linked.
+5. Ask AI to merge two requirements referenced by completed work. Inspect moved criteria, missing coverage and downstream impact. Discard the proposal and verify earlier revisions and Work Items remain unchanged.
+6. Close the tab during generation, change a source and encounter quota exhaustion. Return through Inbox, inspect partial work and review sharing permissions before switching providers. Verify stale output cannot overwrite the draft.
+7. Import two Markdown files with unconfirmed decisions. Correct the mapping, export selected requirements without sensitive evidence and cancel repository publication at the preview. Verify no file was written to the repository.
 
 ## IDEA-09 Save and compare
 
-**Today** — Edit mode, save draft and reload are separate controls. Saving produces numbered revisions subject to validation. Earlier and later selectors compare revisions. The document includes source messages. Reload can replace local edits. [Trace](evidence/ideas.md#specificationcomparisontsx)
+**Today** — Preview changes the display. **Save draft** validates and creates a numbered revision when content, questions or adopted decision snapshots differ. [Saving](../../src/main/ideas/ideaChanges.ts) rejects a stale base. [Reload](../../src/renderer/src/components/ideas/useSpecificationDraft.ts) can replace local edits.
 
-**Possible problem** — Finishing editing can feel like saving. Comparing arbitrary revisions can obscure which is currently reviewed.
+**Comparison today** — [Compare saved revisions](evidence/ideas.md#specificationcomparisontsx) defaults to the two latest saved revisions. Both selectors allow any saved revision, including the same one twice. The comparison matches requirements by ID, highlights text changes and shows source links. It cannot show the edits a reload would discard.
 
-**Option** — Keep the revision number and dirty state beside the editor. Default comparison to last reviewed versus current. Confirm destructive reload with a diff.
+**Possible problem** — Frequent saves clutter history. A wording correction between the latest two drafts can hide substantial changes since review. The newest draft can differ from what agents are implementing.
 
-**Related decision** — Several views of the same draft contribute to a single saved revision. Historical comparisons stay independent. See [NAV-12](navigation.md#nav-12-two-views-of-one-record).
+**Option** — Save ongoing work locally, deliberately record milestones and compare against the version relevant to the task. Preview loss before reloading or restoring.
 
-**Your decision** —
+**Your decision** — Approved. **Save** persists the working draft. **Create revision** records a historical snapshot. **Mark reviewed** applies to one specific revision. None of these actions changes accepted implementation inputs.
 
-**Related decision** — Automatically recovering unfinished Specification edits must never create a numbered revision. See [NAV-14](navigation.md#nav-14-leaving-a-draft).
+### Save work and create revisions
 
-**Decision history** — Compare the exact decision versions used by each revision and highlight later additions, edits and withdrawals. See [IDEA-06](#idea-06-decide).
+- **IDEA-09a · Preserve** — Retain immutable numbered Specification snapshots. Keep prior content accessible when later versions are edited, reviewed or restored.
+- **IDEA-09b · Separate** — Distinguish crash recovery, the persistent working draft and deliberate historical revisions. Reconnect recovered work once under [NAV-14](navigation.md#nav-14-leaving-a-draft).
+- **IDEA-09c · Autosave** — Save the working draft locally by default after a short idle period. Neither autosave nor recovery creates revisions, approves work, starts AI, generates tickets, changes Work Items or publishes externally.
+- **IDEA-09d · Save now** — Offer immediate local saving through **Save** and configurable Ctrl+S or its platform equivalent. Switching between editing and preview leaves the save policy unchanged.
+- **IDEA-09e · Allow incomplete work** — Preserve unfinished sentences, invalid Markdown, missing criteria and unresolved questions through restart or update. Apply revision validation at creation and review gates at approval.
+- **IDEA-09f · Report** — Keep the base revision and Unsaved, Saving, Saved locally with time or Save failed visible. On failure retain edits, offer **Retry** and **Export draft**, and keep newer edits marked unsaved.
+- **IDEA-09g · Record** — **Create revision** deliberately records the validated working draft once. Keep the new revision unreviewed.
+- **IDEA-09h · Preview** — Before creation show changes since the base, including requirements, criteria, decisions and resolved questions. Offer **Review changes** and **Cancel** without losing the draft.
+- **IDEA-09i · Describe** — Allow an optional revision title and description explaining why the change was made.
+- **IDEA-09j · Summarize** — Generate local change counts and a fallback title. Request AI wording only through an explicit action.
+- **IDEA-09k · Deduplicate** — Avoid duplicate revisions for an unchanged snapshot. Explain when there are no changes to record.
+
+### Choose what to compare
+
+- **IDEA-09l · Label** — Show the working draft and its base, latest numbered revision, last reviewed revision and accepted delivery scope separately. Make each directly accessible.
+- **IDEA-09m · Trace execution** — Identify the accepted revision for each Work Item and Run, including mixed revision sets. Flag newer specifications without implying existing work used them.
+- **IDEA-09n · Default** — Compare last reviewed with the working draft by default. Without a review, use the latest relevant saved baseline. Fall back to the previous distinct revision when appropriate.
+- **IDEA-09o · Choose** — Offer reviewed versus latest, previous versus latest, accepted delivery scope versus working draft, saved versus working changes and custom historical pairs.
+- **IDEA-09p · Orient** — Prevent self-comparison, explain when no baseline exists and label the direction explicitly when reversing sides. Distinguish identical content in two different revisions from selecting one revision twice.
+- **IDEA-09q · Inspect current edits** — Include the live working draft, even before local saving completes. Show what would be lost and allow reverting one change or section.
+
+### Read the differences
+
+- **IDEA-09r · Summarize** — Pair textual differences with clickable structured counts for additions, changes, removals and movements.
+- **IDEA-09s · Follow identity** — Identify moves without content changes. Show split, merge and supersession relationships using the stable IDs agreed in [IDEA-08](#idea-08-generate-or-write).
+- **IDEA-09t · Compare records** — Compare criteria individually, exact [decision versions](#idea-06-decide), withdrawals, answer revisions, reopened questions, blocker flags and added or removed evidence.
+- **IDEA-09u · Switch layout** — Offer side-by-side, unified and changes-only views. Align corresponding records and allow collapsing unchanged sections.
+- **IDEA-09v · Navigate** — Provide synchronized scrolling, previous and next change commands and a current position such as “3 of 12.”
+- **IDEA-09w · Filter** — Search differences, filter by change type and optionally ignore formatting-only edits without changing stored content.
+- **IDEA-09x · Make accessible** — Pair color with symbols and textual change labels. Support keyboard navigation and meaningful screen reader descriptions.
+- **IDEA-09y · Open independently** — Open comparisons in tabs, other groups or floating windows. Keep selected revisions, filters and scroll position local to each view.
+- **IDEA-09z · Explain on request** — Keep normal comparisons local. Offer optional AI explanations and follow-up questions about user impact, technical consequences, risks, missing scope and likely follow-up work.
+- **IDEA-09aa · Cite** — Link each AI assertion to its underlying changes. Make interpretation and uncertainty visible.
+
+### Restore, reload and resolve conflicts
+
+- **IDEA-09ab · Restore** — Open any revision read-only. **Restore as draft** brings historical content into the working draft based on the latest revision. Retain the origin and intervening history. Create the next revision only on request.
+- **IDEA-09ac · Restore selectively** — Restore a requirement, criterion, passage, section, evidence reference, constraint or non-goal while preserving unrelated edits.
+- **IDEA-09ad · Assess impact** — Preview affected records, lost edits, conflicts with current decisions and downstream work before applying restoration.
+- **IDEA-09ae · Protect scope** — Never automatically restore old approvals, reverse current decisions, reopen questions, alter execution, delete work or update external tasks. Review those effects separately.
+- **IDEA-09af · Synchronize** — Share one live working draft across views and windows under [NAV-12](navigation.md#nav-12-two-views-of-one-record). Reflect save results everywhere and record simultaneous requests for the same snapshot only once.
+- **IDEA-09ag · Guard** — Detect stale saves and retain local edits. Require explicit confirmation before destructive reload or discard.
+- **IDEA-09ah · Preview incoming work** — Show the common base, local changes and newer revision before reload. Offer **Compare**, **Merge changes** and clearly labeled **Discard my changes**.
+- **IDEA-09ai · Merge** — Compare base, local and incoming versions. Propose combining independent edits. For overlaps offer **Keep mine**, **Use incoming** or **Edit manually**. Optional AI analysis cannot settle conflicting requirements.
+- **IDEA-09aj · Recover** — Preserve a recoverable draft before potentially destructive operations. Respect the recovery window and explicit discard rules in NAV-14.
+- **IDEA-09ak · Undo and redo** — Support structural edits, reordering, merges, removals and restoration alongside text edits. Undo a batch of AI amendments as one operation. Undo affects the working draft only.
+
+### Browse history and explore alternatives
+
+- **IDEA-09al · Browse** — Provide a searchable, filterable history panel. Open, open to the side, compare, restore, copy a link or export from each entry.
+- **IDEA-09am · Attribute** — Show number, title, description, date, review state, change counts, source selection, parent revision and linked work. Record manual, AI, import or restoration origins and provider, model and method where applicable.
+- **IDEA-09an · Reference** — Provide stable revision links and optional milestone labels such as “MVP scope.” Allow comparison by label. Labeling grants no approval.
+- **IDEA-09ao · Explore** — Create lightweight named alternatives from a revision or working draft. Preserve their baseline and edit or generate each independently of the main draft.
+- **IDEA-09ap · Incorporate** — Compare alternatives with each other or the main draft. Apply selected changes, archive or discard alternatives. Require explicit promotion, review and delivery acceptance before implementation.
+- **IDEA-09aq · Preserve provenance** — Preserve exact historical versions of requirements, criteria, decisions, constraints, questions, answers and supporting passages through snapshots or reliable versioned references, subject to privacy, deletion and retention choices.
+- **IDEA-09ar · Explain gaps** — Identify unavailable evidence and why it is missing when known. Never silently substitute newer material.
+
+### Connect revisions to delivery
+
+- **IDEA-09as · Compare scope** — Locally compare current requirements with accepted inputs, linked Work Items and Run status. Show missing work, changed scope and relevant commits or pull requests where available. Offer inspection or a proposed follow-up.
+- **IDEA-09at · Verify on demand** — **Verify against implementation** explicitly requests investigation of the authorized repository, tests and implementation evidence against the selected revision.
+- **IDEA-09au · Distinguish evidence** — Report Work Item completion, agent assessment, test results and human verification separately. Link results back to criteria, requirements and original decisions.
+- **IDEA-09av · Scale review** — Offer expedited inspection of clearly editorial changes. Flag behavioral changes, altered criteria, removals and evidence changes for appropriate reassessment. AI classification remains advisory.
+- **IDEA-09aw · Review independently** — Retain historical review status. Require explicit human review for each new revision, even when only spelling changed.
+- **IDEA-09ax · Retrieve** — Reference exact revisions and requirements in Conversations and agent prompts. Resolve authorized references after compaction and keep the accepted Run baseline distinct from later drafts.
+
+### Examples to verify
+
+1. Save a partially written criterion repeatedly, restart and recover the same draft. Complete it and create revision 4. Verify repeated saves and an unchanged submission produce no extra revisions.
+2. With revision 2 reviewed, revision 3 adding offline support and revision 4 correcting spelling, open Compare. Verify the default includes offline support. Switch to previous versus latest to isolate the correction.
+3. Move R-004, split R-014 and change one criterion. Inspect each change without color. Restore only that criterion and undo the restoration without altering saved history.
+4. Restore revision 3 over a draft based on revision 5. Inspect current decision conflicts. Create revision 6 with revision 3 recorded as its source. Verify revisions 4 and 5, approvals and active Runs are untouched.
+5. Recover a stale window with a 90-day retention edit against a 30-day base and a newer 60-day revision. Compare all three, resolve manually and verify the earlier working copy remains recoverable.
+6. Compare two alternative briefings. Take only the historical usage requirements from one and undo the batch. Confirm neither alternative changes delivery scope.
+7. Ask why reset warnings are missing from a Run accepted against revision 4. Trace their introduction in revision 5. Verify the answer distinguishes a scope difference from an implementation failure.
 
 ## IDEA-10 Review specification
 
-**Today** — Review acts on a particular revision. Unresolved blockers, changed questions, pending requests and archival constrain progression. A reviewed Specification makes breakdown generation possible. [Trace](evidence/ideas.md#ideaspecificationtsx)
+**Today** — **Review specification** opens the same workspace as **Open specification**. **Mark reviewed** records a timestamp on the latest saved revision. Unsaved changes, pending drafting, an archived Idea, open blockers, changed questions or an older view can prevent review. [The backend](../../src/main/ideas/ideaChanges.ts) also checks for withdrawn referenced decisions. [Controls](evidence/ideas.md#ideaspecificationtsx)
 
-**Possible problem** — Review may be interpreted as permission to start execution.
+**Possible problem** — “Reviewed” can mean “I read this” or “start building.” A revision can still carry a review timestamp after its supporting answers change. A new adoption alone can escape the [current stale check](../../src/main/ideas/specificationIsStale.ts).
 
-**Option** — Show “Approve revision for ticket drafting” with the exact revision and next step. Keep generation separate.
+**Option** — Let users inspect the exact revision and its remaining issues, then explicitly approve it for ticket drafting. Keep all later actions separate.
 
-**Related Inbox decision** — Link pending Specification decisions from [Inbox](navigation.md#nav-08-inbox-and-account) to the precise revision and its blockers.
+**Your decision** — Approved. Approval names one immutable revision and authorizes drafting proposals from that scope. It never initiates generation, creates work, publishes or starts execution.
 
-**Your decision** —
+### Enter review
 
-**Question resolution** — [IDEA-07](#idea-07-resolve-questions) requires a linked readiness checklist and assessment of material answer changes. Optional administrative changes alone should not require another revision.
+- **IDEA-10a · Open** — Use **Open Specification** for reading and **Review revision 4** for a focused review showing scope, changes and outstanding issues. Neither grants approval.
+- **IDEA-10b · Identify** — Pin the Idea, revision, review status, creation date and latest reviewed baseline. Distinguish the working draft and the version already used for delivery.
+- **IDEA-10c · Compare** — Default to the [IDEA-09 comparison](#idea-09-save-and-compare) against the last reviewed revision. On first review show the entire scope. Allow full document review at any time.
+- **IDEA-10d · Protect** — When the working draft differs, offer **Compare**, **Create revision** or **Keep editing**. Never approve unsaved text or silently substitute an older snapshot.
+- **IDEA-10e · Navigate** — Open a pending [Inbox](navigation.md#nav-08-inbox-and-account) request at the exact revision and first outstanding issue. If a newer revision exists, show the difference and require the current review target.
+- **IDEA-10f · Resume** — Keep position, filters and unresolved review notes per revision. Leaving review neither grants approval nor discards draft work.
+
+### Check the agreed scope
+
+- **IDEA-10g · Explain** — Show a persistent [readiness checklist](#idea-07-resolve-questions) with counts, plain-language reasons and direct links for all blockers. Keep advisory warnings and optional questions separate.
+- **IDEA-10h · Verify** — Check required fields, stable references, acceptance criteria, current decision versions, material answer changes and uncovered adopted scope. An ID alone does not establish coverage.
+- **IDEA-10i · Resolve** — Open a linked question or decision beside the affected requirement. Return to the same review point after resolution. Offer a targeted amendment and show which items need rechecking.
+- **IDEA-10j · Distinguish** — An optional icon question alone leaves the review available. A changed answer that affects offline behavior requires reassessment regardless of its original classification.
+- **IDEA-10k · Account** — Require resolution of mandatory gaps or explicit, reasoned exclusion of the relevant scope. Keep excluded material visible to later ticket drafting. Never silently waive a blocker.
+- **IDEA-10l · Advise** — Offer local checks without provider usage. Make AI analysis optional, cite the affected passage and allow dismissal of advice. AI cannot approve or impose new blockers.
+- **IDEA-10m · Scale** — Offer changes-only review for editorial updates with a full comparison available. Highlight removals, modified behavior and affected work. Require explicit human approval even for spelling fixes.
+- **IDEA-10n · Revise** — Provide **Return to editing** with optional notes anchored to stable requirement IDs. Preserve prior reviewed snapshots and carry unresolved notes forward visibly.
+
+### Approve and hand off
+
+- **IDEA-10o · Confirm** — Use **Approve revision 4 for ticket drafting** with a short summary of included requirements and exclusions. Explain exactly what becomes available. Do not require a second generic confirmation.
+- **IDEA-10p · Recheck** — Validate the same revision and material dependencies at submission. Disable duplicate submissions. If another window advances the revision, retain notes and offer comparison instead of transferring approval.
+- **IDEA-10q · Record** — Display approval time, reviewer when known and scope in history. Close the matching Inbox request only after success. On failure keep the review open with a retry path.
+- **IDEA-10r · Separate** — Offer **Draft tickets**, **View approved revision** and **Return to Idea** after approval. No provider request occurs until requested. A Project is needed later for local creation.
+- **IDEA-10s · Reassess** — Preserve historical approval while flagging outdated scope. Explain why new delivery actions need a fresh review. Keep previously accepted work bound to its original inputs.
+- **IDEA-10t · Restrict** — Archived Ideas and historical revisions remain inspectable. Explain unavailable approval actions and link to Restore or the current revision as appropriate.
+
+### Daily Briefing walkthrough
+
+1. Open revision 4 from Inbox. Resolve Q-003 with “90 days.” R-014 still says “30 days.” Show both records, amend the requirement and create revision 5. Return to its comparison before approval.
+2. Approve revision 5 with a non-blocking icon question open. Verify the approval appears in history, the Inbox entry resolves and no provider request, task or Run starts.
+3. Review revision 5 in one window while another creates revision 6. Confirm the old button cannot approve revision 6. Preserve notes and highlight the new changes.
+4. Correct a typo. Use expedited review and verify the original approval remains attached to its own revision.
 
 ## IDEA-11 Draft tickets
 
-**Today** — Choose a breakdown model, generate or cancel. Edit the ticket carousel with previous and next, add up to 100, split, merge into a selected ticket or remove when another remains. Hover for ticket ID. Finish editing, save and discard are distinct. [Trace](evidence/ideas.md#ideabreakdowntsx)
+**Today** — Choose a model, generate or cancel. Successful [generation](../../src/main/ideas/IdeaDeliveryService.ts) appends a numbered breakdown draft. Previous and Next move through a carousel. Hover reveals a ticket ID. Edit, finish editing, save and discard are distinct. The list supports up to 100 tickets. [Controls](evidence/ideas.md#ideabreakdowntsx)
 
-**Possible problem** — A long carousel hides the consequences of splitting and merging across dependencies.
+**Current mechanics** — **Split** appends a copy with a new ID and “(split)” in its title. **Remove** also removes incoming references to the deleted ticket. [Merge](../../src/renderer/src/components/ideas/breakdownForms.ts) keeps the target title, combines text and links, redirects dependencies and removes self-links.
 
-**Option** — Add a selectable outline with stable IDs, dirtiness and incoming blockers. Preview merges and restore prior structure on undo.
+**Possible problem** — A copy can look like divided work. Removing a prerequisite can make dependent work appear ready. Reviewing one ticket at a time obscures duplicate scope and misplaced criteria.
 
-**Your decision** —
+**Option** — Keep focused editing alongside a searchable outline. Preview how structural operations redistribute work, criteria and dependencies.
+
+**Your decision** — Approved. Treat the breakdown as editable ticket proposals tied to a specific reviewed Specification. Let users draft locally, request AI assistance selectively and inspect every structural change before acceptance.
+
+### Start and organize
+
+- **IDEA-11a · Enter** — Show the source revision, breakdown number and status. Explain that proposed tickets stay inside the Idea until [local creation](#idea-13-approve-and-materialize).
+- **IDEA-11b · Choose** — Offer **Write tickets**, **Start from requirements** and **Generate with AI**. Manual drafting works offline. A local outline retains requirement IDs and marks unassigned details for review.
+- **IDEA-11c · Configure** — Before AI generation show the provider, model, reviewed inputs, exclusions, prior breakdown and anticipated usage when known. Allow instructions about grouping and independently testable outcomes.
+- **IDEA-11d · Scope** — Generate the full breakdown, selected requirements or missing coverage. Preserve unrelated manual edits. Ask for a reviewable proposal when replacing existing content.
+- **IDEA-11e · Monitor** — Report stages, cancellation and errors. Keep the last editable version. If source inputs change, identify differences and reject stale application. Do not retry an uncertain write blindly.
+- **IDEA-11f · Outline** — List stable proposal IDs such as T-001, titles, unsaved edits, coverage issues and incoming blockers. Show what each ticket blocks. Search and filter without losing selection.
+- **IDEA-11g · Navigate** — Keep Previous and Next with position and total. Support keyboard navigation, direct links and opening related tickets beside the selected one. Expose IDs without requiring hover.
+- **IDEA-11h · Reorder** — Support keyboard and drag reordering. Preserve identities, links and constraints. Explain that visual order alone cannot make blocked code ready.
+
+### Edit ticket scope
+
+- **IDEA-11i · Describe** — Keep title, objective, exclusions, acceptance criteria, linked requirements and decisions together. Show source excerpts and open the exact reviewed record without losing edits.
+- **IDEA-11j · Trace** — Use stable, multiline criteria and trace each to the relevant Specification criterion where applicable. Distinguish shared requirements from duplicated work.
+- **IDEA-11k · Refine** — Offer **Discuss ticket**, **Improve criteria** and **Suggest smaller tickets**. Preview changes and evidence, then let users apply individual suggestions.
+- **IDEA-11l · Persist** — Keep an incomplete local draft, with visible saving and failure states. **Finish editing** changes the view. **Create breakdown revision** validates and snapshots the proposal. Approval remains separate.
+- **IDEA-11m · Protect** — Compare before discard, preserve recoverable edits across navigation and detect stale saves. Apply [working draft and comparison rules](#idea-09-save-and-compare) consistently.
+- **IDEA-11n · Limit** — Show current count and the 100-ticket ceiling before adding, splitting or generating. Explain the limit and offer regrouping or explicitly staged scope. Never silently omit excess requirements.
+
+### Split, merge and remove
+
+- **IDEA-11o · Duplicate** — Name the current copy behavior **Duplicate**. Give the copy a new ID, show inherited links and flag overlapping scope until reviewed.
+- **IDEA-11p · Split** — Let the user name the resulting tickets and assign objectives, exclusions, criteria, requirements and decisions to each. Flag unassigned or duplicated criteria before applying.
+- **IDEA-11q · Route** — For a split, show which prerequisites each result needs, which dependents should wait for each result and whether the results depend on one another. Preserve lineage.
+- **IDEA-11r · Merge** — Select the destination by ID and title. Preview retained identity, combined content, redundant criteria, conflicting exclusions and redirected links. Allow editing the merged result first.
+- **IDEA-11s · Validate** — Remove duplicate edges and internal self-links introduced by merging. Show any remaining cycle with a repair action. Recompute [coverage](#idea-12-coverage) for the actual result.
+- **IDEA-11t · Remove** — Before removing a referenced ticket, show affected dependents and uncovered criteria. Offer reassignment, replacement, deferral or an explicit unresolved gap. Explain the last-ticket restriction.
+- **IDEA-11u · Undo** — Treat split, merge, deletion, reordering and grouped AI changes as reversible operations. Restore ticket IDs, ordering, criteria, dependencies and focus together.
+- **IDEA-11v · Lock** — After local creation, present the accepted breakdown read-only with links to Work Items. Route future changes through [impact review](#idea-14-change-accepted-scope).
+
+### Daily Briefing walkthrough
+
+1. Open revision 5 and draft T-001 “Collect usage,” T-002 “Show trends” and T-003 “Open briefing.” Inspect the three proposals offline. No Work Item exists.
+2. Split T-001 into collection and local storage. Assign rate-limit handling to collection and retention to storage. Verify T-002 waits for storage. Undo and confirm all original links and criteria return.
+3. Merge two display tickets with conflicting offline exclusions. Resolve the wording, redirect one dependent and inspect coverage before applying.
+4. Remove storage. Warn that trends have lost a prerequisite and retention is uncovered. Undo instead of making trends appear executable.
+5. Start selective generation with 99 tickets. If the result would exceed 100, preserve the current draft and expose all remaining scope for regrouping.
 
 ## IDEA-12 Coverage
 
-**Today** — Each ticket has title, objective, exclusions, criteria, requirement and decision references and required code blockers. Set requirement coverage disposition and give a deferral or gap reason. Refresh coverage preview while editing. Validation errors block approval. [Trace](evidence/ideas.md#breakdownfieldstsx)
+**Today** — Edit requirement and decision references, exclusions, criteria, code blockers and coverage dispositions. **Refresh coverage preview** reads current form values. [Validation](../../src/shared/ideas/ideaDelivery.ts) detects invalid references, cycles and conflicting coverage. Review and creation reject gaps or missing coverage but permit explicit deferrals with reasons. [Controls](evidence/ideas.md#breakdownfieldstsx)
 
-**Possible problem** — An outdated preview or indirect blocker can be mistaken for a valid execution order.
+**Possible problem** — A ticket referencing “provider usage” can omit the offline criterion. The preview can lag behind edits. A list of direct blockers can conceal a longer chain or cycle.
 
-**Option** — Recompute after structural edits, flag stale previews and link each uncovered requirement or dependency cycle to its editor.
+**Option** — Recompute coverage and dependencies from the current proposal. Make every missing behavior and invalid relationship navigable.
 
-**Your decision** —
+**Your decision** — Approved. Show what is planned, what is deliberately postponed and what remains unresolved. Separate proposed coverage from delivery and actual verification.
 
-**Decision history** — Verify coverage from decisions to requirements before evaluating ticket coverage. Flag missing behavior even when an ID is linked. See [IDEA-06](#idea-06-decide).
+### Inspect coverage
+
+- **IDEA-12a · Trace** — Navigate from [adopted decisions](#idea-06-decide) through requirements and criteria to tickets and back. Flag missing decision-to-requirement links separately from missing ticket coverage.
+- **IDEA-12b · Summarize** — Count fully covered, partially covered, uncovered and explicitly deferred requirements separately. Show the total and the denominator. Never present deferral as delivered functionality.
+- **IDEA-12c · Inspect** — Expand R-014 to list each criterion, assigned ticket, exclusions and evidence. Show unmatched criteria and let users open the responsible editor with the relevant field focused.
+- **IDEA-12d · Share** — Allow a requirement to span multiple tickets. Count it once. Describe each ticket’s contribution and flag potential duplication without assuming shared scope is wrong.
+- **IDEA-12e · Distinguish** — A reference establishes a link. Require meaningful criterion assignments or explicit resolution of gaps. Check that exclusions do not contradict stated coverage.
+- **IDEA-12f · Update** — Recompute locally after editing fields, adding, removing, splitting, merging, undoing or changing dependencies. Show **Updating** or **Out of date** while pending. Retain manual refresh for recovery.
+- **IDEA-12g · Synchronize** — Base approval on the exact saved breakdown and reviewed Specification. Recheck at approval and creation. Never treat an earlier green preview as proof of readiness.
+- **IDEA-12h · Repair** — Offer **Link existing ticket**, **Draft missing ticket**, **Edit criteria**, **Record gap** and **Defer** at the affected requirement. Return to the same filtered list afterward.
+
+### Distinguish gaps and deferrals
+
+- **IDEA-12i · Record** — A gap is unresolved work. Preserve its reason in the draft and block approval until addressed. Allow saving incomplete local work.
+- **IDEA-12j · Defer** — Require explicit scope, reason and human confirmation. Optionally link a future Idea, date or milestone. Show who deferred it and where to reconsider it.
+- **IDEA-12k · Protect** — Resolve conflicting covered and deferred states. For partial deferral identify the exact remaining criteria or split the requirement through a reviewed amendment. Never hide an unresolved part by deferring the whole.
+- **IDEA-12l · Reassess** — If a deferral changes an agreed commitment, return to Specification review. Preserve unrelated work and visibly reconcile changes before approving the breakdown.
+- **IDEA-12m · Advise** — Use local validation for structure. Offer optional AI checks for missing edge cases and contradictory scope with cited reasons. Suggestions cannot grant coverage or force deferral.
+
+### Understand execution order
+
+- **IDEA-12n · Define** — Explain **Requires code from** as a prerequisite that must be delivered before dependent execution. Keep informational relationships and preferred ordering separate.
+- **IDEA-12o · Visualize** — Offer a dependency list and optional graph with direct prerequisites, transitive chains and downstream dependents. Provide equivalent keyboard navigation and text descriptions.
+- **IDEA-12p · Explain** — Show why a ticket is waiting, what can run independently and which conditions remain unknown. Distinguish valid planned order from live execution readiness.
+- **IDEA-12q · Prevent** — Prevent self-dependencies and duplicate edges. For cycles show the full path, linked endpoints and the exact edge under edit. Offer removal or reassignment without silently dropping constraints.
+- **IDEA-12r · Preview** — When replacing or removing a blocker, show every newly unblocked or delayed ticket. Confirm consequential changes and recompute the order.
+- **IDEA-12s · Validate** — Group issues by missing scope, invalid references, invalid prerequisites and advisory warnings. **Next issue** opens the precise ticket or coverage field. Preserve position after repair.
+- **IDEA-12t · Handoff** — Before review show the included scope, deferral list and prerequisite order. Carry accepted dependencies into local Work Items. Track implementation checks separately from this planning view.
+
+### Daily Briefing walkthrough
+
+1. R-014 requires remaining allowance, reset time and offline fallback. T-001 covers the first two. Show two of three criteria and one partially covered requirement. Link fallback to T-002 and verify the missing criterion clears.
+2. With six requirements, cover five and record PDF export as a gap. Approval stays blocked. Explicitly defer export with a reason if permitted by scope. Show five covered and one deferred.
+3. Collection must precede storage, which must precede trends. Making collection wait for trends creates a cycle. Show all three links and return to the last edited edge.
+4. Remove storage while coverage is open in another view. The earlier preview cannot approve the changed proposal. Undo and verify restored links without an AI request.
 
 ## IDEA-13 Approve and materialize
 
-**Today** — Save the breakdown, mark it reviewed, then create the local Work Item batch with a Project attached. Existing batches offer reconciliation. Batched breakdown editing is locked. ClickUp publication is a further choice in [external tasks](tasks.md). [Trace](evidence/ideas.md#ideabreakdowntsx)
+**Today** — Save the breakdown, mark it reviewed and attach a Project for local creation. [The service](../../src/main/ideas/IdeaDeliveryService.ts) prepares linked Work Items and records the batch mapping in one local state update. The accepted breakdown is locked. [The UI](evidence/ideas.md#ideabreakdowntsx) offers **Reconcile local batch**, but the current create handler returns immediately when a batch already exists. It does not inspect or repair missing items.
 
-**Possible problem** — Review, creation, reconciliation and publication sound like repeated confirmations. Retrying after partial success risks uncertainty about duplicates.
+**Possible problem** — Users may expect an approval to start agents, a local batch to publish externally or a successful retry to repair missing work. The current label can provide false reassurance.
 
-**Option** — Preview counts for already present, new and blocked items. Show created links in dependency order and let reconciliation resume only missing work.
+**Option** — Separate approvals from creation and publication. Show the destination, exact changes and durable result. Compare expected links with actual local records before proposing repairs.
 
-**Your decision** —
+**Your decision** — Approved. Explicitly approve one breakdown, then create its local Work Items once. Treat external publication and execution as independent choices.
+
+### Confirm what will happen
+
+- **IDEA-13a · Name** — Show **Approve breakdown 2**, **Create 5 local Work Items** and **Publish externally** as distinct actions with the exact source Specification and Project. Explain which steps are optional.
+- **IDEA-13b · Review** — Present included tickets, dependencies, exclusions, outstanding issues and approved deferrals. Link every unresolved blocker to [coverage](#idea-12-coverage). Approval records who approved when known, time and revision.
+- **IDEA-13c · Separate** — Approving the breakdown leaves all tickets as proposals. Enable local creation only after review. Allow returning later without repeating approval when the inputs are unchanged.
+- **IDEA-13d · Attach** — Allow drafting and review before Project attachment. Before creation, show **Attach Project** or **Create Project**, preserve the reviewed proposal and revalidate the destination on return.
+- **IDEA-13e · Preview** — Show Project name and location, IDs, title, criteria, exclusions, prerequisite order and counts for new, already present, blocked and ambiguous items. Distinguish invalid creation inputs from valid tickets that will wait for prerequisite code.
+- **IDEA-13f · Inspect** — Expand a ticket to inspect the accepted problem, behavior, constraints, non-goals, linked requirements, decisions, execution methods and blocker mapping. Explain the effect of inherited settings.
+- **IDEA-13g · Validate** — Check the current reviewed revisions, access, available Project, reference validity and input size before writing. If a ticket carries too much context, link to splitting or narrowing it without silently dropping evidence.
+- **IDEA-13h · Confirm** — Use one explicit count-and-destination action after preview. A zero-change preview offers **View existing work**. Avoid repeated confirmations for the same intent.
+
+### Create once and report results
+
+- **IDEA-13i · Bind** — Use stable breakdown and ticket identities for creation. Recheck the reviewed inputs and destination at commit. A changed destination invalidates the preview.
+- **IDEA-13j · Create** — Persist the local batch and its ticket-to-item mapping together. Preserve criteria, exclusions, accepted input versions, execution methods and prerequisite links. Do not start planning or implementation.
+- **IDEA-13k · Retry** — Disable repeat submits while pending. Concurrent windows, retries and reopening after an uncertain result must resolve to the original batch where it exists. Never deduplicate by title alone.
+- **IDEA-13l · Report** — Show exact counts and linked Work Items in dependency order. Offer **Open Project board**, **View created work** and **Return to Idea**. Explain waiting items and keep their prerequisites navigable.
+- **IDEA-13m · Lock** — Keep the accepted breakdown readable and immutable. Link each proposal to its Work Item and back to the reviewed inputs. Route later edits through [IDEA-14](#idea-14-change-accepted-scope).
+- **IDEA-13n · Recover** — On failure show whether nothing was committed, the result is unknown or a saved mapping exists. Inspect stored state before retrying. Never infer partial creation from a timeout alone.
+
+### Reconcile and publish
+
+- **IDEA-13o · Inspect** — **Check local batch** compares expected tickets with mapped records. Report intact, missing, moved, inaccessible and conflicting links. A complete batch returns a verified count without writing.
+- **IDEA-13p · Repair** — Offer explicit repair only for confirmed missing work or broken links. Show proposed relinks and creations separately. Preserve valid items, IDs, user edits, Runs and blocked relationships.
+- **IDEA-13q · Respect** — Distinguish intentional removal from accidental loss. Do not recreate deleted work, replace edited content or attach a similarly titled task without an explicit resolution.
+- **IDEA-13r · Verify** — After repair, recheck both directions of each link and dependency. Keep unresolved cases visible. Retrying repair must not duplicate restored work.
+- **IDEA-13s · Publish** — Offer [external publication](tasks.md) only as a separate opt-in. Preview authorized destination, outgoing content, existing links and exclusions. Track provider failures independently of local creation.
+- **IDEA-13t · Protect** — Never roll back valid local work because publishing failed. Reconcile remote links before retrying uncertain requests. Preserve successful publications and retry only unresolved ones.
+
+### Daily Briefing walkthrough
+
+1. Approve breakdown 2 with five tickets and no Project. Attach Cubit, verify the destination and create five local Work Items. Two wait on prerequisite code. No agent starts and no external issue is created.
+2. Lose the response after local commit. Retry from a second window. Open the same five IDs and verify their dependencies. A check reports five intact and zero new.
+3. One mapped task is inaccessible and another was intentionally deleted. Show both situations separately. Restore access before claiming loss. Only recreate a deleted item after explicit authorization.
+4. Publish three selected tasks to ClickUp. Two succeed and one times out. Preserve all five local items and verify whether the third exists remotely before offering another publication.
 
 ## IDEA-14 Change accepted scope
 
-**Today** — Accepted work opens linked Work Items. If a later revision changes scope, actions require a reviewed revision. Unstarted work can adopt new input. Started work takes a follow-up path. The earlier accepted execution input remains traceable. [Trace](evidence/ideas.md#ideadeliverytsx)
+**Today** — **Accepted work** links each Work Item to its accepted revision. [The comparison](../../src/shared/ideas/specificationImpact.ts) checks shared Specification fields and requirements and decisions already included in that input. A wholly new requirement can have no corresponding item. [The UI](evidence/ideas.md#ideadeliverytsx) offers adoption or a follow-up when it detects changes.
 
-**Possible problem** — A newer Specification can make an older but correctly implemented item look wrong.
+**Current mechanics** — [Adoption](../../src/main/ideas/IdeaDeliveryService.ts) replaces input and invalidates earlier plans for unstarted work. A workspace or any implementation Run counts as started. Follow-ups renew the original ticket against the reviewed Specification. Removed referenced records require a new breakdown. The service guards against repeating a follow-up for the same item and revision.
 
-**Option** — Show the exact accepted versus current delta and why adoption or follow-up applies. Preview new work and preserve the original decision history.
+**Possible problem** — An item correctly delivered under revision 5 can look defective under revision 6. Reusing the whole original ticket can repeat completed work. Changes to shared wording can flag many items while a new requirement can escape every individual comparison.
 
-**Your decision** —
+**Option** — Compare the exact accepted inputs against current reviewed scope, account separately for new requirements and preview the smallest safe change for each affected item.
 
-**Related context decision** — Preserve reviewed revisions when the objective or repository changes. Reassessment proposes changes for review. See [IDEA-02](#idea-02-context).
+**Your decision** — Approved. A new revision never silently retargets accepted work. Preserve its history, show what changed and let the user choose the response.
 
-**Decision history** — Preview affected work before confirming consequential changes. Saving a decision alone leaves accepted inputs, active Runs and external tasks unchanged. See [IDEA-06](#idea-06-decide).
+### Understand the impact
+
+- **IDEA-14a · Anchor** — Show the accepted Specification, breakdown, ticket, requirement and decision versions beside the current reviewed revision. Open either snapshot through [IDEA-09](#idea-09-save-and-compare).
+- **IDEA-14b · Separate** — Allow previewing a working draft’s impact. Clearly mark it provisional. Applying changes requires current reviewed inputs, a valid Project and an active Idea.
+- **IDEA-14c · Compare** — Show exact before and after text, criteria, exclusions, evidence changes and shared constraints. Explain which difference triggered the warning.
+- **IDEA-14d · Classify** — Distinguish unchanged behavior, editorial changes, changed scope, removed references, new scope without work and uncertain impact. Avoid describing older delivered work as failed solely because requirements evolved.
+- **IDEA-14e · Account** — Compare the entire new revision against accepted coverage, including additions missing from every previous ticket. Offer a new breakdown for uncovered scope rather than attaching it arbitrarily.
+- **IDEA-14f · Context** — When the objective, repository or shared constraints change, identify potentially affected work under [IDEA-02](#idea-02-context). Explain which records need human assessment. Preserve the earlier context.
+- **IDEA-14g · Trace** — Show affected dependencies and downstream plans, Runs, review findings, checks and published tasks. Link to evidence. Keep inferred effects separate from established references.
+- **IDEA-14h · Decide** — Offer **Keep accepted scope**, **Adopt reviewed changes**, **Draft follow-up** or **Review new breakdown** as applicable. Explain unavailable actions and record deliberate exceptions with a reason.
+
+### Choose a safe response
+
+- **IDEA-14i · Unstarted** — Preview the exact replacement and changed methods. Identify the plan and estimates that must be reconsidered. Confirm **Adopt and replan** before invalidating prior planning. Preserve historical records separately from the active plan.
+- **IDEA-14j · Busy** — While a planning conversation or estimate is active, name it and link back. Allow waiting or returning later. Recheck accepted input and activity before applying any queued intent.
+- **IDEA-14k · Started** — Display why a workspace or previous Run protects the original input, even when the board column suggests otherwise. Preserve branch, workspace, accepted instructions and Run history.
+- **IDEA-14l · Active** — Notify the user of a material change. Offer inspection and explicit coordination at a safe stopping point. Never inject revised instructions into live execution.
+- **IDEA-14m · Review** — Continue evaluating the existing Run against its accepted criteria. Show newer requested behavior separately and offer a linked follow-up without silently changing the verdict.
+- **IDEA-14n · Delivered** — For completed work propose only the remaining behavior. Keep the original result, commit links, verification and completion history. Never reopen or revert delivery automatically.
+- **IDEA-14o · Removed** — When a referenced requirement or decision disappears, explain the broken mapping. Route to a fresh reviewed breakdown or an explicit replacement. Never silently remove, cancel or relabel work.
+- **IDEA-14p · Dependencies** — Check whether follow-ups require earlier code or other new work. Preview dependency changes, detect cycles and retain references to the original batch.
+
+### Apply and verify
+
+- **IDEA-14q · Preview** — Draft a follow-up with the original Work Item, old and new revisions, exact delta, exclusions and testable criteria. Highlight inherited text that would repeat finished work. Let users edit before creation.
+- **IDEA-14r · Deduplicate** — Show existing follow-ups and link to ongoing attempts. Repeated creation for the same underlying change must return the existing work. Reassess newer revisions against outstanding follow-ups too.
+- **IDEA-14s · Batch** — Group impacted items by safe action. Select individually, preview plan invalidations and follow-ups, leave ambiguous items unresolved and show per-item outcomes after confirmation.
+- **IDEA-14t · Recheck** — If the accepted input, current revision, Project or execution state changes during inspection, preserve the proposed response and require a refreshed comparison. Never switch from adoption to follow-up silently.
+- **IDEA-14u · Publish** — Preview external changes independently under [external tasks](tasks.md). Updating local scope cannot silently edit a remote issue or trigger an agent.
+- **IDEA-14v · Record** — Log source versions, chosen response, rationale and resulting links in the timeline. Trace the chain back to [the decision](#idea-06-decide). Surface outstanding review requests through Inbox and resolve them only when their action is accounted for.
+
+### Daily Briefing walkthrough
+
+1. Revision 5 requires 30 days of usage history. Revision 6 requires 90. For a planned item with no workspace or Run, inspect the plan invalidation and explicitly adopt. Return it to planning without losing the old rationale.
+2. Repeat with an active workspace. Preserve the 30-day Run and draft a follow-up for retention, cleanup and tests. Retry and verify a single linked follow-up.
+3. Add a new timezone preference unrelated to any accepted ticket. Show it as new scope even if every existing item still matches. Draft a new ticket rather than rewriting the completed launch detector.
+4. Remove a referenced email requirement. Route to breakdown review and keep the original historical links. A remote task remains unchanged until separately authorized.
+5. Start implementation in a second window during adoption preview. Refuse the stale action, explain what changed and offer a follow-up for explicit review.
 
 ## IDEA-15 Archive and return
 
-**Today** — Archive and Reopen live in the Idea header. Archived state disables editing and many generation and delivery actions. Archived Ideas can be revisited from the Ideas list. [Trace](evidence/shell.md#ideasviewtsx)
+**Today** — **Archive** and **Reopen** live in the header. [The service](../../src/main/ideas/IdeaService.ts) checks that Idea discussions are idle. [Archiving](../../src/main/ideas/ideaChanges.ts) changes the Idea’s archived flag. Editing, new discussions and delivery actions are restricted. Archived Ideas remain accessible in the [Ideas library](evidence/shell.md#ideasviewtsx).
 
-**Possible problem** — Archiving the parent can be read as cancelling its downstream work.
+**Possible problem** — Removing the parent Idea from the active list may look like stopping execution or closing published tasks. Returning months later can hide which draft, revision and work were active.
 
-**Option** — List outstanding linked work at archive time and state what continues. Restore the last discussion and revision on reopen.
+**Option** — Preview exactly what continues, protect drafts, keep archived records readable and restore context deliberately.
 
-**Your decision** —
+**Your decision** — Approved. Archive organizes the library and makes the Idea read-only. Work Items, Runs, published tasks and historical evidence retain their own lifecycles.
 
-**Related capture decision** — [IDEA-01](#idea-01-capture) puts archived Ideas and Restore in the library. Downstream effects remain open for review.
+### Before archiving
+
+- **IDEA-15a · Distinguish** — Explain **Close view**, **Archive discussion** and **Archive Idea** separately. Closing a tab only removes a view. [Discussion archive](#idea-03-discuss) preserves Idea visibility and source inclusion. Idea archive affects the parent’s availability for editing.
+- **IDEA-15b · Preview** — Show the Idea name, Project, last edited date, latest working draft, reviewed revision and linked work counts. Link directly to outstanding work and active Runs.
+- **IDEA-15c · Explain** — Say what remains available, what becomes read-only and what continues independently. Include external tasks, open pull requests and pending approvals when known. Distinguish unavailable status from zero outstanding work.
+- **IDEA-15d · Protect** — Persist incomplete drafts locally under [NAV-14](navigation.md#nav-14-leaving-a-draft). If preservation fails, keep the Idea active and offer retry, export or cancel. Never create a revision to archive.
+- **IDEA-15e · Busy** — Identify any running Idea discussion, research, generation or pending write. Offer **View activity**, **Wait** or an explicit stop where supported. Recheck after settlement. Never infer permission to stop from Archive.
+- **IDEA-15f · Separate** — Do not block archive solely because a downstream Work Item is active. Expose its own lifecycle actions through the linked item. Never cancel a Run, delete a branch or close a remote task as a side effect.
+- **IDEA-15g · Confirm** — For significant outstanding work show **Archive Idea and keep work running** with the affected count and **Cancel**. For idle Ideas allow a quick archive with **Undo**.
+- **IDEA-15h · Synchronize** — Recheck activity when applying. Reflect archived status across windows, protect in-flight drafts and stop stale views writing through. Keep the current view readable with an archived banner.
+
+### Find and inspect
+
+- **IDEA-15i · Find** — Use the [Archived filter](#idea-01-capture) in the library. Support title, Project and archived-date search or filtering. Show archive time and open-work counts. Offer **Restore** on the row and in the header.
+- **IDEA-15j · Navigate** — Keep deep links from decisions, Work Items, Inbox and history usable. Open the archived Idea at the requested record without automatically restoring it.
+- **IDEA-15k · Inspect** — Allow reading discussions, comparing revisions, inspecting sources, copying links and exporting permitted material. Explain disabled edits, provider requests and delivery changes with a direct route to Restore.
+- **IDEA-15l · Preserve** — Retain decisions, questions, research, alternatives, revisions, batch mappings and source IDs. Respect deletion and sharing restrictions. Missing evidence stays explicitly unavailable.
+- **IDEA-15m · Notify** — Keep actionable downstream failures and review requests reachable in [Inbox](navigation.md#nav-08-inbox-and-account). Archiving cannot resolve a blocker or grant approval. Group ordinary updates according to notification preferences.
+- **IDEA-15n · Record** — Log archive and restore times. Keep normal library counts distinct from delivery status. A completed project and an archived Idea are independent facts.
+
+### Restore and resume
+
+- **IDEA-15o · Restore** — Use one **Restore Idea** action from the library or header. Return the same Idea and links to active use. Repeated Restore or Undo cannot create duplicates.
+- **IDEA-15p · Resume** — Restore the last discussion, selected revision, panel and position where available. Recover pending local edits exactly once. Respect a specific deep-link destination when restoring from that view.
+- **IDEA-15q · Fallback** — If the previous discussion, source or Project is unavailable, explain what changed and offer an accessible overview, historical snapshot or reconnection path. Do not silently attach another repository or account.
+- **IDEA-15r · Summarize** — Show what changed since archive, including completed or failed work, newly available results, missing dependencies and unresolved [scope changes](#idea-14-change-accepted-scope). Link to the exact affected records.
+- **IDEA-15s · Revalidate** — Recheck Project availability, permissions, model availability and stale inputs before new actions. Keep offline drafting and historical inspection available.
+- **IDEA-15t · Protect** — Restoring never automatically starts research, retries interrupted generation, restores withdrawn approvals, publishes, creates Work Items or resumes execution. Offer explicit actions after inspection.
+
+### Daily Briefing walkthrough
+
+1. Archive while an Idea research chat is running. Open the busy chat, wait for completion and retry. A separate Work Item is implementing trends. Confirm it continues and the Idea becomes read-only.
+2. Follow a failed Run notification back to the archived Idea. Inspect the exact accepted revision, then return to the Run. Neither opening the link nor archiving resolves the failure.
+3. Restore after a week. Recover the unfinished draft and last discussion. Show two completed items and one failed check. Verify no provider request or duplicate batch occurs.
+4. Archive from another window while local saving fails. Retain the editable draft and explain the failure. Retry, undo the archive and confirm the same Idea identity across both windows.
+5. Restore with an unavailable repository. Keep source history readable where permitted and require explicit reconnection before repository-dependent actions.
