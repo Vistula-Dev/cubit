@@ -3,14 +3,10 @@ import { ConversationSubscriptions } from './ConversationSubscriptions.ts'
 import { estimateDifficulty } from './difficultyEstimate.ts'
 import { ConversationService } from './ConversationService.ts'
 
-export async function registerConversations({
-  ipc,
-  persistence,
-  projects,
-  providers,
-  settings,
-  runs
-}: Omit<AppServices, 'directory'>): Promise<ConversationService> {
+export async function registerConversations(
+  { ipc, persistence, projects, providers, settings, runs }: Omit<AppServices, 'directory'>,
+  onChanged?: () => void
+): Promise<ConversationService> {
   const subscriptions = new ConversationSubscriptions(ipc)
   const conversations = new ConversationService({
     persistence,
@@ -32,7 +28,10 @@ export async function registerConversations({
       ),
     claimRun: (runId) => runs.claim(runId),
     releaseRun: (runId) => runs.release(runId),
-    emit: (event) => subscriptions.emit(event),
+    emit: (event) => {
+      subscriptions.emit(event)
+      onChanged?.()
+    },
     emitStream: (event) => subscriptions.stream(event),
     emitSkills: (event) => ipc.broadcast('conversations:skills', event),
     emitPublicationChanged: () => ipc.broadcast('integrations:github-changed')
