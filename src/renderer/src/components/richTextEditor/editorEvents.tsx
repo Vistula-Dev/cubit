@@ -1,7 +1,7 @@
 import type { Editor } from '@tiptap/react'
 
 const markdownSyntax =
-  /(^\s{0,3}(?:#{1,6} |[-*+] |\d+[.)] |> |```|\|.+\|)|\*\*|__|~~|\[[^\]]+\]\([^)]+\))/m
+  /(^\s{0,3}(?:#{1,6} |[-*+] |\d+[.)] |> |```|~~~|\|.+\|)|\*\*|__|~~|\[[^\]]+\]\([^)]+\))/m
 
 /** Shift+Enter in a list does what Enter does elsewhere, as Enter sends the text. */
 function continueList(editor: Editor): boolean {

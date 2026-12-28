@@ -201,6 +201,10 @@ test('pasted blocks after text survive sending and render in the user message', 
   await expect.poll(() => paste('Intro\n\n1) First\n2) Second')).toMatch(/<ol>.*<li>/s)
   await composer.press('Shift+Enter')
   await expect(composer.locator('ol li')).toHaveCount(3)
+  expect(await paste('~~~\nstandalone code\n~~~')).toMatch(/<pre><code>standalone code/s)
+  expect(await paste('Earlier text\n\n~~~\nfollowing code\n~~~')).toMatch(
+    /<p>Earlier text<\/p>.*<pre><code>following code/s
+  )
   const html = await paste('Intro with **bold**.\n\n## Heading\n\n- Item\n\n```\ncode\n```')
   expect(html).toMatch(/<p>Intro with <strong>bold<\/strong>\.<\/p>.*<h2>Heading<\/h2>/s)
   expect(html).toMatch(/<ul>.*<li>.*Item.*<\/li>.*<\/ul>.*<pre><code>code/s)
