@@ -10,7 +10,10 @@ interface RunPlace {
   read: () => RunWork
 }
 
-/** A place is claimed before its Run is saved. Nothing but its activity can be said until then. */
+/**
+ * A place is claimed before its Run is saved, so there is nothing to name until it is described. The
+ * activity is that of the only start that stays here for long, which creates a worktree first.
+ */
 const startingRun: RunWork = {
   activity: 'implementing',
   waiting: false,

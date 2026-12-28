@@ -459,21 +459,25 @@ export class ProviderManager {
       this.onChanged()
       return
     }
-    // Windows locks a running executable, so the CLI must not be in use while it is replaced.
-    await this.stop(id)
-    const operation = installProviderUpdate(update, this.providers[id].environment()).then(
-      () => {
-        runtime.update = undefined
-      },
-      (error) => {
-        reportUnexpectedError(error)
-        this.failure(runtime, 'Update failed. Run the update command in a terminal, then refresh.')
-      }
-    )
-    runtime.operation = operation
     runtime.updateStartedAt = new Date().toISOString()
     this.onChanged()
     try {
+      // Windows locks a running executable, so the CLI must not be in use while it is replaced.
+      await this.stop(id)
+      const operation = installProviderUpdate(update, this.providers[id].environment()).then(
+        () => {
+          runtime.update = undefined
+        },
+        (error) => {
+          reportUnexpectedError(error)
+          this.failure(
+            runtime,
+            'Update failed. Run the update command in a terminal, then refresh.'
+          )
+        }
+      )
+      runtime.operation = operation
+      this.onChanged()
       await operation
     } finally {
       runtime.operation = undefined

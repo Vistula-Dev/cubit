@@ -199,7 +199,7 @@ export class ConversationService {
     const { sessions, dependencies } = this.context
     const ideas = dependencies.persistence.cachedState()?.ideas ?? []
     return sessions.all().flatMap((session) => {
-      const work = this.planning.isStarting(session.id) ? null : session.activeTurn()
+      const work = this.planning.isStarting(session.id) ? null : session.ordinaryTurnWork()
       if (!work) return []
       const idea = ideas.find(({ conversationIds }) => conversationIds.includes(session.id))
       return [{ ...work, ideaId: work.ideaId ?? idea?.id ?? null }]

@@ -170,9 +170,13 @@ _Avoid_: Guessed monetary cost, unbounded retry loop
 **Execution Slot**:
 Work Item Runs share an application-wide capacity, configurable from 1 to 16 and defaulting to 4.
 Lowering the limit leaves active Runs uninterrupted and prevents new claims until capacity is available.
-A refused start names the Runs that hold the places. Every window receives the list of active work.
+A place is one unit of this capacity. A refused start names the Runs that hold the places.
 Project and Idea Conversations do not consume this capacity.
 _Avoid_: Per-modal runner, implicit global lock
+
+**Active Work**:
+Everything Cubit is doing now: Runs, Conversation Turns, pushes and provider updates. It is derived
+from the services that do the work, never stored, and sent to every window when it changes.
 
 **MVP Workflow**:
 Every Work Item follows one product-defined Stage sequence. Custom workflows and workflow editing

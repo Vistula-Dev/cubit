@@ -206,8 +206,8 @@ export class RuntimeConversation {
     }
   }
 
-  /** The active Turn, unless it belongs to a Run, which is listed by its place. */
-  activeTurn(): ActiveWork | null {
+  /** The active Turn as active work, unless it belongs to a Run, which is listed by its place. */
+  ordinaryTurnWork(): ActiveWork | null {
     const turn = this.record.turns.at(-1)
     if (!turn || !this.active || turn.runId) return null
     const activity = this.record.sourceIdeaId
