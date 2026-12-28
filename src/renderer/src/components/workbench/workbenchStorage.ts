@@ -2,6 +2,7 @@ import {
   conversationAttachmentSchema,
   type ConversationAttachment
 } from '../../../../shared/conversations.ts'
+import type { DraftSummary } from '../../../../shared/drafts.ts'
 import type { WorkbenchSession } from '../../models/workbenchTabs.ts'
 
 /** The tab value that lists the stored attachments of the message being written. */
@@ -27,13 +28,17 @@ export function openWorkbenchDatabase(): Promise<IDBDatabase> {
   })
 }
 
-export function referencedAttachments(sessions: WorkbenchSession[]): Set<unknown> {
-  return new Set(
-    sessions
+export function referencedAttachments(
+  sessions: WorkbenchSession[],
+  drafts: DraftSummary[] = []
+): Set<unknown> {
+  return new Set([
+    ...sessions
       .flatMap(({ tabs, closedTabs = [] }) => [...tabs, ...closedTabs])
       .flatMap(({ values, innerView }) => [values, innerView?.values ?? {}])
-      .flatMap((values) => values[attachmentValueKey] ?? [])
-  )
+      .flatMap((values) => values[attachmentValueKey] ?? []),
+    ...drafts.flatMap((draft) => draft.attachmentIds ?? [])
+  ])
 }
 
 /**
@@ -41,13 +46,16 @@ export function referencedAttachments(sessions: WorkbenchSession[]): Set<unknown
  * shortcut: a file attached in a floating window within moments of the main window reloading can
  * lose its saved copy, lock across windows if the main window ever reloads in normal use.
  */
-export function deleteUnreferencedAttachments(database: IDBDatabase): void {
+export function deleteUnreferencedAttachments(
+  database: IDBDatabase,
+  drafts: DraftSummary[] = []
+): void {
   const transaction = database.transaction(['session', 'attachments'], 'readwrite')
   const sessions = transaction.objectStore('session').getAll()
   const attachments = transaction.objectStore('attachments')
   const ids = attachments.getAllKeys()
   ids.onsuccess = () => {
-    const referenced = referencedAttachments(sessions.result)
+    const referenced = referencedAttachments(sessions.result, drafts)
     for (const id of ids.result) if (!referenced.has(id)) attachments.delete(id)
   }
 }

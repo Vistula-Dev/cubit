@@ -22,6 +22,10 @@ const api: AppApi = {
     onChanged: (listener) => listen('diagnostics:changed', listener),
     request: (request) => ipcRenderer.invoke('diagnostics:request', request)
   },
+  drafts: {
+    request: (request) => ipcRenderer.invoke('drafts:request', request),
+    onChanged: (listener) => listen('drafts:changed', listener)
+  },
   editing: {
     execute: (request) => ipcRenderer.invoke('editing:execute', request),
     onContextMenu: (listener) => listen('editing:context-menu', listener)

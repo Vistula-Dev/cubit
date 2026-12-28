@@ -13,6 +13,8 @@ import { AppWindows } from './windows/AppWindows.ts'
 import { registerConversations } from './conversations/registerConversations.ts'
 import { DiagnosticService } from './diagnostics/DiagnosticService.ts'
 import { registerDiagnostics } from './diagnostics/registerDiagnostics.ts'
+import { DraftStore } from './drafts/DraftStore.ts'
+import { registerDrafts } from './drafts/registerDrafts.ts'
 import { registerIdeas } from './ideas/registerIdeas.ts'
 import { registerIntegrations } from './integrations/registerIntegrations.ts'
 import { broadcastSavedState } from './persistence/broadcastSavedState.ts'
@@ -152,6 +154,7 @@ async function start(): Promise<void> {
   persistence.onSaved(() => attention.changed())
 
   const settings = new SettingsStore(directory)
+  const drafts = new DraftStore(directory)
   await settings.load()
   performanceTracker.markStartup('settingsLoaded')
   const runs = new AgentRunSlot(() => settings.snapshot().settings['agents.maxConcurrentRuns'])
@@ -200,6 +203,7 @@ async function start(): Promise<void> {
       await ideas.generation.cancelAll()
       await conversations.flush()
       await persistence.flush()
+      await drafts.flush()
     },
     preserveWindows: () => workbenchWindows.preserveForQuit(),
     closeSettings: () => settings.close(),
@@ -218,6 +222,7 @@ async function start(): Promise<void> {
   app.on('will-quit', () => settings.close())
 
   registerDiagnostics(ipc, diagnostics)
+  registerDrafts(ipc, drafts)
   registerPerformance(ipc, performanceTracker)
   registerSettings(ipc, settings, () => lifecycle!.reset())
   registerWorkspaceRequests(ipc, projects, terminals, updater, attention)

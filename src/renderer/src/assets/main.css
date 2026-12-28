@@ -31,7 +31,21 @@ body {
   font-family: var(--font-chat);
 }
 
+[data-place-highlight] {
+  @apply bg-foreground-secondary/20 outline-2 -outline-offset-2 outline-foreground outline-solid;
+}
+
 @media (prefers-reduced-motion: no-preference) {
+  [data-place-highlight] {
+    animation: place-highlight 600ms ease-out;
+  }
+
+  @keyframes place-highlight {
+    from {
+      transform: scale(1.025);
+    }
+  }
+
   .streaming-token-fade {
     animation: streaming-token-fade 180ms ease-out both;
   }

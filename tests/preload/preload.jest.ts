@@ -1,5 +1,6 @@
 import type { AttentionAPI } from '../../src/shared/attention.ts'
 import { conversationSchema, type ConversationAPI } from '../../src/shared/conversations.ts'
+import type { DraftsAPI } from '../../src/shared/drafts.ts'
 import type { EditingAPI } from '../../src/shared/editing.ts'
 import type { GitHubAPI, GitHubRequest } from '../../src/shared/integrations/github/contracts.ts'
 
@@ -16,6 +17,7 @@ jest.mock('electron', () => ({
 describe('Conversation preload boundary', () => {
   let attention: AttentionAPI
   let conversations: ConversationAPI
+  let drafts: DraftsAPI
   let editing: EditingAPI
   let github: GitHubAPI
 
@@ -23,6 +25,7 @@ describe('Conversation preload boundary', () => {
     await import('../../src/preload/index.ts')
     attention = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].attention
     conversations = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].conversations
+    drafts = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].drafts
     editing = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].editing
     github = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].integrations.github
   })
@@ -105,6 +108,7 @@ describe('Conversation preload boundary', () => {
     expect(await github.request(request)).toBe(failure)
     expect(invoke).toHaveBeenCalledWith('integrations:github', request)
   })
+
   test('preserves the main-process failure for valid requests', async () => {
     invoke.mockResolvedValue({ ok: false, error: 'Choose an available Model Target.' })
     await expect(
@@ -126,5 +130,32 @@ describe('Conversation preload boundary', () => {
     expect(listener).toHaveBeenCalledWith(event)
     unsubscribe()
     expect(removeListener).toHaveBeenCalledWith('attention:changed', receive)
+  })
+
+  test('forwards draft requests and subscribes to draft changes without cloning', async () => {
+    const request = { action: 'list' as const }
+    const reply = { ok: true, drafts: [] }
+    invoke.mockResolvedValue(reply)
+    expect(await drafts.request(request)).toBe(reply)
+    expect(invoke).toHaveBeenCalledWith('drafts:request', request)
+
+    const listener = jest.fn()
+    const unsubscribe = drafts.onChanged(listener)
+    const receive = on.mock.calls.at(-1)![1]
+    const event = {
+      drafts: [
+        {
+          key: 'form:new',
+          kind: 'form' as const,
+          title: 'Untitled',
+          baseRevision: null,
+          updatedAt: '2026-06-01T10:00:00.000Z'
+        }
+      ]
+    }
+    receive({}, event)
+    expect(listener.mock.calls).toEqual([[event]])
+    unsubscribe()
+    expect(removeListener).toHaveBeenCalledWith('drafts:changed', receive)
   })
 })
