@@ -1,6 +1,6 @@
 # Local application settings
 
-Open **Settings** using the sidebar gear. Search for a preference, edit its value,
+Open **Settings** using the sidebar gear, **File → Settings…**, or Ctrl+, (Cmd+, on macOS). Search for a preference, edit its value,
 then select **Save**, or use **Reset to default**. Provider controls remain in the
 same screen, including model discovery, default models, reasoning effort, and
 encrypted credential management. The **Providers** tab has a separate card for
@@ -8,7 +8,10 @@ each provider, health indicators, remaining-quota bars with reset times, and
 expandable connection and credential details. Bars are omitted when a provider
 does not report usage.
 
-The **JSON** tab edits the same `settings.json` used by the UI. **Open Settings
+Settings groups sections under **Preferences**, **Agents**, **Connections** and **Cubit**.
+In **Connections → Git & GitHub**, choose the default pull request target, configure branch publishing and remove agent credits. Follow the link to **Agents** to choose the commit message and pull request summary models.
+
+**Cubit → Advanced** contains **Reset all saved data** below the JSON editor. The editor uses the same `settings.json` used by the UI. **Open Settings
 JSON** opens that file in the operating system's associated editor. The Settings
 screen displays its actual location inside Electron's application user-data
 directory. Settings are local to this installation, with no account synchronization.
