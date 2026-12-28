@@ -7,6 +7,7 @@ import {
   attachmentMaxFiles,
   attachmentMaxImageBytes
 } from './attachmentPolicy.ts'
+import { contextChipMaxCount, contextChipSchema } from './contextChips.ts'
 import { activityStatusSchema, runSchema } from './workItems/runs.ts'
 import { implementationPlanSchema } from './workItems/implementationPlan.ts'
 import {
@@ -30,6 +31,7 @@ export const conversationMessageSchema = z
     id,
     role: z.enum(['user', 'assistant']),
     content: z.string().max(conversationTextMax),
+    context: z.array(contextChipSchema).max(contextChipMaxCount).optional(),
     createdAt: timestamp
   })
   .strict()
@@ -99,7 +101,8 @@ const sendOptions = {
   permission: conversationPermissionSchema.optional(),
   branch: z.string().min(1).max(4096).optional(),
   confirmUnownedBranch: z.boolean().optional(),
-  attachments: z.array(conversationAttachmentSchema).max(attachmentMaxFiles).optional()
+  attachments: z.array(conversationAttachmentSchema).max(attachmentMaxFiles).optional(),
+  context: z.array(contextChipSchema).max(contextChipMaxCount).optional()
 }
 
 export const conversationTurnRecordSchema = z

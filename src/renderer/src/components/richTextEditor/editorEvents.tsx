@@ -1,4 +1,5 @@
 import type { Editor } from '@tiptap/react'
+import { openContextChipEvent } from './ContextChip'
 
 const markdownSyntax =
   /(^\s{0,3}(?:#{1,6} |[-*+] |\d+\. |> |```|\|.+\|)|\*\*|__|~~|\[[^\]]+\]\([^)]+\))/m
@@ -9,6 +10,21 @@ function continueList(editor: Editor): boolean {
   return editor.state.selection.$from.parent.content.size
     ? editor.commands.splitListItem('listItem')
     : editor.commands.liftListItem('listItem')
+}
+
+function openSelectedContextChip(editor: Editor | null): boolean {
+  if (!editor) return false
+  const selection = editor.state.selection as { from: number; node?: { type: { name: string } } }
+  if (selection.node?.type.name !== 'contextChip') return false
+  const dom = editor.view.nodeDOM(selection.from)
+  const target =
+    dom instanceof HTMLElement
+      ? dom.matches('[data-context-chip-node]')
+        ? dom
+        : dom.querySelector<HTMLElement>('[data-context-chip-node]')
+      : null
+  target?.dispatchEvent(new CustomEvent(openContextChipEvent))
+  return true
 }
 
 /** Sends the text on Enter. Answers whether the key was used. */
@@ -23,6 +39,12 @@ export function handleSendKey(
     const handled = !!editor && continueList(editor)
     if (handled) event.preventDefault()
     return handled
+  }
+  if (event.target instanceof Element && event.target.closest('[data-context-chip-node]'))
+    return false
+  if (openSelectedContextChip(editor)) {
+    event.preventDefault()
+    return true
   }
   event.preventDefault()
   send()
