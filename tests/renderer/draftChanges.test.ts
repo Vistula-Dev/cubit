@@ -1,0 +1,89 @@
+import { strict as assert } from 'node:assert'
+import test from 'node:test'
+import type { BreakdownContent, TicketProposal } from '../../src/shared/ideas/ideaDelivery.ts'
+import type {
+  Idea,
+  SpecificationContent,
+  SpecificationRevision
+} from '../../src/shared/ideas/ideas.ts'
+import { breakdownChanges } from '../../src/renderer/src/components/ideas/breakdownForms.ts'
+import { specificationChanges } from '../../src/renderer/src/components/ideas/ideaForms.ts'
+
+const content: SpecificationContent = {
+  problem: 'Slow sign-in',
+  intendedBehavior: 'Fast sign-in',
+  constraints: '',
+  nonGoals: '',
+  decisionIds: [],
+  sources: [],
+  requirements: [
+    { id: 'one', text: 'Use passkeys', acceptanceCriteria: ['Works offline'], sources: [] },
+    { id: 'two', text: 'Keep passwords', acceptanceCriteria: ['Still accepted'], sources: [] }
+  ]
+}
+const idea = { findings: [], questions: [] } as unknown as Idea
+const revision = { content, questions: [], decisions: [] } as unknown as SpecificationRevision
+
+function ticket(id: string, fields: Partial<TicketProposal> = {}): TicketProposal {
+  return {
+    id,
+    title: `Ticket ${id}`,
+    objective: 'Deliver it',
+    exclusions: '',
+    acceptanceCriteria: ['Done'],
+    requirementIds: ['one'],
+    decisionIds: [],
+    blockers: [],
+    ...fields
+  }
+}
+
+test('a specification draft names its changed, added and removed parts', () => {
+  assert.deepEqual(specificationChanges(content, idea, revision), [])
+  const edited: SpecificationContent = {
+    ...content,
+    problem: 'Unsafe sign-in',
+    requirements: [
+      { ...content.requirements[1], acceptanceCriteria: ['Still accepted', 'Rate limited'] },
+      { id: 'three', text: 'Log attempts', acceptanceCriteria: ['Logged'], sources: [] }
+    ]
+  }
+  assert.deepEqual(specificationChanges(edited, idea, revision), [
+    { label: 'Problem', text: { saved: 'Slow sign-in', edited: 'Unsafe sign-in' } },
+    {
+      label: 'Requirement 1',
+      text: {
+        saved: 'Keep passwords\n• Still accepted',
+        edited: 'Keep passwords\n• Still accepted\n• Rate limited'
+      }
+    },
+    { label: 'Requirement 2 (added)', text: { saved: '', edited: 'Log attempts\n• Logged' } },
+    {
+      label: 'Saved requirement 1 (removed)',
+      text: { saved: 'Use passkeys\n• Works offline', edited: '' }
+    }
+  ])
+})
+
+test('a first specification draft lists only the parts it fills', () => {
+  assert.deepEqual(
+    specificationChanges(content, idea, undefined).map(({ label }) => label),
+    ['Problem', 'Intended behavior', 'Requirement 1 (added)', 'Requirement 2 (added)']
+  )
+})
+
+test('a breakdown draft names changes by the saved ticket title', () => {
+  const saved: BreakdownContent = { tickets: [ticket('a'), ticket('b')], deferrals: [] }
+  assert.deepEqual(breakdownChanges(saved, structuredClone(saved)), [])
+  const edited: BreakdownContent = {
+    tickets: [ticket('a', { title: 'Renamed', objective: 'Ship it' }), ticket('c', { title: '' })],
+    deferrals: [{ requirementId: 'two', kind: 'gap', reason: 'Later' }]
+  }
+  assert.deepEqual(breakdownChanges(saved, edited), [
+    { label: 'Ticket a: Title' },
+    { label: 'Ticket a: Objective', text: { saved: 'Deliver it', edited: 'Ship it' } },
+    { label: 'New ticket (added)' },
+    { label: 'Ticket b (removed)' },
+    { label: 'Requirement coverage and deferrals' }
+  ])
+})

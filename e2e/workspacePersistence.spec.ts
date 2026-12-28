@@ -41,7 +41,7 @@ test('floating windows move drafts, share project changes, restore sessions and 
       .close()
   )
   const sessionId = new URL(restored.url()).hash.slice('#workspace='.length)
-  await restored.getByRole('button', { name: 'Discard', exact: true }).click()
+  await restored.getByRole('button', { name: 'Discard changes', exact: true }).click()
   await expect.poll(() => app!.windows().length).toBe(1)
   const savedName = await page.evaluate(async (id) => {
     const database = await new Promise<IDBDatabase>((resolve, reject) => {

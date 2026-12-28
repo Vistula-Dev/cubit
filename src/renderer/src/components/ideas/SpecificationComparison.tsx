@@ -2,7 +2,7 @@ import { Group, Select, Stack, Text, Title } from '@mantine/core'
 import { useState } from 'react'
 import type { Conversation } from '../../../../shared/conversations'
 import type { Idea, IdeaSource, SpecificationRevision } from '../../../../shared/ideas/ideas'
-import { specificationDiff, type SpecificationChange } from './specificationDiff'
+import { ChangedText, ComparisonLegend, type ComparisonSide } from './ChangedText'
 import { SourceLinks } from './IdeaSources'
 import { inputClasses } from '../controlClasses'
 
@@ -12,43 +12,10 @@ interface ComparisonProps {
   onSource: (source: IdeaSource) => void
 }
 
-type Side = 'before' | 'after'
-const changeClasses: Record<SpecificationChange, string> = {
-  unchanged: '',
-  removed: 'bg-danger/40',
-  added: 'bg-kanban-done/40',
-  edited: 'bg-kanban-planning/40'
-}
-
-function ChangedText({
-  before,
-  after,
-  side,
-  bold = false
-}: {
-  before: string
-  after: string
-  side: Side
-  bold?: boolean
-}): React.JSX.Element {
-  const parts = specificationDiff(before, after)[side]
-  return (
-    <Text fw={bold ? 600 : undefined} className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-      {parts.length
-        ? parts.map((part, index) => (
-            <span key={index} data-change={part.change} className={changeClasses[part.change]}>
-              {part.text}
-            </span>
-          ))
-        : 'None'}
-    </Text>
-  )
-}
-
 interface RevisionProps extends Pick<ComparisonProps, 'conversations' | 'onSource'> {
   revision: SpecificationRevision
   other: SpecificationRevision
-  side: Side
+  side: ComparisonSide
 }
 
 function ComparedText({
@@ -59,7 +26,7 @@ function ComparedText({
 }: {
   text: string
   other: string
-  side: Side
+  side: ComparisonSide
   bold?: boolean
 }): React.JSX.Element {
   return (
@@ -181,16 +148,6 @@ function RevisionContent(props: RevisionProps): React.JSX.Element {
         onSource={onSource}
       />
     </Stack>
-  )
-}
-
-function ComparisonLegend(): React.JSX.Element {
-  return (
-    <Text size="xs" className="!text-foreground-secondary">
-      Removed: <span className="bg-danger/40 !text-foreground">red</span> · Added:{' '}
-      <span className="bg-kanban-done/40 !text-foreground">green</span> · Edited:{' '}
-      <span className="bg-kanban-planning/40 !text-foreground">yellow</span>
-    </Text>
   )
 }
 

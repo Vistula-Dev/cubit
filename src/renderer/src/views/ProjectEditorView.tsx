@@ -13,6 +13,7 @@ import { ProjectChecksInput } from '../components/projects/ProjectChecksInput'
 import { ProjectColorInput } from '../components/projects/ProjectColorInput'
 import { RichTextEditor } from '../components/richTextEditor/RichTextEditor'
 import type { Project } from '../../../shared/projects'
+import { saveOnBlur } from '../components/workbench/autosave'
 import { useSettings } from '../components/workbench/useSettings'
 import {
   useProjectEditor,
@@ -35,12 +36,7 @@ function ProjectEditorSection({
   children: ReactNode
 }): React.JSX.Element {
   return (
-    <Stack
-      gap="xs"
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) void editor.save()
-      }}
-    >
+    <Stack gap="xs" onBlur={saveOnBlur(editor.save)}>
       {children}
     </Stack>
   )
@@ -54,7 +50,7 @@ function ProjectIdentityFields({ editor }: { editor: ProjectEditor }): React.JSX
           placeholder="Project name"
           value={editor.draft.name}
           onChange={(name) => editor.update({ name })}
-          onBlur={() => void editor.save()}
+          onBlur={saveOnBlur(editor.save)}
         />
       </div>
       <ProjectColorInput

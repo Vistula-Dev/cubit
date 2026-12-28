@@ -1,4 +1,10 @@
-import type { Idea, IdeaSource, SpecificationContent } from '../../../../shared/ideas/ideas'
+import type {
+  Idea,
+  IdeaSource,
+  SpecificationContent,
+  SpecificationRevision
+} from '../../../../shared/ideas/ideas'
+import type { DraftChange } from '../workbench/tabContext'
 
 export function sourceKey(source: IdeaSource): string {
   return `${source.conversationId}/${source.turnId}/${source.messageId}`
@@ -37,4 +43,73 @@ export function readSpecification(form: HTMLFormElement, idea: Idea): Specificat
         sources: readSources(data, `${id}:sources`)
       }))
   }
+}
+
+type Requirement = SpecificationContent['requirements'][number]
+
+function requirementChanges(saved: Requirement[], edited: Requirement[]): DraftChange[] {
+  const text = (requirement: Requirement | undefined): string =>
+    requirement
+      ? [requirement.text, ...requirement.acceptanceCriteria.map((item) => `• ${item}`)].join('\n')
+      : ''
+  const changes = edited.flatMap((requirement, index): DraftChange[] => {
+    const previous = saved.find(({ id }) => id === requirement.id)
+    const label = `Requirement ${index + 1}`
+    const versions = { saved: text(previous), edited: text(requirement) }
+    if (!previous) return [{ label: `${label} (added)`, text: versions }]
+    return [
+      ...(versions.saved !== versions.edited ? [{ label, text: versions }] : []),
+      ...(JSON.stringify(previous.sources) !== JSON.stringify(requirement.sources)
+        ? [{ label: `${label} evidence` }]
+        : [])
+    ]
+  })
+  const removed = saved.flatMap((requirement, index): DraftChange[] =>
+    edited.some(({ id }) => id === requirement.id)
+      ? []
+      : [
+          {
+            label: `Saved requirement ${index + 1} (removed)`,
+            text: { saved: text(requirement), edited: '' }
+          }
+        ]
+  )
+  return [...changes, ...removed]
+}
+
+/** Names what a specification draft changes, including Idea context its revision lacks. */
+export function specificationChanges(
+  content: SpecificationContent,
+  idea: Idea,
+  revision: SpecificationRevision | undefined
+): DraftChange[] {
+  const saved = revision?.content
+  const field = (
+    label: string,
+    key: 'problem' | 'intendedBehavior' | 'constraints' | 'nonGoals'
+  ): DraftChange[] => {
+    const text = { saved: saved?.[key] ?? '', edited: content[key] }
+    return text.saved.trim() === text.edited.trim() ? [] : [{ label, text }]
+  }
+  const decisions = idea.findings
+    .filter(({ id }) => content.decisionIds.includes(id))
+    .map(({ id, text, sources }) => ({ id, text, sources }))
+  const differs = (before: unknown, after: unknown): boolean =>
+    JSON.stringify(before) !== JSON.stringify(after)
+  return [
+    ...field('Problem', 'problem'),
+    ...field('Intended behavior', 'intendedBehavior'),
+    ...requirementChanges(saved?.requirements ?? [], content.requirements),
+    ...field('Constraints', 'constraints'),
+    ...field('Non-goals', 'nonGoals'),
+    ...(differs(saved?.sources ?? [], content.sources) ? [{ label: 'Evidence' }] : []),
+    ...(differs(revision?.decisions ?? [], decisions) ? [{ label: 'Decisions' }] : []),
+    ...(differs(revision?.questions ?? [], idea.questions) ? [{ label: 'Questions' }] : [])
+  ]
+}
+
+export function discardedRevisionNote(type: string, saved: number | undefined): string {
+  return saved
+    ? `Discarding restores ${type} ${saved}.`
+    : 'Nothing is saved yet. Discarding removes this draft.'
 }
