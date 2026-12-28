@@ -176,6 +176,45 @@ test('pasted Markdown is in the composer before the next key press', async () =>
   await expect.poll(paste).toMatch(/<h1>Plan<\/h1>.*<li>/s)
 })
 
+test('pasted blocks after text survive sending and render in the user message', async () => {
+  await createProject()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await restoreProjectConversation(page)
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true })
+  const paste = async (text: string): Promise<string> => {
+    await composer.fill('')
+    await composer.focus()
+    return composer.evaluate((element, value) => {
+      const clipboardData = new DataTransfer()
+      clipboardData.setData('text/plain', value)
+      element.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true })
+      )
+      return element.innerHTML
+    }, text)
+  }
+
+  // A parenthesized ordered list is valid GFM and must trigger Markdown paste on its own.
+  await expect.poll(() => paste('Intro\n\n1) First\n2) Second')).toMatch(/<ol>.*<li>/s)
+  await composer.press('Shift+Enter')
+  await expect(composer.locator('ol li')).toHaveCount(3)
+  const html = await paste('Intro with **bold**.\n\n## Heading\n\n- Item\n\n```\ncode\n```')
+  expect(html).toMatch(/<p>Intro with <strong>bold<\/strong>\.<\/p>.*<h2>Heading<\/h2>/s)
+  expect(html).toMatch(/<ul>.*<li>.*Item.*<\/li>.*<\/ul>.*<pre><code>code/s)
+
+  await composer.press('Enter')
+  const message = page
+    .getByRole('region', { name: 'Conversation messages' })
+    .locator('.chat-content')
+  await expect(message.locator('h2')).toHaveText('Heading')
+  await expect(message.locator('ul li')).toHaveText('Item')
+  await expect(message.locator('pre code')).toHaveText('code\n')
+  await expect(message.locator('strong')).toHaveText('bold')
+})
+
 test('file drag overlays only the composer input without shifting controls or reaching the editor', async () => {
   await createProject()
   await page
