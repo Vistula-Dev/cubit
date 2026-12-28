@@ -21,7 +21,7 @@ import { ProjectService, type ProjectHooks } from './projects/ProjectService.ts'
 import { connectProviders, registerProviders } from './providers/registerProviders.ts'
 import { setGitObserver } from './repository/git.ts'
 import { executeContextMenu } from './windows/registerSpellchecking.ts'
-import { WorkspaceToolsService } from './repository/WorkspaceToolsService.ts'
+import type { WorkspaceToolsService } from './repository/WorkspaceToolsService.ts'
 import { registerSettings } from './settings/registerSettings.ts'
 import { SettingsStore } from './settings/SettingsStore.ts'
 import { TerminalService, type TerminalTarget } from './terminal/TerminalService.ts'
@@ -237,10 +237,16 @@ function registerWorkspaceRequests(
   terminals: TerminalService,
   updater: AppUpdater
 ): void {
-  const workspaceTools = new WorkspaceToolsService((projectId, workItemId) =>
-    projects.supportingDirectory(projectId, workItemId)
-  )
-  ipc.handle('workspace-tools:request', (input) => workspaceTools.request(input))
+  let workspaceTools: Promise<WorkspaceToolsService> | undefined
+  ipc.handle('workspace-tools:request', async (input) => {
+    workspaceTools ??= import('./repository/WorkspaceToolsService.ts').then(
+      ({ WorkspaceToolsService }) =>
+        new WorkspaceToolsService((projectId, workItemId) =>
+          projects.supportingDirectory(projectId, workItemId)
+        )
+    )
+    return (await workspaceTools).request(input)
+  })
   ipc.handle('projects:request', (input) => projects.request(input))
   ipc.handle('projects:select-repository', async (_input, window) => {
     const result = await dialog.showOpenDialog(window, {
