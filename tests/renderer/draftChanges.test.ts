@@ -65,6 +65,19 @@ test('a specification draft names its changed, added and removed parts', () => {
   ])
 })
 
+test('a specification draft ignores only the whitespace that saving trims', () => {
+  const padded: SpecificationContent = {
+    ...content,
+    problem: 'Slow sign-in ',
+    constraints: ' ',
+    requirements: content.requirements.map((item) => ({ ...item, text: `${item.text} ` }))
+  }
+  assert.deepEqual(
+    specificationChanges(padded, idea, revision).map(({ label }) => label),
+    ['Constraints']
+  )
+})
+
 test('a first specification draft lists only the parts it fills', () => {
   assert.deepEqual(
     specificationChanges(content, idea, undefined).map(({ label }) => label),
@@ -82,8 +95,8 @@ test('a breakdown draft names changes by the saved ticket title', () => {
   assert.deepEqual(breakdownChanges(saved, edited), [
     { label: 'Ticket a: Title' },
     { label: 'Ticket a: Objective', text: { saved: 'Deliver it', edited: 'Ship it' } },
-    { label: 'New ticket (added)' },
-    { label: 'Ticket b (removed)' },
+    { label: 'New ticket (added)', text: { saved: '', edited: 'Deliver it\n• Done' } },
+    { label: 'Ticket b (removed)', text: { saved: 'Deliver it\n• Done', edited: '' } },
     { label: 'Requirement coverage and deferrals' }
   ])
 })

@@ -10,10 +10,16 @@ import {
 } from 'react'
 import type { z } from 'zod'
 
+export interface DraftText {
+  saved: string
+  edited: string
+  html?: boolean
+}
+
 /** One changed field of a draft. Long fields carry both versions of their text. */
 export interface DraftChange {
   label: string
-  text?: { saved: string; edited: string; html?: boolean }
+  text?: DraftText
 }
 
 /** What a draft edits, for asking whether to keep it. */

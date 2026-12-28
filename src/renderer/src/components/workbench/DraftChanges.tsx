@@ -3,10 +3,8 @@ import { CaretDownIcon, CaretRightIcon } from '@phosphor-icons/react'
 import { useEffect, useState } from 'react'
 import { convertHtmlToMarkdown } from '../../utils/convertHtmlToMarkdown'
 import { secondaryClass } from '../controlClasses'
-import { ChangedText, ComparisonLegend } from '../ideas/ChangedText'
-import type { DraftChange, DraftDescription } from './tabContext'
-
-type DraftText = NonNullable<DraftChange['text']>
+import { ChangedText, ComparisonLegend, type ComparisonSide } from '../ideas/ChangedText'
+import type { DraftChange, DraftDescription, DraftText } from './tabContext'
 
 /** Both versions as readable text, or null while rich text is being converted. */
 function useReadableVersions({ saved, edited, html }: DraftText): DraftText | null {
@@ -27,6 +25,25 @@ function useReadableVersions({ saved, edited, html }: DraftText): DraftText | nu
   return html ? converted : { saved, edited }
 }
 
+function TextVersion({
+  label,
+  text,
+  side
+}: {
+  label: string
+  text: DraftText
+  side: ComparisonSide
+}): React.JSX.Element {
+  return (
+    <div className="min-w-0">
+      <Text size="sm" className="!text-foreground-secondary">
+        {label}
+      </Text>
+      <ChangedText before={text.saved} after={text.edited} side={side} />
+    </div>
+  )
+}
+
 function TextComparison({ label, text }: { label: string; text: DraftText }): React.JSX.Element {
   const versions = useReadableVersions(text)
   return (
@@ -34,18 +51,8 @@ function TextComparison({ label, text }: { label: string; text: DraftText }): Re
       <Text fw={600}>{label}</Text>
       {versions && (
         <div className="grid min-w-0 grid-cols-1 gap-4 @md:grid-cols-2">
-          <div className="min-w-0">
-            <Text size="sm" className="!text-foreground-secondary">
-              Saved
-            </Text>
-            <ChangedText before={versions.saved} after={versions.edited} side="before" />
-          </div>
-          <div className="min-w-0">
-            <Text size="sm" className="!text-foreground-secondary">
-              Edited
-            </Text>
-            <ChangedText before={versions.saved} after={versions.edited} side="after" />
-          </div>
+          <TextVersion label="Saved" text={versions} side="before" />
+          <TextVersion label="Edited" text={versions} side="after" />
         </div>
       )}
     </section>

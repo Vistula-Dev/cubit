@@ -92,16 +92,27 @@ function ticketChanges(saved: TicketProposal, edited: TicketProposal, name: stri
 /** Names what a breakdown draft changes, ticket by ticket. */
 export function breakdownChanges(saved: BreakdownContent, edited: BreakdownContent): DraftChange[] {
   const name = (ticket: TicketProposal): string => ticket.title || 'New ticket'
+  const text = (ticket: TicketProposal): string =>
+    [
+      ticket.objective,
+      ticket.exclusions,
+      ...ticket.acceptanceCriteria.map((criterion) => `• ${criterion}`)
+    ]
+      .filter(Boolean)
+      .join('\n')
   return [
     ...edited.tickets.flatMap((ticket) => {
       const previous = saved.tickets.find(({ id }) => id === ticket.id)
       return previous
         ? ticketChanges(previous, ticket, name(previous))
-        : [{ label: `${name(ticket)} (added)` }]
+        : [{ label: `${name(ticket)} (added)`, text: { saved: '', edited: text(ticket) } }]
     }),
     ...saved.tickets
       .filter(({ id }) => !edited.tickets.some((ticket) => ticket.id === id))
-      .map((ticket) => ({ label: `${name(ticket)} (removed)` })),
+      .map((ticket) => ({
+        label: `${name(ticket)} (removed)`,
+        text: { saved: text(ticket), edited: '' }
+      })),
     ...(JSON.stringify(saved.deferrals) === JSON.stringify(edited.deferrals)
       ? []
       : [{ label: 'Requirement coverage and deferrals' }])

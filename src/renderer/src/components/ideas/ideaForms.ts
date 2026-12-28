@@ -50,7 +50,10 @@ type Requirement = SpecificationContent['requirements'][number]
 function requirementChanges(saved: Requirement[], edited: Requirement[]): DraftChange[] {
   const text = (requirement: Requirement | undefined): string =>
     requirement
-      ? [requirement.text, ...requirement.acceptanceCriteria.map((item) => `• ${item}`)].join('\n')
+      ? [
+          requirement.text.trim(),
+          ...requirement.acceptanceCriteria.map((item) => `• ${item}`)
+        ].join('\n')
       : ''
   const changes = edited.flatMap((requirement, index): DraftChange[] => {
     const previous = saved.find(({ id }) => id === requirement.id)
@@ -89,7 +92,12 @@ export function specificationChanges(
     key: 'problem' | 'intendedBehavior' | 'constraints' | 'nonGoals'
   ): DraftChange[] => {
     const text = { saved: saved?.[key] ?? '', edited: content[key] }
-    return text.saved.trim() === text.edited.trim() ? [] : [{ label, text }]
+    // The schema trims the required fields only, and the dirty check follows it.
+    const same =
+      key === 'problem' || key === 'intendedBehavior'
+        ? text.saved.trim() === text.edited.trim()
+        : text.saved === text.edited
+    return same ? [] : [{ label, text }]
   }
   const decisions = idea.findings
     .filter(({ id }) => content.decisionIds.includes(id))
