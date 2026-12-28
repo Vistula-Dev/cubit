@@ -8,6 +8,7 @@ import { getWorkItemLifecycle } from '../../../../../shared/workItems/workItemLi
 import type { ReportError } from '../useConversation'
 import { useConversationAction, type ConversationActionState } from '../useConversationAction'
 import { ConversationActionGroup } from './ConversationActionGroup'
+import { RetrySummary } from './RetrySummary'
 import { GitHubPullRequestPanel } from '../../../integrations/github/GitHubWorkItem'
 import { useGitHubResource } from '../../../integrations/github/useGitHub'
 import { useSupportingPanel } from '../../workbench/supportingPanelContext'
@@ -75,14 +76,19 @@ function ReviewCompletion({
   conversation,
   workItem,
   active,
+  modelBlocked,
   action
 }: {
   conversation: Conversation
   workItem: WorkItemData
   active: boolean
+  modelBlocked: boolean
   action: ConversationActionState
 }): React.JSX.Element {
   const { remote, finish, remoteError } = useReviewCompletion(conversation.id, workItem, action)
+  const interrupted = ['failed', 'interrupted'].includes(conversation.turns.at(-1)?.status ?? '')
+  const retry = (expectedTurnId: string | null): Promise<unknown> =>
+    action.run({ action: 'retryReview', conversationId: conversation.id, expectedTurnId })
 
   return (
     <>
@@ -93,12 +99,11 @@ function ReviewCompletion({
       )}
       <ConversationActionGroup label="Review actions">
         <ReviewOptions
-          conversationId={conversation.id}
+          conversation={conversation}
           disabled={active || action.busy}
+          modelBlocked={modelBlocked}
           hasChanges={reviewNeedsImplementationChanges(conversation)}
-          onRetry={() =>
-            void action.run({ action: 'retryReview', conversationId: conversation.id })
-          }
+          onRetry={retry}
         />
         <ReviewFinishButton
           conversation={conversation}
@@ -108,6 +113,17 @@ function ReviewCompletion({
           finish={finish}
         />
       </ConversationActionGroup>
+      {!active && interrupted && (
+        <RetrySummary
+          conversation={conversation}
+          mode="resume"
+          actionLabel="Re-run review"
+          disabled={action.busy}
+          modelBlocked={modelBlocked}
+          registerRetryCommand
+          onRun={retry}
+        />
+      )}
     </>
   )
 }
@@ -116,11 +132,13 @@ export function ReviewActions({
   conversation,
   workItem,
   active,
+  modelBlocked,
   onError
 }: {
   conversation: Conversation
   workItem: WorkItemData
   active: boolean
+  modelBlocked: boolean
   onError: ReportError
 }): React.JSX.Element | null {
   const action = useConversationAction(onError)
@@ -131,6 +149,7 @@ export function ReviewActions({
         conversation={conversation}
         workItem={workItem}
         active={active}
+        modelBlocked={modelBlocked}
         action={action}
       />
     </Stack>

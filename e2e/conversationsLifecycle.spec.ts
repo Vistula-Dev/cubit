@@ -812,6 +812,69 @@ test('a message that could not be sent returns to the composer before newer text
   ])
 })
 
+test('Resume after Stop shows what carries over and continues the same Implementation Run', async () => {
+  test.setTimeout(60_000)
+  await restorePlanning([proposedTurn])
+  await planActions()
+    .getByRole('button', { name: 'Accept implementation plan', exact: true })
+    .click()
+  await page
+    .getByRole('dialog', { name: 'Start implementation', exact: true })
+    .getByRole('button', { name: 'Accept plan and implement', exact: true })
+    .click()
+  await expect(implementationTab()).toHaveAttribute('aria-selected', 'true')
+  await expect
+    .poll(async () => (await readConversation('implementation'))?.status)
+    .toBe('completed')
+
+  const implementationPanel = page.getByRole('tabpanel', {
+    name: 'Planning sidebar - Implementation',
+    exact: true
+  })
+  await implementationPanel.locator('input[type="file"]').setInputFiles({
+    name: 'spec.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('Attached specification notes')
+  })
+  const message = implementationPanel.getByRole('textbox', { name: 'Message', exact: true })
+  await message.fill('MENU_WAIT')
+  await implementationPanel.getByRole('button', { name: 'Send', exact: true }).click()
+  const stop = implementationPanel.getByRole('button', { name: 'Stop', exact: true })
+  await expect(stop).toBeVisible()
+  await stop.click()
+
+  const summary = implementationPanel.getByRole('region', { name: 'Resume summary', exact: true })
+  await expect(summary).toBeVisible()
+  await expect(summary).toContainText('Fake Model')
+  await expect(summary).toContainText('Default (no skills)')
+  await expect(summary).toContainText('cubit/planning-sidebar')
+  await expect(summary).toContainText('Keeps 2 prior turns in this Run.')
+  await expect(summary).toContainText('Files changed so far are kept.')
+  await expect(summary).toContainText('Not sent again: spec.txt')
+  await expect(summary).toContainText('Allow all')
+  await expect(summary).toContainText('90 minutes')
+  await expect(summary).toContainText('Allow for Run')
+
+  // Showing the summary starts nothing and changes nothing.
+  const beforeResume = await readConversation('implementation')
+  expect(beforeResume!.turns).toHaveLength(2)
+  const originalRunId = beforeResume!.implementationRun!.id
+
+  const resume = summary.getByRole('button', { name: 'Resume', exact: true })
+  await expect(resume).toBeEnabled()
+  await resume.click()
+  await expect
+    .poll(async () => {
+      const impl = await readConversation('implementation')
+      return impl?.status === 'completed' ? impl.turns.length : 0
+    })
+    .toBe(3)
+  const resumed = await readConversation('implementation')
+  expect(resumed!.turns[2].runId).toBe(originalRunId)
+  const state = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+  expect(state.ok && state.workItems[0].implementationRuns).toHaveLength(1)
+})
+
 test('an Idea discussion shows that the agent is starting', async () => {
   await openIdeas()
   await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Slow idea')

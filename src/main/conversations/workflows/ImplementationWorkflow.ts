@@ -105,7 +105,10 @@ export class ImplementationWorkflow {
   }
 
   /** Continues the latest Run after its Turn failed or was interrupted. */
-  async retry(conversationId: string): Promise<OpenConversationReply> {
+  async retry(
+    conversationId: string,
+    expectedTurnId?: string | null
+  ): Promise<OpenConversationReply> {
     const { sessions, diffs } = this.context
     return sessions.change(
       conversationId,
@@ -114,9 +117,12 @@ export class ImplementationWorkflow {
         const session = sessions.get(conversationId)
         if (session?.active) throw new UserFacingError('A Conversation Turn is already active.')
         await diffs.settled(conversationId)
-        const status = session?.projection().turns.at(-1)?.status
-        if (!session || (status !== 'failed' && status !== 'interrupted'))
+        const latest = session?.projection().turns.at(-1)
+        const status = latest?.status
+        if (!session || !latest || (status !== 'failed' && status !== 'interrupted'))
           throw new UserFacingError('Implementation cannot be retried now.')
+        if (expectedTurnId !== undefined && latest.id !== expectedTurnId)
+          throw new UserFacingError('Implementation already continued in another window.')
         return this.continueLatestRun(session, retryPrompt)
       }
     )

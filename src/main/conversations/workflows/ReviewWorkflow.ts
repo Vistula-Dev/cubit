@@ -143,7 +143,10 @@ export class ReviewWorkflow {
     return sessions.reply(session)
   }
 
-  async retry(conversationId: string): Promise<OpenConversationReply> {
+  async retry(
+    conversationId: string,
+    expectedTurnId?: string | null
+  ): Promise<OpenConversationReply> {
     const { sessions, store, models } = this.context
     const session = sessions.get(conversationId)
     const conversation = session?.projection()
@@ -155,6 +158,8 @@ export class ReviewWorkflow {
       sessions.isChanging(conversationId)
     )
       throw new UserFacingError('Review cannot restart now.')
+    if (expectedTurnId !== undefined && (conversation.turns.at(-1)?.id ?? null) !== expectedTurnId)
+      throw new UserFacingError('Review already continued in another window.')
     assertInReview(
       await store.item(conversation.workItemId),
       'Accept implementation before reviewing.'

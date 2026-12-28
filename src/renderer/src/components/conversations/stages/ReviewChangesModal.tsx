@@ -1,9 +1,11 @@
 import { CaretDownIcon } from '@phosphor-icons/react'
 import { useCallback, useEffect, useState } from 'react'
 import { Button, Group, Menu, Modal, Stack, Text, Textarea } from '@mantine/core'
+import type { Conversation } from '../../../../../shared/conversations'
 import { useConversationAction } from '../useConversationAction'
 import { useOpenConversation } from '../conversationNavigationContext'
 import { buttonClass } from '../../controlClasses'
+import { RetrySummary } from './RetrySummary'
 
 interface ReviewChangesModalProps {
   conversationId: string
@@ -137,19 +139,22 @@ export function ReviewChangesModal({
 }
 
 interface ReviewOptionsProps {
-  conversationId: string
+  conversation: Conversation
   disabled: boolean
+  modelBlocked: boolean
   hasChanges: boolean
-  onRetry: () => void
+  onRetry: (expectedTurnId: string | null) => Promise<unknown>
 }
 
 export function ReviewOptions({
-  conversationId,
+  conversation,
   disabled,
+  modelBlocked,
   hasChanges,
   onRetry
 }: ReviewOptionsProps): React.JSX.Element {
   const [opened, setOpened] = useState(false)
+  const [retryOpened, setRetryOpened] = useState(false)
   return (
     <>
       <Menu position="top-start">
@@ -164,7 +169,10 @@ export function ReviewOptions({
           </Button>
         </Menu.Target>
         <Menu.Dropdown className="!border-foreground-secondary/20 !bg-background-secondary">
-          <Menu.Item className="!text-foreground hover:!bg-foreground/10" onClick={onRetry}>
+          <Menu.Item
+            className="!text-foreground hover:!bg-foreground/10"
+            onClick={() => setRetryOpened(true)}
+          >
             Re-run review
           </Menu.Item>
           {hasChanges && (
@@ -177,8 +185,30 @@ export function ReviewOptions({
           )}
         </Menu.Dropdown>
       </Menu>
+      {retryOpened && (
+        <Modal
+          opened
+          size="lg"
+          title="Re-run review"
+          onClose={() => setRetryOpened(false)}
+          styles={{ close: { color: 'var(--color-foreground)' } }}
+        >
+          <RetrySummary
+            conversation={conversation}
+            mode="resume"
+            actionLabel="Re-run review"
+            disabled={disabled}
+            modelBlocked={modelBlocked}
+            onCancel={() => setRetryOpened(false)}
+            onRun={async (expectedTurnId) => {
+              const result = await onRetry(expectedTurnId)
+              if (result) setRetryOpened(false)
+            }}
+          />
+        </Modal>
+      )}
       {opened && (
-        <ReviewChangesModal conversationId={conversationId} onClose={() => setOpened(false)} />
+        <ReviewChangesModal conversationId={conversation.id} onClose={() => setOpened(false)} />
       )}
     </>
   )

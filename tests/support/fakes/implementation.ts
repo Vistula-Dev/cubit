@@ -127,6 +127,6 @@ serveFakeCodex({
     const response = reply(turn, text)
     turn.delta(response)
     turn.answer(response, { phase: 'final_answer' })
-    turn.finish(text === 'fail turn' ? 'failed' : 'completed')
+    turn.finish(text.startsWith('fail turn') ? 'failed' : 'completed')
   }
 })

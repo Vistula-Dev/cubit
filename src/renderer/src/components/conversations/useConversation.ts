@@ -20,7 +20,16 @@ import { useTabActive, useTabValue } from '../workbench/tabContext'
 
 type OpenConversationRequest = Extract<
   ConversationRequest,
-  { action: 'read' | 'send' | 'stop' | 'selectTarget' | 'respondToPermission' | 'restartMethod' }
+  {
+    action:
+      | 'read'
+      | 'send'
+      | 'stop'
+      | 'selectTarget'
+      | 'respondToPermission'
+      | 'retryPlanning'
+      | 'restartMethod'
+  }
 >
 
 const savedTargetSchema = conversationModelTargetSchema.nullable()
@@ -64,7 +73,8 @@ export interface ConversationController {
   selectTarget: (target: ConversationModelTarget) => Promise<void>
   send: SendMessage
   stop: () => Promise<void>
-  restartMethod: () => Promise<void>
+  retryPlanning: (expectedTurnId?: string | null) => Promise<void>
+  restartMethod: (expectedTurnId?: string | null) => Promise<void>
 }
 
 function startingTurn(prompt: string, attachments: ConversationAttachment[]): ConversationTurn {
@@ -223,8 +233,21 @@ export function useConversation(
         setStarting(null)
       })
     },
-    restartMethod: async () => {
-      if (conversation) await request({ action: 'restartMethod', conversationId: conversation.id })
+    retryPlanning: async (expectedTurnId) => {
+      if (conversation)
+        await request({
+          action: 'retryPlanning',
+          conversationId: conversation.id,
+          ...(expectedTurnId === undefined ? {} : { expectedTurnId })
+        })
+    },
+    restartMethod: async (expectedTurnId) => {
+      if (conversation)
+        await request({
+          action: 'restartMethod',
+          conversationId: conversation.id,
+          ...(expectedTurnId === undefined ? {} : { expectedTurnId })
+        })
     },
     stop: async () => {
       if (conversation) await request({ action: 'stop', conversationId: conversation.id })

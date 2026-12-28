@@ -113,6 +113,10 @@ function ConversationTab(
         if (projects.workItems.some(({ id }) => id === entityId))
           openFrom(props, { kind: 'workItem', entityId }, false)
       }}
+      onOpenIdea={(entityId) => {
+        if (props.workbench.ideas.ideas.some(({ id }) => id === entityId))
+          openFrom(props, { kind: 'idea', entityId }, true)
+      }}
     />
   )
 }

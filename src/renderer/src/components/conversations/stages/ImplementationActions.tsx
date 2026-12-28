@@ -19,7 +19,7 @@ import {
   type ConversationSummary
 } from '../../../../../shared/conversations'
 import { ConversationActionGroup } from './ConversationActionGroup'
-import { RetryConversationButton } from './ImplementationPlans'
+import { RetrySummary } from './RetrySummary'
 import { buttonClass } from '../../controlClasses'
 
 interface ImplementationActionsProps {
@@ -65,7 +65,7 @@ function useImplementationActions(
   reviewError: string | null
   changes: ImplementationChanges | null
   finish: (target?: ConversationModelTarget) => Promise<boolean>
-  resume: () => Promise<void>
+  resume: (expectedTurnId?: string | null) => Promise<void>
   review: ConversationSummary | undefined
 } {
   const openConversation = useOpenConversation()
@@ -103,8 +103,15 @@ function useImplementationActions(
       if (reply.conversation.purpose === 'review') openConversation(reply.conversation)
       return true
     },
-    resume: async () => {
-      if (await action.run({ action: 'retryImplementation', conversationId })) clear()
+    resume: async (expectedTurnId) => {
+      if (
+        await action.run({
+          action: 'retryImplementation',
+          conversationId,
+          ...(expectedTurnId === undefined ? {} : { expectedTurnId })
+        })
+      )
+        clear()
     },
     review
   }
@@ -196,15 +203,23 @@ function ImplementationButtons({
 
 export function ImplementationActions(props: ImplementationActionsProps): React.JSX.Element {
   const controls = useImplementationActions(props.conversation, props.onError)
+  const interrupted = ['failed', 'interrupted'].includes(
+    props.conversation.turns.at(-1)?.status ?? ''
+  )
   return (
     <Stack align="center" gap="xs" className="py-2">
       <ImplementationButtons {...props} controls={controls} />
-      {!controls.active &&
-        !props.modelBlocked &&
-        controls.changes &&
-        ['failed', 'interrupted'].includes(props.conversation.turns.at(-1)?.status ?? '') && (
-          <RetryConversationButton label="Retry" disabled={controls.busy} retry={controls.resume} />
-        )}
+      {!controls.active && interrupted && (
+        <RetrySummary
+          conversation={props.conversation}
+          mode="resume"
+          actionLabel="Resume"
+          disabled={controls.busy}
+          modelBlocked={props.modelBlocked}
+          registerRetryCommand
+          onRun={controls.resume}
+        />
+      )}
       {controls.changesError && (
         <Text role="alert" className="text-danger">
           {controls.changesError}

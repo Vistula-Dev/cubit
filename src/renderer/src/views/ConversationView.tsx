@@ -41,6 +41,7 @@ interface ConversationViewProps {
   conversationId: string | null
   onConversationChange: (selection: ConversationSelection) => void
   onOpenWorkItem: (workItemId: string) => void
+  onOpenIdea?: (ideaId: string) => void
   disabled?: boolean
   onSaveFinding?: (turn: ConversationTurn) => void
   resultActions?: React.ReactNode
@@ -140,6 +141,7 @@ export default function ConversationView({
   conversationId,
   onConversationChange,
   onOpenWorkItem,
+  onOpenIdea,
   project,
   advisory = false,
   onSaveFinding,
@@ -209,9 +211,10 @@ export default function ConversationView({
             busy={busy}
             modelBlocked={modelBlocked}
             planningBlocked={planningBlocked}
-            send={send}
             onError={controller.reportError}
-            onRestartMethod={() => void controller.restartMethod()}
+            onRetryPlanning={controller.retryPlanning}
+            onRestartMethod={controller.restartMethod}
+            onOpenIdea={onOpenIdea}
           />
         )}
         {!active && resultActions}
