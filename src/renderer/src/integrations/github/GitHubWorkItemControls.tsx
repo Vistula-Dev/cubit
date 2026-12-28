@@ -279,7 +279,13 @@ function PublicationActions({
         onPublish={onPublish}
       />
       {reply?.ok && pr && reply.merge && (
-        <GitHubMergeControls scope={scope} pr={pr} options={reply.merge} refresh={refresh} />
+        <GitHubMergeControls
+          scope={scope}
+          pr={pr}
+          options={reply.merge}
+          requirements={reply.requirements}
+          refresh={refresh}
+        />
       )}
       {reviewRequired && !pr && <ReviewOverrideAction published={published} onClick={onOverride} />}
       {detailed && (
