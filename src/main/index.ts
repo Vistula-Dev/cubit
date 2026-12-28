@@ -199,9 +199,10 @@ async function start(): Promise<void> {
     closeIntegrations: () => integrations.close(),
     stopAgents: async () => {
       runs.close()
+      conversations.expectEnd('quit')
       await providers.shutdown()
       await ideas.generation.cancelAll()
-      await conversations.flush()
+      await conversations.flush('quit')
       await persistence.flush()
       await drafts.flush()
     },

@@ -21,6 +21,7 @@ import { usePlaceRequest } from '../navigation/placeContext'
 import { usePlaceTarget } from '../navigation/usePlaceTarget'
 import { ConversationActivityTimeline, type ActivityOwner } from './ConversationActivityTimeline'
 import { ConversationMethod } from './ConversationMethod'
+import { TurnEnding, TurnEndingLabel } from './TurnEnding'
 
 function TurnPrompt({ turn }: { turn: ConversationTurn }): React.JSX.Element {
   if (turn.promptOrigin === 'user')
@@ -180,12 +181,14 @@ function useRequestedActivity({ conversationId, turnId }: ActivityOwner): string
 }
 
 function CompletedTurnActivity({
+  turn,
   activities,
   owner,
   requestedId,
   elapsedLabel,
   onPermission
 }: {
+  turn: ConversationTurn
   owner: ActivityOwner
   requestedId?: string
   activities: ConversationTurn['activities']
@@ -205,7 +208,9 @@ function CompletedTurnActivity({
       className="my-2 text-sm text-foreground-secondary"
       onToggle={(event) => setExpanded(event.currentTarget.open)}
     >
-      <summary className="cursor-pointer">Worked for {elapsedLabel}</summary>
+      <summary className="cursor-pointer">
+        <TurnEndingLabel turn={turn} elapsedLabel={elapsedLabel} />
+      </summary>
       {expanded &&
         (activities.length > 0 ? (
           <ConversationActivityTimeline
@@ -256,6 +261,7 @@ function TurnActivity({
     return (
       <div ref={section}>
         <CompletedTurnActivity
+          turn={turn}
           activities={shown}
           owner={owner}
           requestedId={requestedId}
@@ -294,8 +300,10 @@ function TurnAssistantContent({
   active: boolean
   turn: ConversationTurn
 }): React.JSX.Element | null {
-  if (!assistantText)
-    return active ? null : <Text>{turn.status === 'failed' ? 'Turn failed.' : 'No response.'}</Text>
+  if (!assistantText) {
+    if (turn.status === 'failed') return <Text>Turn failed.</Text>
+    return turn.status === 'completed' ? <Text>No response.</Text> : null
+  }
   return active ? (
     <StreamingMarkdown content={assistantText} citations={turn.citations} />
   ) : (
@@ -335,6 +343,7 @@ function TurnResponse({
   return (
     <>
       <TurnAssistantContent active={active} assistantText={assistantText} turn={turn} />
+      {!active && <TurnEnding turn={turn} />}
       {!active && turn.diff && <TurnDiff diff={turn.diff} onOpen={onOpenDiff} />}
       {turn.error && <Text role="alert">{turn.error}</Text>}
       {!active && assistantText && (

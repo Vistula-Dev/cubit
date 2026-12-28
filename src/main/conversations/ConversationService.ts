@@ -5,7 +5,8 @@ import {
   type ConversationRecord,
   type ConversationReply,
   type ConversationRequest,
-  type OpenConversationReply
+  type OpenConversationReply,
+  type TurnEnd
 } from '../../shared/conversations.ts'
 import type { PersistedAppState, PersistenceResult } from '../persistence/PersistenceService.ts'
 import { UserFacingError, reportUnexpectedError, userMessage } from '../UserFacingError.ts'
@@ -175,12 +176,18 @@ export class ConversationService {
     await Promise.all(this.context.sessions.all().map((session) => session.processStopped()))
   }
 
+  /** Names what ends the running Turns, before their providers are stopped. */
+  expectEnd(endedBy: TurnEnd): void {
+    for (const session of this.context.sessions.all()) session.expectEnd(endedBy)
+  }
+
   /** Stops everything that is running and waits until it is saved. */
-  async flush(): Promise<void> {
+  async flush(endedBy: TurnEnd = 'quit'): Promise<void> {
     const { sessions, diffs, dependencies } = this.context
+    this.expectEnd(endedBy)
     this.planning.cancelAll()
     await this.review.flush()
-    await Promise.all(sessions.all().map((session) => session.stop()))
+    await Promise.all(sessions.all().map((session) => session.stop(endedBy)))
     await this.planning.flush()
     await Promise.all(sessions.all().map((session) => session.flush()))
     await diffs.flush()
@@ -340,7 +347,7 @@ export class ConversationService {
       case 'stop':
         this.review.cancel(session.id)
         this.planning.cancel(session.id)
-        await session.stop()
+        await session.stop('user')
         break
     }
     return this.context.sessions.reply(session)

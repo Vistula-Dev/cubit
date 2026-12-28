@@ -49,6 +49,6 @@ export class TurnDiffs {
     await session.whenFinished()
     if (before === null) return
     const diff = await changesSince(cwd, before)
-    if (diff && this.sessions.get(session.id) === session) await session.setTurnDiff(turnId, diff)
+    if (this.sessions.get(session.id) === session) await session.setTurnDiff(turnId, diff)
   }
 }

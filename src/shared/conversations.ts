@@ -102,6 +102,10 @@ const sendOptions = {
   attachments: z.array(conversationAttachmentSchema).max(attachmentMaxFiles).optional()
 }
 
+/** What ended a Turn that did not finish. A crash is an unexpected end of Cubit itself. */
+export const turnEndSchema = z.enum(['user', 'quit', 'restart', 'timeLimit', 'crash'])
+export type TurnEnd = z.infer<typeof turnEndSchema>
+
 export const conversationTurnRecordSchema = z
   .object({
     id,
@@ -113,6 +117,9 @@ export const conversationTurnRecordSchema = z
     attachmentMimeTypes: z.array(z.string().max(100)).default([]),
     status: z.enum(['starting', 'active', 'completed', 'interrupted', 'failed']),
     error: z.string().max(300).nullable(),
+    /** Missing for a Turn that finished or failed by itself. */
+    endedBy: turnEndSchema.optional(),
+    /** Empty if no files changed, and missing while that is unknown. */
     diff: z.string().max(10_000_000).optional(),
     implementationPlan: implementationPlanSchema.optional(),
     method: skillMethodSchema.optional(),

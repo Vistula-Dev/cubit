@@ -9,7 +9,9 @@ export const activityStatusSchema = z.enum([
   'completed',
   'failed',
   'declined',
-  'pending'
+  'pending',
+  /** A request that nobody answered before its Turn ended. */
+  'expired'
 ])
 
 export const executionProfileSchema = z

@@ -18,7 +18,8 @@ import {
   type ConversationTurnRecord,
   type ConversationPermission,
   type ConversationStreamEvent,
-  type PermissionDecision
+  type PermissionDecision,
+  type TurnEnd
 } from '../../shared/conversations.ts'
 import { runtimeMessageSchema, type FinishedTurnStatus } from '../providers/runtimeMessages.ts'
 import type {
@@ -207,6 +208,8 @@ export class RuntimeConversation {
   async setTurnDiff(turnId: string, diff: string): Promise<void> {
     const turn = this.record.turns.find(({ id }) => id === turnId)
     if (!turn || isConversationTurnActive(turn)) return
+    // Only a Turn that did not finish says that no files changed.
+    if (!diff && turn.status === 'completed') return
     turn.diff = diff
     this.record.updatedAt = new Date().toISOString()
     await this.changed()
@@ -310,7 +313,7 @@ export class RuntimeConversation {
   async rename(title: string): Promise<void> {
     this.record.title = title
     this.record.titleIsCustom = true
-    this.touch()
+    this.touchRecord()
     await this.changed()
   }
 
@@ -324,14 +327,20 @@ export class RuntimeConversation {
       this.coordinator.invalidatePrepared()
     }
     this.record.target = target
-    this.touch()
+    this.touchRecord()
     await this.changed()
   }
 
-  async stop(error?: unknown): Promise<void> {
+  /** Names what ends the active Turn, before the provider that runs it is stopped. */
+  expectEnd(endedBy: TurnEnd): void {
+    if (this.turn && this.active) this.turn.stop ??= { endedBy }
+  }
+
+  /** Stops the active Turn. With an error the Turn has failed. */
+  async stop(endedBy?: TurnEnd, error?: unknown): Promise<void> {
     const turn = this.turn
     if (!turn || !this.active) return
-    turn.stop = { error }
+    turn.stop = { endedBy: turn.stop?.endedBy ?? endedBy, error }
     turn.startup?.abort()
     turn.recoveryController?.abort()
     try {
@@ -403,7 +412,7 @@ export class RuntimeConversation {
     this.coordinator.processStopped()
     if (!this.active) return Promise.resolve()
     if (this.turn) {
-      this.turn.stop ??= { error: undefined }
+      this.turn.stop ??= {}
       this.turn.startup?.abort()
       this.turn.recoveryController?.abort()
     }
@@ -1029,7 +1038,8 @@ export class RuntimeConversation {
     { status, error }: Pick<StartedTurn, 'status' | 'error'>
   ): void {
     if (status === 'inProgress') return
-    if (turn.stop?.error !== undefined) {
+    // A provider that is stopped can report the end of its Turn as a failure.
+    if (turn.stop?.error !== undefined || (status === 'failed' && turn.stop?.endedBy)) {
       void this.finishStop(turn).catch(reportUnexpectedError)
       return
     }
@@ -1102,7 +1112,7 @@ export class RuntimeConversation {
     const firstMessage = !turn.hasAssistantMessage
     const update = turn.writeAssistantText(itemId, text, append)
     if (!update) {
-      void this.stop('Assistant output exceeded the maximum length.').catch(() => {})
+      void this.stop(undefined, 'Assistant output exceeded the maximum length.').catch(() => {})
       return
     }
     // Announce the first assistant message so a mounted Turn can show the stream.
@@ -1153,6 +1163,7 @@ export class RuntimeConversation {
       this.closePendingActivity(turn, reported)
       const previousProcess = this.process
       const threadId = this.record.provider.threadId
+      const couldWrite = turn.permission !== 'restricted' && !!turn.dispatchState
       this.unsubscribe?.()
       this.unsubscribe = undefined
       this.process = undefined
@@ -1172,6 +1183,10 @@ export class RuntimeConversation {
       }
       turn.record.status = status
       turn.record.error = error
+      if (status !== 'completed') {
+        turn.record.endedBy = turn.stop?.endedBy
+        if (!couldWrite) turn.record.diff = ''
+      }
       this.record.status = status
       this.record.error = error
       if (turn.attachmentDirectory)
@@ -1205,7 +1220,7 @@ export class RuntimeConversation {
   }
 
   private stopOnSaveError(error: unknown): void {
-    if (this.active) void this.stop(error).catch(() => {})
+    if (this.active) void this.stop(undefined, error).catch(() => {})
   }
 
   /** Keep at most one waiting write behind the one in progress. Snapshot only when it runs. */
@@ -1252,8 +1267,13 @@ export class RuntimeConversation {
     this.checkpointTimer.unref()
   }
 
-  private touch(at = new Date().toISOString()): void {
+  /** Notes a change of the Conversation that does not belong to its latest Turn. */
+  private touchRecord(at = new Date().toISOString()): void {
     this.record.updatedAt = at
+  }
+
+  private touch(at = new Date().toISOString()): void {
+    this.touchRecord(at)
     const turn = this.record.turns.at(-1)
     if (turn) turn.updatedAt = at
   }

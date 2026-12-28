@@ -6,7 +6,8 @@ import {
   type ConversationActivity,
   type ConversationMessage,
   type ConversationPermission,
-  type ConversationTurnRecord
+  type ConversationTurnRecord,
+  type TurnEnd
 } from '../../shared/conversations.ts'
 import {
   implementationPlanSchema,
@@ -79,8 +80,8 @@ export class ActiveTurn {
   recoveryController?: AbortController
   /** Tracks an in-flight asynchronous overflow recovery before `finishTurn` runs. */
   recovery?: Promise<void>
-  /** Set once a stop was asked for. An error means that Cubit, not the user, stopped the Turn. */
-  stop?: { error: unknown }
+  /** Set once the Turn has to end early. An error means that it failed. */
+  stop?: { endedBy?: TurnEnd; error?: unknown }
   finishing?: Promise<void>
   attachmentDirectory?: string
   outputLimitExceeded = false
@@ -287,7 +288,7 @@ export class ActiveTurn {
     const now = new Date().toISOString()
     for (const activity of this.record.activities)
       if (activity.status === 'pending')
-        Object.assign(activity, { status: 'declined', updatedAt: now })
+        Object.assign(activity, { status: 'expired', updatedAt: now })
       else if (status !== 'completed' && activity.status === 'inProgress')
         Object.assign(activity, { status: 'failed', updatedAt: now })
   }

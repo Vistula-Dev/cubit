@@ -175,6 +175,11 @@ function runTurn(turn: FakeTurn): void {
     running.set(turn.id, { turn, timers })
     return
   }
+  if (prompt === 'CHANGE_AND_WAIT') {
+    writeFileSync(join(workspace, 'partial.txt'), 'partial')
+    running.set(turn.id, { turn, timers: [setTimeout(() => turn.delta('Partial answer'), 100)] })
+    return
+  }
   if (prompt === 'PERMISSION_STREAM') {
     const approval = 'item/commandExecution/requestApproval'
     const timers = [
