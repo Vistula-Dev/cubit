@@ -1,3 +1,4 @@
+import type { AttentionAPI } from '../../src/shared/attention.ts'
 import { conversationSchema, type ConversationAPI } from '../../src/shared/conversations.ts'
 import type { EditingAPI } from '../../src/shared/editing.ts'
 import type { GitHubAPI, GitHubRequest } from '../../src/shared/integrations/github/contracts.ts'
@@ -13,12 +14,14 @@ jest.mock('electron', () => ({
 }))
 
 describe('Conversation preload boundary', () => {
+  let attention: AttentionAPI
   let conversations: ConversationAPI
   let editing: EditingAPI
   let github: GitHubAPI
 
   beforeAll(async () => {
     await import('../../src/preload/index.ts')
+    attention = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].attention
     conversations = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].conversations
     editing = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].editing
     github = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].integrations.github
@@ -107,5 +110,21 @@ describe('Conversation preload boundary', () => {
     await expect(
       conversations.request({ action: 'read', conversationId: crypto.randomUUID() })
     ).resolves.toEqual({ ok: false, error: 'Choose an available Model Target.' })
+  })
+
+  test('forwards attention list requests and change events', async () => {
+    const reply = { ok: true, entries: [], incomplete: false }
+    invoke.mockResolvedValue(reply)
+    await expect(attention.request({ action: 'list' })).resolves.toBe(reply)
+    expect(invoke).toHaveBeenCalledWith('attention:request', { action: 'list' })
+
+    const listener = jest.fn()
+    const unsubscribe = attention.onChanged(listener)
+    const receive = on.mock.calls.at(-1)![1]
+    const event = { entries: [], incomplete: true }
+    receive({}, event)
+    expect(listener).toHaveBeenCalledWith(event)
+    unsubscribe()
+    expect(removeListener).toHaveBeenCalledWith('attention:changed', receive)
   })
 })
