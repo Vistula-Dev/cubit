@@ -341,7 +341,7 @@ export const TurnView = memo(function TurnView({
       <div className="group ml-auto max-w-[85%]">
         <div
           data-source-message={sourceRole === 'user' ? sourceMessageId : undefined}
-          className={`rounded-xl bg-background-secondary px-4 py-3 text-left ${sourceRole === 'user' ? 'ring-1 ring-foreground-secondary' : ''}`}
+          className={`rounded-xl surface-secondary px-4 py-3 text-left ${sourceRole === 'user' ? 'ring-1 ring-foreground-secondary' : ''}`}
         >
           <TurnPrompt turn={turn} />
         </div>
