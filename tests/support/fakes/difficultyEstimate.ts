@@ -41,8 +41,13 @@ function completeNativeInspection(turn: FakeTurn): boolean {
     return true
   }
   if (!prompt.includes('Split evidence') || turn.number === 1) {
-    completeCommand("/bin/bash -lc 'git ls-files'", {
-      commandActions: [{ type: 'unknown', command: "/bin/bash -lc 'git ls-files'" }],
+    const listing = prompt.includes('Normalized listing')
+      ? 'rg --files'
+      : "/bin/bash -lc 'git ls-files'"
+    completeCommand(listing, {
+      commandActions: prompt.includes('Normalized listing')
+        ? [{ type: 'listFiles', command: listing, path: '.' }]
+        : [{ type: 'unknown', command: listing }],
       ...(prompt.includes('Outside listing') ? { cwd: dirname(process.cwd()) } : {})
     })
   }
@@ -50,30 +55,28 @@ function completeNativeInspection(turn: FakeTurn): boolean {
     const outsidePath = join(dirname(process.cwd()), 'outside.md')
     const reads = [
       { name: 'Compound read', command: 'echo README.md; cat README.md' },
+      { name: 'Normalized read', command: 'head -n 10 README.md' },
       { name: 'Outside read', command: `cat "${outsidePath}"` },
       { name: 'Absolute read', command: `Get-Content "${join(process.cwd(), 'README.md')}"` },
       { name: 'Unrecognized read', command: 'echo README.md' },
       { name: 'Missing file', command: 'cat missing.md' },
       { name: 'Linked read', command: 'cat external/outside.md' }
     ]
-    completeCommand(
+    const command =
       reads.find(({ name }) => prompt.includes(name))?.command ??
-        `pwsh -NoProfile -Command "Get-Content -LiteralPath 'Project overview.md' -TotalCount 1"`,
-      {
-        id: 'native-read',
-        ...(prompt.includes('Failed read') ? { status: 'failed' } : {}),
-        ...(prompt.includes('Nonzero read') ? { exitCode: 1 } : {}),
-        ...(prompt.includes('Missing exit code') ? { exitCode: null } : {}),
-        ...(prompt.includes('Incomplete read') ? { status: 'inProgress' } : {}),
-        ...(prompt.includes('Compound read')
-          ? {
-              commandActions: [
-                { type: 'read', command: readFile, name: 'README.md', path: 'README.md' }
-              ]
-            }
-          : {})
-      }
-    )
+      `pwsh -NoProfile -Command "Get-Content -LiteralPath 'Project overview.md' -TotalCount 1"`
+    completeCommand(command, {
+      id: 'native-read',
+      ...(prompt.includes('Failed read') ? { status: 'failed' } : {}),
+      ...(prompt.includes('Nonzero read') ? { exitCode: 1 } : {}),
+      ...(prompt.includes('Missing exit code') ? { exitCode: null } : {}),
+      ...(prompt.includes('Incomplete read') ? { status: 'inProgress' } : {}),
+      ...(prompt.includes('Normalized read')
+        ? {
+            commandActions: [{ type: 'read', command, name: 'README.md', path: 'README.md' }]
+          }
+        : {})
+    })
   }
   turn.finish()
   return true

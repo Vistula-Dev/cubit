@@ -1,5 +1,5 @@
 import { UserFacingError } from '../UserFacingError.ts'
-import { resolve } from 'node:path'
+import { isAbsolute, resolve } from 'node:path'
 import { providerNames, type ProviderId } from '../../shared/providers.ts'
 import type { AgentRuntimeProcess } from './AgentRuntimeProcess.ts'
 import { git } from '../repository/git.ts'
@@ -114,9 +114,25 @@ async function missingRepositoryEvidence(
     provider === 'codex'
       ? completed.map((command) => codexRepositoryEvidence(repository, command))
       : undefined
+  const normalized =
+    provider === 'codex'
+      ? completed
+          .filter(
+            ({ cwd, exitCode }) =>
+              exitCode === 0 && isAbsolute(cwd) && isInsideWorkspace(repository, cwd)
+          )
+          .map(({ commandActions, ...command }) => ({
+            ...command,
+            commandActions: commandActions?.filter(
+              (action) =>
+                action.type !== 'unknown' &&
+                (!action.path || isInsideWorkspace(repository, resolve(command.cwd, action.path)))
+            )
+          }))
+      : completed
   const listed =
-    codexEvidence?.includes('listing') ??
-    completed.some(({ commandActions }) =>
+    codexEvidence?.includes('listing') ||
+    normalized.some(({ commandActions }) =>
       commandActions?.some(
         (action) =>
           action.type === 'listFiles' ||
@@ -125,8 +141,8 @@ async function missingRepositoryEvidence(
     )
   if (!listed) return 'list repository files'
   if (
-    codexEvidence?.includes('reading') ??
-    completed.some((toolCall) => showsRepositoryContent(repository, toolCall))
+    codexEvidence?.includes('reading') ||
+    normalized.some((toolCall) => showsRepositoryContent(repository, toolCall))
   )
     return
   // A repository without tracked files has nothing to read, so listing it is enough evidence.

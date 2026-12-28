@@ -68,6 +68,12 @@ test('accepts repository evidence from completed commands after read-only approv
 test('accepts native Codex listing and reading without relying on commandActions', () =>
   checkEstimate('Native evidence', 2))
 
+test('combines a normalized Codex listing with a native read', () =>
+  checkEstimate('Native evidence Normalized listing', 2))
+
+test('combines a native Codex listing with a normalized read', () =>
+  checkEstimate('Native evidence Normalized read', 2))
+
 test('accepts a native read with an absolute file path inside the repository', () =>
   checkEstimate('Native evidence Absolute read', 2))
 
@@ -91,6 +97,20 @@ test('declines PowerShell provider reads outside the repository', () =>
 
 test('rejects native listing commands run outside the repository', () =>
   checkEstimate('Native evidence Outside listing', 2, /did not list repository files/))
+
+test('rejects normalized Codex listings run outside the repository', () =>
+  checkEstimate(
+    'Native evidence Normalized listing Outside listing',
+    2,
+    /did not list repository files/
+  ))
+
+test('rejects normalized Codex reads with a nonzero exit code', () =>
+  checkEstimate(
+    'Native evidence Normalized read Nonzero read',
+    2,
+    /did not inspect relevant repository files/
+  ))
 
 for (const scenario of [
   'Failed read',
