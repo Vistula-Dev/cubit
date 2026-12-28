@@ -10,7 +10,13 @@ export const acpInitializeSchema = z.object({
     .partial()
     .optional()
 })
-export const acpSessionSchema = z.object({ sessionId: id })
+export const acpSessionSchema = z.object({
+  sessionId: id,
+  configOptions: z.array(z.unknown()).optional()
+})
+export const acpSessionResumeSchema = z.object({
+  configOptions: z.array(z.unknown()).optional()
+})
 export const acpPromptResultSchema = z.object({ stopReason: z.string().max(100) })
 
 const location = z.object({ path: z.string().max(4096) })
