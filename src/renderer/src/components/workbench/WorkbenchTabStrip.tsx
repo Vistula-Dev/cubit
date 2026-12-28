@@ -22,16 +22,19 @@ import { detachOutsideWindow } from './workbenchDragHandlers'
 function TabCloseButton({
   title,
   label,
+  disabled,
   onClose
 }: {
   title: string
   label?: string
+  disabled?: boolean
   onClose: () => void
 }): React.JSX.Element {
   return (
     <ActionIcon
       aria-label={label ?? `Close ${title}`}
       className="!bg-transparent !text-foreground-secondary !opacity-0 transition-opacity group-hover/tab:!opacity-100 focus-visible:!opacity-100 hover:!bg-background-secondary"
+      disabled={disabled}
       onClick={onClose}
       size="sm"
       variant="subtle"
@@ -197,6 +200,7 @@ function WorkbenchTabLabel({
 function WorkbenchTabButton(props: WorkbenchTabButtonProps): React.JSX.Element {
   const { tab, title, tabs, group, workspace } = props
   const active = group.activeId === tab.id
+  const transferring = workspace?.transferring.has(tab.id)
   const [menuOpened, setMenuOpened] = useState(false)
   const { element, pinnedLeft } = usePinnedTabOffset(props)
   const dragHandlers = useWorkbenchTabDrag(props)
@@ -210,7 +214,7 @@ function WorkbenchTabButton(props: WorkbenchTabButtonProps): React.JSX.Element {
     >
       <div
         className={`group/tab relative flex ${workspace ? 'max-w-56' : 'max-w-36'} shrink-0 items-center border-r border-foreground-secondary/20 transition-colors hover:bg-foreground-secondary/10 ${tab.pinned ? 'sticky z-10 left-0' : ''} ${tabs.session.selectedIds?.includes(tab.id) ? 'ring-1 ring-inset ring-foreground-secondary/60' : ''} ${active ? 'border-b-2 border-b-foreground bg-background' : 'bg-background-secondary'}`}
-        draggable
+        draggable={!transferring}
         {...dragHandlers}
         ref={element}
         style={tab.pinned ? { left: pinnedLeft } : undefined}
@@ -253,6 +257,7 @@ function WorkbenchTabButton(props: WorkbenchTabButtonProps): React.JSX.Element {
               ? 'Close preview'
               : undefined
           }
+          disabled={transferring}
           onClose={() => tabs.close(tab.id)}
         />
       </div>

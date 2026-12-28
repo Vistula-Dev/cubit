@@ -8,20 +8,25 @@ import { WorkbenchMenuItem as ArrangeItem, WorkbenchSplitActions } from './Workb
 function TabOrderActions({
   siblings,
   activeId,
+  transferring,
   move
 }: {
   siblings: { id: string }[]
   activeId: string | null
+  transferring: boolean
   move: (beforeId?: string) => void
 }): React.JSX.Element {
   const index = siblings.findIndex(({ id }) => id === activeId)
   return (
     <>
-      <ArrangeItem disabled={index <= 0} onClick={() => move(siblings[index - 1]?.id)}>
+      <ArrangeItem
+        disabled={transferring || index <= 0}
+        onClick={() => move(siblings[index - 1]?.id)}
+      >
         Move tab left
       </ArrangeItem>
       <ArrangeItem
-        disabled={index < 0 || index === siblings.length - 1}
+        disabled={transferring || index < 0 || index === siblings.length - 1}
         onClick={() => move(siblings[index + 2]?.id)}
       >
         Move tab right
@@ -70,12 +75,13 @@ function GroupWindowActions({
   ids: string[]
   tabs: WorkbenchTabs
 }): React.JSX.Element {
+  const disabled = !ids.length || ids.some((id) => tabs.transferring.has(id))
   return (
     <>
-      <ArrangeItem disabled={!ids.length} onClick={() => tabs.detach(ids)}>
+      <ArrangeItem disabled={disabled} onClick={() => tabs.detach(ids)}>
         Move Group into New Window
       </ArrangeItem>
-      <ArrangeItem disabled={!ids.length} onClick={() => tabs.detach(ids, true)}>
+      <ArrangeItem disabled={disabled} onClick={() => tabs.detach(ids, true)}>
         Copy Group into New Window
       </ArrangeItem>
     </>
@@ -91,13 +97,19 @@ function ArrangeActions({
 }): React.JSX.Element {
   const siblings = tabs.session.tabs.filter(({ groupId }) => groupId === group.id)
   const groups = workbenchGroups(tabs.session.layout)
+  const transferring = !!group.activeId && tabs.transferring.has(group.activeId)
   const move = (beforeId?: string, side?: SplitSide, groupId?: string): void => {
     if (group.activeId)
       tabs.drop({ tabId: group.activeId }, { groupId: groupId ?? group.id, beforeId, side })
   }
   return (
     <>
-      <TabOrderActions siblings={siblings} activeId={group.activeId} move={move} />
+      <TabOrderActions
+        siblings={siblings}
+        activeId={group.activeId}
+        transferring={transferring}
+        move={move}
+      />
       <Menu.Divider className="!border-foreground-secondary/20" />
       <GroupWindowActions ids={siblings.map(({ id }) => id)} tabs={tabs} />
       <WorkbenchSplitActions
@@ -109,7 +121,11 @@ function ArrangeActions({
       {groups.map(
         (target, index) =>
           target.id !== group.id && (
-            <ArrangeItem key={target.id} onClick={() => move(undefined, undefined, target.id)}>
+            <ArrangeItem
+              key={target.id}
+              disabled={transferring}
+              onClick={() => move(undefined, undefined, target.id)}
+            >
               Move to group {index + 1}
             </ArrangeItem>
           )

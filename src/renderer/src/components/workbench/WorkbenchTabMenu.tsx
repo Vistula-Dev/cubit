@@ -45,7 +45,7 @@ export function WorkbenchSplitActions({
       {actions.map(({ side, label }) => (
         <WorkbenchMenuItem
           key={side}
-          disabled={!tabId}
+          disabled={!tabId || tabs.transferring.has(tabId)}
           onClick={() => tabId && tabs.drop({ tabId }, { groupId, side, copy: true })}
         >
           Split {lowercaseLabels ? label.toLowerCase() : label}
@@ -58,11 +58,13 @@ export function WorkbenchSplitActions({
 export function CloseActions({
   tab,
   tabs,
-  supporting
+  supporting,
+  transferring
 }: {
   tab: WorkbenchTab
   tabs: Pick<WorkbenchTabs, 'session' | 'close' | 'reopen'>
   supporting?: boolean
+  transferring?: boolean
 }): React.JSX.Element {
   const actions: { scope: TabCloseScope; label: string }[] = [
     { scope: 'tab', label: 'Close' },
@@ -76,7 +78,11 @@ export function CloseActions({
       {actions
         .filter(({ scope }) => !supporting || scope !== 'group')
         .map(({ scope, label }) => (
-          <WorkbenchMenuItem key={scope} onClick={() => tabs.close(tab.id, scope)}>
+          <WorkbenchMenuItem
+            key={scope}
+            disabled={scope === 'tab' && transferring}
+            onClick={() => tabs.close(tab.id, scope)}
+          >
             {label}
           </WorkbenchMenuItem>
         ))}
@@ -94,14 +100,16 @@ function TabViewActions({
   tab: WorkbenchTab
   tabs: WorkbenchTabs
 }): React.JSX.Element {
+  const transferring = tabs.transferring.has(tab.id)
   return (
     <>
       <WorkbenchSplitActions tabId={tab.id} groupId={tab.groupId} tabs={tabs} />
-      <WorkbenchMenuItem onClick={() => tabs.splitInside(tab.id)}>
+      <WorkbenchMenuItem disabled={transferring} onClick={() => tabs.splitInside(tab.id)}>
         {tab.innerView ? 'Join Editor in Group' : 'Split Editor in Group'}
       </WorkbenchMenuItem>
       {tab.innerView && (
         <WorkbenchMenuItem
+          disabled={transferring}
           onClick={() =>
             tabs.splitInside(
               tab.id,
@@ -136,6 +144,7 @@ export function WorkbenchTabMenu({
   opened,
   onChange
 }: WorkbenchTabMenuProps): React.JSX.Element {
+  const transferring = workspace?.transferring.has(tab.id)
   return (
     <Menu
       opened={opened}
@@ -163,16 +172,19 @@ export function WorkbenchTabMenu({
           </>
         )}
         {workspace && (
-          <WorkbenchMenuItem onClick={() => workspace.detach([tab.id])}>
+          <WorkbenchMenuItem disabled={transferring} onClick={() => workspace.detach([tab.id])}>
             Move into New Window
           </WorkbenchMenuItem>
         )}
         {workspace && (
-          <WorkbenchMenuItem onClick={() => workspace.detach([tab.id], true)}>
+          <WorkbenchMenuItem
+            disabled={transferring}
+            onClick={() => workspace.detach([tab.id], true)}
+          >
             Copy into New Window
           </WorkbenchMenuItem>
         )}
-        <CloseActions tab={tab} tabs={tabs} supporting={!workspace} />
+        <CloseActions tab={tab} tabs={tabs} supporting={!workspace} transferring={transferring} />
       </Menu.Dropdown>
     </Menu>
   )

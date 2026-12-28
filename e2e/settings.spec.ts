@@ -1,5 +1,4 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { providerNames } from '../src/shared/providers'
@@ -158,6 +157,12 @@ test('font selectors retain built-in choices and manual entry when discovery fai
 })
 
 test('settings UI and JSON share a local file, recover from invalid external edits, and persist after restart', async () => {
+  await page.getByRole('button', { name: 'Inbox', exact: true }).click()
+  await page.getByRole('tab', { name: 'Inbox', exact: true }).click({ button: 'right' })
+  const opened = app!.waitForEvent('window')
+  await page.getByRole('menuitem', { name: 'Copy into New Window', exact: true }).click()
+  const floating = await opened
+  await expect(floating.getByRole('tab', { name: 'Inbox', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const modal = page.getByRole('dialog', { name: 'Settings', exact: true })
   await modal.getByRole('textbox', { name: 'Search settings' }).fill('UI font size')
@@ -171,14 +176,7 @@ test('settings UI and JSON share a local file, recover from invalid external edi
   expect(document['appearance.fontSize']).toBe(18)
   expect(document.providers.codex.model).toBe('fake-model')
   expect(document.credential).toBeUndefined()
-  const floatingId = randomUUID()
-  await page.evaluate((id) => window.api.workspace.open({ id }), floatingId)
-  await expect
-    .poll(() => app!.windows().some((window) => window.url().endsWith(`#workspace=${floatingId}`)))
-    .toBe(true)
-  const floating = app!
-    .windows()
-    .find((window) => window.url().endsWith(`#workspace=${floatingId}`))!
+  await floating.reload()
   await expect
     .poll(() => floating.evaluate(() => document.documentElement.style.fontSize))
     .toBe('18px')
