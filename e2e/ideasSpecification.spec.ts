@@ -364,7 +364,7 @@ test('Idea discovery retains personal history, focused decisions and exact revie
   await page
     .getByRole('button', { name: 'Research chat 1: Retained response', exact: true })
     .click()
-  await expect(page.locator('[data-source-message]')).toContainText('Retained response')
+  await expect(page.locator('[data-place-highlight]')).toContainText('Retained response')
   await expect(page.getByRole('region', { name: 'Source message', exact: true })).toHaveCount(0)
   await page
     .getByRole('complementary', { name: 'Supporting panel' })

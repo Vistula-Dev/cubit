@@ -6,6 +6,7 @@ import { ConversationNavigationContext } from './components/conversations/conver
 import { useReportDiagnosticContext } from './components/diagnostics/useReportDiagnosticContext'
 import { DismissibleErrorNotice } from './components/GlobalNoticeStack'
 import { ModelRecommendationPrompt } from './components/settings/ModelRecommendationPrompt'
+import { OpenPlaceProvider } from './components/navigation/OpenPlaceProvider'
 import { NewProjectModal } from './components/projects/NewProjectModal'
 import type { SupportingPanelSection } from './components/workbench/supportingPanelContext'
 import {
@@ -132,11 +133,13 @@ export default function App(): React.JSX.Element {
   return (
     <>
       <ConversationNavigationContext.Provider value={openConversation}>
-        <TabLayout
-          workbench={workbench}
-          newProjectOpen={newProjectOpen}
-          onNewProject={openNewProject}
-        />
+        <OpenPlaceProvider tabs={tabs} openConversation={openConversation}>
+          <TabLayout
+            workbench={workbench}
+            newProjectOpen={newProjectOpen}
+            onNewProject={openNewProject}
+          />
+        </OpenPlaceProvider>
       </ConversationNavigationContext.Provider>
       <NewProjectModal
         opened={newProjectOpen}

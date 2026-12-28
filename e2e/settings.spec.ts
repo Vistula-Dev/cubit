@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { providerNames } from '../src/shared/providers'
 import { restoreProjectConversation } from './support/restoreProjectConversation'
+import { openPlace } from './support/openPlace'
 import { app, closeApp, launchApp, page, test } from './support/app'
 import { createAndOpenProject } from './support/steps'
 
@@ -385,4 +386,19 @@ test('every provider card opens its connection settings without logging an app e
   // A render crash blanks the window and is recorded by Diagnostics as an app error.
   expect(await appErrors()).toBe(before)
   await page.keyboard.press('Escape')
+})
+
+test('a setting place opens Settings at its control, also while Settings show something else', async () => {
+  const place = { kind: 'setting', key: 'agents.maxConcurrentRuns' } as const
+  expect(await openPlace(page, place)).toBe('opened')
+  const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
+  const control = dialog.getByRole('textbox', { name: 'Maximum concurrent Runs', exact: true })
+  await expect(control).toBeFocused()
+  await expect(control).toBeInViewport()
+  await expect(dialog.locator('fieldset[data-place-highlight]')).toHaveCount(1)
+
+  await dialog.getByRole('tab', { name: 'Appearance', exact: true }).click()
+  await expect(control).toHaveCount(0)
+  expect(await openPlace(page, place)).toBe('opened')
+  await expect(control).toBeFocused()
 })
