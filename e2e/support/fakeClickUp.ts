@@ -12,7 +12,7 @@ interface FakeClickUp {
 export async function installFakeClickUp(
   app: ElectronApplication,
   incoming: Partial<ClickUpTask> = {},
-  additionalTasks: ClickUpTask[] = []
+  additionalTasks: Array<Partial<ClickUpTask> & Pick<ClickUpTask, 'id'>> = []
 ): Promise<void> {
   await app.evaluate(
     ({ safeStorage }, { incoming, additionalTasks }) => {
@@ -23,18 +23,20 @@ export async function installFakeClickUp(
         encryptString: (value: string) => Buffer.from(value.split('').reverse().join('')),
         decryptString: (value: Buffer) => value.toString().split('').reverse().join('')
       })
-      const remote: FakeClickUp = { offline: false, tasks: new Map(), creates: 0 }
-      remote.tasks.set('incoming1', {
-        id: 'incoming1',
+      const createTask = (
+        overrides: Partial<ClickUpTask> & Pick<ClickUpTask, 'id'>
+      ): ClickUpTask => ({
         name: 'Incoming team work',
         markdown_description: 'Reviewed incoming scope',
         list: { id: '100' },
         team_id: 'workspace1',
         assignees: [{ id: 7, username: 'Alex' }],
         status: { status: 'open' },
-        ...incoming
+        ...overrides
       })
-      for (const task of additionalTasks) remote.tasks.set(task.id, task)
+      const remote: FakeClickUp = { offline: false, tasks: new Map(), creates: 0 }
+      remote.tasks.set('incoming1', createTask({ id: 'incoming1', ...incoming }))
+      for (const task of additionalTasks) remote.tasks.set(task.id, createTask(task))
       Reflect.set(globalThis, '__fakeClickUp', remote)
       const realFetch = globalThis.fetch
       globalThis.fetch = async (input, options) => {
@@ -72,15 +74,11 @@ export async function installFakeClickUp(
               name: string
               markdown_content: string
             }
-            const task: ClickUpTask = {
+            const task = createTask({
               id: `created${++remote.creates}`,
               name: input.name,
-              markdown_description: input.markdown_content,
-              list: { id: '100' },
-              team_id: 'workspace1',
-              assignees: [{ id: 7, username: 'Alex' }],
-              status: { status: 'open' }
-            }
+              markdown_description: input.markdown_content
+            })
             remote.tasks.set(task.id, task)
             body = task
           } else body = { tasks: [...remote.tasks.values()], last_page: true }

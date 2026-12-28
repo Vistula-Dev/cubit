@@ -34,11 +34,7 @@ test('ClickUp journey connects, previews publication and import, and retains off
     {
       id: 'board1',
       name: 'Kanban incoming work',
-      markdown_description: 'Reviewed Kanban scope',
-      list: { id: '100' },
-      team_id: 'workspace1',
-      assignees: [{ id: 7, username: 'Alex' }],
-      status: { status: 'open' }
+      markdown_description: 'Reviewed Kanban scope'
     }
   ])
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
