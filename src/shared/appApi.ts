@@ -1,4 +1,5 @@
 import type { AppUpdatesAPI } from './appUpdates.ts'
+import type { DraftsAPI } from './drafts.ts'
 import type { IdeaAPI } from './ideas/ideas.ts'
 import type { DiagnosticAPI } from './diagnostics.ts'
 import type { EditingAPI } from './editing.ts'
@@ -16,6 +17,7 @@ import type { WorkbenchWindowAPI } from './workbenchWindows.ts'
 export interface AppApi {
   appUpdates: AppUpdatesAPI
   diagnostics: DiagnosticAPI
+  drafts: DraftsAPI
   editing: EditingAPI
   ideas: IdeaAPI
   integrations: IntegrationsAPI
