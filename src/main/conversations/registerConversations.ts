@@ -1,4 +1,5 @@
 import type { AppServices } from '../AppServices.ts'
+import type { ConnectRuntime } from '../providers/RuntimeConnection.ts'
 import { ConversationSubscriptions } from './ConversationSubscriptions.ts'
 import { estimateDifficulty } from './difficultyEstimate.ts'
 import { runRestrictedPrompt } from './runRestrictedPrompt.ts'
@@ -13,6 +14,7 @@ export async function registerConversations({
   runs
 }: Omit<AppServices, 'directory'>): Promise<ConversationService> {
   const subscriptions = new ConversationSubscriptions(ipc)
+  const connect: ConnectRuntime = (target, signal) => providers.connectConversation(target, signal)
   const conversations = new ConversationService({
     persistence,
     executionDirectory: (projectId) => projects.executionDirectory(projectId),
@@ -25,13 +27,13 @@ export async function registerConversations({
             runRestrictedPrompt({
               ...request,
               target,
-              connect: (selected, signal) => providers.connectConversation(selected, signal),
+              connect,
               subject: 'Branch name generation'
             }))
       ),
     prepareWorkItemForExecution: (workItemId) =>
       projects.workspaces.prepareForExecution(workItemId),
-    connect: (target, signal) => providers.connectConversation(target, signal),
+    connect,
     targets: () => providers.conversationTargets(),
     defaultTarget: () => providers.defaultConversationTarget(),
     preferredTarget: (key) => settings.snapshot().settings[key],

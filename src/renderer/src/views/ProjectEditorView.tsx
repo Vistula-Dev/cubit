@@ -71,11 +71,13 @@ function ProjectIdentityFields({ editor }: { editor: ProjectEditor }): React.JSX
 function ProjectNamingInstructions({
   editor,
   field,
-  label
+  label,
+  description
 }: {
   editor: ProjectEditor
   field: 'commitInstructions' | 'branchInstructions'
   label: string
+  description: string
 }): React.JSX.Element {
   const id = useId()
   return (
@@ -83,7 +85,7 @@ function ProjectNamingInstructions({
       <FieldHeader
         label={label}
         id={id}
-        description="Overrides the repository's format instructions. Leave empty to use the repository instructions."
+        description={description}
         resetDisabled={!editor.draft[field]}
         onReset={() => {
           editor.update({ [field]: '' })
@@ -134,11 +136,13 @@ function ProjectAgentInstructions({ editor }: { editor: ProjectEditor }): React.
         editor={editor}
         field="commitInstructions"
         label="Commit message instructions"
+        description="Overrides the repository's commit message format instructions. Leave empty to use the repository instructions."
       />
       <ProjectNamingInstructions
         editor={editor}
         field="branchInstructions"
         label="Branch naming instructions"
+        description="Overrides the repository's branch naming instructions. Leave empty to use the repository instructions."
       />
       <ProjectStandardsInput
         files={editor.draft.standardsFiles}

@@ -9,7 +9,7 @@ const projectDraftSchema = z.object({
   description: z.string(),
   color: z.string(),
   commitInstructions: z.string(),
-  branchInstructions: z.string().default(''),
+  branchInstructions: z.string(),
   checks: z.array(z.object({ id: z.string(), name: z.string(), script: z.string() })),
   standardsFiles: z.array(z.string())
 })

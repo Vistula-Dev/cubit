@@ -2,13 +2,14 @@ import { readWorkItems } from '../../support/readWorkItems.ts'
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
+import type { Project } from '../../../src/shared/projects.ts'
 import { PersistenceService } from '../../../src/main/persistence/PersistenceService.ts'
 import { ProjectService } from '../../../src/main/projects/ProjectService.ts'
-import { createWorkspaceBranch } from '../../../src/main/workItems/WorkItemWorkspaces.ts'
+import { createWorkspaceBranch } from '../../../src/main/workItems/branchName.ts'
 import { headCommit } from '../../../src/main/repository/git.ts'
 import { WorkspaceToolsService } from '../../../src/main/repository/WorkspaceToolsService.ts'
 import { gitCommands } from '../../support/gitCommands.ts'
@@ -427,12 +428,25 @@ test('a Work Item that is removed during the fetch leaves no branch or worktree'
   assert.equal(await local.git('branch', '--list', 'cubit/*'), '')
 })
 
-test('generated Workspace names respect instruction precedence and keep collision suffixes', async (t) => {
+interface NamingFixture {
+  persistence: PersistenceService
+  projects: ProjectService
+  project: Project
+  addItem: (name: string) => Promise<string>
+}
+
+async function createNamingFixture(
+  t: TestContext,
+  prefix: string,
+  files: Record<string, string> = {}
+): Promise<NamingFixture> {
   const repository = await temporaryRepository(t)
-  const repositoryRule = 'Branch names must include the ticket number.'
-  await repository.write('CONTRIBUTING.md', repositoryRule)
+  for (const [path, content] of Object.entries(files)) {
+    await mkdir(dirname(join(repository.cwd, path)), { recursive: true })
+    await repository.write(path, content)
+  }
   await repository.commit('base')
-  const directory = await mkdtemp(join(tmpdir(), 'cubit-naming-'))
+  const directory = await mkdtemp(join(tmpdir(), prefix))
   t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 3 }))
   const persistence = new PersistenceService(directory)
   const projects = new ProjectService(persistence)
@@ -459,6 +473,20 @@ test('generated Workspace names respect instruction precedence and keep collisio
     )
     return (await readWorkItems(projects)).find((item) => item.name === name)!.id
   }
+  return { persistence, projects, project, addItem }
+}
+
+test('generated Workspace names respect instruction precedence and keep collision suffixes', async (t) => {
+  const repositoryRule = 'Branch names must include the ticket number.'
+  const customRule = 'Use feat/<id>-<slug> format.'
+  const { persistence, projects, project, addItem } = await createNamingFixture(
+    t,
+    'cubit-naming-',
+    {
+      'CONTRIBUTING.md': repositoryRule,
+      'docs/branching.md': customRule
+    }
+  )
   const generator = async ({ prompt }: { prompt: string }): Promise<string> => {
     assert.match(prompt, /Project override takes priority/)
     return JSON.stringify({
@@ -486,6 +514,31 @@ test('generated Workspace names respect instruction precedence and keep collisio
         description: project.description,
         color: project.color,
         checks: project.checks,
+        standardsFiles: ['docs/branching.md'],
+        commitInstructions: project.commitInstructions,
+        branchInstructions: ''
+      })
+    ).ok
+  )
+  const custom = await addItem('Custom standards file')
+  await projects.workspaces.prepare(custom, async () =>
+    JSON.stringify({
+      branch: 'feat/77-custom-rule',
+      digitRequirement: { quote: customRule, file: 'docs/branching.md' }
+    })
+  )
+  items = await readWorkItems(projects)
+  assert.equal(items.find(({ id }) => id === custom)!.workspace!.branch, 'feat/77-custom-rule')
+
+  assert.ok(
+    (
+      await projects.request({
+        action: 'edit',
+        projectId: project.id,
+        name: project.name,
+        description: project.description,
+        color: project.color,
+        checks: project.checks,
         commitInstructions: project.commitInstructions,
         branchInstructions: 'Use short branch names.'
       })
@@ -502,19 +555,7 @@ test('generated Workspace names respect instruction precedence and keep collisio
 })
 
 test('failed and invalid naming responses use the deterministic title fallback', async (t) => {
-  const repository = await temporaryRepository(t)
-  await repository.commit('base')
-  const directory = await mkdtemp(join(tmpdir(), 'cubit-naming-fallback-'))
-  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 3 }))
-  const projects = new ProjectService(new PersistenceService(directory))
-  const created = await projects.request({
-    action: 'create',
-    name: 'Project',
-    description: '',
-    color: 'var(--color-project-1)',
-    repositoryLocation: repository.cwd
-  })
-  assert.ok(created.ok)
+  const { projects, addItem } = await createNamingFixture(t, 'cubit-naming-fallback-')
   for (const [title, generate, expected] of [
     [
       'Failed 123',
@@ -525,21 +566,10 @@ test('failed and invalid naming responses use the deterministic title fallback',
     ],
     ['Invalid 456', async () => 'not JSON', 'cubit/invalid']
   ] as const) {
-    assert.ok(
-      (
-        await projects.request({
-          action: 'createWorkItem',
-          projectId: created.project.id,
-          name: title,
-          description: '',
-          assistanceMode: true
-        })
-      ).ok
-    )
-    const item = (await readWorkItems(projects)).find(({ name }) => name === title)!
-    await projects.workspaces.prepare(item.id, generate)
+    const id = await addItem(title)
+    await projects.workspaces.prepare(id, generate)
     assert.equal(
-      (await readWorkItems(projects)).find(({ id }) => id === item.id)!.workspace!.branch,
+      (await readWorkItems(projects)).find((item) => item.id === id)!.workspace!.branch,
       expected
     )
   }
@@ -553,7 +583,7 @@ test('Workspace creation shortens only whole words after a Git length error', as
     (branch) => branch,
     async (branch) => {
       attempts.push(branch)
-      if (attempts.length === 1) throw new Error('File name too long')
+      if (attempts.length === 1) throw new Error('ENAMETOOLONG: path too long')
     }
   )
   assert.deepEqual(attempts, ['cubit/alpha-beta-gamma', 'cubit/alpha-beta-2'])

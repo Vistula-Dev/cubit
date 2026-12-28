@@ -3,17 +3,21 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import {
-  generatedBranchName,
+  boundBranchName,
+  fallbackBranchName,
+  MAX_BRANCH_NAME_LENGTH,
   normalizeBranchName,
+  parseGeneratedBranchName,
   shortenBranchName
-} from '../../../src/main/workItems/WorkItemWorkspaces.ts'
+} from '../../../src/main/workItems/branchName.ts'
 
 const result = (branch: string, quote?: string, file?: string): string =>
   JSON.stringify({ branch, digitRequirement: quote ? { quote, file } : null })
 const repositoryRule = 'Branch names must include the ticket number.'
 const projectRule = 'Branch names must include the issue number.'
+const patternRule = 'Use feat/<id>-<slug> format.'
 const readRepository = async (file: string): Promise<string | null> =>
-  file === 'CONTRIBUTING.md' ? repositoryRule : null
+  file === 'CONTRIBUTING.md' ? repositoryRule : file === 'docs/branching.md' ? patternRule : null
 
 test('normalizes Latin accents and ignores non-Latin characters and unneeded digits', () => {
   assert.equal(
@@ -26,9 +30,12 @@ test('normalizes Latin accents and ignores non-Latin characters and unneeded dig
 })
 
 test('digits require a verified applicable instruction', async () => {
-  assert.equal(await generatedBranchName(result('cubit/fix-123'), '', readRepository), 'cubit/fix')
   assert.equal(
-    await generatedBranchName(
+    await parseGeneratedBranchName(result('cubit/fix-123'), '', readRepository),
+    'cubit/fix'
+  )
+  assert.equal(
+    await parseGeneratedBranchName(
       result('fix-123', repositoryRule, 'CONTRIBUTING.md'),
       '',
       readRepository
@@ -36,7 +43,15 @@ test('digits require a verified applicable instruction', async () => {
     'fix-123'
   )
   assert.equal(
-    await generatedBranchName(
+    await parseGeneratedBranchName(
+      result('feat/42-short-slug', patternRule, 'docs/branching.md'),
+      '',
+      readRepository
+    ),
+    'feat/42-short-slug'
+  )
+  assert.equal(
+    await parseGeneratedBranchName(
       result('fix-123', repositoryRule, 'CONTRIBUTING.md'),
       'Use short branch names.',
       readRepository
@@ -44,11 +59,11 @@ test('digits require a verified applicable instruction', async () => {
     'fix'
   )
   assert.equal(
-    await generatedBranchName(result('fix-123', projectRule), projectRule, readRepository),
+    await parseGeneratedBranchName(result('fix-123', projectRule), projectRule, readRepository),
     'fix-123'
   )
   assert.equal(
-    await generatedBranchName(
+    await parseGeneratedBranchName(
       result('fix-123', 'Do not include numbers.'),
       'Do not include numbers.',
       readRepository
@@ -56,7 +71,7 @@ test('digits require a verified applicable instruction', async () => {
     'fix'
   )
   assert.equal(
-    await generatedBranchName(
+    await parseGeneratedBranchName(
       result('fix-123', 'must include ticket number', 'missing.md'),
       '',
       readRepository
@@ -65,9 +80,34 @@ test('digits require a verified applicable instruction', async () => {
   )
 })
 
+test('parses Markdown-fenced JSON and bounds overly long branch names', async () => {
+  const fenced = `\`\`\`json\n${result('cubit/improve-branch-names')}\n\`\`\``
+  assert.equal(
+    await parseGeneratedBranchName(fenced, '', readRepository),
+    'cubit/improve-branch-names'
+  )
+
+  const verbose =
+    'cubit/the-generated-branch-name-is-currently-a-lowercase-version-of-the-work-item-title'
+  const boundedGenerated = await parseGeneratedBranchName(result(verbose), '', readRepository)
+  assert.ok(boundedGenerated)
+  assert.ok(boundedGenerated.length <= MAX_BRANCH_NAME_LENGTH)
+  assert.equal(boundedGenerated, 'cubit/the-generated-branch-name-is-currently-a')
+
+  const boundedFallback = fallbackBranchName(
+    'The generated branch name is currently a lowercase version of the work item title'
+  )
+  assert.ok(boundedFallback.length <= MAX_BRANCH_NAME_LENGTH)
+  assert.equal(boundedFallback, 'cubit/the-generated-branch-name-is-currently-a')
+
+  const singleLongToken = boundBranchName(`cubit/${'a'.repeat(80)}`)
+  assert.equal(singleLongToken.length, MAX_BRANCH_NAME_LENGTH)
+  assert.ok(singleLongToken.startsWith('cubit/'))
+})
+
 test('invalid responses are rejected and shortening keeps whole words', async () => {
   for (const response of ['invalid', result(''), result('Here is a branch'), result('123')]) {
-    assert.equal(await generatedBranchName(response, '', readRepository), null)
+    assert.equal(await parseGeneratedBranchName(response, '', readRepository), null)
   }
   assert.equal(shortenBranchName('cubit/one-two-three'), 'cubit/one-two')
   assert.equal(shortenBranchName('cubit/one'), null)

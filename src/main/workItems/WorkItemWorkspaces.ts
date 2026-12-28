@@ -23,6 +23,13 @@ import { hasUncommittedChanges } from '../repository/workspaceChanges.ts'
 import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { WorkspaceGitError } from '../repository/WorkspaceGitError.ts'
 import {
+  buildBranchNamePrompt,
+  createWorkspaceBranch,
+  fallbackBranchName,
+  parseGeneratedBranchName,
+  type BranchNameGenerator
+} from './branchName.ts'
+import {
   assertCodeDependencyBase,
   type CodeDependencyEvidence,
   type CodeDependencyEvidenceProvider
@@ -32,94 +39,6 @@ export interface WorkspaceHooks {
   workspaceCreated: (workItemId: string) => void
   prepareLinkedTasks: (workItemId: string) => Promise<void>
   codeDependencyEvidence: CodeDependencyEvidenceProvider
-}
-
-export function normalizeBranchName(value: string, allowDigits = false): string {
-  return value
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(allowDigits ? /$^/ : /[0-9]+/g, '-')
-    .split('/')
-    .map((part) => part.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''))
-    .filter(Boolean)
-    .join('/')
-}
-
-export type BranchNameGenerator = (request: {
-  projectId: string
-  cwd: string
-  prompt: string
-}) => Promise<string>
-
-/** Verifies the cited instructions before retaining digits in a model-proposed name. */
-export async function generatedBranchName(
-  response: string,
-  projectInstructions: string,
-  readRepositoryInstruction: (path: string) => Promise<string | null>
-): Promise<string | null> {
-  try {
-    const result: unknown = JSON.parse(response)
-    if (!result || typeof result !== 'object') return null
-    const { branch, digitRequirement } = result as Record<string, unknown>
-    if (
-      typeof branch !== 'string' ||
-      !branch.trim() ||
-      /[^\p{L}\p{M}0-9\x2f-]/u.test(branch.trim())
-    )
-      return null
-    let allowDigits = false
-    if (/[0-9]/.test(branch) && digitRequirement && typeof digitRequirement === 'object') {
-      const { quote, file } = digitRequirement as Record<string, unknown>
-      if (
-        typeof quote === 'string' &&
-        quote.trim() &&
-        /\b(?:must|required?|requires?|include|contain|prefix)\b/i.test(quote) &&
-        /[0-9]|\b(?:digits?|numbers?|numeric|issue|ticket)\b/i.test(quote) &&
-        !/\b(?:no|not|never|avoid|without|optional)\b/i.test(quote)
-      ) {
-        const source = projectInstructions.trim()
-          ? projectInstructions
-          : typeof file === 'string'
-            ? await readRepositoryInstruction(file)
-            : null
-        allowDigits = Boolean(source?.includes(quote))
-      }
-    }
-    return normalizeBranchName(branch, allowDigits) || null
-  } catch {
-    return null
-  }
-}
-
-export function shortenBranchName(name: string): string | null {
-  const shortened = name.replace(/-[^-\x2f]+$/, '')
-  return shortened === name ? null : shortened
-}
-
-/** Retries only length failures and only by dropping complete trailing words. */
-export async function createWorkspaceBranch(
-  initialName: string,
-  branches: string[],
-  location: (branch: string) => string,
-  add: (branch: string, path: string) => Promise<void>
-): Promise<{ branch: string; path: string }> {
-  let name = initialName
-  while (true) {
-    let branch = name
-    for (let suffix = 2; branches.includes(branch); suffix++) branch = `${name}-${suffix}`
-    const path = location(branch)
-    try {
-      await add(branch, path)
-      return { branch, path }
-    } catch (error) {
-      const details = error instanceof Error ? error.message : ''
-      const shortened = shortenBranchName(name)
-      if (!/file name too long|filename too long|name too long/i.test(details) || !shortened)
-        throw new WorkspaceGitError('create the Workspace', error)
-      name = shortened
-    }
-  }
 }
 
 async function sharedGitDirectory(cwd: string): Promise<string> {
@@ -199,7 +118,7 @@ export class WorkItemWorkspaces {
     await this.assertCodeDependencies(item, cwd, baseCommit, true)
     const sourceBranch = (await currentBranch(cwd)) || undefined
     const branches = await localBranches(cwd)
-    const fallback = `cubit/${normalizeBranchName(item.name).replaceAll('/', '-') || 'implementation'}`
+    const fallback = fallbackBranchName(item.name)
     let name = fallback
     if (generate) {
       const project = await this.store.project(item.projectId)
@@ -207,11 +126,15 @@ export class WorkItemWorkspaces {
         const result = await generate({
           projectId: item.projectId,
           cwd,
-          prompt: `Propose a concise Git branch name related to the Work Item title. Read repository branch naming instructions, including applicable AGENTS.md and CONTRIBUTING files. A nonempty Project override takes priority over repository format instructions. Use the cubit/ namespace when consistent with the applicable instructions. Use lowercase Latin letters and hyphens, ignoring non-Latin characters; slash may separate namespace components. Use digits only if the applicable instructions require them. Return only JSON: {"branch":"name", "digitRequirement":null} when digits are not required, or {"branch":"name", "digitRequirement":{"quote":"exact excerpt requiring digits", "file":"repository-relative instruction file"}} when they are required. For a Project override, quote it exactly and omit file. Do not change files or interact with remotes.\n\nProject branch instructions:\n${project.branchInstructions || '(none)'}\n\nWork Item title:\n${item.name}`
+          prompt: buildBranchNamePrompt(item.name, project.branchInstructions)
         })
         name =
-          (await generatedBranchName(result, project.branchInstructions, async (file) => {
-            if (!(await discoverProjectStandards(cwd)).includes(file)) return null
+          (await parseGeneratedBranchName(result, project.branchInstructions, async (file) => {
+            const allowedFiles = new Set([
+              ...(project.standardsFiles ?? []),
+              ...(await discoverProjectStandards(cwd))
+            ])
+            if (!allowedFiles.has(file)) return null
             return readFile(await resolveStandardFile(cwd, file), 'utf8')
           })) ?? fallback
       } catch {
