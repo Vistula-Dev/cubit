@@ -201,6 +201,7 @@ test('settings UI and JSON share a local file, recover from invalid external edi
   await expect(modal.getByRole('alert').first()).toContainText('Invalid settings JSON')
   await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('20px')
   document['appearance.fontSize'] = 19
+  document['removed.setting'] = 'kept'
   await writeFile(settingsPath, JSON.stringify(document))
   await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('19px')
   await expect
@@ -209,10 +210,12 @@ test('settings UI and JSON share a local file, recover from invalid external edi
   await expect(modal.getByRole('button', { name: 'Save JSON', exact: true })).toBeDisabled()
   await modal.getByRole('button', { name: 'Reload JSON', exact: true }).click()
   await expect(json).toHaveValue(JSON.stringify(document))
+  await expect(modal.getByText('Not used by this version: removed.setting')).toBeVisible()
   await modal.getByRole('textbox', { name: 'Search settings' }).fill('UI font size')
   await modal.getByRole('button', { name: 'Reset to default', exact: true }).click()
   await modal.getByRole('button', { name: 'Save', exact: true }).click()
   await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('16px')
+  expect(JSON.parse(await readFile(settingsPath, 'utf8'))['removed.setting']).toBe('kept')
   await closeApp()
   await launchApp()
   await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('16px')

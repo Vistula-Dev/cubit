@@ -1,5 +1,5 @@
-import { Button, Group, Stack, Text, Textarea } from '@mantine/core'
-import { useState } from 'react'
+import { Button, Code, Group, Stack, Text, Textarea } from '@mantine/core'
+import { Fragment, useState } from 'react'
 import { useSettings } from '../workbench/useSettings'
 
 export const settingsButtonClass =
@@ -46,6 +46,21 @@ function JsonActions({
   )
 }
 
+function UnknownSettings({ names }: { names: string[] }): React.JSX.Element | null {
+  if (names.length === 0) return null
+  return (
+    <Text size="sm" className="break-words">
+      Not used by this version:{' '}
+      {names.map((name, index) => (
+        <Fragment key={name}>
+          {index > 0 && ', '}
+          <Code className="!bg-background-secondary !text-foreground">{name}</Code>
+        </Fragment>
+      ))}
+    </Text>
+  )
+}
+
 function JsonEditor({
   draft,
   setDraft,
@@ -74,6 +89,7 @@ function JsonEditor({
         value={draft.text}
         onChange={(event) => setDraft({ ...draft, text: event.currentTarget.value })}
       />
+      <UnknownSettings names={reply.unknownKeys} />
       {draft.expectedText !== reply.text && (
         <Text role="alert">
           The settings file changed. Reload before saving, or copy your edits first.

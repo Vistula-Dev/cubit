@@ -77,8 +77,12 @@ available on PATH. If initialization fails, the folder is retained and the error
 explains how to retry.
 
 Use ordinary JSON without comments or trailing commas. Omitted preferences use
-application defaults. Unknown keys and invalid values produce an error; the app
-retains the last accepted settings until the file is repaired. At startup, an
+application defaults. Settings that this version does not know, at the top level or
+inside `providers`, are ignored. They stay in the file when Cubit saves another
+change, never set another setting, and are listed in the **JSON** tab. A window can
+save only known settings through the Settings controls. An invalid value of a known
+setting produces an error for the whole file; the app retains the last accepted
+settings until the file is repaired. At startup, an
 invalid file uses application defaults and displays an error without overwriting
 the file. The JSON editor checks for intervening changes before saving. Reload
 the JSON after an external edit, copying any unsaved edits first.
