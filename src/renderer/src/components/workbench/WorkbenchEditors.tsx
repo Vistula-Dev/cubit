@@ -1,4 +1,3 @@
-import type { ConversationSummary } from '../../../../shared/conversations'
 import { useEffect, useRef, useState } from 'react'
 import { ActionIcon } from '@mantine/core'
 import { DotsSixIcon, LockIcon } from '@phosphor-icons/react'
@@ -234,9 +233,9 @@ function useWorkbenchDrop(
 }
 
 interface WorkbenchEditorsProps {
-  conversations: ConversationSummary[]
   tabs: WorkbenchTabs
   title: (tab: WorkbenchTab) => string
+  iconColor?: (tab: WorkbenchTab) => string | undefined
   children: (tab: WorkbenchTab, inner: boolean) => React.ReactNode
 }
 
@@ -245,14 +244,14 @@ interface EditorGroupFrameProps {
   bounds: WorkbenchBounds
   tabs: WorkbenchTabs
   title: WorkbenchEditorsProps['title']
-  conversations: ConversationSummary[]
+  iconColor?: WorkbenchEditorsProps['iconColor']
 }
 
 function EditorGroupToolbar({
   group,
   tabs,
   title,
-  conversations
+  iconColor
 }: Omit<EditorGroupFrameProps, 'bounds'>): React.JSX.Element {
   return (
     <div className="flex h-10 shrink-0 items-center bg-background-secondary">
@@ -282,8 +281,8 @@ function EditorGroupToolbar({
           workspace={tabs}
           tabs={tabs}
           title={title}
+          iconColor={iconColor}
           group={group}
-          conversations={conversations}
         />
       </div>
       <WorkbenchGroupControls tabs={tabs} group={group} />
@@ -296,7 +295,7 @@ function EditorGroupFrame({
   bounds,
   tabs,
   title,
-  conversations
+  iconColor
 }: EditorGroupFrameProps): React.JSX.Element {
   return (
     <section
@@ -313,7 +312,7 @@ function EditorGroupFrame({
       className={`absolute flex min-h-0 min-w-0 flex-col border border-foreground-secondary/20 ${!tabs.session.tabs.length && !group.keepEmpty ? 'invisible' : ''} ${tabs.session.activeGroupId === group.id ? 'ring-1 ring-inset ring-foreground-secondary/40' : ''}`}
       style={regionStyle(bounds)}
     >
-      <EditorGroupToolbar group={group} tabs={tabs} title={title} conversations={conversations} />
+      <EditorGroupToolbar group={group} tabs={tabs} title={title} iconColor={iconColor} />
     </section>
   )
 }
@@ -356,9 +355,9 @@ function TabViews({
 function EditorContents({
   tabs,
   title,
+  iconColor,
   children,
-  groups,
-  conversations
+  groups
 }: WorkbenchEditorsProps & { groups: WorkbenchRegion[] }): React.JSX.Element {
   // Stable sibling panes keep editors mounted when tabs move between groups.
   return (
@@ -372,7 +371,7 @@ function EditorContents({
               bounds={bounds}
               tabs={tabs}
               title={title}
-              conversations={conversations}
+              iconColor={iconColor}
             />
           )
       )}

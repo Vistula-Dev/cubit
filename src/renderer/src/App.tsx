@@ -11,6 +11,7 @@ import type { SupportingPanelSection } from './components/workbench/supportingPa
 import {
   activeContext,
   openProjectIds,
+  tabIconColor,
   tabTitle,
   useIdeaSections,
   useWorkbench,
@@ -77,7 +78,7 @@ function TabLayout({
         <WorkbenchEditors
           tabs={tabs}
           title={(entry) => tabTitle(entry, workbench)}
-          conversations={workbench.conversations.conversations}
+          iconColor={(entry) => tabIconColor(entry, workbench)}
         >
           {(entry, inner) => (
             <WorkbenchTabContent

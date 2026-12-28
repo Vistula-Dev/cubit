@@ -1,5 +1,3 @@
-import type { ConversationSummary } from '../../../../shared/conversations'
-import { conversationPurposeColor } from '../../models/kanban'
 import { ActionIcon } from '@mantine/core'
 import {
   PushPinIcon,
@@ -50,7 +48,7 @@ export type TabStripControls = Pick<
 
 interface WorkbenchTabButtonProps {
   tab: WorkbenchTab
-  conversation?: ConversationSummary
+  iconColor?: string
   title: string
   tabs: TabStripControls
   workspace?: WorkbenchTabs
@@ -155,30 +153,27 @@ function useWorkbenchTabDrag({
 
 function WorkbenchTabIcon({
   content,
-  conversation
+  color
 }: {
   content: TabContent
-  conversation?: ConversationSummary
+  color?: string
 }): React.JSX.Element | null {
-  if (content.kind === 'conversation') {
-    const purpose = conversation?.workItemId ? conversation.purpose : undefined
-    return (
-      <ChatCircleTextIcon
-        size={16}
-        className="shrink-0 text-foreground"
-        style={purpose ? { color: conversationPurposeColor(purpose) } : undefined}
-        aria-label={purpose ? `Conversation purpose: ${purpose}` : undefined}
-        aria-hidden={purpose ? undefined : true}
-      />
-    )
-  }
   const Icon =
     content.kind === 'project' || content.kind === 'projectEditor'
       ? FoldersIcon
       : content.kind === 'workItem'
         ? ListChecksIcon
-        : null
-  return Icon ? <Icon aria-hidden size={16} className="shrink-0 text-foreground-secondary" /> : null
+        : content.kind === 'conversation'
+          ? ChatCircleTextIcon
+          : null
+  return Icon ? (
+    <Icon
+      aria-hidden
+      size={16}
+      className="shrink-0 text-foreground-secondary"
+      style={color ? { color } : undefined}
+    />
+  ) : null
 }
 
 function WorkbenchTabLabel({
@@ -187,7 +182,7 @@ function WorkbenchTabLabel({
   tabs,
   group,
   workspace,
-  conversation
+  iconColor
 }: Omit<WorkbenchTabButtonProps, 'onDrop'>): React.JSX.Element {
   const active = group.activeId === tab.id
   return (
@@ -208,14 +203,14 @@ function WorkbenchTabLabel({
       title={title}
       type="button"
     >
-      {workspace && <WorkbenchTabIcon content={tab.content} conversation={conversation} />}
+      {workspace && <WorkbenchTabIcon content={tab.content} color={iconColor} />}
       <span className="truncate">{title}</span>
     </button>
   )
 }
 
 function WorkbenchTabButton(props: WorkbenchTabButtonProps): React.JSX.Element {
-  const { tab, title, tabs, group, workspace, conversation } = props
+  const { tab, title, tabs, group, workspace, iconColor } = props
   const active = group.activeId === tab.id
   const [menuOpened, setMenuOpened] = useState(false)
   const { element, pinnedLeft } = usePinnedTabOffset(props)
@@ -256,7 +251,7 @@ function WorkbenchTabButton(props: WorkbenchTabButtonProps): React.JSX.Element {
           tabs={tabs}
           group={group}
           workspace={workspace}
-          conversation={conversation}
+          iconColor={iconColor}
         />
         {tab.pinned && (
           <PushPinIcon
@@ -298,10 +293,10 @@ function TabDropPreview({ bounds }: { bounds: TabDropPreviewBounds }): React.JSX
 }
 
 interface WorkbenchTabStripProps {
-  conversations?: ConversationSummary[]
   tabs: TabStripControls
   workspace?: WorkbenchTabs
   title: (tab: WorkbenchTab) => string
+  iconColor?: (tab: WorkbenchTab) => string | undefined
   group: WorkbenchGroup
   dragType?: string
   supporting?: boolean
@@ -429,7 +424,7 @@ function tabOverflowStyle(edges: TabScrollEdges): React.CSSProperties {
 }
 
 export function WorkbenchTabStrip(props: WorkbenchTabStripProps): React.JSX.Element {
-  const { tabs, title, group, workspace, supporting, dragType, conversations } = props
+  const { tabs, title, iconColor, group, workspace, supporting, dragType } = props
   const { strip, preview, groupTabs, handlers, drop } = useWorkbenchTabStrip(props)
   const edges = useTabStripOverflow(strip, !!supporting, groupTabs.map(({ id }) => id).join('\0'))
   return (
@@ -447,13 +442,7 @@ export function WorkbenchTabStrip(props: WorkbenchTabStripProps): React.JSX.Elem
           <WorkbenchTabButton
             key={tab.id}
             tab={tab}
-            conversation={
-              tab.content.kind === 'conversation'
-                ? conversations?.find(
-                    ({ id }) => tab.content.kind === 'conversation' && id === tab.content.entityId
-                  )
-                : undefined
-            }
+            iconColor={iconColor?.(tab)}
             tabs={tabs}
             workspace={workspace}
             dragType={dragType}

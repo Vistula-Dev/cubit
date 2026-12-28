@@ -24,7 +24,11 @@ import {
   type SidebarConversationState
 } from './sidebarState'
 import { useExpandedRows } from './useExpandedRows'
-import { conversationPurposeColor } from '../../models/kanban'
+import { StatusDot } from '../StatusDot'
+import {
+  conversationPurposeColor,
+  workItemConversationPurpose
+} from '../../models/conversationPurpose'
 
 const savedMessagesSchema = z.record(z.string(), z.string())
 
@@ -76,27 +80,6 @@ function ConversationStatus({
         ) : (
           <span className="size-2 rounded-full bg-foreground" />
         )}
-      </span>
-    </Tooltip>
-  )
-}
-
-function ConversationPurpose({
-  purpose
-}: {
-  purpose: ConversationSummary['purpose']
-}): React.JSX.Element {
-  return (
-    <Tooltip label={purpose} classNames={{ tooltip: '!bg-background !text-foreground' }}>
-      <span
-        role="img"
-        aria-label={`Conversation purpose: ${purpose}`}
-        className="flex size-4 shrink-0 items-center justify-center"
-      >
-        <span
-          className="size-2.5 rounded-full"
-          style={{ backgroundColor: conversationPurposeColor(purpose) }}
-        />
       </span>
     </Tooltip>
   )
@@ -167,6 +150,7 @@ const ConversationRow = memo(function ConversationRow({
   seen
 }: ConversationRowProps): React.JSX.Element {
   const state = getConversationState(conversation, seen)
+  const purpose = workItemConversationPurpose(conversation)
   return (
     <NavigationRow
       content={{
@@ -176,10 +160,16 @@ const ConversationRow = memo(function ConversationRow({
       }}
       depth={grouped ? 2 : 0}
       end={
-        state || conversation.workItemId ? (
+        state || purpose ? (
           <>
             <ConversationStatus state={state} />
-            {conversation.workItemId && <ConversationPurpose purpose={conversation.purpose} />}
+            {purpose && (
+              <StatusDot
+                label={purpose}
+                ariaLabel={`Conversation purpose: ${purpose}`}
+                color={conversationPurposeColor(purpose)}
+              />
+            )}
           </>
         ) : undefined
       }
