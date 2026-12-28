@@ -22,11 +22,13 @@ import type { Conversation, ConversationTurn } from '../../../shared/conversatio
 import type { SupportingPanelSection } from '../components/workbench/supportingPanelContext'
 import { useSupportingPanel } from '../components/workbench/supportingPanelContext'
 import { SupportingPanelMount } from '../components/workbench/SupportingPanelMount'
-import type {
-  IdeaDialogKind,
-  IdeaSidebarProps,
-  IdeaWorkspaceProps
+import {
+  ideaTabKeys,
+  type IdeaDialogKind,
+  type IdeaSidebarProps,
+  type IdeaWorkspaceProps
 } from '../components/ideas/ideaViewProps'
+import { useOpenPlace } from '../components/navigation/placeContext'
 import { IdeaOverview, IdeaDecisions } from '../components/ideas/IdeaSidebar'
 import { IdeaDialogs } from '../components/ideas/IdeaDialogs'
 import { useTabValue } from '../components/workbench/tabContext'
@@ -69,7 +71,6 @@ function useIdeaPanels(onSections: IdeaViewProps['onSections']): HTMLDivElement[
 interface DiscussionProps extends Pick<IdeaWorkspaceProps, 'idea' | 'conversations'> {
   conversationId: string
   onSelect: (id: string) => void
-  source: IdeaSource | null
   onFinding: (turn: ConversationTurn) => void
   onResearch: () => void
   onSpecification: () => void
@@ -221,7 +222,6 @@ function Discussion(props: DiscussionProps): React.JSX.Element {
               onOpen={props.onSpecification}
             />
           }
-          source={props.source?.conversationId === props.conversationId ? props.source : undefined}
         />
       </div>
     </section>
@@ -272,7 +272,6 @@ interface IdeaWorkspace extends Pick<
   IdeaSidebarProps,
   'conversations' | 'conversationId' | 'discovery' | 'onSource' | 'onDialog'
 > {
-  source: IdeaSource | null
   mode: IdeaViewMode
   setMode: (mode: IdeaViewMode) => void
   dialog: IdeaDialogKind | null
@@ -287,9 +286,13 @@ interface IdeaWorkspace extends Pick<
 }
 
 function useIdeaWorkspace(props: IdeaViewProps): IdeaWorkspace {
-  const [selected, setSelected] = useTabValue('idea-conversation', savedConversationSchema, null)
-  const [mode, setMode] = useTabValue('idea-view', viewModeSchema, 'discussion')
-  const [source, setSource] = useState<IdeaSource | null>(null)
+  const [selected, setSelected] = useTabValue(
+    ideaTabKeys.conversation,
+    savedConversationSchema,
+    null
+  )
+  const [mode, setMode] = useTabValue(ideaTabKeys.view, viewModeSchema, 'discussion')
+  const openPlace = useOpenPlace()
   const [findingSource, setFindingSource] = useState<IdeaSource | null>(null)
   const [researchError, setResearchError] = useState<string | null>(null)
   const researchPending = useRef(false)
@@ -304,10 +307,8 @@ function useIdeaWorkspace(props: IdeaViewProps): IdeaWorkspace {
       : props.idea.conversationIds[0]
   const discovery = useIdeaDiscussion(props.idea, conversations, conversationId)
   const onSource = (source: IdeaSource): void => {
-    setSource({ ...source })
     setDialog(null)
-    setSelected(source.conversationId)
-    setMode('discussion')
+    void openPlace({ kind: 'message', ...source })
   }
   const onDialog = (dialog: IdeaDialogKind): void => {
     const conversation =
@@ -329,7 +330,6 @@ function useIdeaWorkspace(props: IdeaViewProps): IdeaWorkspace {
   }
   const onSelect = (id: string): void => {
     setSelected(id)
-    setSource(null)
     setMode('discussion')
   }
   const startResearch = async (question?: Idea['questions'][number]): Promise<void> => {
@@ -376,7 +376,6 @@ function useIdeaWorkspace(props: IdeaViewProps): IdeaWorkspace {
     conversations,
     conversationId,
     discovery,
-    source,
     mode,
     setMode,
     dialog,
@@ -424,7 +423,6 @@ export default function IdeaView(props: IdeaViewProps): React.JSX.Element {
         discussion={
           <Discussion
             {...{ idea, conversations, conversationId, onSpecification }}
-            source={workspace.source}
             onSelect={workspace.onSelect}
             onFinding={workspace.onFinding}
             onResearch={() => workspace.onResearch()}

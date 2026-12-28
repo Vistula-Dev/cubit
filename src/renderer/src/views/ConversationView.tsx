@@ -1,5 +1,5 @@
 import { Stack, Text } from '@mantine/core'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo } from 'react'
 import {
   isConversationTurnActive,
   type Conversation,
@@ -37,11 +37,6 @@ const DiffPreview = lazy(() =>
   }))
 )
 
-interface MessageSource {
-  turnId: string
-  messageId: string
-}
-
 interface ConversationViewProps {
   conversationId: string | null
   onConversationChange: (selection: ConversationSelection) => void
@@ -50,29 +45,7 @@ interface ConversationViewProps {
   onSaveFinding?: (turn: ConversationTurn) => void
   resultActions?: React.ReactNode
   advisory?: boolean
-  source?: MessageSource
   project?: Project
-}
-
-function useScrollToSource(
-  source: MessageSource | undefined,
-  conversation: Conversation | null
-): React.RefObject<HTMLDivElement | null> {
-  const container = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!source || !conversation) return
-    const message = container.current?.querySelector<HTMLElement>(
-      `[data-source-message="${source.messageId}"]`
-    )
-    if (!message) return
-    message.scrollIntoView({ block: 'center' })
-    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches)
-      message.animate(
-        [{ transform: 'scale(1)' }, { transform: 'scale(1.025)' }, { transform: 'scale(1)' }],
-        { duration: 600, easing: 'ease-out' }
-      )
-  }, [source, conversation])
-  return container
 }
 
 function ConversationTurns({
@@ -80,16 +53,14 @@ function ConversationTurns({
   turns,
   sentAt,
   workItem,
-  source,
   onSaveFinding,
   onPermission
-}: Pick<ConversationViewProps, 'source' | 'onSaveFinding'> &
+}: Pick<ConversationViewProps, 'onSaveFinding'> &
   Pick<ConversationController, 'conversation' | 'turns' | 'sentAt'> & {
     workItem: WorkItem | null
     onPermission: ConversationController['respondToPermission']
   }): React.JSX.Element {
   const { show } = useSupportingPanel()
-  const container = useScrollToSource(source, conversation)
   const conversationId = conversation?.id
   const openAttachment = useCallback(
     (turnId: string, index: number, name: string): void => {
@@ -117,7 +88,7 @@ function ConversationTurns({
     [show]
   )
   return (
-    <Stack aria-live="polite" ref={container}>
+    <Stack aria-live="polite">
       {turns.map((turn, index) => (
         <div
           key={turn.id}
@@ -137,7 +108,6 @@ function ConversationTurns({
             sentAt={index === turns.length - 1 ? sentAt : undefined}
             turn={turn}
             onSaveFinding={onSaveFinding}
-            sourceMessageId={source?.turnId === turn.id ? source.messageId : undefined}
           />
         </div>
       ))}
@@ -174,8 +144,7 @@ export default function ConversationView({
   advisory = false,
   onSaveFinding,
   resultActions,
-  disabled = false,
-  source
+  disabled = false
 }: ConversationViewProps): React.JSX.Element {
   const controller = useConversation(project?.id, conversationId, onConversationChange)
   const { active, conversation, turns, target, send } = controller
@@ -218,7 +187,6 @@ export default function ConversationView({
           turns={turns}
           sentAt={controller.sentAt}
           workItem={workItem}
-          source={source}
           onSaveFinding={onSaveFinding}
           onPermission={controller.respondToPermission}
         />
