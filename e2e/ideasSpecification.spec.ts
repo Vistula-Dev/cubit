@@ -105,7 +105,7 @@ test('specification saves require changes and reverting edits restores the uncha
   await expect(save).toBeDisabled()
   await page.getByRole('button', { name: 'Add requirement', exact: true }).click()
   await expect(save).toBeEnabled()
-  await page.getByRole('button', { name: 'Remove requirement 2', exact: true }).click()
+  await page.getByRole('button', { name: 'Remove requirement R-002', exact: true }).click()
   await expect(save).toBeDisabled()
   await page.getByRole('button', { name: 'Preview specification', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Review revision 1', exact: true })).toBeEnabled()
@@ -169,7 +169,7 @@ test('an unedited Idea proposal follows new choices in the discussion', async ()
   await expect(specification).toContainText('New discussion is available. Your edits are retained.')
   await specificationMenuAction('Discard edits')
   await expect(problem).toHaveValue('Choose an action color')
-  await expect(page.getByRole('textbox', { name: 'Requirement 1', exact: true })).toHaveValue(
+  await expect(page.getByRole('textbox', { name: 'Requirement R-003', exact: true })).toHaveValue(
     'Use indigo for focus indicators too'
   )
   await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
@@ -230,7 +230,7 @@ test('Idea specification drafts directly from discussion without manually saving
   await editIdeaSpecification()
   const problem = page.getByRole('textbox', { name: 'Problem', exact: true })
   await expect(problem).toHaveValue('Choose an action color')
-  await expect(page.getByRole('textbox', { name: 'Requirement 1', exact: true })).toHaveValue(
+  await expect(page.getByRole('textbox', { name: 'Requirement R-001', exact: true })).toHaveValue(
     'Use indigo for primary actions'
   )
   await page.getByRole('button', { name: 'Specification actions', exact: true }).click()
@@ -255,10 +255,10 @@ test('Idea specification drafts directly from discussion without manually saving
   await editIdeaSpecification()
   await problem.fill('Temporary manual edit')
   await page.getByRole('button', { name: 'Add requirement', exact: true }).click()
-  await expect(page.getByRole('textbox', { name: 'Requirement 2', exact: true })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Requirement R-002', exact: true })).toBeVisible()
   await specificationMenuAction('Discard edits')
   await expect(problem).toHaveValue('Primary actions need a distinct color')
-  await expect(page.getByRole('textbox', { name: 'Requirement 2', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('textbox', { name: 'Requirement R-002', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Review revision 1', exact: true })).toBeEnabled()
   await specificationMenuAction('Draft from discussion')
   await expect(problem).toHaveValue('Choose an action color')
@@ -268,6 +268,9 @@ test('Idea specification drafts directly from discussion without manually saving
   if (!reply.ok) throw new Error(reply.error)
   expect(reply.ideas[0].revisions[1].content.requirements[0].id).toBe(
     reply.ideas[0].revisions[0].content.requirements[0].id
+  )
+  expect(reply.ideas[0].revisions[1].content.requirements[0].number).toBe(
+    reply.ideas[0].revisions[0].content.requirements[0].number
   )
 })
 
@@ -382,9 +385,9 @@ test('Idea discovery retains personal history, focused decisions and exact revie
   await page
     .getByRole('textbox', { name: 'Intended behavior', exact: true })
     .fill('Reopen all evidence')
-  await page.getByRole('textbox', { name: 'Requirement 1', exact: true }).fill('Persist Ideas')
+  await page.getByRole('textbox', { name: 'Requirement R-001', exact: true }).fill('Persist Ideas')
   await page
-    .getByRole('textbox', { name: 'Acceptance criteria 1 (one per line)', exact: true })
+    .getByRole('textbox', { name: 'Criterion AC-001', exact: true })
     .fill('An Idea reopens after restart')
   await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Review revision 1', exact: true })).toBeDisabled()
@@ -482,11 +485,21 @@ test('Idea specification protects structural edits, evidence edits, stale drafts
       nonGoals: '',
       decisionIds: [],
       sources: [],
-      requirements: ['Keep local data', 'Keep source references'].map((text) => ({
+      requirements: ['Keep local data', 'Keep source references'].map((text, index) => ({
         id: crypto.randomUUID(),
+        number: index + 1,
         text,
-        acceptanceCriteria: ['Survives restart'],
-        sources: []
+        acceptanceCriteria: [
+          {
+            id: crypto.randomUUID(),
+            number: index + 1,
+            text: 'Survives restart',
+            sources: []
+          }
+        ],
+        sources: [],
+        decisionIds: [],
+        questionIds: []
       }))
     }
     await window.api.ideas.request({
@@ -538,7 +551,7 @@ test('Idea specification protects structural edits, evidence edits, stale drafts
   await expect(
     page.getByRole('button', { name: 'Save specification draft', exact: true })
   ).toBeDisabled()
-  await page.getByRole('button', { name: 'Remove requirement 2', exact: true }).click()
+  await page.getByRole('button', { name: 'Remove requirement R-002', exact: true }).click()
   await expect(
     page.getByRole('button', { name: 'Save specification draft', exact: true })
   ).toBeEnabled()
@@ -656,4 +669,84 @@ test('Idea Project removal is rejected before child runs are discarded', async (
   expect(
     await page.evaluate(async () => window.api.projects.request({ action: 'state' }))
   ).toMatchObject({ ok: true, workItems: [expect.objectContaining({ name: 'Retained child' })] })
+})
+
+test('requirements and multiline criteria keep stable numbers and links across removal and restart', async () => {
+  test.setTimeout(90_000)
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await openIdeas()
+  await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Stable IDs')
+  await page
+    .getByRole('textbox', { name: 'Objective', exact: true })
+    .fill('Preserve requirement numbers and multiline criteria')
+  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Keep IDs stable')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Conversation messages' })).toContainText(
+    'Retained response'
+  )
+  const right = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
+  await right.getByRole('tab', { name: 'Decisions', exact: true }).click()
+  await right.getByRole('button', { name: 'Keep finding', exact: true }).click()
+  await right.getByRole('button', { name: 'Adopt decision', exact: true }).click()
+  await right.getByRole('tab', { name: 'Idea', exact: true }).click()
+  await right.getByRole('button', { name: 'Track question', exact: true }).click()
+  await openIdeaSpecification(true)
+
+  const gwt =
+    'Given a saved specification\nWhen Cubit restarts\nThen the criterion keeps three lines'
+  await page.getByRole('textbox', { name: 'Requirement R-001', exact: true }).fill('First rule')
+  await page.getByRole('textbox', { name: 'Criterion AC-001', exact: true }).fill(gwt)
+  const firstRequirement = page.getByRole('group', { name: 'R-001', exact: true })
+  await firstRequirement.getByRole('button', { name: 'Add criterion', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'Criterion AC-002', exact: true })).toBeVisible()
+  await firstRequirement
+    .getByRole('group', { name: 'AC-002', exact: true })
+    .getByRole('button', { name: 'Remove criterion', exact: true })
+    .click()
+  await expect(page.getByRole('textbox', { name: 'Criterion AC-002', exact: true })).toHaveCount(0)
+  await firstRequirement.getByRole('combobox', { name: 'Linked decisions', exact: true }).click()
+  await page.getByRole('option', { name: 'Decision: Keep IDs stable', exact: true }).click()
+  await page.keyboard.press('Escape')
+  await firstRequirement.getByRole('combobox', { name: 'Linked questions', exact: true }).click()
+  await page.getByRole('option', { name: 'Which format?', exact: true }).click()
+  await page.keyboard.press('Escape')
+
+  await page.getByRole('button', { name: 'Add requirement', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'Requirement R-002', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Add requirement', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'Requirement R-003', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Remove requirement R-002', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'Requirement R-002', exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Add requirement', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'Requirement R-004', exact: true })).toBeVisible()
+  await page.getByRole('textbox', { name: 'Requirement R-003', exact: true }).fill('Third rule')
+  await page.getByRole('textbox', { name: 'Criterion AC-004', exact: true }).fill('Verify third')
+  await page.getByRole('textbox', { name: 'Requirement R-004', exact: true }).fill('Fourth rule')
+  await page.getByRole('textbox', { name: 'Criterion AC-005', exact: true }).fill('Verify fourth')
+
+  await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
+  const document = page.getByRole('article', { name: 'Specification document', exact: true })
+  await expect(document).toContainText('R-001 · First rule')
+  await expect(document).toContainText('R-003 · Third rule')
+  await expect(document).toContainText('R-004 · Fourth rule')
+  await expect(document).not.toContainText('R-002')
+  await expect(document).toContainText('AC-001')
+
+  await closeApp()
+  await launchApp()
+  await page.getByRole('tab', { name: 'Stable IDs', exact: true }).click()
+  await openIdeaSpecification(true)
+  await expect(page.getByRole('textbox', { name: 'Criterion AC-001', exact: true })).toHaveValue(
+    gwt
+  )
+  const restored = await page.evaluate(async () => window.api.ideas.request({ action: 'state' }))
+  if (!restored.ok) throw new Error(restored.error)
+  const saved = restored.ideas[0]
+  const requirements = saved.revisions[0].content.requirements
+  expect(requirements.map((requirement) => requirement.number)).toEqual([1, 3, 4])
+  expect(requirements[0].acceptanceCriteria).toHaveLength(1)
+  expect(requirements[0].acceptanceCriteria[0]).toMatchObject({ number: 1, text: gwt })
+  expect(requirements[0].decisionIds).toEqual([saved.findings[0].id])
+  expect(requirements[0].questionIds).toEqual([saved.questions[0].id])
 })

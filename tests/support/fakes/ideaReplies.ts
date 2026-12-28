@@ -16,7 +16,11 @@ export interface IdeaEvidence {
   currentSpecification?: {
     intendedBehavior: string
     decisionIds: string[]
-    requirements: Array<{ id: string }>
+    requirements: Array<{
+      id: string
+      number?: number
+      acceptanceCriteria?: Array<{ id: string; number?: number }>
+    }>
   }
   currentBreakdown?: { tickets: Array<{ id: string }> }
 }
@@ -27,7 +31,11 @@ interface SpecificationDraft {
   requirements: Array<{
     existingId: string | null
     text: string
-    acceptanceCriteria: string[]
+    acceptanceCriteria: Array<{
+      existingId: string | null
+      text: string
+      sources: IdeaSource[]
+    }>
     sources: IdeaSource[]
   }>
   constraints: string
@@ -52,14 +60,21 @@ export function latestUserMessage(evidence: IdeaEvidence): IdeaEvidence['message
 /** A specification that restates the last user message as its only requirement. */
 export function draftSpecification(evidence: IdeaEvidence): SpecificationDraft {
   const latest = latestUserMessage(evidence)
+  const existingRequirement = evidence.currentSpecification?.requirements[0]
   return {
     problem: evidence.objective,
     intendedBehavior: latest.text,
     requirements: [
       {
-        existingId: evidence.currentSpecification?.requirements[0]?.id ?? null,
+        existingId: existingRequirement?.id ?? null,
         text: latest.text,
-        acceptanceCriteria: [`Verify: ${latest.text}`],
+        acceptanceCriteria: [
+          {
+            existingId: existingRequirement?.acceptanceCriteria?.[0]?.id ?? null,
+            text: `Verify: ${latest.text}`,
+            sources: [latest.source]
+          }
+        ],
         sources: [latest.source]
       }
     ],

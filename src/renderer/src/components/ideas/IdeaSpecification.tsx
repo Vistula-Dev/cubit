@@ -20,6 +20,7 @@ import {
 } from './useSpecificationDraft'
 import type { SpecificationProposal } from './useSpecificationGeneration'
 import { SourceSelect } from './IdeaSources'
+import { RequirementEditor } from './RequirementEditor'
 import { StageModelSelect } from './StageModelSelect'
 import { buttonClass, inputClasses } from '../controlClasses'
 
@@ -46,111 +47,20 @@ function SpecificationTextField({
   )
 }
 
-function RequirementFields({
-  id,
-  index,
-  content,
-  conversations,
-  onRemove,
-  canRemove,
-  onDirty
-}: {
-  id: string
-  index: number
-  content?: SpecificationContent
-  conversations: Conversation[]
-  onRemove: () => void
-  canRemove: boolean
-  onDirty: () => void
-}): React.JSX.Element {
-  const requirement = content?.requirements.find((requirement) => requirement.id === id)
-  return (
-    <fieldset className="rounded border border-foreground-secondary/40 p-2">
-      <legend>Requirement {index + 1}</legend>
-      <Stack gap="xs">
-        <Textarea
-          classNames={inputClasses}
-          label={`Requirement ${index + 1}`}
-          name={`${id}:text`}
-          defaultValue={requirement?.text}
-          required
-        />
-        <Textarea
-          classNames={inputClasses}
-          label={`Acceptance criteria ${index + 1} (one per line)`}
-          name={`${id}:criteria`}
-          defaultValue={requirement?.acceptanceCriteria.join('\n')}
-          required
-        />
-        <SourceSelect
-          conversations={conversations}
-          sources={requirement?.sources}
-          name={`${id}:sources`}
-          onChange={onDirty}
-        />
-        <Button className={buttonClass} onClick={onRemove} disabled={!canRemove}>
-          Remove requirement {index + 1}
-        </Button>
-      </Stack>
-    </fieldset>
-  )
-}
-
-interface SpecificationFieldProps {
-  content?: SpecificationContent
-  conversations: Conversation[]
-  onDirty: () => void
-}
-
-function RequirementList({
-  content,
-  conversations,
-  onDirty
-}: SpecificationFieldProps): React.JSX.Element {
-  const [ids, setIds] = useState(
-    () => content?.requirements.map((requirement) => requirement.id) ?? [crypto.randomUUID()]
-  )
-  return (
-    <>
-      {ids.map((id, index) => (
-        <RequirementFields
-          key={id}
-          id={id}
-          index={index}
-          content={content}
-          conversations={conversations}
-          canRemove={ids.length > 1}
-          onDirty={onDirty}
-          onRemove={() => {
-            if (ids.length > 1) {
-              setIds((current) => current.filter((value) => value !== id))
-              onDirty()
-            }
-          }}
-        />
-      ))}
-      <input type="hidden" name="requirementIds" value={ids.join(',')} />
-      <Button
-        className={buttonClass}
-        onClick={() => {
-          setIds((current) => [...current, crypto.randomUUID()])
-          onDirty()
-        }}
-      >
-        Add requirement
-      </Button>
-    </>
-  )
-}
-
 function SpecificationFields({
+  idea,
   content,
   onDirty,
-  conversations
+  conversations,
+  editing,
+  pending
 }: {
+  idea: Idea
   content?: SpecificationContent
   onDirty: () => void
   conversations: Conversation[]
+  editing: boolean
+  pending: boolean
 }): React.JSX.Element {
   return (
     <Stack gap="xs">
@@ -161,7 +71,14 @@ function SpecificationFields({
         value={content?.intendedBehavior}
         required
       />
-      <RequirementList content={content} conversations={conversations} onDirty={onDirty} />
+      <RequirementEditor
+        idea={idea}
+        content={content}
+        conversations={conversations}
+        editing={editing}
+        pending={pending}
+        onDirty={onDirty}
+      />
       <SpecificationTextField label="Constraints" name="constraints" value={content?.constraints} />
       <SpecificationTextField label="Non-goals" name="nonGoals" value={content?.nonGoals} />
       <SourceSelect
@@ -175,15 +92,20 @@ function SpecificationFields({
 }
 
 function DraftFields({
+  idea,
   revision,
   conversations,
   onDirty,
   generated,
-  resetKey
-}: Pick<SpecificationProps, 'conversations'> & {
+  resetKey,
+  editing,
+  pending
+}: Pick<SpecificationProps, 'idea' | 'conversations'> & {
   revision?: SpecificationRevision
   generated: SpecificationProposal | null
   resetKey: number
+  editing: boolean
+  pending: boolean
   onDirty: () => void
 }): React.JSX.Element {
   return (
@@ -194,9 +116,12 @@ function DraftFields({
       </Text>
       <SpecificationFields
         key={`${generated?.id ?? revision?.id ?? 'new'}:${resetKey}`}
+        idea={idea}
         content={generated?.content ?? revision?.content}
         onDirty={onDirty}
         conversations={conversations}
+        editing={editing}
+        pending={pending}
       />
     </Stack>
   )
@@ -383,9 +308,12 @@ function SpecificationDraftBody({
         className="m-0 min-w-0 border-0 p-0"
       >
         <DraftFields
+          idea={props.idea}
           revision={draft.revision}
           generated={draft.generated}
           resetKey={draft.resetKey}
+          editing={editing}
+          pending={draft.pending || draft.autoDrafting}
           conversations={props.conversations}
           onDirty={draft.markDirty}
         />
