@@ -1,6 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { getAcceptedPlans } from '../../../src/shared/workItems/planning.ts'
+import { getSavedVersions } from '../../../src/shared/workItems/savedVersions.ts'
 import { ImplementationFixture, otherTarget, target } from '../../support/implementationFixture.ts'
 
 let fixture: ImplementationFixture
@@ -31,7 +32,52 @@ test('accepting the implementation commits all work and reviews it with check re
   expect(await fixture.refusal({ action: 'finishImplementation', conversationId: id })).toContain(
     'no changes'
   )
-  expect(await fixture.git(['rev-list', '--count', 'HEAD'], workspace)).toBe('2')
+  expect(await fixture.git(['rev-list', '--count', 'HEAD'], workspace)).toBe('3')
+})
+
+test('saved versions with a clean worktree can be accepted and reviewed together', async () => {
+  const id = await fixture.implement()
+  const workspace = await fixture.workspace()
+  await fixture.run({
+    action: 'send',
+    conversationId: id,
+    prompt: 'write file second.txt: version two',
+    permission: 'allowSafe'
+  })
+  await fixture.finished(id, 2)
+
+  expect(await fixture.git(['status', '--porcelain'], workspace)).toBe('')
+  expect(getSavedVersions((await fixture.workItem()).timeline)).toHaveLength(2)
+  expect(await fixture.lifecycle()).toBe('implementing')
+  expect(await fixture.run({ action: 'implementationStatus', conversationId: id })).toEqual({
+    ok: true,
+    hasChanges: true,
+    hasDiff: true,
+    hasUnsavedChanges: false
+  })
+  const changes = await fixture.run({ action: 'implementationChanges', conversationId: id })
+  expect(changes.hasChanges).toBe(true)
+  expect(changes.diff).toContain('implementation.txt')
+  expect(changes.diff).toContain('second.txt')
+
+  const headBeforeAccept = await fixture.git(['rev-parse', 'HEAD'], workspace)
+  const commitCountBeforeAccept = await fixture.git(['rev-list', '--count', 'HEAD'], workspace)
+  const reviewId = await fixture.review(id)
+
+  // Accepting an already-saved clean worktree creates no extra commit and records HEAD.
+  expect(await fixture.git(['rev-list', '--count', 'HEAD'], workspace)).toBe(
+    commitCountBeforeAccept
+  )
+  const item = await fixture.workItem()
+  const accepted = item.timeline.findLast((entry) => entry.type === 'implementation_accepted')
+  expect(accepted?.payload?.commit).toBe(headBeforeAccept)
+  expect(item.implementationRuns.at(-1)?.stageResult?.changedFiles).toEqual(
+    expect.arrayContaining(['implementation.txt', 'second.txt'])
+  )
+  expect(fixture.latest(reviewId).turns[0].assistantText).toContain('## Fulfillment')
+  expect(await fixture.refusal({ action: 'finishImplementation', conversationId: id })).toContain(
+    'no changes'
+  )
 })
 
 test('a revised plan continues the same implementation and Review', async () => {

@@ -8,6 +8,7 @@ import type {
 import type { DifficultyEstimate } from '../../shared/workItems/difficultyEstimate.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import type { ConnectRuntime } from '../providers/RuntimeConnection.ts'
+import type { BeforeSave } from './workflows/commitWorkspace.ts'
 
 /** Everything a Conversation needs from the rest of the application. */
 export interface ConversationDependencies {
@@ -25,6 +26,8 @@ export interface ConversationDependencies {
   ) => Conversation['target']
   /** Whether generated commit messages lose text that credits an agent. */
   removeAgentCredits: () => boolean
+  /** Optional check that can refuse a workspace save or commit with a reason. */
+  beforeSave?: BeforeSave
   estimateDifficulty: (
     input: {
       cwd: string

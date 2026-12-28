@@ -8,6 +8,7 @@ import {
   attachmentMaxImageBytes
 } from './attachmentPolicy.ts'
 import { activityStatusSchema, runSchema } from './workItems/runs.ts'
+import { savedVersionSchema } from './workItems/savedVersions.ts'
 import { implementationPlanSchema } from './workItems/implementationPlan.ts'
 import {
   installedSkillSchema,
@@ -339,6 +340,7 @@ export const conversationRequestSchema = z.union([
   z.object({ action: z.literal('applyReviewChanges'), conversationId: id, prompt }).strict(),
   z.object({ action: z.literal('implementationChanges'), conversationId: id }).strict(),
   z.object({ action: z.literal('implementationStatus'), conversationId: id }).strict(),
+  z.object({ action: z.literal('saveVersion'), conversationId: id }).strict(),
   z.object({ action: z.literal('promote'), conversationId: id, turnId: id }).strict(),
   z
     .object({
@@ -412,7 +414,16 @@ const conversationReplies = {
     gitContext: { gitContext: conversationGitContextSchema },
     acceptPlan: { ...openConversation, implementationTargetRequired: z.boolean() },
     implementationChanges: { diff: z.string().max(10_000_000), hasChanges: z.boolean() },
-    implementationStatus: { hasChanges: z.boolean(), hasDiff: z.boolean() },
+    implementationStatus: {
+      hasChanges: z.boolean(),
+      hasDiff: z.boolean(),
+      hasUnsavedChanges: z.boolean()
+    },
+    saveVersion: {
+      saved: savedVersionSchema.optional(),
+      notSaved: z.string().min(1).max(10_000).optional(),
+      output: z.string().max(1_000_000).optional()
+    },
     generateReviewChanges: { implementationChangePrompt: prompt },
     read: { conversation: conversationSchema.nullable() },
     startPlanning: openConversation,

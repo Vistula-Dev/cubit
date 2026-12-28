@@ -368,7 +368,8 @@ export class ReviewWorkflow {
         target: models.commitMessages ?? run.profile.target,
         dependencies,
         subject: 'Review changes',
-        retry: 'Retry Review completion.'
+        retry: 'Retry Review completion.',
+        beforeSave: dependencies.beforeSave
       })
     const tree = await snapshotTree(cwd)
     await this.runChecks(item.id, run.id, project.checks, cwd, signal)
