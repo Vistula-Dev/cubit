@@ -1,3 +1,4 @@
+import { dirname, join } from 'node:path'
 import { FakeRefusal, serveFakeCodex, type FakeThreadParams, type FakeTurn } from '../fakeCodex.ts'
 import { difficultyProposal } from './difficultyProposal.ts'
 
@@ -19,15 +20,63 @@ function requestCommand(command: string): void {
   })
 }
 
-function completeCommand(command: string): void {
+function completeCommand(command: string, fields: Record<string, unknown> = {}): void {
   inspection.completeItem({
     id: command,
     type: 'commandExecution',
     command,
     cwd: process.cwd(),
     status: 'completed',
-    commandActions: [{ type: 'unknown', command }]
+    exitCode: 0,
+    ...fields
   })
+}
+
+function completeNativeInspection(turn: FakeTurn): boolean {
+  const prompt = turn.prompt
+  if (!prompt.includes('Native evidence')) return false
+  if (prompt.includes('Retry succeeds') && turn.number === 1) {
+    turn.answer('Inspection complete.')
+    turn.finish()
+    return true
+  }
+  if (!prompt.includes('Split evidence') || turn.number === 1) {
+    completeCommand("/bin/bash -lc 'git ls-files'", {
+      commandActions: [{ type: 'unknown', command: "/bin/bash -lc 'git ls-files'" }],
+      ...(prompt.includes('Outside listing') ? { cwd: dirname(process.cwd()) } : {})
+    })
+  }
+  if (!prompt.includes('Split evidence') || turn.number === 2) {
+    const outsidePath = join(dirname(process.cwd()), 'outside.md')
+    const reads = [
+      { name: 'Compound read', command: 'echo README.md; cat README.md' },
+      { name: 'Outside read', command: `cat "${outsidePath}"` },
+      { name: 'Absolute read', command: `Get-Content "${join(process.cwd(), 'README.md')}"` },
+      { name: 'Unrecognized read', command: 'echo README.md' },
+      { name: 'Missing file', command: 'cat missing.md' },
+      { name: 'Linked read', command: 'cat external/outside.md' }
+    ]
+    completeCommand(
+      reads.find(({ name }) => prompt.includes(name))?.command ??
+        `pwsh -NoProfile -Command "Get-Content -LiteralPath 'Project overview.md' -TotalCount 1"`,
+      {
+        id: 'native-read',
+        ...(prompt.includes('Failed read') ? { status: 'failed' } : {}),
+        ...(prompt.includes('Nonzero read') ? { exitCode: 1 } : {}),
+        ...(prompt.includes('Missing exit code') ? { exitCode: null } : {}),
+        ...(prompt.includes('Incomplete read') ? { status: 'inProgress' } : {}),
+        ...(prompt.includes('Compound read')
+          ? {
+              commandActions: [
+                { type: 'read', command: readFile, name: 'README.md', path: 'README.md' }
+              ]
+            }
+          : {})
+      }
+    )
+  }
+  turn.finish()
+  return true
 }
 
 function isEstimateThread(params: FakeThreadParams): boolean {
@@ -42,7 +91,7 @@ function isEstimateThread(params: FakeThreadParams): boolean {
     params.personality === 'none' &&
     params.threadSource === 'cubit-difficulty-estimate' &&
     params.baseInstructions === undefined &&
-    params.developerInstructions.includes('The task has two turns') &&
+    params.developerInstructions.includes('The task has two steps') &&
     config.project_doc_max_bytes === 0
   )
 }
@@ -70,9 +119,10 @@ serveFakeCodex({
       return turn.finish()
     }
     inspection = turn
+    if (completeNativeInspection(turn)) return
     emptyRepository = turn.prompt.includes('Empty repository')
     if (turn.prompt.includes('Skip repository tools')) {
-      turn.answer('Inspection complete.')
+      turn.answer('I ran git ls-files and cat README.md.')
       return turn.finish()
     }
     requestCommand(
@@ -82,7 +132,7 @@ serveFakeCodex({
   answered(id, result) {
     if (result.decision !== 'accept') return inspection.finish('failed')
     if (id !== readFile) {
-      completeCommand(listFiles)
+      completeCommand(listFiles, { commandActions: [] })
       return emptyRepository ? inspection.finish() : requestCommand(readFile)
     }
     completeCommand(readFile)
