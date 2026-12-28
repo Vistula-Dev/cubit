@@ -1,6 +1,6 @@
-import { Button, Text } from '@mantine/core'
+import { Text } from '@mantine/core'
 import type { WorkbenchTab } from '../../models/workbenchTabs'
-import { GlobalNotice } from '../GlobalNoticeStack'
+import { GlobalNotice, NoticeAction } from '../GlobalNoticeStack'
 import type { TabTransfer } from './useTabDetach'
 import type { WorkbenchTabs } from './useWorkbenchTabs'
 
@@ -23,13 +23,7 @@ function TransferNotice({
       variant={error ? 'error' : 'info'}
       onDismiss={error ? onEnd : undefined}
       actions={
-        <Button
-          size="compact-sm"
-          className="!bg-background !text-foreground hover:!bg-foreground-secondary/20"
-          onClick={error ? onRetry : onEnd}
-        >
-          {error ? 'Retry' : 'Cancel'}
-        </Button>
+        <NoticeAction onClick={error ? onRetry : onEnd}>{error ? 'Retry' : 'Cancel'}</NoticeAction>
       }
     >
       <Text size="sm">

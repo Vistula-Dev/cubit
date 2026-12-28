@@ -110,7 +110,7 @@ export class WorkbenchWindows {
         await this.transfers.update(transferId, source, request.views)
         break
       case 'complete':
-        await this.transfers.complete(transferId, source)
+        this.transfers.complete(transferId, source)
         break
       case 'cancel':
         this.transfers.cancel(transferId, source)
@@ -133,11 +133,10 @@ export class WorkbenchWindows {
       destination,
       views,
       copy,
-      finish: async () => {
+      finish: () => {
         this.arriving.delete(request.id)
-        await this.save()
-        if (destination.isDestroyed()) throw new UserFacingError('The new window was closed.')
         destination.show()
+        void this.save().catch(reportUnexpectedError)
       },
       abandon: () => destination.destroy()
     })

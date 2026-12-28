@@ -7,6 +7,7 @@ import {
 } from '../../models/workbenchTabs'
 import type { ViewTransferReply } from '../../../../shared/workbenchWindows'
 import type { TabGuards } from './useTabGuards'
+import { returnTabs } from './workbenchActions'
 import {
   deleteWorkbenchSession,
   saveWorkbenchSession,
@@ -49,14 +50,6 @@ function activeAmong(session: WorkbenchSession, ids: string[]): string {
 
 function removeTabs(session: WorkbenchSession, ids: string[]): WorkbenchSession {
   return pruneWorkbench({ ...session, tabs: session.tabs.filter(({ id }) => !ids.includes(id)) })
-}
-
-/** The earlier session with everything that changed since in the tabs that stayed. */
-function putBack(before: WorkbenchSession, current: WorkbenchSession): WorkbenchSession {
-  return {
-    ...before,
-    tabs: before.tabs.map((tab) => current.tabs.find(({ id }) => id === tab.id) ?? tab)
-  }
 }
 
 /**
@@ -130,13 +123,12 @@ export async function transferTabs(
       )
     }
     // Nothing may run between the comparison above and the removal, or it could miss an edit.
-    const before = getSession()
     if (!copy) setSession((current) => removeTabs(current, ids))
     onCommitted()
     try {
       transferIdOf(await workspace.transfer({ action: 'complete', transferId }))
     } catch (error) {
-      if (!copy) setSession((current) => putBack(before, current))
+      if (!copy) setSession((current) => returnTabs(current, sent))
       throw error
     }
   } catch (error) {

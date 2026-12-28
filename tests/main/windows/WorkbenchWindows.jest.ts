@@ -234,6 +234,17 @@ test('transfers are independent and belong to the window that started them', asy
   expect(second.destination.isDestroyed()).toBe(false)
 })
 
+test('closing the source after completion keeps the new window', async () => {
+  const { start, transfer, shown, source, savedWindows } = await setup()
+  const { transferId, destination } = await start()
+  await shown(destination, 0, ['login', 'tests'])
+  const completing = transfer({ action: 'complete', transferId })
+  source.destroy()
+  expect(await completing).toEqual({ ok: true, transferId })
+  expect(destination.isDestroyed()).toBe(false)
+  expect(await savedWindows()).toHaveLength(1)
+})
+
 test('closing the source or quitting during a transfer keeps no unfinished window', async () => {
   const { start, source, savedWindows } = await setup()
   const { destination } = await start()

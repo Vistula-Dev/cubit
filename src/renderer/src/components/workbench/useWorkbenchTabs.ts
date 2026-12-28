@@ -89,14 +89,22 @@ export function useWorkbenchTabs(): WorkbenchTabs {
     const replaced =
       !permanent && !existing
         ? session.tabs.find(
-            (tab) => tab.groupId === targetGroup?.id && tab.temporary && tab.id !== sourceId
+            (tab) =>
+              tab.groupId === targetGroup?.id &&
+              tab.temporary &&
+              tab.id !== sourceId &&
+              !transferring.has(tab.id)
           )
         : undefined
     protect(
       replaced ? [replaced] : [],
       () =>
         setSession((current) =>
-          openTab(current, content, crypto.randomUUID(), { permanent, sourceId })
+          openTab(current, content, crypto.randomUUID(), {
+            permanent,
+            sourceId,
+            keep: transferring
+          })
         ),
       { preview: true }
     )

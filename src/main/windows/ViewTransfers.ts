@@ -13,7 +13,7 @@ export interface ViewTransfer {
   views: string[]
   copy: boolean
   /** Makes the destination permanent once the source has let the views go. */
-  finish: () => Promise<void>
+  finish: () => void
   /** Undoes what the transfer did to the destination. */
   abandon: () => void
 }
@@ -102,19 +102,15 @@ export class ViewTransfers {
     }
   }
 
-  async complete(id: string, source: BrowserWindow): Promise<void> {
+  complete(id: string, source: BrowserWindow): void {
     const transfer = this.find(id, source)
     if (transfer.failure) throw transfer.failure
     if (!transfer.confirmed)
       throw new UserFacingError('The new window does not show the views yet.')
     clearTimeout(transfer.timer)
-    try {
-      await transfer.finish()
-    } catch (error) {
-      this.fail(id, 'The new window could not be saved.')
-      throw error
-    }
+    // The source may close from here on without taking the views along.
     this.transfers.delete(id)
+    transfer.finish()
   }
 
   cancel(id: string, source: BrowserWindow): void {

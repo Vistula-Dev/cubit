@@ -127,6 +127,26 @@ function TabViewActions({
   )
 }
 
+function TabWindowActions({
+  tab,
+  tabs
+}: {
+  tab: WorkbenchTab
+  tabs: WorkbenchTabs
+}): React.JSX.Element {
+  const transferring = tabs.transferring.has(tab.id)
+  return (
+    <>
+      <WorkbenchMenuItem disabled={transferring} onClick={() => tabs.detach([tab.id])}>
+        Move into New Window
+      </WorkbenchMenuItem>
+      <WorkbenchMenuItem disabled={transferring} onClick={() => tabs.detach([tab.id], true)}>
+        Copy into New Window
+      </WorkbenchMenuItem>
+    </>
+  )
+}
+
 interface WorkbenchTabMenuProps {
   tab: WorkbenchTab
   tabs: Pick<WorkbenchTabs, 'session' | 'close' | 'reopen' | 'pin' | 'promote'>
@@ -171,19 +191,7 @@ export function WorkbenchTabMenu({
             <Menu.Divider className="!border-foreground-secondary/20" />
           </>
         )}
-        {workspace && (
-          <WorkbenchMenuItem disabled={transferring} onClick={() => workspace.detach([tab.id])}>
-            Move into New Window
-          </WorkbenchMenuItem>
-        )}
-        {workspace && (
-          <WorkbenchMenuItem
-            disabled={transferring}
-            onClick={() => workspace.detach([tab.id], true)}
-          >
-            Copy into New Window
-          </WorkbenchMenuItem>
-        )}
+        {workspace && <TabWindowActions tab={tab} tabs={workspace} />}
         <CloseActions tab={tab} tabs={tabs} supporting={!workspace} transferring={transferring} />
       </Menu.Dropdown>
     </Menu>

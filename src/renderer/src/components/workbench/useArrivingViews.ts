@@ -16,10 +16,8 @@ export function useArrivingViews(
       window.api.workspace.onViewsUpdated(({ revision, views }) => {
         setSession((current) => {
           const updated = restoreWorkbench({ tabs: views, layout: current.layout }).tabs
-          return {
-            ...current,
-            tabs: current.tabs.map((tab) => updated.find(({ id }) => id === tab.id) ?? tab)
-          }
+          const others = current.tabs.filter((tab) => !updated.some(({ id }) => id === tab.id))
+          return { ...current, tabs: [...others, ...updated] }
         })
         setRevision(revision)
       }),

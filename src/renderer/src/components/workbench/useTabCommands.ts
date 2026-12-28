@@ -10,9 +10,9 @@ export function useTabCommands(tabs: WorkbenchTabs): void {
   const group = tabs.session.activeGroupId
   const tabAction = (
     run: (id: string) => void,
-    transferring = !!id && tabs.transferring.has(id)
+    { duringTransfer = false } = {}
   ): Pick<WorkbenchCommand, 'run' | 'enabled'> => ({
-    enabled: !!id && !tabs.pending && !transferring,
+    enabled: !!id && !tabs.pending && (duringTransfer || !tabs.transferring.has(id)),
     run: () => {
       if (id) run(id)
     }
@@ -26,8 +26,11 @@ export function useTabCommands(tabs: WorkbenchTabs): void {
   ] as const satisfies readonly WorkbenchPreset[]
   useWorkbenchCommands([
     { id: 'file.close', ...tabAction(tabs.close) },
-    { id: 'file.closeOthers', ...tabAction((id) => tabs.close(id, 'others'), false) },
-    { id: 'file.closeAll', ...tabAction((id) => tabs.close(id, 'all'), false) },
+    {
+      id: 'file.closeOthers',
+      ...tabAction((id) => tabs.close(id, 'others'), { duringTransfer: true })
+    },
+    { id: 'file.closeAll', ...tabAction((id) => tabs.close(id, 'all'), { duringTransfer: true }) },
     {
       id: 'file.reopen',
       enabled: !!tabs.session.closedTabs?.length && !tabs.pending,

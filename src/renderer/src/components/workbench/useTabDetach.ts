@@ -54,11 +54,6 @@ export function useTabDetach({
       controller: new AbortController()
     }
     const { signal } = transfer.controller
-    // Opening another view replaces a preview, which must not happen to one in transfer.
-    setSession((current) => ({
-      ...current,
-      tabs: current.tabs.map((tab) => (ids.includes(tab.id) ? { ...tab, temporary: false } : tab))
-    }))
     setTransfers((current) => [...current, transfer])
     void transferTabs(
       transfer,
