@@ -49,6 +49,21 @@ export interface OperationOwner {
   retry: (receipt: OperationReceipt) => Promise<OperationResult>
 }
 
+/** Names and errors can quote an address with credentials, which must not be stored. */
+function storableText(text: string, limit: number): string {
+  return String(redactDiagnostic(text)).slice(0, limit)
+}
+
+/** Null when the address may not be stored: the outcome matters more than its link. */
+function storableRemote(remote: OperationRemote | null): OperationRemote | null {
+  if (!remote) return null
+  const { data } = operationRemoteSchema.safeParse({
+    label: storableText(remote.label, 500),
+    url: redactDiagnostic(remote.url)
+  })
+  return data ?? null
+}
+
 function settled(receipt: OperationReceipt, result: OperationResult): OperationReceipt {
   // An answer that arrives late must not put a shown result in doubt.
   if (receipt.state === 'confirmed') return receipt
@@ -58,12 +73,9 @@ function settled(receipt: OperationReceipt, result: OperationResult): OperationR
       state: 'confirmed',
       confirmedAt: new Date().toISOString(),
       error: null,
-      // The outcome matters more than an address that may not be stored.
-      remote: operationRemoteSchema.nullable().catch(null).parse(result.remote)
+      remote: storableRemote(result.remote)
     }
-  // Errors of Git and HTTP clients can quote an address with credentials.
-  const error = String(redactDiagnostic(result.error)).slice(0, 300)
-  return { ...receipt, state: result.state, error: error || null }
+  return { ...receipt, state: result.state, error: storableText(result.error, 300) || null }
 }
 
 function checked(receipt: OperationReceipt, check: OperationCheck): OperationReceipt {
@@ -89,6 +101,12 @@ function assertSendable({ state }: OperationReceipt): void {
     throw new UserFacingError('The outcome is unknown. Check it before trying again.')
   if (state === 'requested') throw new UserFacingError('This operation is still being sent.')
   if (state === 'confirmed') throw new UserFacingError('This operation is already confirmed.')
+}
+
+function receiptById(receipts: OperationReceipt[], id: string): OperationReceipt {
+  const receipt = receipts.find((candidate) => candidate.id === id)
+  if (!receipt) throw new UserFacingError('This operation is no longer recorded.')
+  return receipt
 }
 
 function retained(receipts: OperationReceipt[]): OperationReceipt[] {
@@ -129,6 +147,7 @@ export class OperationReceipts {
   async begin(input: OperationInput): Promise<OperationReceipt> {
     const receipt: OperationReceipt = {
       ...input,
+      destination: storableText(input.destination, 500),
       id: randomUUID(),
       state: 'saved',
       savedAt: new Date().toISOString(),
@@ -154,8 +173,13 @@ export class OperationReceipts {
     })
   }
 
+  /**
+   * Call once for each request. A late answer to an earlier request would be taken for the answer
+   * to the current one.
+   */
   settle(id: string, result: OperationResult): Promise<OperationReceipt> {
-    return this.change(id, (receipt) => settled(receipt, result))
+    // The request has ended even if that cannot be saved. After a restart it is unknown again.
+    return this.change(id, (receipt) => settled(receipt, result), true)
   }
 
   async list(filter: OperationFilter = {}): Promise<OperationReceipt[]> {
@@ -214,38 +238,41 @@ export class OperationReceipts {
   }
 
   private async find(id: string): Promise<OperationReceipt> {
-    const receipt = (await this.list()).find((candidate) => candidate.id === id)
-    if (!receipt) throw new UserFacingError('This operation is no longer recorded.')
-    return receipt
+    return receiptById(await this.list(), id)
   }
 
   private async change(
     id: string,
-    change: (receipt: OperationReceipt) => OperationReceipt
+    change: (receipt: OperationReceipt) => OperationReceipt,
+    keepUnsaved = false
   ): Promise<OperationReceipt> {
     let changed: OperationReceipt | undefined
     await this.update((receipts) => {
-      const current = receipts.find((receipt) => receipt.id === id)
-      if (!current) throw new UserFacingError('This operation is no longer recorded.')
+      const current = receiptById(receipts, id)
       const next = (changed = change(current))
       return next === current
         ? receipts
         : receipts.map((receipt) => (receipt === current ? next : receipt))
-    })
+    }, keepUnsaved)
     return changed!
   }
 
-  /** Saves a change before anyone can see it. */
-  private update(change: (receipts: OperationReceipt[]) => OperationReceipt[]): Promise<void> {
+  /** Saves a change before anyone can see it. `keepUnsaved` shows it even if saving fails. */
+  private update(
+    change: (receipts: OperationReceipt[]) => OperationReceipt[],
+    keepUnsaved = false
+  ): Promise<void> {
     return this.enqueue(async () => {
       const current = await this.load()
       const next = change(current)
       if (next === current) return
       const receipts = retained(next)
       const saved = await this.file.write({ schemaVersion, receipts })
+      if (saved.ok || keepUnsaved) {
+        this.receipts = receipts
+        for (const listener of this.listeners) listener(receipts)
+      }
       if (!saved.ok) throw persistenceFailure(saved.error)
-      this.receipts = receipts
-      for (const listener of this.listeners) listener(receipts)
     })
   }
 

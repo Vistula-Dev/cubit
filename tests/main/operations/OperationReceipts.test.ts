@@ -60,12 +60,6 @@ const only = async (receipts: OperationReceipts): Promise<OperationReceipt> => {
   return list[0]
 }
 
-function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
-  let resolve!: (value: T) => void
-  const promise = new Promise<T>((done) => (resolve = done))
-  return { promise, resolve }
-}
-
 test('a receipt is on disk before the request leaves', async (t) => {
   const directory = await temporaryDirectory(t)
   const receipts = new OperationReceipts(directory)
@@ -150,8 +144,8 @@ test('two windows that retry together send one request', async (t) => {
 
 test('a slow check does not overrule an answer that arrived meanwhile', async (t) => {
   const { receipts, owner, id } = await lostCreate(await temporaryDirectory(t))
-  const answer = deferred<OperationCheck>()
-  const started = deferred<void>()
+  const answer = Promise.withResolvers<OperationCheck>()
+  const started = Promise.withResolvers<void>()
   owner.onCheck = () => {
     started.resolve()
     return answer.promise
@@ -165,8 +159,8 @@ test('a slow check does not overrule an answer that arrived meanwhile', async (t
 
 test('a slow check does not judge a newer request', async (t) => {
   const { receipts, owner, id } = await lostCreate(await temporaryDirectory(t))
-  const answer = deferred<OperationCheck>()
-  const started = deferred<void>()
+  const answer = Promise.withResolvers<OperationCheck>()
+  const started = Promise.withResolvers<void>()
   owner.onCheck = () => {
     started.resolve()
     return answer.promise
@@ -232,7 +226,10 @@ test('confirmed receipts leave after thirty days, unknown ones stay', async (t) 
 test('credentials never reach the file', async (t) => {
   const directory = await temporaryDirectory(t)
   const receipts = new OperationReceipts(directory)
-  const { id } = await receipts.begin(createTask)
+  const { id } = await receipts.begin({
+    ...createTask,
+    destination: 'https://user:hunter2@github.com/a/b'
+  })
   await receipts.settle(id, {
     state: 'failed',
     error: 'Could not push to https://user:hunter2@github.com/a/b.git'
@@ -246,6 +243,26 @@ test('credentials never reach the file', async (t) => {
   assert.deepEqual([receipt.state, receipt.remote], ['confirmed', null])
   const file = await readFile(join(directory, 'integrations', 'operations.json'), 'utf8')
   assert.doesNotMatch(file, /hunter2/)
+})
+
+test('a long remote label is shortened and keeps its link', async (t) => {
+  const receipts = new OperationReceipts(await temporaryDirectory(t))
+  const { id } = await receipts.begin(createTask)
+  const { remote: saved } = await receipts.settle(id, {
+    state: 'confirmed',
+    remote: { ...remote, label: 'a'.repeat(2000) }
+  })
+  assert.deepEqual(saved, { ...remote, label: 'a'.repeat(500) })
+})
+
+test('a result that cannot be saved still ends the request', async (t) => {
+  const directory = await temporaryDirectory(t)
+  const receipts = new OperationReceipts(directory)
+  const { id } = await receipts.begin(createTask)
+  await receipts.requested(id)
+  await writeFile(join(directory, 'integrations', 'operations.json'), '{ damaged')
+  await assert.rejects(receipts.settle(id, { state: 'unknown', error: 'Lost.' }))
+  assert.equal((await only(receipts)).state, 'unknown')
 })
 
 test('a damaged file blocks new operations and is not overwritten', async (t) => {
