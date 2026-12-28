@@ -79,7 +79,7 @@ test('GitHub integration reuses the CLI account, pushes the branch, and creates 
   test.setTimeout(60_000)
   const repository = await createRepository({ 'src/example.ts': 'one\ntwo\nthree\n' })
   const longTarget =
-    'release/a-very-long-target-branch-name-that-must-remain-visible-in-the-selector'
+    'releases/a-very-long-target-branch-name-that-must-remain-visible-in-the-selector'
   const bare = connectGitHubRemote(repository, 'octocat/repo', [
     'main',
     'dev',
@@ -190,39 +190,27 @@ test('GitHub integration reuses the CLI account, pushes the branch, and creates 
     name: 'Pull request target branch',
     exact: true
   })
-  await expect(targetBranch).toHaveText('dev')
+  await expect(targetBranch).toHaveValue('dev')
   const source = publication.getByText('cubit/github-feature', { exact: true })
   const arrow = publication.getByLabel('into', { exact: true })
-  const layout = source.locator('..').locator('..')
   await expect
-    .poll(async () => (await targetBranch.boundingBox())!.y - (await source.boundingBox())!.y)
+    .poll(async () =>
+      Math.abs((await targetBranch.boundingBox())!.y - (await source.boundingBox())!.y)
+    )
     .toBeLessThan(20)
-  await layout.evaluate((element) => {
-    element.style.width = '200px'
-  })
-  await expect
-    .poll(async () => (await targetBranch.boundingBox())!.y - (await source.boundingBox())!.y)
-    .toBeGreaterThan(20)
   expect(Math.abs((await arrow.boundingBox())!.y - (await source.boundingBox())!.y)).toBeLessThan(
     20
   )
+  expect((await targetBranch.boundingBox())!.width).toBeGreaterThanOrEqual(200)
   await targetBranch.click()
   const longOption = page.getByRole('option', { name: longTarget, exact: true })
   await expect(longOption).toBeVisible()
+  expect((await page.getByRole('listbox').boundingBox())!.width).toBeGreaterThanOrEqual(200)
   expect(await longOption.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
     true
   )
   await longOption.click()
-  await expect(targetBranch).toHaveText(longTarget)
-  expect(
-    await targetBranch.evaluate(
-      (element) =>
-        element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight
-    )
-  ).toBe(true)
-  await layout.evaluate((element) => {
-    element.style.width = ''
-  })
+  await expect(targetBranch).toHaveValue(longTarget)
   await publication.getByRole('textbox', { name: 'Pull request title' }).fill('Reviewed feature')
   await publication
     .getByRole('textbox', { name: 'Pull request description' })
@@ -466,6 +454,136 @@ for (const { needsPush, skipReview } of [
     ).toMatchObject({ selectedBase: 'dev', pushes: needsPush ? 2 : 0 })
   })
 }
+
+test('GitHub PR modal moves the target selector to a second line when the source branch is long', async () => {
+  const longSource = 'cubit/display-target-branch-in-a-second-line-if-the-so'
+  const longTarget =
+    'releases/a-very-long-target-branch-name-that-must-remain-visible-in-the-selector'
+  await app!.evaluate(
+    ({ ipcMain }, { longSource, longTarget }) => {
+      const fixture = { selectedBase: '' }
+      ;(globalThis as unknown as { longSourceFixture: typeof fixture }).longSourceFixture = fixture
+      const binding = {
+        accountId: 1,
+        repositoryId: 5,
+        owner: 'octocat',
+        repository: 'repo',
+        remote: 'origin',
+        baseBranch: 'dev'
+      }
+      const approval = { headCommit: 'a'.repeat(40), branch: longSource, binding }
+      ipcMain.removeHandler('integrations:github')
+      ipcMain.handle('integrations:github', (_event, request: GitHubRequest) => {
+        switch (request.action) {
+          case 'syncWorkItem':
+            return { ok: true, connected: true, branch: approval.branch, pullRequest: null }
+          case 'branchStatus':
+            return {
+              ok: true,
+              publication: {
+                state: 'published',
+                branch: approval.branch,
+                localCommit: approval.headCommit,
+                remoteCommit: approval.headCommit
+              }
+            }
+          case 'preview':
+            return {
+              ok: true,
+              preview: {
+                approval,
+                title: 'Long source branch PR',
+                body: 'Description',
+                defaultTargetBranch: 'dev',
+                commits: [
+                  {
+                    hash: approval.headCommit,
+                    title: 'Wrap long target selector',
+                    files: [{ path: 'file.ts', added: 1, removed: 0 }]
+                  }
+                ]
+              }
+            }
+          case 'repository':
+            return {
+              ok: true,
+              branches: [longSource, 'dev', 'main', longTarget],
+              defaultBranch: 'dev',
+              mergeOptions: { methods: ['squash'], autoMergeAllowed: false }
+            }
+          case 'createPullRequest':
+            fixture.selectedBase = request.baseBranch
+            return {
+              ok: true,
+              pullRequest: {
+                number: 43,
+                title: request.title,
+                body: request.body,
+                draft: request.draft,
+                url: 'https://github.com/octocat/repo/pull/43',
+                state: 'open',
+                headBranch: approval.branch,
+                baseBranch: request.baseBranch,
+                headCommit: approval.headCommit,
+                syncedAt: new Date().toISOString()
+              }
+            }
+          default:
+            return { ok: false, error: 'Unexpected fixture command' }
+        }
+      })
+    },
+    { longSource, longTarget }
+  )
+  await createWorkItem('Long source branch')
+  const summary = page
+    .getByRole('main')
+    .getByRole('region', { name: 'Work Item GitHub', exact: true })
+  await expect(async () => {
+    await summary.scrollIntoViewIfNeeded()
+    await expect(
+      summary.getByRole('button', { name: 'Open Pull Request', exact: true })
+    ).toBeEnabled({ timeout: 500 })
+  }).toPass({ timeout: 10_000 })
+  await summary.getByRole('button', { name: 'Open Pull Request', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Create Pull Request', exact: true })
+  const source = modal.getByText(longSource, { exact: true })
+  const arrow = modal.getByLabel('into', { exact: true })
+  const targetBranch = modal.getByRole('combobox', {
+    name: 'Pull request target branch',
+    exact: true
+  })
+  await expect(targetBranch).toHaveValue('dev')
+  await expect
+    .poll(async () => (await targetBranch.boundingBox())!.y - (await source.boundingBox())!.y)
+    .toBeGreaterThan(20)
+  expect(Math.abs((await arrow.boundingBox())!.y - (await source.boundingBox())!.y)).toBeLessThan(
+    20
+  )
+  expect((await targetBranch.boundingBox())!.width).toBeGreaterThanOrEqual(350)
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'github-pr-long-source.png')
+  })
+  await targetBranch.fill('must-remain-visible')
+  const longOption = page.getByRole('option', { name: longTarget, exact: true })
+  await expect(longOption).toBeVisible()
+  await expect(page.getByRole('option', { name: 'main', exact: true })).toHaveCount(0)
+  expect((await page.getByRole('listbox').boundingBox())!.width).toBeGreaterThanOrEqual(350)
+  expect(await longOption.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+    true
+  )
+  await longOption.click()
+  await expect(targetBranch).toHaveValue(longTarget)
+  await modal.getByRole('button', { name: 'Create pull request', exact: true }).click()
+  await expect(modal).not.toBeVisible()
+  expect(
+    await app!.evaluate(
+      () =>
+        (globalThis as unknown as { longSourceFixture: { selectedBase: string } }).longSourceFixture
+          .selectedBase
+    )
+  ).toBe(longTarget)
+})
 
 test('GitHub PR picker searches repository PRs, explains unrelated branches and retries linking', async () => {
   await app!.evaluate(({ ipcMain }) => {
