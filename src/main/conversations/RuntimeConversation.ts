@@ -1,6 +1,9 @@
 import { matchSearchContent } from '../../shared/search.ts'
 import { summarizeConversation, type ConversationSummary } from '../../shared/conversations.ts'
 import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
+import type { ActiveWork, ActiveWorkActivity } from '../../shared/activeWork.ts'
+import type { ProviderId } from '../../shared/providers.ts'
+import type { RunWork } from '../AgentRunSlot.ts'
 import { UserFacingError, reportUnexpectedError, userMessage } from '../UserFacingError.ts'
 import { executionInputContext } from '../../shared/ideas/executionInput.ts'
 import { randomUUID } from 'node:crypto'
@@ -184,6 +187,40 @@ export class RuntimeConversation {
   /** Classified failure kind for the latest Turn, if it failed. */
   get lastFailureKind(): TurnFailureKind | null {
     return this.turn?.lastFailureKind ?? null
+  }
+
+  /** An activity that belongs to this Conversation, as the list of active work shows it. */
+  work(
+    activity: ActiveWorkActivity,
+    providerId: ProviderId | null = this.record.target?.providerId ?? null
+  ): RunWork {
+    return {
+      activity,
+      waiting: this.active && !!this.turn?.pendingPermissions.size,
+      projectId: this.projectId,
+      workItemId: this.record.workItemId,
+      ideaId: this.record.sourceIdeaId ?? null,
+      conversationId: this.id,
+      providerId,
+      sessionId: null
+    }
+  }
+
+  /** The active Turn, unless it belongs to a Run, which is listed by its place. */
+  activeTurn(): ActiveWork | null {
+    const turn = this.record.turns.at(-1)
+    if (!turn || !this.active || turn.runId) return null
+    const activity = this.record.sourceIdeaId
+      ? 'generating'
+      : this.record.purpose === 'planning'
+        ? 'planning'
+        : 'answering'
+    return {
+      ...this.work(activity),
+      id: turn.id,
+      usesRunPlace: false,
+      startedAt: turn.createdAt
+    }
   }
 
   whenFinished(): Promise<void> {

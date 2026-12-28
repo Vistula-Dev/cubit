@@ -43,6 +43,8 @@ function makeConversationService(persistence: PersistenceService): ConversationS
     },
     claimRun: () => {},
     releaseRun: () => {},
+    describeRun: () => {},
+    activeWorkChanged: () => {},
     emit: () => {},
     emitStream: () => {},
     emitSkills: () => {}

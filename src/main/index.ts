@@ -3,7 +3,9 @@ import { release } from 'node:os'
 import { join } from 'node:path'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import { appUpdateRequestSchema, type AppUpdateReply } from '../shared/appUpdates.ts'
+import { activeWorkRequestSchema, type ActiveWorkReply } from '../shared/activeWork.ts'
 import { editingRequestSchema } from '../shared/editing.ts'
+import { ActiveWorkRegistry } from './activeWork/ActiveWorkRegistry.ts'
 import { AgentRunSlot } from './AgentRunSlot.ts'
 import { AppLifecycle } from './AppLifecycle.ts'
 import { AppWindows } from './windows/AppWindows.ts'
@@ -147,10 +149,27 @@ async function start(): Promise<void> {
   const settings = new SettingsStore(directory)
   await settings.load()
   performanceTracker.markStartup('settingsLoaded')
-  const runs = new AgentRunSlot(() => settings.snapshot().settings['agents.maxConcurrentRuns'])
-  const providers = await registerProviders(ipc, directory, settings, runs, performanceTracker)
+  const activeWork = new ActiveWorkRegistry((work) => ipc.broadcast('active-work:changed', work))
+  const runs = new AgentRunSlot(
+    () => settings.snapshot().settings['agents.maxConcurrentRuns'],
+    {
+      project: (id) =>
+        persistence.cachedState()?.projects.find((project) => project.id === id)?.name,
+      workItem: (id) => persistence.cachedState()?.workItems.find((item) => item.id === id)?.name
+    },
+    activeWork.changed
+  )
+  activeWork.addSource(() => runs.activeWork())
+  const providers = await registerProviders(
+    ipc,
+    directory,
+    settings,
+    runs,
+    activeWork,
+    performanceTracker
+  )
   performanceTracker.markStartup('providersRegistered')
-  const services = { ipc, directory, persistence, projects, settings, providers, runs }
+  const services = { ipc, directory, persistence, projects, settings, providers, runs, activeWork }
   const conversations = await registerConversations(services)
   performanceTracker.markStartup('conversationsRegistered')
   const ideas = registerIdeas(services, conversations)
@@ -207,6 +226,11 @@ async function start(): Promise<void> {
   registerPerformance(ipc, performanceTracker)
   registerSettings(ipc, settings, () => lifecycle!.reset())
   registerWorkspaceRequests(ipc, projects, terminals, updater)
+  ipc.handle('active-work:request', (input): ActiveWorkReply =>
+    activeWorkRequestSchema.safeParse(input).success
+      ? { ok: true, work: activeWork.snapshot() }
+      : { ok: false, error: 'Invalid active work request.' }
+  )
   await diagnostics.watch()
   settings.watch()
 

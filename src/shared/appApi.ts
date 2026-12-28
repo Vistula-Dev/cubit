@@ -1,3 +1,4 @@
+import type { ActiveWorkAPI } from './activeWork.ts'
 import type { AppUpdatesAPI } from './appUpdates.ts'
 import type { IdeaAPI } from './ideas/ideas.ts'
 import type { DiagnosticAPI } from './diagnostics.ts'
@@ -14,6 +15,7 @@ import type { WorkbenchWindowAPI } from './workbenchWindows.ts'
 
 /** The complete API the preload script exposes as `window.api`. */
 export interface AppApi {
+  activeWork: ActiveWorkAPI
   appUpdates: AppUpdatesAPI
   diagnostics: DiagnosticAPI
   editing: EditingAPI

@@ -1,3 +1,4 @@
+import type { ActiveWork } from '../../../shared/activeWork.ts'
 import { reportUnexpectedError, userMessage } from '../../UserFacingError.ts'
 import type {
   GitHubBinding,
@@ -35,11 +36,18 @@ type PublicationOutcome = { publication: GitHubBranchPublicationStatus } & (
   { ok: true } | { ok: false; error: string }
 )
 
+interface Publication extends PublishedWorkItem {
+  outcome: Promise<PublicationOutcome>
+  startedAt: string
+}
+
 interface GitHubBranchPublicationOptions {
   workspace: GitHubWorkspace
   autoPublishEnabled: () => boolean
   /** Runs when the publication state of a branch may have changed. */
   changed: () => void
+  /** Runs when a push starts or ends. */
+  activeWorkChanged: () => void
 }
 
 /** Publishes the branch of a Work Item without a pull request and reports its state. */
@@ -51,7 +59,8 @@ export class GitHubBranchPublication {
   private readonly workspace: GitHubWorkspace
   private readonly autoPublishEnabled: () => boolean
   private readonly changed: () => void
-  private readonly operations = new Map<string, Promise<PublicationOutcome>>()
+  private readonly activeWorkChanged: () => void
+  private readonly operations = new Map<string, Publication>()
   private readonly failures = new Map<string, string>()
   private readonly saved: SavedState
 
@@ -61,7 +70,7 @@ export class GitHubBranchPublication {
     connection: GitHubConnection,
     projects: ProjectService,
     persistence: PersistenceService,
-    { workspace, autoPublishEnabled, changed }: GitHubBranchPublicationOptions
+    { workspace, autoPublishEnabled, changed, activeWorkChanged }: GitHubBranchPublicationOptions
   ) {
     this.store = store
     this.client = client
@@ -70,6 +79,7 @@ export class GitHubBranchPublication {
     this.workspace = workspace
     this.autoPublishEnabled = autoPublishEnabled
     this.changed = changed
+    this.activeWorkChanged = activeWorkChanged
     this.saved = new SavedState(persistence)
   }
 
@@ -81,13 +91,33 @@ export class GitHubBranchPublication {
   publish(request: PublishedWorkItem): Promise<PublicationOutcome> {
     const key = this.key(request)
     const running = this.operations.get(key)
-    if (running) return running
-    const operation = this.push(request).finally(() => {
+    if (running) return running.outcome
+    const outcome = this.push(request).finally(() => {
       this.operations.delete(key)
+      this.activeWorkChanged()
       this.changed()
     })
-    this.operations.set(key, operation)
-    return operation
+    const { projectId, workItemId } = request
+    const startedAt = new Date().toISOString()
+    this.operations.set(key, { projectId, workItemId, outcome, startedAt })
+    this.activeWorkChanged()
+    return outcome
+  }
+
+  activeWork(): ActiveWork[] {
+    return [...this.operations].map(([key, { projectId, workItemId, startedAt }]) => ({
+      id: `push:${key}`,
+      activity: 'pushing',
+      usesRunPlace: false,
+      waiting: false,
+      projectId,
+      workItemId,
+      ideaId: null,
+      conversationId: null,
+      providerId: null,
+      sessionId: null,
+      startedAt
+    }))
   }
 
   workspaceCreated(workItemId: string): void {

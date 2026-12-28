@@ -1,3 +1,4 @@
+import type { ActiveWork } from '../../shared/activeWork.ts'
 import type { AvailableModelTarget, ConversationModelTarget } from '../../shared/modelTargets.ts'
 import { UserFacingError, reportUnexpectedError, userMessage } from '../UserFacingError.ts'
 import { availableModelTargets } from '../../shared/modelTargets.ts'
@@ -100,6 +101,29 @@ export class ProviderManager {
         }
       })
     )
+  }
+
+  /** The CLI updates that are being installed. */
+  activeWork(): ActiveWork[] {
+    return providerIds.flatMap((id) => {
+      const startedAt = this.runtimes[id].updateStartedAt
+      if (!startedAt) return []
+      return [
+        {
+          id: `update:${id}`,
+          activity: 'updating' as const,
+          usesRunPlace: false,
+          waiting: false,
+          projectId: null,
+          workItemId: null,
+          ideaId: null,
+          conversationId: null,
+          providerId: id,
+          sessionId: null,
+          startedAt
+        }
+      ]
+    })
   }
 
   conversationTargets(): AvailableModelTarget[] {
@@ -447,11 +471,13 @@ export class ProviderManager {
       }
     )
     runtime.operation = operation
+    runtime.updateStartedAt = new Date().toISOString()
     this.onChanged()
     try {
       await operation
     } finally {
       runtime.operation = undefined
+      runtime.updateStartedAt = undefined
       this.onChanged()
     }
     await this.check(id)

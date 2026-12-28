@@ -9,7 +9,8 @@ export async function registerConversations({
   projects,
   providers,
   settings,
-  runs
+  runs,
+  activeWork
 }: Omit<AppServices, 'directory'>): Promise<ConversationService> {
   const subscriptions = new ConversationSubscriptions(ipc)
   const conversations = new ConversationService({
@@ -32,12 +33,15 @@ export async function registerConversations({
       ),
     claimRun: (runId) => runs.claim(runId),
     releaseRun: (runId) => runs.release(runId),
+    describeRun: (runId, read) => runs.describe(runId, read),
+    activeWorkChanged: () => activeWork.changed(),
     emit: (event) => subscriptions.emit(event),
     emitStream: (event) => subscriptions.stream(event),
     emitSkills: (event) => ipc.broadcast('conversations:skills', event),
     emitPublicationChanged: () => ipc.broadcast('integrations:github-changed')
   })
   await conversations.load()
+  activeWork.addSource(() => conversations.activeWork())
   ipc.handle('conversations:request', (input) => conversations.request(input))
   return conversations
 }

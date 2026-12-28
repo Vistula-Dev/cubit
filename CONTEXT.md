@@ -170,6 +170,7 @@ _Avoid_: Guessed monetary cost, unbounded retry loop
 **Execution Slot**:
 Work Item Runs share an application-wide capacity, configurable from 1 to 16 and defaulting to 4.
 Lowering the limit leaves active Runs uninterrupted and prevents new claims until capacity is available.
+A refused start names the Runs that hold the places. Every window receives the list of active work.
 Project and Idea Conversations do not consume this capacity.
 _Avoid_: Per-modal runner, implicit global lock
 

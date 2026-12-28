@@ -1,3 +1,4 @@
+import type { ActiveWorkAPI } from '../../src/shared/activeWork.ts'
 import { conversationSchema, type ConversationAPI } from '../../src/shared/conversations.ts'
 import type { EditingAPI } from '../../src/shared/editing.ts'
 import type { GitHubAPI, GitHubRequest } from '../../src/shared/integrations/github/contracts.ts'
@@ -13,18 +14,34 @@ jest.mock('electron', () => ({
 }))
 
 describe('Conversation preload boundary', () => {
+  let activeWork: ActiveWorkAPI
   let conversations: ConversationAPI
   let editing: EditingAPI
   let github: GitHubAPI
 
   beforeAll(async () => {
     await import('../../src/preload/index.ts')
+    activeWork = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].activeWork
     conversations = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].conversations
     editing = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].editing
     github = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].integrations.github
   })
 
   beforeEach(() => invoke.mockReset())
+
+  test('lists active work, forwards its changes and removes the subscription', async () => {
+    const reply = { ok: true, work: [] }
+    invoke.mockResolvedValue(reply)
+    await expect(activeWork.request({ action: 'list' })).resolves.toEqual(reply)
+    expect(invoke).toHaveBeenCalledWith('active-work:request', { action: 'list' })
+    const listener = jest.fn()
+    const unsubscribe = activeWork.onChanged(listener)
+    const receive = on.mock.calls.at(-1)![1]
+    receive({}, [])
+    expect(listener).toHaveBeenCalledWith([])
+    unsubscribe()
+    expect(removeListener).toHaveBeenCalledWith('active-work:changed', receive)
+  })
 
   test('forwards context-menu events and removes its subscription', () => {
     const listener = jest.fn()
