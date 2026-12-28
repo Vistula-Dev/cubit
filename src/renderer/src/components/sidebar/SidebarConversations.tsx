@@ -14,7 +14,6 @@ import {
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ConversationSummary } from '../../../../shared/conversations'
 import type { Project } from '../../../../shared/projects'
-import type { WorkItem } from '../../models/WorkItem'
 import { useSavedState } from '../../utils/useSavedState'
 import { useSettings } from '../workbench/useSettings'
 import { NavigationRow } from './SidebarNavigationRow'
@@ -25,7 +24,7 @@ import {
   type SidebarConversationState
 } from './sidebarState'
 import { useExpandedRows } from './useExpandedRows'
-import { WorkItemStage } from '../workItems/WorkItemStage'
+import { conversationPurposeColor } from '../../models/kanban'
 
 const savedMessagesSchema = z.record(z.string(), z.string())
 
@@ -36,7 +35,6 @@ export interface SidebarConversationsProps {
   onOpenConversation: (conversation: ConversationSummary, permanent?: boolean) => void
   onRenameConversation: (conversation: ConversationSummary) => void
   projects: Project[]
-  workItems: WorkItem[]
 }
 
 function initials(name: string): string {
@@ -78,6 +76,27 @@ function ConversationStatus({
         ) : (
           <span className="size-2 rounded-full bg-foreground" />
         )}
+      </span>
+    </Tooltip>
+  )
+}
+
+function ConversationPurpose({
+  purpose
+}: {
+  purpose: ConversationSummary['purpose']
+}): React.JSX.Element {
+  return (
+    <Tooltip label={purpose} classNames={{ tooltip: '!bg-background !text-foreground' }}>
+      <span
+        role="img"
+        aria-label={`Conversation purpose: ${purpose}`}
+        className="flex size-4 shrink-0 items-center justify-center"
+      >
+        <span
+          className="size-2.5 rounded-full"
+          style={{ backgroundColor: conversationPurposeColor(purpose) }}
+        />
       </span>
     </Tooltip>
   )
@@ -135,7 +154,6 @@ interface ConversationRowProps extends ConversationMenuProps {
   project?: Project
   selected: boolean
   seen?: string
-  workItem?: WorkItem
 }
 
 const ConversationRow = memo(function ConversationRow({
@@ -146,8 +164,7 @@ const ConversationRow = memo(function ConversationRow({
   onRename,
   project,
   selected,
-  seen,
-  workItem
+  seen
 }: ConversationRowProps): React.JSX.Element {
   const state = getConversationState(conversation, seen)
   return (
@@ -159,10 +176,10 @@ const ConversationRow = memo(function ConversationRow({
       }}
       depth={grouped ? 2 : 0}
       end={
-        state || workItem ? (
+        state || conversation.workItemId ? (
           <>
             <ConversationStatus state={state} />
-            {workItem && <WorkItemStage workItem={workItem} />}
+            {conversation.workItemId && <ConversationPurpose purpose={conversation.purpose} />}
           </>
         ) : undefined
       }
@@ -268,8 +285,7 @@ export function SidebarConversations({
   onDeleteConversation,
   onOpenConversation,
   onRenameConversation,
-  projects,
-  workItems
+  projects
 }: SidebarConversationsProps): React.JSX.Element {
   const callbacks = useRef({ onDeleteConversation, onOpenConversation, onRenameConversation })
   useLayoutEffect(() => {
@@ -298,10 +314,6 @@ export function SidebarConversations({
     () => new Map(projects.map((project) => [project.id, project])),
     [projects]
   )
-  const workItemsById = useMemo(
-    () => new Map(workItems.map((item) => [item.id, item])),
-    [workItems]
-  )
   const row = (conversation: ConversationSummary): React.JSX.Element => (
     <ConversationRow
       conversation={conversation}
@@ -311,7 +323,6 @@ export function SidebarConversations({
       project={projectsById.get(conversation.projectId ?? '')}
       selected={currentConversationId === conversation.id}
       seen={seen[conversation.id]}
-      workItem={workItemsById.get(conversation.workItemId ?? '')}
     />
   )
   return (

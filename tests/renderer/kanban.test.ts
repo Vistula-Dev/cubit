@@ -2,6 +2,7 @@ import { strict as assert } from 'node:assert'
 import test from 'node:test'
 import {
   canMoveWorkItemToColumn,
+  conversationPurposeColor,
   getDropTarget,
   getKanbanItemOrder,
   getKanbanColumn,
@@ -20,6 +21,13 @@ test('maps manual and assisted lifecycle states to Kanban columns', () => {
     kanbanColumns.map(({ id }) => id),
     ['backlog', 'planning', 'running', 'review', 'done']
   )
+})
+
+test('uses Kanban colors for Conversation purposes', () => {
+  assert.equal(conversationPurposeColor('planning'), getKanbanColumn('planning').color)
+  assert.equal(conversationPurposeColor('implementation'), getKanbanColumn('implementing').color)
+  assert.equal(conversationPurposeColor('review'), getKanbanColumn('review').color)
+  assert.equal(conversationPurposeColor('general'), 'var(--color-foreground)')
 })
 
 test('targets the bottom of a column when hovering its drop zone', () => {

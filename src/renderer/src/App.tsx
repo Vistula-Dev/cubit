@@ -74,7 +74,11 @@ function TabLayout({
       }
     >
       {ready && (
-        <WorkbenchEditors tabs={tabs} title={(entry) => tabTitle(entry, workbench)}>
+        <WorkbenchEditors
+          tabs={tabs}
+          title={(entry) => tabTitle(entry, workbench)}
+          conversations={workbench.conversations.conversations}
+        >
           {(entry, inner) => (
             <WorkbenchTabContent
               tab={entry}

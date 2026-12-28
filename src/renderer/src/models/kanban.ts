@@ -1,3 +1,4 @@
+import type { ConversationSummary } from '../../../shared/conversations'
 import type { WorkItemLifecycle } from '../../../shared/workItems/workItemLifecycle.ts'
 import type { WorkItem } from './WorkItem'
 
@@ -52,6 +53,19 @@ export const kanbanColumns: KanbanColumn[] = [
     lifecycleState: 'completed'
   }
 ]
+
+export function conversationPurposeColor(purpose: ConversationSummary['purpose']): string {
+  switch (purpose) {
+    case 'general':
+      return 'var(--color-foreground)'
+    case 'planning':
+      return getKanbanColumn('planning').color
+    case 'implementation':
+      return getKanbanColumn('implementing').color
+    case 'review':
+      return getKanbanColumn('review').color
+  }
+}
 
 /** Automated Work Items change columns only through their workflow. */
 export function canMoveWorkItemToColumn(workItem: WorkItem, columnId: KanbanColumnId): boolean {
