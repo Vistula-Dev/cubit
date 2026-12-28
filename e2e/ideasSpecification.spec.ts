@@ -108,6 +108,19 @@ test('specification saves require changes and reverting edits restores the uncha
   await page.getByRole('button', { name: 'Remove requirement 2', exact: true }).click()
   await expect(save).toBeDisabled()
   await page.getByRole('button', { name: 'Preview specification', exact: true }).click()
+  await page.evaluate(async () => {
+    const state = await window.api.ideas.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    await window.api.ideas.request({
+      action: 'addQuestion',
+      ideaId: state.ideas[0].id,
+      text: 'Which icon?',
+      blocking: false
+    })
+  })
+  await expect(page.getByRole('button', { name: 'Optional question “Which icon?”' })).toBeVisible()
+  await expect(page.getByText('Ready to review', { exact: true })).toBeVisible()
+  await expect(save).toBeDisabled()
   await expect(page.getByRole('button', { name: 'Review revision 1', exact: true })).toBeEnabled()
   await page.getByRole('button', { name: 'Review revision 1', exact: true }).click()
   await expect(save).toBeDisabled()
@@ -127,7 +140,7 @@ test('specification saves require changes and reverting edits restores the uncha
     const answer = await window.api.ideas.request({
       action: 'answer',
       ideaId,
-      questionId: updated.ideas[0].questions[0].id,
+      questionId: updated.ideas[0].questions[1].id,
       answer: '#4338CA'
     })
     if (!answer.ok) throw new Error(answer.error)
@@ -139,7 +152,7 @@ test('specification saves require changes and reverting edits restores the uncha
   if (!reply.ok) throw new Error(reply.error)
   expect(reply.ideas[0].revisions).toHaveLength(2)
   expect(reply.ideas[0].revisions[0].reviewedAt).not.toBeNull()
-  expect(reply.ideas[0].revisions[1].questions[0].answer).toBe('#4338CA')
+  expect(reply.ideas[0].revisions[1].questions[1].answer).toBe('#4338CA')
 })
 
 test('an unedited Idea proposal follows new choices in the discussion', async () => {
@@ -388,11 +401,7 @@ test('Idea discovery retains personal history, focused decisions and exact revie
     .fill('An Idea reopens after restart')
   await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Review revision 1', exact: true })).toBeDisabled()
-  await page
-    .getByRole('complementary', { name: 'Supporting panel' })
-    .getByRole('tab', { name: 'Idea', exact: true })
-    .click()
-  await page.locator('summary').filter({ hasText: 'Which format?' }).click()
+  await page.getByRole('button', { name: 'Answer blocking question “Which format?”' }).click()
   await page.getByRole('button', { name: 'Edit answer', exact: true }).click()
   await page.getByRole('textbox', { name: 'Human answer', exact: true }).fill('JSON')
   await page.getByRole('button', { name: 'Save answer', exact: true }).click()
@@ -401,6 +410,9 @@ test('Idea discovery retains personal history, focused decisions and exact revie
   await expect(page.getByRole('textbox', { name: 'Human answer', exact: true })).toHaveValue('JSON')
   await page.keyboard.press('Escape')
   await openIdeaSpecification(true)
+  await expect(
+    page.getByRole('button', { name: 'Answer changed since revision 1 for “Which format?”' })
+  ).toBeVisible()
   await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
   const stale = await page.evaluate(async () => {
     const state = await window.api.ideas.request({ action: 'state' })

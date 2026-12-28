@@ -1,3 +1,5 @@
+import { specificationReadiness } from '../../../../shared/ideas/specificationReadiness'
+import { ReadinessList } from './ReadinessList'
 import { DotsThreeIcon, PencilSimpleIcon } from '@phosphor-icons/react'
 import { ConversationActionGroup } from '../conversations/stages/ConversationActionGroup'
 import { ideaDiscussionBytes } from '../../../../shared/ideas/ideaDiscussionSize'
@@ -339,7 +341,12 @@ function SpecificationStaleNotice({
           ? 'The saved specification changed. Your draft is retained; compare revisions before reloading.'
           : 'A newer specification revision is available. Load it before reviewing.'}
       </Text>
-      <Button className={buttonClass} disabled={draft.pending} onClick={draft.reload}>
+      <Button
+        className={buttonClass}
+        data-load-revision
+        disabled={draft.pending}
+        onClick={draft.reload}
+      >
         {draft.dirty ? 'Discard draft and reload current revision' : 'Load current revision'}
       </Button>
     </Stack>
@@ -423,29 +430,23 @@ function SpecificationReview({
   idea,
   state,
   dirty,
+  onQuestion,
   revisionId
 }: Pick<SpecificationProps, 'idea' | 'state'> & {
   dirty: boolean
+  onQuestion: (id: string) => void
   revisionId: string | null
 }): React.JSX.Element | null {
   const revision = idea.revisions.at(-1)
   if (!revision) return null
-  const blocking = idea.questions.some((question) => question.blocking && !question.answer)
-  const contextChanged = JSON.stringify(revision.questions) !== JSON.stringify(idea.questions)
+  const { ready, conditions } = specificationReadiness(idea, revision, revisionId, dirty)
   return (
     <Stack gap="xs" align="center">
       <Button
         radius="xl"
         className={buttonClass}
         aria-label={`Review revision ${revision.number}`}
-        disabled={
-          dirty ||
-          idea.archived ||
-          Boolean(revision.reviewedAt) ||
-          blocking ||
-          contextChanged ||
-          revision.id !== revisionId
-        }
+        disabled={!ready || idea.archived || Boolean(revision.reviewedAt)}
         onClick={() =>
           void state.request({
             action: 'reviewSpecification',
@@ -456,25 +457,21 @@ function SpecificationReview({
       >
         Mark reviewed
       </Button>
-      {blocking && (
-        <Text size="sm">
-          Resolve the blocking questions before marking this specification reviewed.
-        </Text>
-      )}
-      {!blocking && contextChanged && (
-        <Text size="sm">Questions changed. Save an updated draft before marking it reviewed.</Text>
-      )}
+      {ready && !idea.archived && !revision.reviewedAt && <Text size="sm">Ready to review</Text>}
+      <ReadinessList conditions={conditions} onQuestion={onQuestion} />
     </Stack>
   )
 }
 
-export function IdeaSpecification(props: SpecificationProps): React.JSX.Element {
+export function IdeaSpecification(
+  props: SpecificationProps & { onQuestion: (id: string) => void }
+): React.JSX.Element {
   const [dirty, setDirty] = useState(false)
   const [revisionId, setRevisionId] = useState<string | null>(
     () => props.idea.revisions.at(-1)?.id ?? null
   )
   return (
-    <Stack>
+    <Stack component="section">
       <Title order={2}>Specification</Title>
       <SpecificationDraft {...props} onDirty={setDirty} onRevision={setRevisionId} />
       <SpecificationReview {...props} dirty={dirty} revisionId={revisionId} />

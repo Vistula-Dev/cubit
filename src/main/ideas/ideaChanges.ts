@@ -11,7 +11,7 @@ import type { PersistedAppState } from '../persistence/schemas.ts'
 import { UserFacingError } from '../UserFacingError.ts'
 import { discussionRecords } from './ideaDiscussion.ts'
 import { validateDiscussionSources } from './generateIdeaContent.ts'
-import { specificationIsStale } from './specificationIsStale.ts'
+import { specificationReadiness } from '../../shared/ideas/specificationReadiness.ts'
 
 /** Requests that edit one existing Idea and nothing else. */
 export type IdeaEdit = Extract<
@@ -196,14 +196,9 @@ function saveRevision(
 
 function reviewRevision(revisionId: string, idea: Idea): void {
   const revision = idea.revisions.at(-1)
-  if (!revision || revision.id !== revisionId)
-    throw new UserFacingError('The specification changed. Review the current revision.')
-  if (specificationIsStale(revision, idea))
-    throw new UserFacingError(
-      'Questions or decisions changed. Save a new specification revision before reviewing.'
-    )
-  if (revision.questions.some((question) => question.blocking && !question.answer))
-    throw new UserFacingError('Answer all blocking questions before reviewing the specification.')
+  if (!revision) throw new UserFacingError('Save a specification revision first.')
+  const { blockers } = specificationReadiness(idea, revision, revisionId)
+  if (blockers.length) throw new UserFacingError(blockers.map(({ message }) => message).join('\n'))
   revision.reviewedAt ??= new Date().toISOString()
 }
 
