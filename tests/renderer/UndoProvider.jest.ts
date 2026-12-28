@@ -50,7 +50,7 @@ interface TestNotice {
   undoDisabled: unknown
   pressUndo: () => void
   dismiss: () => void
-  props: Record<string, () => void>
+  props: Record<string, (event: { target: unknown }) => void>
 }
 
 let onKeyDown: ((event: unknown) => void) | undefined
@@ -84,7 +84,7 @@ function render(): {
           undoDisabled: button.props.disabled,
           pressUndo: button.props.onClick as () => void,
           dismiss: notice.props.onDismiss as () => void,
-          props: notice.props as Record<string, () => void>
+          props: notice.props as TestNotice['props']
         }
       })
   }
@@ -112,6 +112,7 @@ beforeEach(() => {
   mockPlatform.isMac = false
   onKeyDown = undefined
   Object.assign(globalThis, {
+    document: { activeElement: 'body' },
     Element: class {},
     window: {
       addEventListener: (_type: string, listener: typeof onKeyDown) => (onKeyDown = listener),
@@ -170,13 +171,22 @@ test.each([
 ])('the %s on the notice keeps it for the time that was left', async (_name, enter, leave) => {
   await render().perform(action('Archived'))
   jest.advanceTimersByTime(4_000)
-  render().notices[0].props[enter]()
+  render().notices[0].props[enter]({ target: 'undo' })
   jest.advanceTimersByTime(60_000)
-  render().notices[0].props[leave]()
+  render().notices[0].props[leave]({ target: 'undo' })
   jest.advanceTimersByTime(5_999)
   expect(render().notices).toHaveLength(1)
   jest.advanceTimersByTime(1)
   expect(render().notices).toEqual([])
+})
+
+test('switching to another window does not end the pause of the focused notice', async () => {
+  await render().perform(action('Archived'))
+  render().notices[0].props.onFocus({ target: 'undo' })
+  Object.assign(document, { activeElement: 'undo' })
+  render().notices[0].props.onBlur({ target: 'undo' })
+  jest.advanceTimersByTime(60_000)
+  expect(render().notices).toHaveLength(1)
 })
 
 test('two quick presses run undo once and the slow undo keeps its notice', async () => {
@@ -243,6 +253,17 @@ test.each(['input', 'textarea', '[contenteditable="true"]', '[data-terminal-pane
     expect(undo).not.toHaveBeenCalled()
   }
 )
+
+test('Ctrl+Z on a control without typing, such as a readonly select, still undoes', async () => {
+  const undo = jest.fn(async () => null)
+  await render().perform(action('Archived', { undo }))
+  render()
+  const target = Object.assign(new Element(), {
+    closest: (selector: string) => (selector.includes('[readonly]') ? null : {})
+  })
+  press(null, { target })
+  expect(undo).toHaveBeenCalledTimes(1)
+})
 
 test('only the plain platform shortcut undoes', async () => {
   const undo = jest.fn(async () => null)

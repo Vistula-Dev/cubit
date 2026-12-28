@@ -26,7 +26,10 @@ export function UndoNotice({
       onPointerEnter={() => timer.pause('pointer')}
       onPointerLeave={() => timer.resume('pointer')}
       onFocus={() => timer.pause('focus')}
-      onBlur={() => timer.resume('focus')}
+      onBlur={(event) => {
+        // Leaving the window blurs the button too, but it keeps the focus.
+        if (document.activeElement !== event.target) timer.resume('focus')
+      }}
       onDismiss={onDismiss}
       dismissDisabled={undoing}
       actions={

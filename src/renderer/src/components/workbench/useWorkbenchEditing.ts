@@ -21,7 +21,7 @@ export function registerRichEditor(editor: Editor): () => void {
 /** Whether Ctrl+Z in this element belongs to a text field, a rich text editor or a terminal. */
 export function ownsUndoShortcut(element: Element): boolean {
   return !!element.closest(
-    'input:not([type="checkbox"], [type="radio"]), textarea, [contenteditable="true"], [data-terminal-panel]'
+    'input:not([type="checkbox"], [type="radio"], [readonly]), textarea, [contenteditable="true"], [data-terminal-panel]'
   )
 }
 

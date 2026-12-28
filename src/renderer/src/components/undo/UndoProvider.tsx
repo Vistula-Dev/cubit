@@ -3,7 +3,7 @@ import { isMac } from '../../utils/platform'
 import { ownsUndoShortcut } from '../workbench/useWorkbenchEditing'
 import { UndoNotice } from './UndoNotice'
 import { UndoTimer } from './UndoTimer'
-import { UndoContext, type UndoableAction } from './useUndo'
+import { UndoContext, type PerformUndoable, type UndoableAction } from './useUndo'
 
 interface OpenNotice {
   id: number
@@ -31,7 +31,14 @@ function useUndoShortcut(undo: (() => void) | undefined): void {
   }, [undo])
 }
 
-export function UndoProvider({ children }: { children: ReactNode }): React.JSX.Element {
+interface UndoNotices {
+  notices: readonly OpenNotice[]
+  perform: PerformUndoable
+  undo: (notice: OpenNotice) => Promise<void>
+  remove: (id: number) => void
+}
+
+function useUndoNotices(): UndoNotices {
   const [notices, setNotices] = useState<readonly OpenNotice[]>([])
   const lastNoticeId = useRef(0)
   // A second press can arrive before the disabled button is drawn.
@@ -73,6 +80,11 @@ export function UndoProvider({ children }: { children: ReactNode }): React.JSX.E
     update(id, { undoing: false, error })
   }
 
+  return { notices, perform, undo, remove }
+}
+
+export function UndoProvider({ children }: { children: ReactNode }): React.JSX.Element {
+  const { notices, perform, undo, remove } = useUndoNotices()
   const newest = notices.at(-1)
   useUndoShortcut(newest && (() => void undo(newest)))
 
