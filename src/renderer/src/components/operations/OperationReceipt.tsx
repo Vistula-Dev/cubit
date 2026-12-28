@@ -80,7 +80,9 @@ export function OperationReceipt({
           </Anchor>
         )}
         {state === 'unknown' && <ReceiptAction key="check" label="Check" onAction={onCheck} />}
-        {state === 'failed' && <ReceiptAction key="retry" label="Try again" onAction={onRetry} />}
+        {(state === 'saved' || state === 'failed') && (
+          <ReceiptAction key="retry" label="Try again" onAction={onRetry} />
+        )}
       </Group>
       {error && (
         <Text size="xs" className="!text-foreground-secondary">

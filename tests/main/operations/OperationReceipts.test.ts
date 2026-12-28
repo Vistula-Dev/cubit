@@ -185,6 +185,19 @@ test('a request that Cubit closed during is unknown after the restart', async (t
   await assert.rejects(after.requested(id), /Check/)
 })
 
+test('a receipt saved but never sent can be sent after the restart, once', async (t) => {
+  const directory = await temporaryDirectory(t)
+  const { id } = await new OperationReceipts(directory).begin(createTask)
+
+  const after = new OperationReceipts(directory)
+  const owner = new FakeOwner()
+  after.registerOwner(createTask.kind, owner)
+  const retry = after.retry(id)
+  await assert.rejects(after.retry(id), /still being sent|already confirmed/)
+  assert.equal((await retry).state, 'confirmed')
+  assert.equal(owner.sent, 1)
+})
+
 test('every change is announced with the state that list returns', async (t) => {
   const receipts = new OperationReceipts(await temporaryDirectory(t))
   const states: string[] = []

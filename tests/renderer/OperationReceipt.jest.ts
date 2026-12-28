@@ -72,7 +72,7 @@ function render(overrides: Partial<Receipt>): {
 
 describe('OperationReceipt', () => {
   test.each([
-    ['saved', 'Saved on this computer', []],
+    ['saved', 'Saved on this computer', ['Try again']],
     ['requested', 'Sending', []],
     ['confirmed', 'Confirmed', []],
     ['failed', 'Failed', ['Try again']],
