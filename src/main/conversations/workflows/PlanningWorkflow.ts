@@ -281,7 +281,7 @@ export class PlanningWorkflow {
     const { runs, sessions } = this.context
     try {
       await this.estimateAndSend(session, request, runId, signal)
-      if (signal.aborted) await session.stop()
+      if (signal.aborted) await session.stop('user')
       await session.whenFinished()
     } catch (error) {
       await this.record(request.workItemId, {

@@ -221,9 +221,10 @@ async function start(): Promise<void> {
     closeIntegrations: () => integrations.close(),
     stopAgents: async () => {
       runs.close()
+      conversations.expectEnd('quit')
       await ideas.generation.cancelAll()
       // Finished Turns may still be saving versions through the provider.
-      await conversations.flush()
+      await conversations.flush('quit')
       await providers.shutdown()
       await persistence.flush()
       await operations.flush()

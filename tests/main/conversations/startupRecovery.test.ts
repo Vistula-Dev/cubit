@@ -6,10 +6,19 @@ import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { ConversationService } from '../../../src/main/conversations/ConversationService.ts'
+import { recoverRecord, toRecord } from '../../../src/main/conversations/conversationRecords.ts'
+import { RuntimeConversation } from '../../../src/main/conversations/RuntimeConversation.ts'
+import type {
+  AgentRuntimeProcess,
+  RuntimeMessageListener
+} from '../../../src/main/providers/AgentRuntimeProcess.ts'
 import { PersistenceService } from '../../../src/main/persistence/PersistenceService.ts'
 import {
   conversationRecordSchema,
+  summarizeConversation,
+  type ConversationPermission,
   type ConversationRecord
 } from '../../../src/shared/conversations.ts'
 import { projectSchema, workItemSchema, type WorkItemData } from '../../../src/shared/projects.ts'
@@ -394,5 +403,125 @@ test('cold startup consolidates orphan cleanup, plan backfill, interrupted runs,
     context.mock.restoreAll()
     syncBuiltinESMExports()
     await rm(directory, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+/** A Conversation whose Turn waits for an answer to a permission request, or runs restricted. */
+async function runningConversation(permission: ConversationPermission = 'alwaysAsk'): Promise<{
+  conversation: RuntimeConversation
+  endTurn: (status: string, message?: string) => void
+}> {
+  let receive: RuntimeMessageListener = () => false
+  const process: AgentRuntimeProcess = {
+    running: true,
+    onMessage: (listener) => {
+      receive = listener
+      return () => {}
+    },
+    openThread: async () => ({ id: 'thread' }),
+    startTurn: async () => ({ id: 'turn', status: 'inProgress' }),
+    interruptTurn: async () => endTurn('interrupted'),
+    closeThread: async () => {},
+    readContext: async () => {
+      throw new Error('Not needed')
+    },
+    compactThread: async () => ({ status: 'unsupported' }),
+    listSkills: async () => [],
+    supportsDelegation: async () => false,
+    approve: () => {},
+    decline: () => {},
+    declineElicitation: () => {},
+    stop: async () => {}
+  }
+  const endTurn = (status: string, message?: string): void =>
+    void receive({
+      method: 'turn/completed',
+      params: {
+        threadId: 'thread',
+        turn: { id: 'turn', status, error: message ? { message } : null }
+      }
+    })
+  const conversation = new RuntimeConversation(randomUUID(), () => {})
+  await conversation.send({
+    prompt: 'Work',
+    cwd: tmpdir(),
+    connect: async () => ({ process }),
+    permission
+  })
+  receive({
+    id: 1,
+    method: 'item/commandExecution/requestApproval',
+    params: { threadId: 'thread', turnId: 'turn', itemId: 'item' }
+  })
+  return { conversation, endTurn }
+}
+
+/** The Conversation as the next start of the application reads it. */
+function afterRestart(conversation: RuntimeConversation): ConversationRecord {
+  return recoverRecord(conversationRecordSchema.parse(toRecord(conversation.projection())))
+}
+
+test('a Turn that ran when Cubit ended unexpectedly expires its request and says so', async () => {
+  const { conversation } = await runningConversation()
+  assert.equal(conversation.summary().pendingPermission, true)
+  const recovered = afterRestart(conversation)
+  const turn = recovered.turns[0]
+  assert.equal(turn.status, 'interrupted')
+  assert.equal(turn.endedBy, 'crash')
+  assert.equal(turn.error, null)
+  assert.equal(turn.diff, undefined)
+  assert.deepEqual(
+    turn.activities.map(({ status }) => status),
+    ['expired']
+  )
+  assert.equal(summarizeConversation(recovered).pendingPermission, false)
+
+  // Planning cannot have changed files.
+  const planning = { ...toRecord(conversation.projection()), workItemId: randomUUID() }
+  assert.equal(recoverRecord({ ...planning, purpose: 'planning' }).turns[0].diff, '')
+})
+
+test('quitting names the end of a Turn even when its provider reports a failure', async () => {
+  const { conversation, endTurn } = await runningConversation()
+  conversation.expectEnd('quit')
+  endTurn('failed', 'The provider exited.')
+  await conversation.whenFinished()
+  const recovered = afterRestart(conversation)
+  assert.equal(recovered.status, 'interrupted')
+  assert.equal(recovered.turns[0].endedBy, 'quit')
+  assert.equal(recovered.turns[0].error, null)
+  assert.equal(recovered.turns[0].activities[0].status, 'expired')
+  assert.equal(summarizeConversation(recovered).pendingPermission, false)
+})
+
+test('a stopped Turn keeps its reason, its time and whether files changed', async () => {
+  const { conversation } = await runningConversation()
+  await conversation.stop('user')
+  const { id, updatedAt } = conversation.projection().turns[0]
+  await conversation.setTurnDiff(id, '')
+  await delay(5)
+  await conversation.rename('Renamed later')
+  const [turn] = afterRestart(conversation).turns
+  assert.equal(turn.endedBy, 'user')
+  assert.equal(turn.diff, '')
+  assert.equal(turn.updatedAt, updatedAt)
+
+  const restricted = await runningConversation('restricted')
+  await restricted.conversation.stop('timeLimit', 'Too slow.')
+  const [limited] = afterRestart(restricted.conversation).turns
+  assert.equal(limited.status, 'failed')
+  assert.equal(limited.error, 'Too slow.')
+  assert.equal(limited.endedBy, 'timeLimit')
+  assert.equal(limited.diff, '')
+})
+
+test('a Turn that finished or failed by itself has no other end', async () => {
+  for (const status of ['completed', 'failed']) {
+    const { conversation, endTurn } = await runningConversation()
+    endTurn(status)
+    await conversation.whenFinished()
+    const [turn] = afterRestart(conversation).turns
+    assert.equal(turn.status, status)
+    assert.equal(turn.endedBy, undefined)
   }
 })

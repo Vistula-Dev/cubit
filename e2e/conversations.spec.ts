@@ -626,7 +626,7 @@ test('a place opens its request or message once per call and leaves the view to 
   }
 
   await page.getByRole('button', { name: 'Stop', exact: true }).click()
-  await expect(messages.getByText(/^Worked for/)).toBeAttached()
+  await expect(messages.getByText(/^Stopped after/)).toBeAttached()
   await expect(messages.getByText('Activity', { exact: true })).toHaveCount(0)
   expect(await openPlace(page, requestPlace)).toBe('opened')
   await expect(messages.locator('details:focus')).toBeInViewport()
