@@ -1,7 +1,8 @@
 import { Group, Stack, Text, UnstyledButton } from '@mantine/core'
-import { ClockIcon, WarningCircleIcon } from '@phosphor-icons/react'
+import { ClockIcon } from '@phosphor-icons/react'
 import type { AttentionEntry } from '../../../../shared/attention'
-import { formatWaitingTime } from './inboxEntry'
+import { ConversationStateIcon } from '../sidebar/SidebarConversationFilter'
+import { formatWaitingTime, inboxEntryState } from './inboxEntry'
 
 export interface InboxEntryRowProps {
   entry: AttentionEntry
@@ -11,11 +12,16 @@ export interface InboxEntryRowProps {
   onOpen: (entry: AttentionEntry) => void
 }
 
-function EntryStatusIcon({ group }: { group: AttentionEntry['group'] }): React.JSX.Element {
-  return group === 'needsAttention' ? (
-    <WarningCircleIcon aria-hidden className="mt-0.5 shrink-0 text-danger" size={14} />
-  ) : (
-    <ClockIcon aria-hidden className="mt-0.5 shrink-0 text-foreground-secondary" size={14} />
+function EntryStatusIcon({ entry }: { entry: AttentionEntry }): React.JSX.Element {
+  const state = inboxEntryState(entry)
+  return (
+    <span className="mt-0.5 flex size-3.5 shrink-0 items-center justify-center">
+      {state ? (
+        <ConversationStateIcon kind={state} size={state === 'unread' ? 12 : 14} />
+      ) : (
+        <ClockIcon aria-hidden className="text-foreground-secondary" size={14} />
+      )}
+    </span>
   )
 }
 
@@ -69,7 +75,7 @@ export function InboxEntryRow({
       type="button"
     >
       <Group align="flex-start" gap="xs" wrap="nowrap">
-        <EntryStatusIcon group={entry.group} />
+        <EntryStatusIcon entry={entry} />
         <Stack className="min-w-0 flex-1" gap={2}>
           <EntryMetaLine
             projectName={projectName}

@@ -1,6 +1,7 @@
 import type { AttentionEntry } from '../../../../shared/attention'
 import type { Place } from '../../../../shared/place'
 import type { TabContent } from '../../models/workbenchTabs'
+import type { ConversationFilter } from '../sidebar/sidebarState'
 
 const minuteMs = 60_000
 const hourMs = 60 * minuteMs
@@ -15,6 +16,17 @@ export function formatWaitingTime(since: string, now = Date.now()): string {
   if (elapsed < hourMs) return `${Math.floor(elapsed / minuteMs)}m`
   if (elapsed < dayMs) return `${Math.floor(elapsed / hourMs)}h`
   return `${Math.floor(elapsed / dayMs)}d`
+}
+
+/** The Conversation list state whose symbol an entry shares, or null for one that only waits. */
+export function inboxEntryState({
+  kind,
+  group,
+  source
+}: Pick<AttentionEntry, 'kind' | 'group' | 'source'>): ConversationFilter | null {
+  if (kind === 'permission') return 'waitingForPermission'
+  if (kind.startsWith('failed')) return 'failed'
+  return group === 'needsAttention' && source.conversationId ? 'unread' : null
 }
 
 /** Accessible label for the sidebar bell, including the open entry count when non-zero. */

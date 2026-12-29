@@ -6,6 +6,7 @@ import {
   formatWaitingTime,
   inboxBellLabel,
   inboxEntryPlace,
+  inboxEntryState,
   inboxEntrySubject,
   inboxEntryTarget,
   inboxPopoverSlice
@@ -149,6 +150,18 @@ test('inboxEntryTarget opens owning Idea, Conversation, Work Item, Idea or Proje
   })
   assert.equal(
     inboxEntryTarget(makeEntry({ projectId: null, source: {} }), ideasByConversation),
+    null
+  )
+})
+
+test('inboxEntryState shares the Conversation list symbols and leaves waiting entries to the clock', () => {
+  const source = { conversationId: randomUUID() }
+  assert.equal(inboxEntryState(makeEntry({ source })), 'waitingForPermission')
+  assert.equal(inboxEntryState(makeEntry({ kind: 'failedImplementation', source })), 'failed')
+  assert.equal(inboxEntryState(makeEntry({ kind: 'reply', source })), 'unread')
+  assert.equal(inboxEntryState(makeEntry({ kind: 'reply' })), null)
+  assert.equal(
+    inboxEntryState(makeEntry({ kind: 'plan', group: 'awaitingDecision', source })),
     null
   )
 })

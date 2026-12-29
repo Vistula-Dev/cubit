@@ -15,7 +15,9 @@ jest.mock('@mantine/core', () => ({
     createElement('button', props, children)
 }))
 jest.mock('@phosphor-icons/react', () => ({
+  CircleIcon: () => createElement('span'),
   ClockIcon: () => createElement('span'),
+  ShieldWarningIcon: () => createElement('span'),
   WarningCircleIcon: () => createElement('span')
 }))
 
