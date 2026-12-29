@@ -410,7 +410,12 @@ export default function IdeaView(props: IdeaViewProps): React.JSX.Element {
       {workspace.researchError && <Text role="alert">{workspace.researchError}</Text>}
       <IdeaEditor
         delivery={
-          <IdeaDelivery {...props} conversations={conversations} conversationId={conversationId} />
+          <IdeaDelivery
+            {...props}
+            conversations={conversations}
+            conversationId={conversationId}
+            onSource={onSource}
+          />
         }
         mode={workspace.mode}
         onDiscussion={() => workspace.setMode('discussion')}
