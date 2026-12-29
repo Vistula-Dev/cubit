@@ -263,7 +263,7 @@ export default function WorkItemView(props: WorkItemViewProps): React.JSX.Elemen
     <main className="work-item-layout mx-auto w-full max-w-7xl p-4">
       <div className="work-item-sections">
         <WorkItemDetails {...props} editor={editor} />
-        <WorkItemTimeline entries={props.workItem.timeline} />
+        <WorkItemTimeline entries={props.workItem.timeline} workItemId={props.workItem.id} />
       </div>
     </main>
   )

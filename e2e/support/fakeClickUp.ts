@@ -2,9 +2,19 @@ import type { ElectronApplication, Page } from '@playwright/test'
 import type { ClickUpTask } from '../../src/main/integrations/clickup/clickUpTask'
 import type { TaskSourceList } from '../../src/shared/integrations/taskSources/externalTask'
 
+interface FakeClickUpComment {
+  id: string
+  date: string
+  comment_text: string
+}
+
 interface FakeClickUp {
   offline: boolean
+  commentFail: boolean
+  commentTimeout: boolean
   tasks: Map<string, ClickUpTask>
+  comments: Map<string, FakeClickUpComment[]>
+  updates: unknown[]
   creates: number
 }
 
@@ -21,7 +31,15 @@ export async function installFakeClickUp(
       encryptString: (value: string) => Buffer.from(value.split('').reverse().join('')),
       decryptString: (value: Buffer) => value.toString().split('').reverse().join('')
     })
-    const remote: FakeClickUp = { offline: false, tasks: new Map(), creates: 0 }
+    const remote: FakeClickUp = {
+      offline: false,
+      commentFail: false,
+      commentTimeout: false,
+      tasks: new Map(),
+      comments: new Map(),
+      updates: [],
+      creates: 0
+    }
     remote.tasks.set('incoming1', {
       id: 'incoming1',
       name: 'Incoming team work',
@@ -78,6 +96,22 @@ export async function installFakeClickUp(
           remote.tasks.set(task.id, task)
           body = task
         } else body = { tasks: [...remote.tasks.values()], last_page: true }
+      } else if (/^task\/[^/]+\/comment$/.test(path)) {
+        const taskId = path.slice('task/'.length, -'/comment'.length)
+        if (!remote.tasks.has(taskId)) return new Response('{}', { status: 404 })
+        const list = remote.comments.get(taskId) ?? []
+        if (options?.method === 'POST') {
+          if (remote.commentFail) return new Response('{}', { status: 403 })
+          const input = JSON.parse(String(options.body)) as { comment_text: string }
+          list.push({
+            id: String(list.length + 1),
+            date: String(Date.now()),
+            comment_text: input.comment_text
+          })
+          remote.comments.set(taskId, list)
+          if (remote.commentTimeout) throw new Error('Timed out after server saved')
+          body = { id: list.length }
+        } else body = { comments: list }
       } else {
         const task = remote.tasks.get(path.replace('task/', ''))
         if (!task) return new Response('{}', { status: 404 })
@@ -90,6 +124,7 @@ export async function installFakeClickUp(
             assignees?: { add: number[]; rem: number[] }
             due_date?: number | null
           }
+          remote.updates.push(input)
           if (input.name !== undefined) task.name = input.name
           if (input.markdown_content !== undefined)
             task.markdown_description = input.markdown_content
@@ -123,14 +158,30 @@ export function readFakeClickUp(app: ElectronApplication, taskId: string): Promi
   )
 }
 
+export function readFakeClickUpComments(
+  app: ElectronApplication,
+  taskId: string
+): Promise<FakeClickUpComment[]> {
+  return app.evaluate(
+    (_electron, taskId) =>
+      (Reflect.get(globalThis, '__fakeClickUp') as FakeClickUp).comments.get(taskId) ?? [],
+    taskId
+  )
+}
+
+export function readFakeClickUpUpdates(app: ElectronApplication): Promise<unknown[]> {
+  return app.evaluate(() => (Reflect.get(globalThis, '__fakeClickUp') as FakeClickUp).updates)
+}
+
 /** Connects the account and the List that holds the fake tasks, and imports one of them. */
 export async function importFakeClickUpTask(
   page: Page,
   taskId: string,
-  mappings: TaskSourceList['mappings']
+  mappings: TaskSourceList['mappings'],
+  commentFallback = false
 ): Promise<void> {
   await page.evaluate(
-    async ({ taskId, mappings }) => {
+    async ({ taskId, mappings, commentFallback }) => {
       const { request } = window.api.integrations.clickup
       const state = await window.api.projects.request({ action: 'state' })
       if (!state.ok) throw new Error(state.error)
@@ -146,7 +197,7 @@ export async function importFakeClickUpTask(
           vendor: 'clickup',
           accountId: connected.account!.id,
           lists: found.lists.map((list) => ({ ...list, mappings })),
-          commentFallback: false
+          commentFallback
         }
       })
       if (!bound.ok) throw new Error(bound.error)
@@ -155,19 +206,28 @@ export async function importFakeClickUpTask(
       const linked = await request({ action: 'link', preview: reviewed.linkPreview })
       if (!linked.ok) throw new Error(linked.error)
     },
-    { taskId, mappings }
+    { taskId, mappings, commentFallback }
   )
 }
 
 export async function changeFakeClickUp(
   app: ElectronApplication,
-  change: { offline?: boolean; name?: string; description?: string; status?: string },
+  change: {
+    offline?: boolean
+    commentFail?: boolean
+    commentTimeout?: boolean
+    name?: string
+    description?: string
+    status?: string
+  },
   taskId = 'created1'
 ): Promise<void> {
   await app.evaluate(
     (_electron, { change, taskId }) => {
       const remote = Reflect.get(globalThis, '__fakeClickUp') as FakeClickUp
       if (change.offline !== undefined) remote.offline = change.offline
+      if (change.commentFail !== undefined) remote.commentFail = change.commentFail
+      if (change.commentTimeout !== undefined) remote.commentTimeout = change.commentTimeout
       const task = remote.tasks.get(taskId)
       if (task) {
         if (change.name !== undefined) task.name = change.name

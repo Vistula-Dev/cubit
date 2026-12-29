@@ -64,7 +64,8 @@ export class GitHubIssuesClient implements TaskSourceClient {
       this.retryAt = Math.max(this.retryAt, this.windowStart + 60_000)
       throw new TaskSourceError(
         'GitHub Issues request budget is resting. Retry in a minute.',
-        'pending'
+        'pending',
+        { retryAt: this.retryAt }
       )
     }
     this.requests++

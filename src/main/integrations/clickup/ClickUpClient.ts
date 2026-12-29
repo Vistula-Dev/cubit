@@ -63,7 +63,8 @@ export class ClickUpClient implements TaskSourceClient {
       this.retryAt = Math.max(this.retryAt, this.windowStart + 60_000)
       throw new TaskSourceError(
         `ClickUp request budget is resting. Retry after ${new Date(this.retryAt).toLocaleTimeString()}.`,
-        'pending'
+        'pending',
+        { retryAt: this.retryAt }
       )
     }
     const token = suppliedToken ?? (await this.token())
@@ -87,7 +88,7 @@ export class ClickUpClient implements TaskSourceClient {
       throw new TaskSourceError(
         'ClickUp could not be reached. Local work was preserved; refresh before retrying.',
         'pending',
-        { cause: error }
+        { cause: error, uncertain: method !== 'GET' }
       )
     }
     const remaining = response.headers.get('X-RateLimit-Remaining')
@@ -102,7 +103,8 @@ export class ClickUpClient implements TaskSourceClient {
       )
       throw new TaskSourceError(
         'ClickUp rate limit reached. Automatic refresh will slow down; manual refresh uses the same budget.',
-        'pending'
+        'pending',
+        { retryAt: this.retryAt }
       )
     }
     if (!response.ok)
@@ -117,7 +119,7 @@ export class ClickUpClient implements TaskSourceClient {
       throw new TaskSourceError(
         'ClickUp returned unsupported task data. Local work was preserved.',
         'failed',
-        { cause: error }
+        { cause: error, uncertain: method !== 'GET' }
       )
     }
   }
@@ -293,12 +295,12 @@ export class ClickUpClient implements TaskSourceClient {
       depends_on: dependsOn
     })
   }
-  async postPR(id: string, url: string): Promise<void> {
+  async postPR(id: string, url: string): Promise<'posted' | 'existing'> {
     const text = `Cubit pull request: ${url}`
-    await this.postOnce(id, text, text)
+    return this.postOnce(id, text, text)
   }
   /** Posts `text` unless an existing comment already contains `marker`. */
-  async postOnce(id: string, text: string, marker: string): Promise<void> {
+  async postOnce(id: string, text: string, marker: string): Promise<'posted' | 'existing'> {
     let cursor: { start: string; start_id: string } | undefined
     for (;;) {
       const query = cursor ? `?${new URLSearchParams(cursor)}` : ''
@@ -310,7 +312,7 @@ export class ClickUpClient implements TaskSourceClient {
           )
         })
       )
-      if (comments.some((comment) => comment.comment_text?.includes(marker))) return
+      if (comments.some((comment) => comment.comment_text?.includes(marker))) return 'existing'
       if (comments.length < 25) break
       const last = comments.at(-1)!
       if (cursor?.start_id === last.id)
@@ -323,5 +325,6 @@ export class ClickUpClient implements TaskSourceClient {
       comment_text: text,
       notify_all: false
     })
+    return 'posted'
   }
 }

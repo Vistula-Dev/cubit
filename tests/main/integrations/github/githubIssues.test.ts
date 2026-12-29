@@ -8,7 +8,10 @@ import { GitHubClient } from '../../../../src/main/integrations/github/GitHubCli
 import { GitHubIssuesService } from '../../../../src/main/integrations/github/GitHubIssuesService.ts'
 import type { gitHubRemotes } from '../../../../src/main/repository/git.ts'
 import { PersistenceService } from '../../../../src/main/persistence/PersistenceService.ts'
-import { createWorkItemTimelineEntry } from '../../../../src/shared/workItems/workItemTimeline.ts'
+import {
+  createWorkItemTimelineEntry,
+  type TaskProgressUpdateEntry
+} from '../../../../src/shared/workItems/workItemTimeline.ts'
 import { externalTask } from '../../../../src/main/integrations/taskSources/externalTask.ts'
 import {
   taskPRReference,
@@ -822,4 +825,78 @@ test('an exhausted request budget leaves the Issues that were not read as they w
   refused(await f.service.request({ action: 'refresh' }), /budget is resting/)
   const { items } = await f.request({ action: 'state' })
   assert.equal(items.filter(({ task }) => task.availability === 'unavailable').length, 1)
+})
+
+test('label updates record timeline entries and retryUpdate skips labels that already arrived', async () => {
+  const f = await fixture()
+  await f.importIssue(f.localId)
+  await f.persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      projects: state.projects.map((project) => ({
+        ...project,
+        githubIssuesSource: {
+          ...project.githubIssuesSource!,
+          lists: project.githubIssuesSource!.lists.map((list) => ({
+            ...list,
+            mappings: { planning: 'planning', review: 'review' }
+          }))
+        }
+      }))
+    }
+  }))
+  f.remote.failWrites = true
+  await f.persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      workItems: state.workItems.map((item) =>
+        item.id === f.localId
+          ? {
+              ...item,
+              timeline: [
+                ...item.timeline,
+                createWorkItemTimelineEntry({ type: 'moved_to_review', description: 'Review' })
+              ]
+            }
+          : item
+      )
+    }
+  }))
+  await f.request({ action: 'taskOptions', workItemId: f.localId })
+  const failedState = await f.persistence.load()
+  assert.ok(failedState.ok)
+  const failedEntries = failedState.value.workItems
+    .find(({ id }) => id === f.localId)!
+    .timeline.filter(
+      (entry): entry is TaskProgressUpdateEntry => entry.type === 'task_progress_updated'
+    )
+  assert.equal(failedEntries.length, 1)
+  assert.equal(failedEntries[0].payload.service, 'github')
+  assert.equal(failedEntries[0].payload.field, 'labels')
+  assert.equal(failedEntries[0].payload.previousValue, null)
+  assert.equal(failedEntries[0].payload.nextValue, 'review')
+  assert.equal(failedEntries[0].payload.result, 'failed')
+
+  // The label already arrived remotely before Try again runs.
+  f.remote.failWrites = false
+  f.remote.issues.get(1)!.labels.push({ name: 'review' })
+  const writesBefore = f.remote.writes.length
+  await f.request({
+    action: 'retryUpdate',
+    workItemId: f.localId,
+    entryId: failedEntries[0].id
+  })
+  assert.equal(f.remote.writes.length, writesBefore)
+  const retriedState = await f.persistence.load()
+  assert.ok(retriedState.ok)
+  const retriedEntries = retriedState.value.workItems
+    .find(({ id }) => id === f.localId)!
+    .timeline.filter(
+      (entry): entry is TaskProgressUpdateEntry => entry.type === 'task_progress_updated'
+    )
+  assert.equal(retriedEntries.length, 1)
+  assert.equal(retriedEntries[0].id, failedEntries[0].id)
+  assert.equal(retriedEntries[0].payload.result, 'skipped')
 })

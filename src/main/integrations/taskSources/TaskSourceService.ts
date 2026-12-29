@@ -14,12 +14,18 @@ import {
   mappedTaskStatus,
   type ExternalTask,
   type TaskSourceBinding,
-  type TaskSourceList
+  type TaskSourceList,
+  type TaskSyncEvent
 } from '../../../shared/integrations/taskSources/externalTask.ts'
 import {
   getWorkItemLifecycle,
   type WorkItemLifecycle
 } from '../../../shared/workItems/workItemLifecycle.ts'
+import {
+  isTaskUpdateTimelineEntry,
+  type TaskProgressUpdateEntry,
+  type TaskPullRequestCommentEntry
+} from '../../../shared/workItems/workItemTimeline.ts'
 import { isConversationTurnActive } from '../../../shared/conversations.ts'
 import { isPlanningEstimatePending } from '../../../shared/workItems/planning.ts'
 import type { PersistenceService, PersistedAppState } from '../../persistence/PersistenceService.ts'
@@ -27,6 +33,18 @@ import { SavedState } from '../../persistence/SavedState.ts'
 import { assignment, bindingCovers, isLinkedTo, type LinkedItem } from './externalTask.ts'
 import { reconcileTask, routed, unavailable } from './reconcileTask.ts'
 import { taskChanges } from './taskChanges.ts'
+import {
+  alreadySetReason,
+  findFailedProgressUpdate,
+  findUnresolvedComment,
+  hasMappedTarget,
+  hasUnresolvedUpdateFailure,
+  parseMappingEvent,
+  previousMappedValue,
+  taskUpdateReference,
+  upsertProgressUpdateEntry,
+  upsertPullRequestCommentEntry
+} from './updateTimeline.ts'
 import type {
   DiscoveredTask,
   RemoteTask,
@@ -52,7 +70,9 @@ export function hasTaskProgress(item: WorkItemData, state: PersistedAppState): b
     item.promotion ||
     item.manualPlanningResult ||
     item.implementationRuns.length ||
-    item.timeline.some(({ type }) => type !== 'work_item_created') ||
+    item.timeline.some(
+      (entry) => entry.type !== 'work_item_created' && !isTaskUpdateTimelineEntry(entry)
+    ) ||
     state.conversations.some(({ workItemId }) => workItemId === item.id)
   )
 }
@@ -66,11 +86,13 @@ interface StageUpdate {
   newPR: string | null
 }
 
-function acceptsUpdates({ externalTask: task }: LinkedItem, accountId: number): boolean {
+/** Max delay accepted by Node's setTimeout before clamping. */
+const maxTimerDelayMs = 2_147_483_647
+
+function acceptsTaskWrites({ externalTask: task }: LinkedItem, accountId: number): boolean {
   return (
     task.accountId === accountId &&
     !task.archived &&
-    !task.pendingEdit &&
     !task.notice &&
     !['unavailable', 'conflict'].includes(task.availability)
   )
@@ -90,6 +112,8 @@ export class TaskSourceService {
   private readonly publication: TaskSourcePublication
   /** Remote checks before execution, which rapid follow-up Turns on a Work Item share. */
   private readonly checks = new ExpiringCache<void>(30_000)
+  private readonly retryTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly restoring: Promise<void>
   private queue: Promise<unknown> = Promise.resolve()
   private refreshing: Promise<void> | null = null
   private refreshError: string | null = null
@@ -110,6 +134,8 @@ export class TaskSourceService {
     this.pullRequest = pullRequest
     this.saved = new SavedState(persistence)
     this.publication = new TaskSourcePublication(source, this.saved, credentials, client)
+    this.restoring = this.restoreScheduledRetries().catch(() => undefined)
+    this.queue = this.restoring
   }
 
   private linked = (item: WorkItemData): item is LinkedItem => isLinkedTo(item, this.source.vendor)
@@ -176,6 +202,7 @@ export class TaskSourceService {
   }
   /** What every successful reply contains. */
   async snapshot(): Promise<{ ok: true } & TaskSourceSnapshot> {
+    await this.restoring
     const state = await this.state()
     return {
       ok: true,
@@ -276,6 +303,8 @@ export class TaskSourceService {
         return this.apply(() => this.retryEdit(command.workItemId))
       case 'discardEdit':
         return this.apply(() => this.discardEdit(command.workItemId))
+      case 'retryUpdate':
+        return this.apply(() => this.retryUpdate(command.workItemId, command.entryId))
     }
   }
 
@@ -298,22 +327,79 @@ export class TaskSourceService {
   }
 
   private async retryEdit(workItemId: string): Promise<void> {
-    const item = (await this.state()).workItems.find(({ id }) => id === workItemId)
+    const state = await this.state()
+    const item = state.workItems.find(({ id }) => id === workItemId)
     const pending = item?.externalTask?.pendingEdit
-    if (!pending) throw new TaskSourceError('No approved pending edit exists.')
-    await this.edit(pending.command, true, pending.mappingEvent)
+    if (!item || !this.linked(item) || !pending)
+      throw new TaskSourceError('No approved pending edit exists.')
+    const parsed = pending.mappingEvent ? parseMappingEvent(pending.mappingEvent) : null
+    const binding = this.binding(state, item.projectId)
+    const list = binding?.lists.find(({ id }) => id === item.externalTask.listId)
+    if (!parsed || !list) {
+      await this.edit(pending.command, true, pending.mappingEvent)
+      return
+    }
+    const existing = findFailedProgressUpdate(
+      item.timeline,
+      this.source.vendor,
+      item.externalTask.id,
+      parsed.stage,
+      parsed.target
+    )
+    const confirmed: ExternalTask = {
+      ...item.externalTask,
+      status: pending.command.baseline.status,
+      labels: pending.command.baseline.labels ?? item.externalTask.labels
+    }
+    await this.pushProgressUpdate(
+      item,
+      {
+        list,
+        stage: parsed.stage,
+        event: pending.mappingEvent!,
+        target: parsed.target,
+        newPR: null
+      },
+      confirmed,
+      { entryId: existing?.id }
+    )
   }
 
-  private discardEdit(workItemId: string): Promise<void> {
-    return this.updateItem(workItemId, (item) => ({
-      ...item,
-      externalTask: {
-        ...item.externalTask,
-        lastEvent: item.externalTask.pendingEdit?.mappingEvent ?? item.externalTask.lastEvent,
-        pendingEdit: undefined,
-        writeError: null
+  private async discardEdit(workItemId: string): Promise<void> {
+    await this.updateItem(workItemId, (item) => {
+      const parsed = item.externalTask.pendingEdit?.mappingEvent
+        ? parseMappingEvent(item.externalTask.pendingEdit.mappingEvent)
+        : null
+      const existing = parsed
+        ? findFailedProgressUpdate(
+            item.timeline,
+            this.source.vendor,
+            item.externalTask.id,
+            parsed.stage,
+            parsed.target
+          )
+        : undefined
+      if (existing) this.clearRetryTimer(existing.id)
+      const timeline =
+        existing && (existing.payload.autoRetry === 'scheduled' || existing.payload.retryAt)
+          ? upsertProgressUpdateEntry(
+              item.timeline,
+              this.source.label,
+              { ...existing.payload, retryAt: null, autoRetry: 'none' },
+              { entryId: existing.id }
+            ).timeline
+          : item.timeline
+      return {
+        ...item,
+        timeline,
+        externalTask: {
+          ...item.externalTask,
+          lastEvent: item.externalTask.pendingEdit?.mappingEvent ?? item.externalTask.lastEvent,
+          pendingEdit: undefined,
+          writeError: null
+        }
       }
-    }))
+    })
   }
 
   private async bind(command: Extract<TaskSourceRequest, { action: 'bind' }>): Promise<void> {
@@ -463,6 +549,9 @@ export class TaskSourceService {
   }
   /** Saves an approved edit, uploads it, and keeps it with its failure if that does not work. */
   async edit(command: TaskEdit, retry = false, mappingEvent?: string): Promise<void> {
+    await this.runEdit(command, retry, mappingEvent)
+  }
+  private async runEdit(command: TaskEdit, retry = false, mappingEvent?: string): Promise<boolean> {
     await this.updateItem(command.workItemId, (item) => {
       if (
         command.association.taskId !== item.externalTask.id ||
@@ -489,8 +578,9 @@ export class TaskSourceService {
       }
     })
     try {
-      await this.applyEdit(command, mappingEvent)
+      const updated = await this.applyEdit(command, mappingEvent)
       await this.updateTask(command.workItemId, { pendingEdit: undefined })
+      return updated
     } catch (error) {
       await this.updateItem(command.workItemId, (item) => ({
         ...item,
@@ -508,7 +598,7 @@ export class TaskSourceService {
       throw error
     }
   }
-  private async applyEdit(command: TaskEdit, mappingEvent?: string): Promise<void> {
+  private async applyEdit(command: TaskEdit, mappingEvent?: string): Promise<boolean> {
     const { item, remote, statuses } = await this.prepareEdit(command.workItemId)
     if (command.labels !== undefined && this.source.mappedField !== 'labels')
       throw new TaskSourceError('Label editing is unavailable for this tracker.')
@@ -534,6 +624,7 @@ export class TaskSourceService {
         `${this.source.label} saved different content. Inspect the refreshed task before retrying; your draft was retained.`,
         'conflict'
       )
+    return missing.length > 0
   }
 
   /** Refuses a stage update whose mapping changed, and a manual status that a mapping controls. */
@@ -635,22 +726,31 @@ export class TaskSourceService {
         const account = (await this.credentials.read()).account
         if (!account) return
         const state = await this.state()
-        if ((await this.client.account()).id !== account.id)
-          throw new TaskSourceError(
-            `Connected ${this.source.label} identity changed. Reconnect the original account.`
-          )
-        if (scope.workItemId) {
-          const item = state.workItems.find(({ id }) => id === scope.workItemId)
-          if (!item || !this.linked(item) || item.externalTask.accountId !== account.id)
-            throw new TaskSourceError(`Task is not connected to this ${this.source.label} account.`)
-          try {
-            await this.reconcile(item.id, await this.client.task(item.externalTask.id))
-          } catch (error) {
-            await this.markUnavailable(item.id)
-            throw error
-          }
-        } else await this.discover(state, account.id, scope.projectId)
+        let readFailure: unknown
+        try {
+          if ((await this.client.account()).id !== account.id)
+            throw new TaskSourceError(
+              `Connected ${this.source.label} identity changed. Reconnect the original account.`
+            )
+          if (scope.workItemId) {
+            const item = state.workItems.find(({ id }) => id === scope.workItemId)
+            if (!item || !this.linked(item) || item.externalTask.accountId !== account.id)
+              throw new TaskSourceError(
+                `Task is not connected to this ${this.source.label} account.`
+              )
+            try {
+              await this.reconcile(item.id, await this.client.task(item.externalTask.id))
+            } catch (error) {
+              if (!this.rateLimitRetryAt(error)) await this.markUnavailable(item.id)
+              throw error
+            }
+          } else await this.discover(state, account.id, scope.projectId)
+        } catch (error) {
+          if (!this.rateLimitRetryAt(error)) throw error
+          readFailure = error
+        }
         await this.pushStatusUpdates(scope, state)
+        if (readFailure) throw readFailure
         this.refreshError = null
       } catch (error) {
         this.refreshError = userMessage(error, `${this.source.label} refresh failed.`)
@@ -766,6 +866,7 @@ export class TaskSourceService {
     const state = await this.state()
     // Most stages have nothing to send, so their events are recorded in one save.
     const quietEvents = new Map<string, string>()
+    let firstFailure: unknown
     for (const item of state.workItems.filter(this.linked)) {
       if (
         (scope.projectId && item.projectId !== scope.projectId) ||
@@ -778,38 +879,38 @@ export class TaskSourceService {
         !binding ||
         !list ||
         binding.accountId !== account.id ||
-        !acceptsUpdates(item, account.id)
+        !acceptsTaskWrites(item, account.id)
       )
         continue
       const update = await this.pendingUpdate(item, binding, list)
       if (!update) continue
-      if (!update.target && !update.newPR) {
-        quietEvents.set(item.id, update.event)
+      const target = item.externalTask.pendingEdit ? undefined : update.target
+      if (!target && !update.newPR) {
+        if (!item.externalTask.pendingEdit) quietEvents.set(item.id, update.event)
         continue
       }
       try {
         await this.pushUpdate(
           item,
-          update,
+          { ...update, target },
           baseline.workItems.find(({ id }) => id === item.id)?.externalTask
         )
       } catch (error) {
-        await this.updateTask(item.id, {
-          writeError: userMessage(error, `${this.source.label} update failed.`)
-        })
-        throw error
+        firstFailure ??= error
       }
     }
-    if (!quietEvents.size) return
-    await this.change((current) => ({
-      ...current,
-      workItems: current.workItems.map((item) => {
-        const lastEvent = quietEvents.get(item.id)
-        return lastEvent && this.linked(item)
-          ? { ...item, externalTask: { ...item.externalTask, lastEvent, writeError: null } }
-          : item
-      })
-    }))
+    if (quietEvents.size) {
+      await this.change((current) => ({
+        ...current,
+        workItems: current.workItems.map((item) => {
+          const lastEvent = quietEvents.get(item.id)
+          return lastEvent && this.linked(item)
+            ? { ...item, externalTask: { ...item.externalTask, lastEvent, writeError: null } }
+            : item
+        })
+      }))
+    }
+    if (firstFailure) throw firstFailure
   }
   /** What the tracker does not know about a Work Item yet, or null if it is up to date. */
   private async pendingUpdate(
@@ -831,24 +932,471 @@ export class TaskSourceService {
     update: StageUpdate,
     confirmed: ExternalTask | undefined
   ): Promise<void> {
-    const { stage, event, target, newPR } = update
-    const taskId = item.externalTask.id
-    const remote = await this.client.task(taskId)
-    await this.reconcile(item.id, remote)
-    const latest = await this.requireEditableItem(item.id)
-    if (getWorkItemLifecycle(latest.timeline, latest.implementationRuns) !== stage) return
-    if (target)
-      await this.edit(this.stageEdit(item, remote, update.list, target, confirmed), false, event)
-    if (newPR) await this.client.postPR?.(taskId, newPR)
-    await this.updateItem(item.id, (current) => ({
-      ...current,
-      externalTask: {
-        ...current.externalTask,
-        lastEvent: event,
-        postedPRs: [...new Set([...current.externalTask.postedPRs, ...(newPR ? [newPR] : [])])],
-        writeError: null
+    let firstFailure: unknown
+    if (update.target && update.stage !== 'draft') {
+      try {
+        await this.pushProgressUpdate(
+          item,
+          { ...update, stage: update.stage, target: update.target },
+          confirmed
+        )
+      } catch (error) {
+        firstFailure ??= error
       }
-    }))
+    }
+    if (update.newPR && this.client.postPR) {
+      try {
+        await this.pushPullRequestComment(item, update.newPR)
+      } catch (error) {
+        firstFailure ??= error
+      }
+    }
+    if (firstFailure) throw firstFailure
+  }
+  private rateLimitRetryAt(error: unknown): number | null {
+    if (error instanceof TaskSourceError && error.retryAt !== undefined) return error.retryAt
+    return this.client.retryAt > Date.now() ? this.client.retryAt : null
+  }
+  private nextAutoRetryState(
+    retryAtMs: number | null,
+    isAutoRetry: boolean,
+    previous?: 'none' | 'scheduled' | 'attempted'
+  ): 'none' | 'scheduled' | 'attempted' {
+    if (retryAtMs !== null) {
+      if (isAutoRetry || previous === 'attempted') return 'attempted'
+      return 'scheduled'
+    }
+    return isAutoRetry || previous === 'attempted' ? 'attempted' : 'none'
+  }
+  private resolveWriteError(
+    timeline: readonly WorkItemData['timeline'][number][],
+    task: ExternalTask,
+    hasPendingEdit: boolean,
+    explicit?: string | null
+  ): string | null {
+    if (explicit !== undefined) return explicit
+    const unresolved =
+      hasPendingEdit || hasUnresolvedUpdateFailure(timeline, this.source.vendor, task.id)
+    return unresolved ? task.writeError : null
+  }
+  private async recordProgressUpdate(
+    workItemId: string,
+    payload: TaskProgressUpdateEntry['payload'],
+    options: {
+      entryId?: string
+      lastEvent?: string
+      clearMatchingPendingEvent?: string
+      writeError?: string | null
+    } = {}
+  ): Promise<TaskProgressUpdateEntry | null> {
+    let saved: TaskProgressUpdateEntry | null = null
+    await this.updateItem(workItemId, (item) => {
+      const { timeline, entry } = upsertProgressUpdateEntry(
+        item.timeline,
+        this.source.label,
+        payload,
+        { entryId: options.entryId }
+      )
+      saved = entry
+      const clearPending =
+        options.clearMatchingPendingEvent !== undefined &&
+        item.externalTask.pendingEdit?.mappingEvent === options.clearMatchingPendingEvent
+      const nextPending = clearPending ? undefined : item.externalTask.pendingEdit
+      return {
+        ...item,
+        timeline,
+        externalTask: {
+          ...item.externalTask,
+          ...(options.lastEvent !== undefined ? { lastEvent: options.lastEvent } : {}),
+          pendingEdit: nextPending,
+          writeError: this.resolveWriteError(
+            timeline,
+            item.externalTask,
+            Boolean(nextPending),
+            options.writeError
+          )
+        }
+      }
+    })
+    return saved
+  }
+  private async recordPullRequestComment(
+    workItemId: string,
+    payload: TaskPullRequestCommentEntry['payload'],
+    options: { entryId?: string; postedUrl?: string; writeError?: string | null } = {}
+  ): Promise<TaskPullRequestCommentEntry | null> {
+    let saved: TaskPullRequestCommentEntry | null = null
+    await this.updateItem(workItemId, (item) => {
+      const { timeline, entry } = upsertPullRequestCommentEntry(
+        item.timeline,
+        this.source.label,
+        payload,
+        { entryId: options.entryId }
+      )
+      saved = entry
+      return {
+        ...item,
+        timeline,
+        externalTask: {
+          ...item.externalTask,
+          postedPRs: options.postedUrl
+            ? [...new Set([...item.externalTask.postedPRs, options.postedUrl])]
+            : item.externalTask.postedPRs,
+          writeError: this.resolveWriteError(
+            timeline,
+            item.externalTask,
+            Boolean(item.externalTask.pendingEdit),
+            options.writeError
+          )
+        }
+      }
+    })
+    return saved
+  }
+  private async pushProgressUpdate(
+    item: LinkedItem,
+    update: Omit<StageUpdate, 'stage' | 'target'> & { stage: TaskSyncEvent; target: string },
+    confirmed: ExternalTask | undefined,
+    options: { entryId?: string; isAutoRetry?: boolean } = {}
+  ): Promise<void> {
+    const { stage, event, target, list } = update
+    const taskId = item.externalTask.id
+    const existing = options.entryId
+      ? item.timeline.find(
+          (entry): entry is TaskProgressUpdateEntry =>
+            entry.id === options.entryId && entry.type === 'task_progress_updated'
+        )
+      : findFailedProgressUpdate(item.timeline, this.source.vendor, taskId, stage, target)
+    const previousValue = existing
+      ? existing.payload.previousValue
+      : previousMappedValue(this.source.mappedField, list, confirmed ?? item.externalTask)
+    const taskRef = taskUpdateReference(item)
+    try {
+      const remote = await this.client.task(taskId)
+      await this.reconcile(item.id, remote)
+      const latest = await this.requireEditableItem(item.id)
+      if (getWorkItemLifecycle(latest.timeline, latest.implementationRuns) !== stage) return
+      if (hasMappedTarget(this.source.mappedField, list, remote, target)) {
+        if (existing) this.clearRetryTimer(existing.id)
+        await this.recordProgressUpdate(
+          item.id,
+          {
+            service: this.source.vendor,
+            task: taskUpdateReference(latest),
+            field: this.source.mappedField,
+            stage,
+            previousValue,
+            nextValue: target,
+            result: 'skipped',
+            reason: alreadySetReason(this.source.mappedField, target),
+            retryAt: null,
+            autoRetry: options.isAutoRetry ? 'attempted' : 'none'
+          },
+          { entryId: existing?.id, lastEvent: event, clearMatchingPendingEvent: event }
+        )
+        return
+      }
+      const command = this.stageEdit(latest, remote, list, target, confirmed)
+      const pending = latest.externalTask.pendingEdit
+      const updated =
+        pending && pending.mappingEvent !== event
+          ? await this.applyEdit(command, event)
+          : await this.runEdit(command, Boolean(pending), event)
+      if (existing) this.clearRetryTimer(existing.id)
+      await this.recordProgressUpdate(
+        item.id,
+        {
+          service: this.source.vendor,
+          task: taskUpdateReference(latest),
+          field: this.source.mappedField,
+          stage,
+          previousValue,
+          nextValue: target,
+          result: updated ? 'sent' : 'skipped',
+          reason: updated ? null : alreadySetReason(this.source.mappedField, target),
+          retryAt: null,
+          autoRetry: options.isAutoRetry ? 'attempted' : 'none'
+        },
+        { entryId: existing?.id, lastEvent: event, clearMatchingPendingEvent: event }
+      )
+    } catch (error) {
+      const reason = userMessage(error, `${this.source.label} update failed.`)
+      const retryAtMs = this.rateLimitRetryAt(error)
+      const autoRetry = this.nextAutoRetryState(
+        retryAtMs,
+        Boolean(options.isAutoRetry),
+        existing?.payload.autoRetry
+      )
+      const entry = await this.recordProgressUpdate(
+        item.id,
+        {
+          service: this.source.vendor,
+          task: taskRef,
+          field: this.source.mappedField,
+          stage,
+          previousValue,
+          nextValue: target,
+          result: 'failed',
+          reason,
+          retryAt: retryAtMs ? new Date(retryAtMs).toISOString() : null,
+          autoRetry
+        },
+        { entryId: existing?.id, writeError: reason }
+      )
+      if (autoRetry === 'scheduled' && retryAtMs && entry)
+        this.scheduleAutoRetry(item.id, entry.id, retryAtMs)
+      throw error
+    }
+  }
+  private async pushPullRequestComment(
+    item: LinkedItem,
+    pullRequestUrl: string,
+    options: { entryId?: string; isAutoRetry?: boolean } = {}
+  ): Promise<void> {
+    const taskId = item.externalTask.id
+    const existing = options.entryId
+      ? item.timeline.find(
+          (entry): entry is TaskPullRequestCommentEntry =>
+            entry.id === options.entryId && entry.type === 'task_pull_request_comment'
+        )
+      : findUnresolvedComment(item.timeline, this.source.vendor, taskId, pullRequestUrl)
+    const taskRef = taskUpdateReference(item)
+    if (item.externalTask.postedPRs.includes(pullRequestUrl)) {
+      if (existing) {
+        this.clearRetryTimer(existing.id)
+        if (existing.payload.result !== 'posted') {
+          await this.recordPullRequestComment(
+            item.id,
+            {
+              service: this.source.vendor,
+              task: taskRef,
+              pullRequestUrl,
+              result: 'posted',
+              reason: null,
+              retryAt: null,
+              autoRetry: options.isAutoRetry ? 'attempted' : 'none'
+            },
+            { entryId: existing.id, postedUrl: pullRequestUrl }
+          )
+        }
+      }
+      return
+    }
+    try {
+      await this.client.postPR!(taskId, pullRequestUrl)
+      if (existing) this.clearRetryTimer(existing.id)
+      await this.recordPullRequestComment(
+        item.id,
+        {
+          service: this.source.vendor,
+          task: taskRef,
+          pullRequestUrl,
+          result: 'posted',
+          reason: null,
+          retryAt: null,
+          autoRetry: options.isAutoRetry ? 'attempted' : 'none'
+        },
+        { entryId: existing?.id, postedUrl: pullRequestUrl }
+      )
+    } catch (error) {
+      const uncertain = error instanceof TaskSourceError && error.uncertain
+      const reason = userMessage(
+        error,
+        uncertain ? 'Pull request comment could not be confirmed.' : 'Pull request comment failed.'
+      )
+      const retryAtMs = uncertain ? null : this.rateLimitRetryAt(error)
+      const autoRetry = this.nextAutoRetryState(
+        retryAtMs,
+        Boolean(options.isAutoRetry),
+        existing?.payload.autoRetry
+      )
+      const entry = await this.recordPullRequestComment(
+        item.id,
+        {
+          service: this.source.vendor,
+          task: taskRef,
+          pullRequestUrl,
+          result: uncertain ? 'not_confirmed' : 'not_posted',
+          reason,
+          retryAt: retryAtMs ? new Date(retryAtMs).toISOString() : null,
+          autoRetry
+        },
+        { entryId: existing?.id, writeError: reason }
+      )
+      if (autoRetry === 'scheduled' && retryAtMs && entry)
+        this.scheduleAutoRetry(item.id, entry.id, retryAtMs)
+      throw error
+    }
+  }
+  private async retryUpdate(
+    workItemId: string,
+    entryId: string,
+    options: { isAutoRetry?: boolean } = {}
+  ): Promise<void> {
+    const state = await this.state()
+    const item = state.workItems.find(({ id }) => id === workItemId)
+    if (!item || !this.linked(item)) {
+      if (options.isAutoRetry) return
+      throw new TaskSourceError('Linked Work Item was not found.')
+    }
+    const entry = item.timeline.find(
+      (candidate) =>
+        candidate.id === entryId &&
+        isTaskUpdateTimelineEntry(candidate) &&
+        candidate.payload.service === this.source.vendor
+    )
+    if (!entry || !isTaskUpdateTimelineEntry(entry)) {
+      if (options.isAutoRetry) return
+      throw new TaskSourceError('Task update record was not found for this service.')
+    }
+    this.clearRetryTimer(entryId)
+    if (
+      (entry.type === 'task_progress_updated' && entry.payload.result !== 'failed') ||
+      (entry.type === 'task_pull_request_comment' && entry.payload.result === 'posted')
+    )
+      return
+    if (options.isAutoRetry && entry.payload.autoRetry !== 'scheduled') return
+    if (options.isAutoRetry) {
+      if (entry.type === 'task_progress_updated') {
+        await this.recordProgressUpdate(
+          item.id,
+          { ...entry.payload, autoRetry: 'attempted' },
+          { entryId }
+        )
+      } else {
+        await this.recordPullRequestComment(
+          item.id,
+          { ...entry.payload, autoRetry: 'attempted' },
+          { entryId }
+        )
+      }
+    }
+    const account = (await this.credentials.read()).account
+    const binding = this.binding(state, item.projectId)
+    const list = binding?.lists.find(({ id }) => id === item.externalTask.listId)
+    const preflightFailure =
+      !account ||
+      !binding ||
+      !list ||
+      binding.accountId !== account.id ||
+      item.externalTask.accountId !== account.id
+        ? 'Reconnect the original account and List before retrying.'
+        : item.externalTask.archived ||
+            item.externalTask.notice ||
+            ['unavailable', 'conflict'].includes(item.externalTask.availability)
+          ? `Resolve this task’s ${this.source.label} warning before continuing.`
+          : null
+    if (preflightFailure) {
+      if (options.isAutoRetry) {
+        if (entry.type === 'task_progress_updated') {
+          await this.recordProgressUpdate(
+            item.id,
+            {
+              ...entry.payload,
+              result: 'failed',
+              reason: preflightFailure,
+              retryAt: null,
+              autoRetry: 'attempted'
+            },
+            { entryId, writeError: preflightFailure }
+          )
+        } else {
+          await this.recordPullRequestComment(
+            item.id,
+            {
+              ...entry.payload,
+              result: 'not_posted',
+              reason: preflightFailure,
+              retryAt: null,
+              autoRetry: 'attempted'
+            },
+            { entryId, writeError: preflightFailure }
+          )
+        }
+        return
+      }
+      throw new TaskSourceError(preflightFailure)
+    }
+    if (!binding || !list)
+      throw new TaskSourceError('Reconnect the original account and List before retrying.')
+    if (entry.type === 'task_progress_updated') {
+      const { stage, nextValue } = entry.payload
+      const event = `${stage}:${nextValue}`
+      const currentStage = getWorkItemLifecycle(item.timeline, item.implementationRuns)
+      const currentMapped = mappedTaskStatus(binding, list.id, currentStage)
+      if (currentStage !== stage || currentMapped !== nextValue) {
+        await this.recordProgressUpdate(
+          item.id,
+          {
+            ...entry.payload,
+            result: 'skipped',
+            reason: currentStage !== stage ? 'Work Item stage changed.' : 'Status mapping changed.',
+            retryAt: null,
+            autoRetry: options.isAutoRetry ? 'attempted' : 'none'
+          },
+          { entryId, clearMatchingPendingEvent: event }
+        )
+        return
+      }
+      const pending = item.externalTask.pendingEdit
+      const confirmed: ExternalTask =
+        pending?.mappingEvent === event
+          ? {
+              ...item.externalTask,
+              status: pending.command.baseline.status,
+              labels: pending.command.baseline.labels ?? item.externalTask.labels
+            }
+          : item.externalTask
+      await this.pushProgressUpdate(
+        item,
+        { list, stage, event, target: nextValue, newPR: null },
+        confirmed,
+        { entryId, isAutoRetry: options.isAutoRetry }
+      )
+      return
+    }
+    if (!this.client.postPR)
+      throw new TaskSourceError('Pull request comments are unavailable for this tracker.')
+    await this.pushPullRequestComment(item, entry.payload.pullRequestUrl, {
+      entryId,
+      isAutoRetry: options.isAutoRetry
+    })
+  }
+  private clearRetryTimer(entryId: string): void {
+    const existing = this.retryTimers.get(entryId)
+    if (!existing) return
+    clearTimeout(existing)
+    this.retryTimers.delete(entryId)
+  }
+  private scheduleAutoRetry(workItemId: string, entryId: string, retryAtMs: number): void {
+    if (this.closed) return
+    this.clearRetryTimer(entryId)
+    const delay = Math.min(maxTimerDelayMs, Math.max(0, retryAtMs - Date.now()))
+    const timer = setTimeout(() => {
+      this.retryTimers.delete(entryId)
+      if (this.closed) return
+      void this.exclusive(() => this.retryUpdate(workItemId, entryId, { isAutoRetry: true })).catch(
+        () => undefined
+      )
+    }, delay)
+    timer.unref?.()
+    this.retryTimers.set(entryId, timer)
+  }
+  private async restoreScheduledRetries(): Promise<void> {
+    if (this.closed) return
+    const state = await this.state()
+    for (const item of state.workItems.filter(this.linked)) {
+      for (const entry of item.timeline) {
+        if (!isTaskUpdateTimelineEntry(entry) || entry.payload.service !== this.source.vendor)
+          continue
+        if (entry.payload.autoRetry !== 'scheduled' || !entry.payload.retryAt) continue
+        if (entry.type === 'task_progress_updated' && entry.payload.result !== 'failed') continue
+        if (entry.type === 'task_pull_request_comment' && entry.payload.result === 'posted')
+          continue
+        const retryAtMs = Date.parse(entry.payload.retryAt)
+        if (Number.isFinite(retryAtMs)) this.scheduleAutoRetry(item.id, entry.id, retryAtMs)
+      }
+    }
   }
   /** The edit that sets the mapped value of a stage and leaves the rest as it is remotely. */
   private stageEdit(
@@ -890,6 +1438,8 @@ export class TaskSourceService {
   }
   async close(): Promise<void> {
     this.closed = true
+    for (const timer of this.retryTimers.values()) clearTimeout(timer)
+    this.retryTimers.clear()
     await this.queue
   }
 }
