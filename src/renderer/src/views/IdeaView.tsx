@@ -416,6 +416,18 @@ export default function IdeaView(props: IdeaViewProps): React.JSX.Element {
         onDiscussion={() => workspace.setMode('discussion')}
         specification={
           <IdeaSpecification
+            onQuestion={(id) => {
+              workspace.onOverview()
+              requestAnimationFrame(() => {
+                const question = panels[0].querySelector<HTMLDetailsElement>(
+                  `[data-question="${id}"]`
+                )
+                if (!question) return
+                question.open = true
+                question.scrollIntoView({ block: 'center' })
+                question.querySelector('summary')?.focus()
+              })
+            }}
             {...{ idea, state, conversations, conversationId, onSource }}
             active={workspace.mode === 'specification'}
           />

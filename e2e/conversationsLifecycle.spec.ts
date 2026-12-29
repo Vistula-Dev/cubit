@@ -234,6 +234,8 @@ test('planning proposals, estimate details and saved versions share the conversa
   await expect(implementationModal).toBeVisible()
   await implementationModal.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(viewer.getByText('Proposal', { exact: true })).toBeVisible()
+  // Keep the automatic version save running while the test closes the app.
+  await writeFile(join(userData, 'slow-commit-message'), '')
   await accept.click()
   await implementationModal
     .getByRole('button', { name: 'Accept plan and implement', exact: true })
@@ -262,6 +264,20 @@ test('planning proposals, estimate details and saved versions share the conversa
   await expect
     .poll(async () => (await readConversation('implementation'))!.status)
     .toBe('completed')
+  await expect
+    .poll(() =>
+      readFile(join(userData, 'commit-message-started')).then(
+        () => true,
+        () => false
+      )
+    )
+    .toBe(true)
+  await closeApp()
+  await launchApp()
+  const restored = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+  expect(
+    restored.ok && restored.workItems[0].timeline.filter(({ type }) => type === 'version_saved')
+  ).toHaveLength(1)
 })
 
 test('an accepted plan is implemented, reviewed with its checks and corrected in the same Conversations', async () => {
@@ -328,6 +344,24 @@ test('an accepted plan is implemented, reviewed with its checks and corrected in
   await expect(
     page.getByRole('tab', { name: 'Planning sidebar - Review', exact: true })
   ).toHaveAttribute('aria-selected', 'true')
+  const sidebarConversations = page
+    .getByRole('complementary', { name: 'Main navigation' })
+    .getByRole('region', { name: 'Conversations', exact: true })
+  for (const [title, purpose, color] of [
+    ['Planning sidebar', 'planning', 'rgb(161, 98, 7)'],
+    ['Planning sidebar - Implementation', 'implementation', 'rgb(29, 78, 216)'],
+    ['Planning sidebar - Review', 'review', 'rgb(126, 34, 206)']
+  ] as const) {
+    const marker = sidebarConversations
+      .locator('[data-sidebar-row]')
+      .filter({ has: page.getByText(title, { exact: true }) })
+      .getByRole('img', { name: `Conversation purpose: ${purpose}`, exact: true })
+    await expect(marker.locator('span')).toHaveCSS('background-color', color)
+    await expect(page.getByRole('tab', { name: title, exact: true }).locator('svg')).toHaveCSS(
+      'color',
+      color
+    )
+  }
   await expect(page.getByRole('button', { name: 'Automated checks', exact: false })).toBeVisible()
   await expect(
     page.getByRole('button', { name: 'Accept and merge locally', exact: true })
@@ -562,6 +596,17 @@ test('switching to an unowned branch and deleting a Conversation ask first', asy
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0)
 
   await page.getByRole('button', { name: 'Recent conversations', exact: true }).click()
+  const projectConversationRow = page
+    .getByRole('complementary', { name: 'Main navigation' })
+    .getByRole('region', { name: 'Conversations', exact: true })
+    .locator('[data-sidebar-row]')
+    .filter({ hasText: 'Work on the other branch' })
+  await expect(
+    projectConversationRow.getByRole('img', { name: /Conversation purpose:/ })
+  ).toHaveCount(0)
+  await expect(
+    page.getByRole('tab', { name: 'Work on the other branch', exact: true }).locator('svg')
+  ).toHaveCSS('color', 'rgb(184, 184, 192)')
   const manage = page
     .getByRole('region', { name: 'Conversations', exact: true })
     .getByRole('button', { name: /^Manage / })

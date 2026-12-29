@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { z } from 'zod'
+import type { ContextChip } from '../../shared/contextChips.ts'
 import {
   conversationActivityTitleMax,
   conversationTextMax,
@@ -102,14 +103,14 @@ export class ActiveTurn {
   private planError?: string
 
   constructor(request: TurnRequest) {
-    const { prompt, run, attachments = [], executionInput, method } = request
+    const { prompt, run, attachments = [], context, executionInput, method } = request
     const now = new Date().toISOString()
     this.permission = request.permission
     this.directory = request.cwd
     this.planningIsAbsurd = request.planningIsAbsurd ?? false
     this.record = {
       id: randomUUID(),
-      messages: [newMessage('user', prompt, now)],
+      messages: [newMessage('user', prompt, now, context)],
       activities: [],
       ...(executionInput ? { executionInput: structuredClone(executionInput) } : {}),
       ...(method ? { method: { ...method, dispatched: [] } } : {}),
@@ -314,7 +315,14 @@ function limited(description: ActivityDescription): ActivityDescription {
 function newMessage(
   role: ConversationMessage['role'],
   content: string,
-  createdAt = new Date().toISOString()
+  createdAt = new Date().toISOString(),
+  context?: ContextChip[]
 ): ConversationMessage {
-  return { id: randomUUID(), role, content, createdAt }
+  return {
+    id: randomUUID(),
+    role,
+    content,
+    ...(context?.length ? { context: structuredClone(context) } : {}),
+    createdAt
+  }
 }

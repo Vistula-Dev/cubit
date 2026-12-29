@@ -1,3 +1,4 @@
+import type { ActiveWork } from '../../shared/activeWork.ts'
 import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
 import {
   conversationRequestSchema,
@@ -10,6 +11,7 @@ import {
 } from '../../shared/conversations.ts'
 import type { PersistedAppState, PersistenceResult } from '../persistence/PersistenceService.ts'
 import { UserFacingError, reportUnexpectedError, userMessage } from '../UserFacingError.ts'
+import { SavedVersions } from '../workItems/SavedVersions.ts'
 import { WorkItemRuns, recoverInterruptedWorkItem } from '../workItems/WorkItemRuns.ts'
 import { SavedState } from '../persistence/SavedState.ts'
 import { CitationRecovery } from './CitationRecovery.ts'
@@ -65,6 +67,7 @@ const failureMessages: Partial<Record<Action, string>> = {
 /** Answers Conversation requests by passing each one to the part that owns it. */
 export class ConversationService {
   readonly ideaAgents: IdeaAgents
+  readonly savedVersions: SavedVersions
   private readonly context: WorkflowContext
   private readonly catalog: SkillCatalog
   private readonly presets: SkillPresets
@@ -87,6 +90,7 @@ export class ConversationService {
     const runs = new WorkItemRuns(store, {
       claim: dependencies.claimRun,
       release: dependencies.releaseRun,
+      describe: dependencies.describeRun,
       changed: (workItemId) =>
         sessions.announceWhere((conversation) => conversation.workItemId === workItemId)
     })
@@ -101,15 +105,33 @@ export class ConversationService {
       directories,
       dependencies.workItemDirectory
     )
+    const models = new ModelTargets(dependencies)
+    const diffs = new TurnDiffs(sessions, async (session, turnId) => {
+      if (session.projection().purpose !== 'implementation') return
+      await savedVersions.save({
+        conversationId: session.id,
+        trigger: 'turnFinished',
+        turnId
+      })
+    })
+    const savedVersions = new SavedVersions({
+      dependencies,
+      store,
+      sessions,
+      models,
+      diffs
+    })
+    this.savedVersions = savedVersions
     this.context = {
       dependencies,
       store,
       sessions,
       directories,
-      models: new ModelTargets(dependencies),
+      models,
       methods,
       runs,
-      diffs: new TurnDiffs(sessions)
+      diffs,
+      savedVersions
     }
     this.ideaAgents = new IdeaAgents(this.context)
     this.presets = new SkillPresets(this.catalog, methods.skillMethods, store)
@@ -191,13 +213,33 @@ export class ConversationService {
     await this.planning.flush()
     await Promise.all(sessions.all().map((session) => session.flush()))
     await diffs.flush()
+    await this.savedVersions.flush()
     await dependencies.persistence.flush()
+  }
+
+  /** Waits until post-turn diffs and any in-progress version save have finished. */
+  async settled(conversationId: string): Promise<void> {
+    await this.context.diffs.settled(conversationId)
+    const workItemId = this.context.sessions.get(conversationId)?.projection().workItemId
+    if (workItemId) await this.savedVersions.settled(workItemId)
   }
 
   hasActiveTurn(projectId?: string): boolean {
     return this.context.sessions
       .all()
       .some((session) => (!projectId || session.projectId === projectId) && this.isBusy(session))
+  }
+
+  /** The active Turns that use no Run place. Runs describe themselves to the place they hold. */
+  activeWork(): ActiveWork[] {
+    const { sessions, dependencies } = this.context
+    const ideas = dependencies.persistence.cachedState()?.ideas ?? []
+    return sessions.all().flatMap((session) => {
+      const work = this.planning.isStarting(session.id) ? null : session.ordinaryTurnWork()
+      if (!work) return []
+      const idea = ideas.find(({ conversationIds }) => conversationIds.includes(session.id))
+      return [{ ...work, ideaId: work.ideaId ?? idea?.id ?? null }]
+    })
   }
 
   pendingPermissions(): PendingPermission[] {
@@ -306,6 +348,14 @@ export class ConversationService {
         return this.implementation.changes(request.conversationId)
       case 'implementationStatus':
         return this.implementation.status(request.conversationId)
+      case 'saveVersion':
+        return {
+          ok: true,
+          ...(await this.savedVersions.save({
+            conversationId: request.conversationId,
+            trigger: 'user'
+          }))
+        }
       case 'finishImplementation':
         return this.implementation.finish(request.conversationId, request.target)
       case 'applyReviewChanges':
@@ -549,6 +599,7 @@ export class ConversationService {
       await diffs.settled(conversationId)
       const { workItemId, purpose } = session.projection()
       if (!workItemId) throw new SkillMethodError('Only Work Item methods can be restarted here.')
+      await this.savedVersions.settled(workItemId)
       return purpose === 'planning'
         ? this.planning.restart(session, workItemId)
         : this.implementation.restart(session, workItemId)

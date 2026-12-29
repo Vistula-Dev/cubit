@@ -68,29 +68,39 @@ function ProjectIdentityFields({ editor }: { editor: ProjectEditor }): React.JSX
   )
 }
 
-function ProjectCommitInstructions({ editor }: { editor: ProjectEditor }): React.JSX.Element {
+function ProjectNamingInstructions({
+  editor,
+  field,
+  label,
+  description
+}: {
+  editor: ProjectEditor
+  field: 'commitInstructions' | 'branchInstructions'
+  label: string
+  description: string
+}): React.JSX.Element {
   const id = useId()
   return (
     <ProjectEditorSection editor={editor}>
       <FieldHeader
-        label="Commit message instructions"
+        label={label}
         id={id}
-        description="Overrides the repository's commit message format instructions. Leave empty to use the repository instructions."
-        resetDisabled={!editor.draft.commitInstructions}
+        description={description}
+        resetDisabled={!editor.draft[field]}
         onReset={() => {
-          editor.update({ commitInstructions: '' })
+          editor.update({ [field]: '' })
           void editor.save()
         }}
       />
       <Textarea
         id={id}
-        aria-label="Commit message instructions"
-        value={editor.draft.commitInstructions}
+        aria-label={label}
+        value={editor.draft[field]}
         autosize
         minRows={3}
         maxRows={10}
         maxLength={100_000}
-        onChange={(event) => editor.update({ commitInstructions: event.currentTarget.value })}
+        onChange={(event) => editor.update({ [field]: event.currentTarget.value })}
         classNames={{
           input: '!bg-background !text-foreground !border-foreground-secondary/40',
           label: '!text-foreground',
@@ -122,7 +132,18 @@ function ProjectGeneralFields({ editor }: { editor: ProjectEditor }): React.JSX.
 function ProjectAgentInstructions({ editor }: { editor: ProjectEditor }): React.JSX.Element {
   return (
     <CollapsibleCard title="Agent instructions">
-      <ProjectCommitInstructions editor={editor} />
+      <ProjectNamingInstructions
+        editor={editor}
+        field="commitInstructions"
+        label="Commit message instructions"
+        description="Overrides the repository's commit message format instructions. Leave empty to use the repository instructions."
+      />
+      <ProjectNamingInstructions
+        editor={editor}
+        field="branchInstructions"
+        label="Branch naming instructions"
+        description="Overrides the repository's branch naming instructions. Leave empty to use the repository instructions."
+      />
       <ProjectStandardsInput
         files={editor.draft.standardsFiles}
         onChange={(standardsFiles) => {

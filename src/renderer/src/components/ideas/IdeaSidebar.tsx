@@ -158,7 +158,7 @@ function QuestionAnswer({
     ? discovery.suggestions?.answers.find((answer) => answer.questionId === question.id)
     : undefined
   return (
-    <details className="border-b border-foreground-secondary/20 pb-3">
+    <details data-question={question.id} className="border-b border-foreground-secondary/20 pb-3">
       <summary className="cursor-pointer text-sm">
         {question.text}
         {question.blocking && !question.answer ? ' · Blocks review' : ''}
