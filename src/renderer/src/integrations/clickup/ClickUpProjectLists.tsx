@@ -172,8 +172,7 @@ function ListRow({
   ...props
 }: ProjectBindingProps & { list: TaskSourceList }): React.JSX.Element {
   const count = props.snapshot.items.filter(
-    (item) =>
-      item.projectId === props.projectId && item.task.listId === list.id && !item.task.archived
+    (item) => item.projectId === props.projectId && item.task.listId === list.id && !item.archivedAt
   ).length
   return (
     <Table.Tr>

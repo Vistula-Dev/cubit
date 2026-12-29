@@ -1,3 +1,4 @@
+import { ProjectService } from '../../../../src/main/projects/ProjectService.ts'
 import {
   isTemporary,
   TaskSourceError
@@ -17,8 +18,14 @@ import { ClickUpClient } from '../../../../src/main/integrations/clickup/ClickUp
 import type { ClickUpTask } from '../../../../src/main/integrations/clickup/clickUpTask.ts'
 import { ClickUpCredentials } from '../../../../src/main/integrations/clickup/ClickUpCredentials.ts'
 import { ClickUpService } from '../../../../src/main/integrations/clickup/ClickUpService.ts'
+import { hasTaskProgress } from '../../../../src/main/integrations/taskSources/TaskSourceService.ts'
 import { PersistenceService } from '../../../../src/main/persistence/PersistenceService.ts'
-import { createWorkItemTimelineEntry } from '../../../../src/shared/workItems/workItemTimeline.ts'
+import { getWorkItemLifecycle } from '../../../../src/shared/workItems/workItemLifecycle.ts'
+import {
+  createWorkItemTimelineEntry,
+  type TaskProgressUpdateEntry,
+  type TaskPullRequestCommentEntry
+} from '../../../../src/shared/workItems/workItemTimeline.ts'
 import { taskPRReference } from '../../../../src/shared/integrations/taskSources/externalTask.ts'
 import { clickUpRequestSchema } from '../../../../src/shared/integrations/clickup/contracts.ts'
 import { projectRequestSchema } from '../../../../src/shared/projects.ts'
@@ -55,6 +62,10 @@ async function fixture(): Promise<{
     task: ClickUpTask
     assigned: boolean
     fail: boolean
+    failStatusUpdate: boolean
+    failComment: boolean
+    rateLimitUpdates: number
+    rateLimitComments: number
     updates: unknown[]
     comments: { id: string; date: string; comment_text: string }[]
     commentTimeout: boolean
@@ -101,6 +112,10 @@ async function fixture(): Promise<{
     task: task(),
     assigned: true,
     fail: false,
+    failStatusUpdate: false,
+    failComment: false,
+    rateLimitUpdates: 0,
+    rateLimitComments: 0,
     updates: [] as unknown[],
     comments: [] as { id: string; date: string; comment_text: string }[],
     commentTimeout: false
@@ -120,6 +135,14 @@ async function fixture(): Promise<{
       }
     else if (path.endsWith('/comment')) {
       if (options?.method === 'POST') {
+        if (remote.rateLimitComments > 0) {
+          remote.rateLimitComments--
+          return new Response('{}', {
+            status: 429,
+            headers: { 'X-RateLimit-Reset': String((Date.now() + 60_000) / 1000) }
+          })
+        }
+        if (remote.failComment) return new Response('{}', { status: 403 })
         const input = JSON.parse(String(options.body)) as { comment_text: string }
         remote.comments.push({
           id: String(remote.comments.length + 1),
@@ -131,6 +154,14 @@ async function fixture(): Promise<{
       } else body = { comments: remote.comments }
     } else if (path.includes('/task/')) {
       if (options?.method === 'PUT') {
+        if (remote.rateLimitUpdates > 0) {
+          remote.rateLimitUpdates--
+          return new Response('{}', {
+            status: 429,
+            headers: { 'X-RateLimit-Reset': String((Date.now() + 60_000) / 1000) }
+          })
+        }
+        if (remote.failStatusUpdate) return new Response('{}', { status: 500 })
         const update = JSON.parse(String(options.body)) as {
           name?: string
           markdown_content?: string
@@ -434,9 +465,40 @@ test('status mappings write externally without advancing the local lifecycle', a
   f.remote.task.status = { status: 'done' }
   await refreshTasks(f.service)
   const item = (await savedState(f.persistence)).workItems[0]
-  assert.equal(item.timeline.at(-1)?.type, 'moved_to_implementing')
+  assert.equal(getWorkItemLifecycle(item.timeline, item.implementationRuns), 'implementing')
+  const updates = item.timeline.filter(
+    (entry): entry is TaskProgressUpdateEntry => entry.type === 'task_progress_updated'
+  )
+  assert.equal(updates.length, 1)
+  assert.deepEqual(updates[0].payload, {
+    service: 'clickup',
+    task: { id: 'abc123', name: 'Assigned task', url: 'https://app.clickup.com/t/abc123' },
+    field: 'status',
+    stage: 'implementing',
+    previousValue: 'open',
+    nextValue: 'building',
+    result: 'sent',
+    reason: null,
+    retryAt: null,
+    autoRetry: 'none'
+  })
   assert.equal(item.externalTask?.status, 'done')
   assert.equal(f.remote.updates.length, 1)
+})
+
+test('archiving a linked Work Item on the board leaves ClickUp unchanged', async () => {
+  const f = await fixture()
+  await refreshTasks(f.service)
+  const [before] = (await savedState(f.persistence)).workItems
+  const projects = new ProjectService(f.persistence)
+  assert.ok((await projects.request({ action: 'archiveWorkItem', workItemId: before.id })).ok)
+  await refreshTasks(f.service)
+  const [after] = (await savedState(f.persistence)).workItems
+  assert.ok(after.archivedAt)
+  assert.deepEqual(after.externalTask, before.externalTask)
+  assert.deepEqual(f.remote.updates, [])
+  assert.ok((await projects.request({ action: 'restoreWorkItem', workItemId: before.id })).ok)
+  assert.deepEqual((await savedState(f.persistence)).workItems, [before])
 })
 
 test('archiving preserves history and does not reimport the assigned task', async () => {
@@ -449,7 +511,7 @@ test('archiving preserves history and does not reimport the assigned task', asyn
   )
   await refreshTasks(f.service)
   assert.equal((await savedState(f.persistence)).workItems.length, 1)
-  assert.equal((await savedState(f.persistence)).workItems[0].externalTask?.archived, true)
+  assert.ok((await savedState(f.persistence)).workItems[0].archivedAt)
   await assert.rejects(f.service.prepareTaskForExecution(id), /Resolve/)
 })
 
@@ -786,7 +848,7 @@ test('an active planning estimate cannot be hidden by archiving', async () => {
     (await f.service.request({ action: 'resolve', workItemId: id, resolution: 'archive' })).ok,
     false
   )
-  assert.equal((await savedState(f.persistence)).workItems[0].externalTask?.archived, false)
+  assert.equal((await savedState(f.persistence)).workItems[0].archivedAt, undefined)
 })
 
 test('unchanged board refresh reconciles all tasks with one state write', async () => {
@@ -832,6 +894,475 @@ test('shutdown rejects new synchronization and drains in-flight work before retu
     /ClickUp synchronization is shutting down/
   )
 })
+
+test('progress updates record sent, skipped, and failed, and retry skips what already arrived', async () => {
+  const f = await fixture()
+  await f.persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      projects: state.projects.map((project) => ({
+        ...project,
+        taskSource: {
+          ...project.taskSource!,
+          lists: project.taskSource!.lists.map((list) => ({
+            ...list,
+            mappings: { review: 'building', completed: 'done' }
+          }))
+        }
+      })),
+      workItems: state.workItems.map((item) => ({
+        ...item,
+        timeline: [
+          ...item.timeline,
+          createWorkItemTimelineEntry({ type: 'moved_to_review', description: 'In review.' })
+        ]
+      }))
+    }
+  }))
+  await refreshTasks(f.service)
+  let item = (await savedState(f.persistence)).workItems[0]
+  let entries = item.timeline.filter(
+    (entry): entry is TaskProgressUpdateEntry => entry.type === 'task_progress_updated'
+  )
+  assert.equal(entries.length, 1)
+  assert.equal(entries[0].payload.previousValue, 'open')
+  assert.equal(entries[0].payload.nextValue, 'building')
+  assert.equal(entries[0].payload.result, 'sent')
+
+  // Move to Completed and fail the ClickUp update.
+  f.remote.failStatusUpdate = true
+  await f.persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      workItems: state.workItems.map((workItem) => ({
+        ...workItem,
+        timeline: [
+          ...workItem.timeline,
+          createWorkItemTimelineEntry({ type: 'moved_to_complete', description: 'Done.' })
+        ]
+      }))
+    }
+  }))
+  await assert.rejects(refreshTasks(f.service), /500/)
+  item = (await savedState(f.persistence)).workItems[0]
+  entries = item.timeline.filter(
+    (entry): entry is TaskProgressUpdateEntry => entry.type === 'task_progress_updated'
+  )
+  assert.equal(entries.length, 2)
+  const failedEntry = entries[1]
+  assert.equal(failedEntry.payload.previousValue, 'building')
+  assert.equal(failedEntry.payload.nextValue, 'done')
+  assert.equal(failedEntry.payload.result, 'failed')
+  assert.ok(failedEntry.payload.reason?.includes('500'))
+
+  // The status already arrived remotely before Try again runs.
+  f.remote.failStatusUpdate = false
+  f.remote.task.status = { status: 'done' }
+  const writesBefore = f.remote.updates.length
+  const retried = await f.service.request({
+    action: 'retryUpdate',
+    workItemId: item.id,
+    entryId: failedEntry.id
+  })
+  assert.equal(retried.ok, true)
+  assert.equal(f.remote.updates.length, writesBefore)
+  item = (await savedState(f.persistence)).workItems[0]
+  entries = item.timeline.filter(
+    (entry): entry is TaskProgressUpdateEntry => entry.type === 'task_progress_updated'
+  )
+  assert.equal(entries.length, 2)
+  assert.equal(entries[1].id, failedEntry.id)
+  assert.equal(entries[1].payload.result, 'skipped')
+  assert.equal(entries[1].payload.previousValue, 'building')
+  assert.equal(entries[1].payload.nextValue, 'done')
+})
+
+test('lost answer after saving PR comment records Not confirmed and concurrent Try again leaves one comment and Posted', async () => {
+  const f = await fixture()
+  await f.persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      projects: state.projects.map((project) => ({
+        ...project,
+        taskSource: { ...project.taskSource!, commentFallback: true }
+      }))
+    }
+  }))
+  f.remote.commentTimeout = true
+  await assert.rejects(refreshTasks(f.service))
+  assert.equal(f.remote.comments.length, 1)
+  let item = (await savedState(f.persistence)).workItems[0]
+  let comments = item.timeline.filter(
+    (entry): entry is TaskPullRequestCommentEntry => entry.type === 'task_pull_request_comment'
+  )
+  assert.equal(comments.length, 1)
+  assert.equal(comments[0].payload.result, 'not_confirmed')
+  assert.equal(comments[0].payload.pullRequestUrl, 'https://github.com/example/app/pull/1')
+  const entryId = comments[0].id
+
+  // Two windows click Try again concurrently.
+  f.remote.commentTimeout = false
+  const [first, second] = await Promise.all([
+    f.service.request({ action: 'retryUpdate', workItemId: item.id, entryId }),
+    f.service.request({ action: 'retryUpdate', workItemId: item.id, entryId })
+  ])
+  assert.equal(first.ok, true)
+  assert.equal(second.ok, true)
+  assert.equal(f.remote.comments.length, 1)
+  item = (await savedState(f.persistence)).workItems[0]
+  comments = item.timeline.filter(
+    (entry): entry is TaskPullRequestCommentEntry => entry.type === 'task_pull_request_comment'
+  )
+  assert.equal(comments.length, 1)
+  assert.equal(comments[0].id, entryId)
+  assert.equal(comments[0].payload.result, 'posted')
+  assert.deepEqual(item.externalTask?.postedPRs, ['https://github.com/example/app/pull/1'])
+})
+
+test('status and PR comment record separately so retrying a failed comment does not resend status', async () => {
+  const f = await fixture()
+  await f.persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      projects: state.projects.map((project) => ({
+        ...project,
+        taskSource: {
+          ...project.taskSource!,
+          commentFallback: true,
+          lists: project.taskSource!.lists.map((list) => ({
+            ...list,
+            mappings: { review: 'building' }
+          }))
+        }
+      })),
+      workItems: state.workItems.map((workItem) => ({
+        ...workItem,
+        timeline: [
+          ...workItem.timeline,
+          createWorkItemTimelineEntry({ type: 'moved_to_review', description: 'In review.' })
+        ]
+      }))
+    }
+  }))
+  f.remote.failComment = true
+  await assert.rejects(refreshTasks(f.service), /access denied/)
+  assert.deepEqual(f.remote.updates, [{ status: 'building' }])
+  assert.equal(f.remote.comments.length, 0)
+
+  let item = (await savedState(f.persistence)).workItems[0]
+  const progress = item.timeline.filter(
+    (entry): entry is TaskProgressUpdateEntry => entry.type === 'task_progress_updated'
+  )
+  let comments = item.timeline.filter(
+    (entry): entry is TaskPullRequestCommentEntry => entry.type === 'task_pull_request_comment'
+  )
+  assert.equal(progress.length, 1)
+  assert.equal(progress[0].payload.result, 'sent')
+  assert.equal(comments.length, 1)
+  assert.equal(comments[0].payload.result, 'not_posted')
+  assert.ok(comments[0].payload.reason?.includes('access denied'))
+
+  f.remote.failComment = false
+  const retried = await f.service.request({
+    action: 'retryUpdate',
+    workItemId: item.id,
+    entryId: comments[0].id
+  })
+  assert.equal(retried.ok, true)
+  assert.equal(f.remote.updates.length, 1)
+  assert.equal(f.remote.comments.length, 1)
+  item = (await savedState(f.persistence)).workItems[0]
+  comments = item.timeline.filter(
+    (entry): entry is TaskPullRequestCommentEntry => entry.type === 'task_pull_request_comment'
+  )
+  assert.equal(comments.length, 1)
+  assert.equal(comments[0].payload.result, 'posted')
+})
+
+test('rate limit stores next possible time across restart and retries once automatically updating the same entry', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_700_000_000_000 })
+  const f = await fixture()
+  await f.persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      projects: state.projects.map((project) => ({
+        ...project,
+        taskSource: {
+          ...project.taskSource!,
+          lists: project.taskSource!.lists.map((list) => ({
+            ...list,
+            mappings: { review: 'building' }
+          }))
+        }
+      })),
+      workItems: state.workItems.map((workItem) => ({
+        ...workItem,
+        timeline: [
+          ...workItem.timeline,
+          createWorkItemTimelineEntry({ type: 'moved_to_review', description: 'In review.' })
+        ]
+      }))
+    }
+  }))
+  f.remote.rateLimitUpdates = 1
+  await assert.rejects(refreshTasks(f.service), /rate limit/)
+  let item = (await savedState(f.persistence)).workItems[0]
+  let entries = item.timeline.filter(
+    (entry): entry is TaskProgressUpdateEntry => entry.type === 'task_progress_updated'
+  )
+  assert.equal(entries.length, 1)
+  assert.equal(entries[0].payload.result, 'failed')
+  assert.equal(entries[0].payload.autoRetry, 'scheduled')
+  assert.ok(entries[0].payload.retryAt)
+  const originalId = entries[0].id
+  const expectedRetryAt = entries[0].payload.retryAt
+
+  // Simulate restarting Cubit before the retry window opens.
+  await f.service.close()
+  let notifyRetry!: () => void
+  const retried = new Promise<void>((resolve) => {
+    notifyRetry = resolve
+  })
+  const restarted = new ClickUpService(
+    f.persistence,
+    f.credentials,
+    f.client,
+    () => notifyRetry(),
+    async () => 'https://github.com/example/app/pull/1'
+  )
+  cleanup.push(() => restarted.close())
+  assert.equal((await restarted.request({ action: 'state' })).ok, true)
+
+  // Entries and waiting retry survive the restart.
+  item = (await savedState(f.persistence)).workItems[0]
+  entries = item.timeline.filter(
+    (entry): entry is TaskProgressUpdateEntry => entry.type === 'task_progress_updated'
+  )
+  assert.equal(entries.length, 1)
+  assert.equal(entries[0].id, originalId)
+  assert.equal(entries[0].payload.retryAt, expectedRetryAt)
+  assert.equal(entries[0].payload.autoRetry, 'scheduled')
+
+  // Advance past the rate limit window so the single automatic retry runs.
+  t.mock.timers.tick(60_001)
+  await retried
+  item = (await savedState(f.persistence)).workItems[0]
+  entries = item.timeline.filter(
+    (entry): entry is TaskProgressUpdateEntry => entry.type === 'task_progress_updated'
+  )
+  assert.equal(entries.length, 1)
+  assert.equal(entries[0].id, originalId)
+  assert.equal(entries[0].payload.result, 'sent')
+  assert.equal(entries[0].payload.retryAt, null)
+  assert.equal(entries[0].payload.autoRetry, 'attempted')
+  assert.deepEqual(f.remote.updates, [{ status: 'building' }])
+})
+
+test('rate-limited auto-retry tries only once and does not loop on a second 429', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_700_000_000_000 })
+  const f = await fixture()
+  await f.service.close()
+  let onChanged = (): void => {}
+  const service = new ClickUpService(
+    f.persistence,
+    f.credentials,
+    f.client,
+    () => onChanged(),
+    async () => 'https://github.com/example/app/pull/1'
+  )
+  cleanup.push(() => service.close())
+  await f.persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      projects: state.projects.map((project) => ({
+        ...project,
+        taskSource: { ...project.taskSource!, commentFallback: true }
+      }))
+    }
+  }))
+  f.remote.rateLimitComments = 5
+  await assert.rejects(refreshTasks(service), /rate limit/)
+  let item = (await savedState(f.persistence)).workItems[0]
+  let comments = item.timeline.filter(
+    (entry): entry is TaskPullRequestCommentEntry => entry.type === 'task_pull_request_comment'
+  )
+  assert.equal(comments.length, 1)
+  assert.equal(comments[0].payload.result, 'not_posted')
+  assert.equal(comments[0].payload.autoRetry, 'scheduled')
+
+  // First (and only) automatic retry hits 429 again.
+  const firstAutoRetryDone = new Promise<void>((resolve) => {
+    onChanged = resolve
+  })
+  t.mock.timers.tick(60_001)
+  await firstAutoRetryDone
+  item = (await savedState(f.persistence)).workItems[0]
+  comments = item.timeline.filter(
+    (entry): entry is TaskPullRequestCommentEntry => entry.type === 'task_pull_request_comment'
+  )
+  assert.equal(comments.length, 1)
+  assert.equal(comments[0].payload.result, 'not_posted')
+  assert.equal(comments[0].payload.autoRetry, 'attempted')
+  assert.ok(comments[0].payload.retryAt)
+  const remainingAfterFirstAutoRetry = f.remote.rateLimitComments
+
+  // Further ticks do not trigger another automatic retry.
+  t.mock.timers.tick(120_000)
+  assert.equal((await service.request({ action: 'state' })).ok, true)
+  assert.equal(f.remote.rateLimitComments, remainingAfterFirstAutoRetry)
+})
+
+test('task update and PR comment timeline entries do not count as progress in hasTaskProgress', async () => {
+  const f = await fixture()
+  await f.persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      workItems: state.workItems.map((workItem) => ({
+        ...workItem,
+        timeline: [
+          ...workItem.timeline,
+          createWorkItemTimelineEntry({
+            type: 'task_progress_updated',
+            description: 'ClickUp status for Assigned task (open -> building): sent.',
+            payload: {
+              service: 'clickup',
+              task: {
+                id: 'abc123',
+                name: 'Assigned task',
+                url: 'https://app.clickup.com/t/abc123'
+              },
+              field: 'status',
+              stage: 'review',
+              previousValue: 'open',
+              nextValue: 'building',
+              result: 'sent',
+              reason: null,
+              retryAt: null,
+              autoRetry: 'none'
+            }
+          }),
+          createWorkItemTimelineEntry({
+            type: 'task_pull_request_comment',
+            description: 'ClickUp pull request comment posted.',
+            payload: {
+              service: 'clickup',
+              task: {
+                id: 'abc123',
+                name: 'Assigned task',
+                url: 'https://app.clickup.com/t/abc123'
+              },
+              pullRequestUrl: 'https://github.com/example/app/pull/1',
+              result: 'posted',
+              reason: null,
+              retryAt: null,
+              autoRetry: 'none'
+            }
+          })
+        ]
+      }))
+    }
+  }))
+  const state = await savedState(f.persistence)
+  assert.equal(hasTaskProgress(state.workItems[0], state), false)
+})
+
+test('a failed update on one Work Item does not stop waiting updates on another Work Item', async () => {
+  const f = await fixture()
+  const secondTask = task('def456')
+  secondTask.name = 'Second task'
+  const tasks = new Map<string, ClickUpTask>([
+    [f.remote.task.id, f.remote.task],
+    [secondTask.id, secondTask]
+  ])
+  const updates: { id: string; status?: string }[] = []
+  const client = new ClickUpClient(
+    () => f.credentials.token(),
+    async (url, options) => {
+      const path = new URL(String(url)).pathname
+      let body: unknown
+      if (path.endsWith('/user')) body = { user: { id: 7, username: 'Me' } }
+      else if (/\/list\/\d+\/task$/.test(path))
+        body = { tasks: [...tasks.values()], last_page: true }
+      else if (/\/list\/\d+$/.test(path))
+        body = {
+          id: path.split('/').at(-1),
+          name: 'List',
+          statuses: [{ status: 'open' }, { status: 'building' }, { status: 'done' }]
+        }
+      else if (path.includes('/task/')) {
+        const id = path.split('/task/')[1].split('?')[0]
+        const current = tasks.get(id)!
+        if (options?.method === 'PUT') {
+          if (id === 'abc123') return new Response('{}', { status: 500 })
+          const update = JSON.parse(String(options.body)) as { status?: string }
+          updates.push({ id, status: update.status })
+          if (update.status !== undefined) current.status = { status: update.status }
+        }
+        body = current
+      } else throw new Error(`Unexpected test request ${path}`)
+      return new Response(JSON.stringify(body), { status: 200 })
+    }
+  )
+  await f.service.close()
+  const service = new ClickUpService(f.persistence, f.credentials, client)
+  cleanup.push(() => service.close())
+
+  const preview = await service.request({
+    action: 'previewLink',
+    projectId: f.projectId,
+    taskId: secondTask.id
+  })
+  assert.ok(preview.ok && preview.linkPreview)
+  assert.ok((await service.request({ action: 'link', preview: preview.linkPreview })).ok)
+
+  await f.persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      projects: state.projects.map((project) => ({
+        ...project,
+        taskSource: {
+          ...project.taskSource!,
+          lists: project.taskSource!.lists.map((list) => ({
+            ...list,
+            mappings: { review: 'building' }
+          }))
+        }
+      })),
+      workItems: state.workItems.map((workItem) => ({
+        ...workItem,
+        timeline: [
+          ...workItem.timeline,
+          createWorkItemTimelineEntry({ type: 'moved_to_review', description: 'In review.' })
+        ]
+      }))
+    }
+  }))
+
+  await assert.rejects(refreshTasks(service), /500/)
+  assert.deepEqual(updates, [{ id: 'def456', status: 'building' }])
+  const items = (await savedState(f.persistence)).workItems
+  const firstEntry = items
+    .find(({ externalTask }) => externalTask?.id === 'abc123')!
+    .timeline.find(
+      (entry): entry is TaskProgressUpdateEntry => entry.type === 'task_progress_updated'
+    )
+  const secondEntry = items
+    .find(({ externalTask }) => externalTask?.id === 'def456')!
+    .timeline.find(
+      (entry): entry is TaskProgressUpdateEntry => entry.type === 'task_progress_updated'
+    )
+  assert.equal(firstEntry?.payload.result, 'failed')
+  assert.equal(secondEntry?.payload.result, 'sent')
+})
+
 for (const [result, reason, sent] of [
   ['ECONNREFUSED', 'offline', 'no'],
   ['ENOTFOUND', 'offline', 'no'],
@@ -867,6 +1398,20 @@ for (const [result, reason, sent] of [
     })
   })
 }
+test('a failed comment history read leaves the PR comment unsent', async () => {
+  const client = new ClickUpClient(
+    async () => 'secret',
+    async (_url, init) => {
+      assert.equal(init?.method, 'GET')
+      return new Response(null, { status: 500 })
+    }
+  )
+  await assert.rejects(client.postPR('123', 'https://github.com/example/app/pull/1'), {
+    reason: 'service',
+    sent: 'no'
+  })
+})
+
 test('missing ClickUp credential prevents a request', async () => {
   const client = new ClickUpClient(
     async () => '',

@@ -121,6 +121,13 @@ export class PersistenceService {
     await rm(this.attachmentDirectory(conversationId), { recursive: true, force: true })
   }
 
+  async deleteTurnAttachments(conversationId: string, turnId: string): Promise<void> {
+    await rm(join(this.attachmentDirectory(conversationId), turnId), {
+      recursive: true,
+      force: true
+    })
+  }
+
   /** Synchronous read-only access to the cached state once loaded, for fatal crash capture. */
   cachedState(): PersistedAppState | undefined {
     return this.cache

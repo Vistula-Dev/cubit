@@ -166,3 +166,132 @@ test('a message to an accepted implementation reopens it', async () => {
   expect((await fixture.finished(id, 2)).turns.at(-1)!.promptOrigin).toBe('user')
   expect(await fixture.lifecycle()).toBe('implementing')
 })
+
+test('summary of a stopped Run describes kept work, attachments, skill changes, restart approvals, and stale windows', async () => {
+  const id = await fixture.implement()
+  const runId = fixture.latest(id).implementationRun!.id
+  await fixture.run({
+    action: 'send',
+    conversationId: id,
+    prompt: 'fail turn',
+    permission: 'allowSafe',
+    attachments: [
+      {
+        name: 'spec.txt',
+        mimeType: 'text/plain',
+        data: Buffer.from('Attachment details').toString('base64')
+      }
+    ]
+  })
+  const failed = await fixture.finished(id, 2)
+  expect(failed.status).toBe('failed')
+  const failedTurnId = failed.turns.at(-1)!.id
+
+  // Opening the summary starts nothing and changes nothing.
+  const beforeWorkItem = await fixture.workItem()
+  const { summary } = await fixture.run({
+    action: 'retrySummary',
+    conversationId: id,
+    mode: 'resume'
+  })
+  expect(summary).toMatchObject({
+    mode: 'resume',
+    stage: 'implementation',
+    expectedTurnId: failedTurnId,
+    available: true,
+    blockers: [],
+    workspaceChangesNote: 'Files changed so far are kept.',
+    history: { retainedTurns: 2, continuesRun: true },
+    attachments: { files: ['spec.txt'], resent: false },
+    model: { label: 'test-model', available: true, reason: null },
+    method: { label: 'method', skills: ['method'], changes: [], available: true, reason: null },
+    branch: { name: 'cubit/yellow-interface', available: true, reason: null },
+    accessLevel: { permission: 'allowAll', label: 'Allow all' },
+    timeLimit: { wallClockMinutes: 90, restartsPerTurn: true }
+  })
+  expect(summary.timeLimit.label).toContain('90 minutes')
+  expect(summary.approvals.message).toContain('Allow for Run')
+  expect(summary.approvals.status).not.toBe('lostAfterRestart')
+  expect(fixture.slot).toBeNull()
+  expect(fixture.latest(id).turns).toHaveLength(2)
+  expect((await fixture.workItem()).implementationRuns).toEqual(beforeWorkItem.implementationRuns)
+
+  // Editing the pinned skill blocks Resume and lists the changed skill under Restart with current skills.
+  const workspace = await fixture.workspace()
+  const methodPath = join(workspace, 'method', 'SKILL.md')
+  const originalSkill = await readFile(methodPath, 'utf8')
+  await writeFile(methodPath, '# Updated implementation skill')
+  const blockedResume = (
+    await fixture.run({ action: 'retrySummary', conversationId: id, mode: 'resume' })
+  ).summary
+  expect(blockedResume.available).toBe(false)
+  expect(blockedResume.method.available).toBe(false)
+  expect(blockedResume.method.changes).toEqual([{ name: 'method', kind: 'updated' }])
+  expect(blockedResume.blockers.join(' ')).toContain('method')
+
+  const restartSummary = (
+    await fixture.run({ action: 'retrySummary', conversationId: id, mode: 'restartMethod' })
+  ).summary
+  expect(restartSummary.available).toBe(true)
+  expect(restartSummary.history.continuesRun).toBe(false)
+  expect(restartSummary.method.changes).toEqual([{ name: 'method', kind: 'updated' }])
+  await writeFile(methodPath, originalSkill)
+
+  // After a restart of Cubit, earlier approvals no longer apply.
+  await fixture.reopenWith((state) => state)
+  const afterRestart = (
+    await fixture.run({ action: 'retrySummary', conversationId: id, mode: 'resume' })
+  ).summary
+  expect(afterRestart.approvals.status).toBe('lostAfterRestart')
+  expect(afterRestart.approvals.message).toContain('Earlier approvals no longer apply')
+
+  // An unavailable model is named and disables Resume.
+  await fixture.reopenWith((state) => ({
+    ...state,
+    workItems: state.workItems.map((item) => ({
+      ...item,
+      implementationRuns: item.implementationRuns.map((run) => ({
+        ...run,
+        profile: {
+          ...run.profile,
+          target: { providerId: 'codex', modelId: 'retired-model', effort: null }
+        }
+      }))
+    }))
+  }))
+  const unavailableModel = (
+    await fixture.run({ action: 'retrySummary', conversationId: id, mode: 'resume' })
+  ).summary
+  expect(unavailableModel.available).toBe(false)
+  expect(unavailableModel.model.available).toBe(false)
+  expect(unavailableModel.model.label).toContain('retired-model')
+  expect(unavailableModel.blockers.join(' ')).toContain('retired-model')
+
+  // Restore the available target and resume once; a stale window cannot start a second Turn.
+  await fixture.reopenWith((state) => ({
+    ...state,
+    workItems: state.workItems.map((item) => ({
+      ...item,
+      implementationRuns: item.implementationRuns.map((run) => ({
+        ...run,
+        profile: { ...run.profile, target }
+      }))
+    }))
+  }))
+  await fixture.run({
+    action: 'retryImplementation',
+    conversationId: id,
+    expectedTurnId: failedTurnId
+  })
+  const resumed = await fixture.finished(id, 3)
+  expect(resumed.status).toBe('completed')
+  expect(resumed.turns[2].runId).toBe(runId)
+  expect((await fixture.workItem()).implementationRuns).toHaveLength(1)
+  expect(
+    await fixture.refusal({
+      action: 'retryImplementation',
+      conversationId: id,
+      expectedTurnId: failedTurnId
+    })
+  ).toContain('cannot be retried')
+})

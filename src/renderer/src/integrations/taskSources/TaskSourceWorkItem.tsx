@@ -5,7 +5,11 @@ import { TaskDraftBar } from './TaskDraftBar'
 import { useTaskOptions } from './useTaskOptions'
 import { useRef, type ComponentType, type ReactNode } from 'react'
 import { mappedTaskStatus } from '../../../../shared/integrations/taskSources/externalTask'
-import { WorkItemContentFields } from '../../components/workItems/WorkItemContentFields'
+import {
+  WorkItemContentFields,
+  WorkItemDescriptionField
+} from '../../components/workItems/WorkItemContentFields'
+import { WorkItemNameInput } from '../../components/workItems/WorkItemNameInput'
 import type { WorkItem } from '../../models/WorkItem'
 import { TaskNotice } from './TaskSourceNotices'
 import { useTaskSourceEditor, type TaskSourceEditor } from './useTaskSourceEditor'
@@ -110,7 +114,10 @@ function TaskSourceEditorView({
       <div ref={fields} className="contents">
         <WorkItemContentFields
           workItem={workItem}
-          editor={editor}
+          nameField={<WorkItemNameInput value={editor.name} onChange={editor.setName} />}
+          descriptionField={
+            <WorkItemDescriptionField value={editor.description} onChange={editor.setDescription} />
+          }
           metadata={
             <TaskMetadataFields
               source={source}

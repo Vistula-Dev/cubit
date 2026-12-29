@@ -95,7 +95,7 @@ export function workbenchSupportingSections(
   const projectId = tab.content.entityId
   const project = projects.find(({ id }) => id === projectId)
   if (!project) return []
-  const items = workItems.filter((item) => item.projectId === projectId)
+  const items = workItems.filter((item) => item.projectId === projectId && !item.archivedAt)
 
   return [
     {
