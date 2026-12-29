@@ -178,6 +178,7 @@ export class ConversationTurns {
         planningIsAbsurd:
           !!item &&
           latestTimelineEntry(item.timeline, 'planning_started')?.payload.difficulty === 'absurd',
+        context: request.context,
         attachments: request.attachments,
         attachmentPolicy,
         saveAttachments: (turnId, attachments) =>

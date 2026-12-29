@@ -431,6 +431,7 @@ export class ReviewWorkflow {
         ...(request ? {} : { promptOrigin: 'injected' }),
         developerInstructions: reviewConversationInstructions,
         contextTokens: capabilities?.configuredContextTokens ?? capabilities?.maxContextTokens,
+        context: request?.context,
         attachments: request?.attachments,
         attachmentPolicy: getAttachmentPolicy(capabilities),
         saveAttachments: (turnId, attachments) =>

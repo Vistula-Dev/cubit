@@ -1,4 +1,5 @@
 import { matchSearchContent } from '../../shared/search.ts'
+import { renderContextChips } from '../../shared/contextChips.ts'
 import { summarizeConversation, type ConversationSummary } from '../../shared/conversations.ts'
 import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
 import type { ActiveWork, ActiveWorkActivity } from '../../shared/activeWork.ts'
@@ -296,7 +297,10 @@ export class RuntimeConversation {
       streamRevision: this.streamRevision,
       turns: this.record.turns.map((turn) => ({
         ...turn,
-        messages: turn.messages.map((message) => ({ ...message })),
+        messages: turn.messages.map((message) => ({
+          ...message,
+          ...(message.context ? { context: structuredClone(message.context) } : {})
+        })),
         activities: turn.activities.map((activity) => ({ ...activity })),
         prompt: turn.messages.find(({ role }) => role === 'user')?.content ?? '',
         assistantText: turn.messages
@@ -627,7 +631,11 @@ export class RuntimeConversation {
     signal: AbortSignal
   ): Promise<void> {
     const { connection, threadId, restored, existing } = opened
-    const current = request.prompt + executionInputContext(turn.record.executionInput)
+    const quotedContext = renderContextChips(request.context ?? [])
+    const current =
+      request.prompt +
+      (quotedContext ? `\n\n${quotedContext}` : '') +
+      executionInputContext(turn.record.executionInput)
     const prompt = restored ? promptWithHistory(this.record.turns.slice(0, -1), current) : current
     const skills = request.method ? requestedSkills(request.method) : (request.skills ?? [])
     const listing = attachments.paths.length
@@ -1352,7 +1360,14 @@ function isAgentOutput(value: unknown): boolean {
 
 function promptWithHistory(turns: ConversationTurnRecord[], request: string): string {
   const history = turns
-    .map(({ messages }) => messages.map(({ role, content }) => `${role}: ${content}`).join('\n'))
+    .map(({ messages }) =>
+      messages
+        .map(({ role, content, context }) => {
+          const quotedContext = context?.length ? `\n${renderContextChips(context)}` : ''
+          return `${role}: ${content}${quotedContext}`
+        })
+        .join('\n')
+    )
     .join('\n\n')
     .slice(-100_000)
   return `The provider session was lost. Continue using this retained conversation history, preserving existing work.\n\n${history}\n\nCurrent request:\n${request}`
