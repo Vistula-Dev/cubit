@@ -83,3 +83,7 @@ The default five-role triage vocabulary is used. See `docs/agents/triage-labels.
 ### Domain docs
 
 This repository uses a single-context domain layout. See `docs/agents/domain.md`.
+
+### UI changes
+
+Before adding new UI elements or substantially changing existing ones, read and follow [your-ui-is-ass](.agents/skills/your-ui-is-ass/SKILL.md).
