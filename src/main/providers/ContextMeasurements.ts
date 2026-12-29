@@ -1,3 +1,5 @@
+import type { RuntimeSupport } from './threadContext.ts'
+
 interface ContextMeasurement {
   maximum?: number
   used?: number
@@ -6,8 +8,8 @@ interface ContextMeasurement {
 interface TrackedThread extends ContextMeasurement {
   /** The model with which the sizes were measured. */
   measuredModel?: string
-  /** Whether the session offers a command that compacts it. */
-  offersCompaction?: boolean
+  /** Whether the session explicitly announced a command that compacts it. */
+  compactionCommand?: boolean
 }
 
 /** The latest context sizes that a runtime reported, each valid for one session and model. */
@@ -17,9 +19,12 @@ export class ContextMeasurements {
   /** Starts a session afresh, so that nothing measured in an earlier one remains. */
   open(threadId: string, model?: string): void {
     // A runtime can announce its commands before it answers with the new session.
+    const existing = this.threads.get(threadId)
     this.threads.set(threadId, {
       measuredModel: model,
-      offersCompaction: this.offersCompaction(threadId)
+      ...(existing?.compactionCommand === undefined
+        ? {}
+        : { compactionCommand: existing.compactionCommand })
     })
   }
 
@@ -34,14 +39,23 @@ export class ContextMeasurements {
 
   read(threadId: string, model?: string): ContextMeasurement {
     const thread = this.threads.get(threadId)
-    return !thread || (model && thread.measuredModel !== model) ? {} : thread
+    if (!thread || (model && thread.measuredModel !== model)) return {}
+    return {
+      ...(thread.maximum === undefined ? {} : { maximum: thread.maximum }),
+      ...(thread.used === undefined ? {} : { used: thread.used })
+    }
   }
 
-  offersCompaction(threadId: string): boolean {
-    return this.threads.get(threadId)?.offersCompaction ?? false
+  compactionCommand(threadId: string): RuntimeSupport {
+    const announced = this.threads.get(threadId)?.compactionCommand
+    return announced === undefined ? 'unknown' : announced ? 'supported' : 'unsupported'
   }
 
   close(threadId: string): void {
     this.threads.delete(threadId)
+  }
+
+  clear(): void {
+    this.threads.clear()
   }
 }

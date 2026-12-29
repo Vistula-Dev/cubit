@@ -51,16 +51,16 @@ compaction, and the current usage apart. Each is one of:
 
 Subscription allowance is never used to derive any of them.
 
-|                      | Codex                                        | Claude Code                   | OpenCode                  | Antigravity                             |
-| -------------------- | -------------------------------------------- | ----------------------------- | ------------------------- | --------------------------------------- |
-| Source               | `config/read`, `thread/tokenUsage/updated`   | `get_context_usage`           | ACP `usage_update`        | ACP `usage_update`                      |
-| Maximum              | After a Turn, unless a window is configured  | Reported                      | After a Turn              | After a Turn                            |
-| Configured           | `model_context_window`                       | When smaller than the maximum | Unsupported               | Unsupported                             |
-| Threshold            | `model_auto_compact_token_limit`, estimated  | Reported                      | Unsupported               | Unsupported                             |
-| Usage                | After a Turn                                 | Estimated                     | After a Turn              | After a Turn                            |
-| Automatic compaction | Supported, with events                       | As configured, with events    | Supported, without events | Supported, without events               |
-| Manual compaction    | `thread/compact/start`, unless Codex refuses | `/compact`                    | `/compact`, from 1.19.6   | `/compact`, if the session announces it |
-| Background           | Unknown                                      | Unknown                       | Unknown                   | Unknown                                 |
+|                      | Codex                                        | Claude Code                   | OpenCode                                          | Antigravity                                                |
+| -------------------- | -------------------------------------------- | ----------------------------- | ------------------------------------------------- | ---------------------------------------------------------- |
+| Source               | `config/read`, `thread/tokenUsage/updated`   | `get_context_usage`           | ACP `usage_update`, session/workspace config      | ACP `usage_update`, `available_commands_update`            |
+| Maximum              | After a Turn, unless a window is configured  | Reported                      | After a Turn                                      | After a Turn                                               |
+| Configured           | `model_context_window`                       | When smaller than the maximum | Unsupported                                       | Unsupported                                                |
+| Threshold            | `model_auto_compact_token_limit`, estimated  | Reported                      | Unsupported                                       | `AGY_CLI_AUTO_COMPACT_OVERRIDE` when set, else unsupported |
+| Usage                | After a Turn                                 | Estimated                     | After a Turn                                      | After a Turn                                               |
+| Automatic compaction | Supported, with events                       | As configured, with events    | As configured from 1.19.6, without events         | Supported from 1.5.1, without events                       |
+| Manual compaction    | `thread/compact/start`, unless Codex refuses | `/compact`                    | `/compact`, from 1.19.6 or when session announces | `/compact`, only when session announces it                 |
+| Background           | Unknown                                      | Unknown                       | Unknown                                           | Unknown                                                    |
 
 The Codex, Claude Code, and OpenCode columns were checked against Codex 0.180.0, Claude Code
 2.1.358, and OpenCode 1.19.6 with a local stand-in for the model. The Antigravity column follows
@@ -73,16 +73,57 @@ The model catalog holds what is known before a Thread exists: `maxContextTokens`
 set the request size for Idea specifications.
 
 Readings belong to one runtime process, and so to one installation and account. They are dropped
-when the model changes, when a session is opened or resumed, and when the Thread closes. Pass the
-model of the next Turn to `readContext`; a size measured with another model reads as `unknown`.
+when the model changes, when a session is opened or resumed, when the Thread closes, and when the
+provider process exits. Pass the model of the next Turn to `readContext`; a size measured with
+another model reads as `unknown`.
 
 `compactThread` costs a model request. It holds the Thread like a Turn, is cancelled through its
 abort signal, and resolves to `completed`, `cancelled`, `failed` with a message, or `unsupported`.
 Opening the Thread again waits for the compaction, and listeners do not see its Turn. OpenCode and
 Antigravity are only asked when they are known to accept the command; Codex is always asked, because
 it refuses a request that it does not have. Codex compacts with the model that the Thread uses. Both requested and
-automatic compactions are announced as `thread/compaction/updated` messages. OpenCode ends a
-compaction without saying whether it worked, so its `completed` only means that the command ended.
+automatic compactions are announced as `thread/compaction/updated` messages. OpenCode and
+Antigravity end a compaction without emitting compaction lifecycle events, so their `completed` only
+means that the command ended without an error or refusal.
+
+### OpenCode, Antigravity, and ACP negotiation
+
+- **Unsupported and unverified versions.** OpenCode `1.19.6+` handles `/compact` directly inside
+  `opencode acp` (`session.summarize`) even though `available_commands_update` omits `compact` by
+  default, and runs automatic compaction unless `compaction.auto` is `false`. Older or unversioned
+  OpenCode installations (including `1.19.6` prereleases) report `automatic: 'unknown'` and
+  `manual: 'unknown'` unless the session explicitly advertises `compact` in
+  `available_commands_update`. Antigravity rejects installations older than `1.5.1`; verified
+  `1.5.1+` installations report `automatic: 'supported'`, while an unversioned `initialize` response
+  reports `automatic: 'unknown'`.
+- **Command and threshold routing.** Antigravity advertises supported slash commands per session via
+  `available_commands_update`: `compact` present maps to `manual: 'supported'`, a command list
+  without `compact` (for example custom agents without the `context_summary` hook or older builds)
+  maps to `manual: 'unsupported'`, and no announcement yet maps to `manual: 'unknown'`. Later
+  command updates revoke support if `compact` disappears. Cubit only dispatches `/compact` when
+  `manual === 'supported'`, so it never injects `/compact` as ordinary chat. Antigravity `1.5.31+`
+  also advertises `/usage`, but `readContext` does not invoke it because it runs as a
+  `session/prompt` that emits chat text and queries account quota over the network. If
+  `AGY_CLI_AUTO_COMPACT_OVERRIDE` is present in Antigravity's process environment, Cubit resolves
+  token counts, `K`/`M` shorthands, and percentages against the session's reported `maximum` as an
+  `estimated` threshold (reporting `unknown` until `maximum` is known or when the value is invalid).
+- **Cubit-owned session scope and policy.** Cubit never mutates global OpenCode or Antigravity
+  configuration. `openCodeEnvironment()` forwards `OPENCODE_CONFIG` and `OPENCODE_CONFIG_DIR`, and
+  `antigravityEnvironment()` forwards `AGY_CLI_AUTO_COMPACT_OVERRIDE`, so Cubit's capability checks
+  match what the child process enforces. OpenCode automatic compaction checks config sources in
+  precedence order (`OPENCODE_CONFIG_CONTENT`, `OPENCODE_CONFIG`, `<cwd>/opencode.json[c]`,
+  `OPENCODE_CONFIG_DIR/opencode.json[c]`, and the user's `opencode` config directory) to detect
+  `compaction.auto: false`. Incoming ACP `usage_update` and `available_commands_update`
+  notifications are accepted only for Cubit-owned or actively opening sessions; foreign sessions,
+  Antigravity `probe()` sessions, closed threads, and post-exit state are ignored or cleared.
+- **Fallback signals.** Prefer harness-managed automatic compaction when `automatic === 'supported'`
+  and do not run a second compactor alongside native processing. When `maximum`, `used`, or
+  `threshold` is `unknown` or `unsupported` (including ACP `usage_update` packets with `size: 0` or
+  missing fields), callers must not invent percentages or derive capacity from subscription
+  allowances. Readings are invalidated on model switches (via `session/set_model`,
+  `session/set_config_option`, or unsolicited `config_option_update`), on `session/resume` or
+  `session/load` history replay, and after manual compaction (because OpenCode reports the summary
+  request's token count at the end of `/compact`).
 
 To add a runtime, extend `RuntimeAdapter`, implement `readContext` and `manualCompaction`, and call
 `reportCompaction` for what the harness announces. Runtimes that speak ACP can use
@@ -202,18 +243,22 @@ requests through the same sandbox and approval rules as the other runtimes. See
 
 ## Difficulty estimate flow
 
-A difficulty estimate runs two Turns in a temporary read-only Thread of the selected provider's
-runtime.
+A difficulty estimate uses a temporary read-only Thread of the selected provider's runtime.
 
 The first Turn requires the model to list tracked files and read the source, tests, configuration,
 or documentation relevant to the Work Item. The Thread uses the read-only sandbox; on every host, the
 app automatically accepts only commands that the runtime classifies as repository listing, reading, or
 searching (plus a narrow fallback for `git ls-files`, `Get-Content`, `cat`, and `rg`) and declines every
-other approval. The second Turn requests the strict estimate JSON. The main process records the
-`commandExecution` items and rejects the result unless a completed file listing and at least one
-completed read inside the repository occurred. A model that only describes commands or returns
-JSON without inspecting the repository therefore fails the Agent Run. The renderer can leave and
-revisit the Work Item without owning or interrupting the run.
+other approval. Before requesting the strict estimate JSON in a separate Turn, Cubit requires
+completed command evidence of a repository file listing and a read inside the repository. A
+repository with no tracked files requires only a listing.
+
+For Codex, Cubit checks the command text and working directory of completed commands with exit
+code zero. It recognizes `git ls-files` at the repository root and single-file reads with `cat` or
+`Get-Content`. If that evidence is missing, Cubit repeats the inspection Turn once in the same
+Thread and checks the new Turn's commands. If the retry still lacks evidence, the Run fails before
+the estimate Turn. The renderer can leave and revisit the Work Item without owning or
+interrupting the run.
 
 For the Electron integration, one Codex app-server subprocess lives in the main process.
 Project Conversations start with `thread/start`, continue with `thread/resume`, and send prompts

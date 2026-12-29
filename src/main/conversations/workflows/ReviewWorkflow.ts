@@ -414,6 +414,7 @@ export class ReviewWorkflow {
             results,
             contextFile
           })
+      const capabilities = models.find(run.profile.target)?.capabilities
       await session.send({
         prompt,
         cwd,
@@ -422,8 +423,9 @@ export class ReviewWorkflow {
         run: { id: run.id, target: run.profile.target },
         ...(request ? {} : { promptOrigin: 'injected' }),
         developerInstructions: reviewConversationInstructions,
+        contextTokens: capabilities?.configuredContextTokens ?? capabilities?.maxContextTokens,
         attachments: request?.attachments,
-        attachmentPolicy: getAttachmentPolicy(models.find(run.profile.target)?.capabilities),
+        attachmentPolicy: getAttachmentPolicy(capabilities),
         saveAttachments: (turnId, attachments) =>
           dependencies.persistence.saveAttachments(session.id, turnId, attachments)
       })

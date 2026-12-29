@@ -21,6 +21,7 @@ import { GlobalNoticeHost } from './components/GlobalNoticeStack'
 import { DiagnosticNotice } from './components/diagnostics/DiagnosticNotice'
 import { installDiagnosticErrors } from './components/diagnostics/diagnosticErrors'
 import { TextContextMenu } from './components/TextContextMenu'
+import { UndoProvider } from './components/undo/UndoProvider'
 import {
   installRendererPerformanceTelemetry,
   recordReactCommit
@@ -63,13 +64,15 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <MantineProvider forceColorScheme="dark" theme={theme}>
       <GlobalNoticeHost>
-        <SettingsProvider>
-          <Profiler id="CubitApp" onRender={recordReactCommit}>
-            <App />
-          </Profiler>
-          <DiagnosticNotice />
-          <TextContextMenu />
-        </SettingsProvider>
+        <UndoProvider>
+          <SettingsProvider>
+            <Profiler id="CubitApp" onRender={recordReactCommit}>
+              <App />
+            </Profiler>
+            <DiagnosticNotice />
+            <TextContextMenu />
+          </SettingsProvider>
+        </UndoProvider>
       </GlobalNoticeHost>
     </MantineProvider>
   </StrictMode>

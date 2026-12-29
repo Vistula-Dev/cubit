@@ -147,7 +147,8 @@ async function runIdeaPromptOnce<T extends z.ZodType>(
       // The user may continue the Conversation that the caller supplied.
       singleTurn: !kept,
       developerInstructions:
-        'Synthesize supplied discussion only. Do not use tools, write files, implement changes, publish, or cause external side effects. Produce suggestions for human review; never adopt decisions, answer questions, or mark specifications reviewed.'
+        'Synthesize supplied discussion only. Do not use tools, write files, implement changes, publish, or cause external side effects. Produce suggestions for human review; never adopt decisions, answer questions, or mark specifications reviewed.',
+      contextTokens: input.contextTokens
     })
     try {
       // A cancellation requested before the turn became active could not stop it.

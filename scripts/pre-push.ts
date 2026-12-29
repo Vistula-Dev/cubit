@@ -1,39 +1,30 @@
-import { execFileSync, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
+import { fileURLToPath } from 'node:url'
 import {
   collectAffectedTests,
   isDocsOnlyChange,
-  needsReactCompilerCheck,
-  normalizeRepoPath
+  needsReactCompilerCheck
 } from './affected-tests.ts'
+import {
+  type CommandResult,
+  gitRaw,
+  gitTrimmed,
+  parseNullSeparatedPaths,
+  reportAndCheck,
+  runPnpm,
+  runProcess
+} from './hook-utils.ts'
 
 const ZERO_SHA = '0000000000000000000000000000000000000000'
-const rootDir = process.cwd()
-const fromGitHook = process.argv.includes('--from-git-hook')
 
-interface CommandResult {
-  label: string
-  exitCode: number
-  durationMs: number
-  output: string
-}
+export type PushChangeDetection =
+  | { status: 'ok'; files: string[] }
+  | { status: 'delete-only' }
+  | { status: 'fallback'; reason: string }
 
-function git(args: string[]): string | null {
-  try {
-    return execFileSync('git', args, {
-      cwd: rootDir,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      windowsHide: true
-    }).trim()
-  } catch {
-    return null
-  }
-}
-
-function readPushStdin(): Promise<string> {
+function readPushStdin(fromGitHook: boolean): Promise<string> {
   if (!fromGitHook || process.stdin.isTTY) return Promise.resolve('')
   return new Promise((resolveStdin) => {
     const chunks: Buffer[] = []
@@ -60,145 +51,166 @@ function readPushStdin(): Promise<string> {
   })
 }
 
-function diffFiles(range: string): string[] {
-  const output = git(['diff', '--name-only', range])
-  if (!output) return []
-  return output
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map(normalizeRepoPath)
+function diffFiles(rootDir: string, range: string): string[] | null {
+  const output = gitRaw(rootDir, ['diff', '--name-only', '--no-renames', '-z', range])
+  if (output === null) return null
+  return parseNullSeparatedPaths(output)
 }
 
-function defaultBaseRef(): string | null {
+function diffTreeFiles(rootDir: string, commitSha: string): string[] | null {
+  const output = gitRaw(rootDir, [
+    'diff-tree',
+    '--no-commit-id',
+    '--name-only',
+    '--no-renames',
+    '--root',
+    '-r',
+    '-z',
+    commitSha
+  ])
+  if (output === null) return null
+  return parseNullSeparatedPaths(output)
+}
+
+function defaultBaseRef(rootDir: string): string | null {
   for (const candidate of ['@{u}', 'origin/dev', 'origin/main', 'dev', 'main']) {
-    if (git(['rev-parse', '--verify', '--quiet', candidate])) return candidate
+    if (gitTrimmed(rootDir, ['rev-parse', '--verify', '--quiet', candidate])) return candidate
   }
   return null
 }
 
-async function detectChangedFiles(): Promise<{ files: string[]; deleteOnlyPush: boolean }> {
-  const stdin = await readPushStdin()
+export function detectPushChanges(
+  rootDir: string,
+  options: { fromGitHook: boolean; stdin: string }
+): PushChangeDetection {
   const changed = new Set<string>()
-  let sawPushRef = false
-  let sawNonDeleteRef = false
 
-  if (stdin) {
-    for (const line of stdin.split(/\r?\n/)) {
-      const parts = line.trim().split(/\s+/)
-      if (parts.length < 4) continue
-      sawPushRef = true
+  if (options.fromGitHook) {
+    const lines = options.stdin
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+
+    if (lines.length === 0) {
+      return {
+        status: 'fallback',
+        reason: 'could not read pushed refs from hook stdin'
+      }
+    }
+
+    let sawNonDeleteRef = false
+    for (const line of lines) {
+      const parts = line.split(/\s+/)
+      if (parts.length < 4) {
+        return {
+          status: 'fallback',
+          reason: `malformed push ref update: "${line}"`
+        }
+      }
       const [, localSha, , remoteSha] = parts
       if (localSha === ZERO_SHA) continue
       sawNonDeleteRef = true
 
-      if (remoteSha !== ZERO_SHA && git(['cat-file', '-e', `${remoteSha}^{commit}`]) !== null) {
-        for (const file of diffFiles(`${remoteSha}..${localSha}`)) changed.add(file)
+      if (
+        remoteSha !== ZERO_SHA &&
+        gitRaw(rootDir, ['cat-file', '-e', `${remoteSha}^{commit}`]) !== null
+      ) {
+        const files = diffFiles(rootDir, `${remoteSha}..${localSha}`)
+        if (files === null) {
+          return {
+            status: 'fallback',
+            reason: `could not diff ${remoteSha}..${localSha}`
+          }
+        }
+        for (const file of files) changed.add(file)
         continue
       }
 
-      const base = defaultBaseRef()
-      const mergeBase = base ? git(['merge-base', base, localSha]) : null
+      const base = defaultBaseRef(rootDir)
+      const mergeBase = base ? gitTrimmed(rootDir, ['merge-base', base, localSha]) : null
       if (mergeBase) {
-        for (const file of diffFiles(`${mergeBase}..${localSha}`)) changed.add(file)
-      } else {
-        const output = git(['diff-tree', '--no-commit-id', '--name-only', '-r', localSha])
-        if (output) {
-          for (const file of output.split(/\r?\n/).filter(Boolean))
-            changed.add(normalizeRepoPath(file))
+        const files = diffFiles(rootDir, `${mergeBase}..${localSha}`)
+        if (files === null) {
+          return {
+            status: 'fallback',
+            reason: `could not diff ${mergeBase}..${localSha}`
+          }
         }
+        for (const file of files) changed.add(file)
+      } else {
+        const commitCount = gitTrimmed(rootDir, ['rev-list', '--count', localSha])
+        if (commitCount !== '1') {
+          return {
+            status: 'fallback',
+            reason: `could not determine base ref for push to ${localSha}`
+          }
+        }
+        const files = diffTreeFiles(rootDir, localSha)
+        if (files === null) {
+          return {
+            status: 'fallback',
+            reason: `could not inspect commit ${localSha}`
+          }
+        }
+        for (const file of files) changed.add(file)
       }
     }
-    if (sawPushRef && !sawNonDeleteRef) return { files: [], deleteOnlyPush: true }
-    return { files: [...changed].sort(), deleteOnlyPush: false }
+
+    if (!sawNonDeleteRef) return { status: 'delete-only' }
+    return { status: 'ok', files: [...changed].sort() }
   }
 
   // Manual invocation (e.g. `pnpm check:push`) without Git stdin.
-  const base = defaultBaseRef()
+  const base = defaultBaseRef(rootDir)
+  let resolvedRange = false
   if (base) {
-    const mergeBase = git(['merge-base', base, 'HEAD'])
+    const mergeBase = gitTrimmed(rootDir, ['merge-base', base, 'HEAD'])
     if (mergeBase) {
-      for (const file of diffFiles(`${mergeBase}..HEAD`)) changed.add(file)
+      const files = diffFiles(rootDir, `${mergeBase}..HEAD`)
+      if (files !== null) {
+        resolvedRange = true
+        for (const file of files) changed.add(file)
+      }
     }
   }
-  if (changed.size === 0) {
-    for (const file of diffFiles('HEAD~1..HEAD')) changed.add(file)
-  }
-  return { files: [...changed].sort(), deleteOnlyPush: false }
-}
-
-function runProcess(label: string, command: string, args: string[]): Promise<CommandResult> {
-  const startedAt = performance.now()
-  return new Promise((resolveResult) => {
-    const child = spawn(command, args, {
-      cwd: rootDir,
-      env: process.env,
-      shell: false,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true
-    })
-    const chunks: Buffer[] = []
-    child.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk))
-    child.stderr?.on('data', (chunk: Buffer) => chunks.push(chunk))
-    child.on('error', (error) => {
-      resolveResult({
-        label,
-        exitCode: 1,
-        durationMs: performance.now() - startedAt,
-        output: `${Buffer.concat(chunks).toString('utf8')}\n${error.message}\n`
-      })
-    })
-    child.on('close', (code) => {
-      resolveResult({
-        label,
-        exitCode: code ?? 1,
-        durationMs: performance.now() - startedAt,
-        output: Buffer.concat(chunks).toString('utf8')
-      })
-    })
-  })
-}
-
-function runPnpm(label: string, pnpmArgs: string[]): Promise<CommandResult> {
-  const npmExecPath = process.env.npm_execpath
-  const useNodeExec = Boolean(npmExecPath) && /\.(?:c|m)?js$/i.test(npmExecPath ?? '')
-  if (useNodeExec) return runProcess(label, process.execPath, [npmExecPath!, ...pnpmArgs])
-  if (process.platform === 'win32') {
-    const quoted = pnpmArgs.map((arg) => (/[\s"&|<>^]/.test(arg) ? `"${arg}"` : arg)).join(' ')
-    return runProcess(label, process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `pnpm ${quoted}`])
-  }
-  return runProcess(label, 'pnpm', pnpmArgs)
-}
-
-function reportAndCheck(results: CommandResult[]): void {
-  for (const result of results) {
-    const status = result.exitCode === 0 ? 'PASS' : 'FAIL'
-    console.log(
-      `[pre-push] [${status}] ${result.label} (${(result.durationMs / 1000).toFixed(2)}s)`
-    )
-    if (result.exitCode !== 0 && result.output.trim().length > 0) {
-      process.stderr.write(result.output)
-      if (!result.output.endsWith('\n')) process.stderr.write('\n')
+  if (!resolvedRange || changed.size === 0) {
+    const files = diffFiles(rootDir, 'HEAD~1..HEAD')
+    if (files !== null) {
+      resolvedRange = true
+      for (const file of files) changed.add(file)
     }
   }
-  const failed = results.find((result) => result.exitCode !== 0)
-  if (failed) process.exit(failed.exitCode)
+  if (!resolvedRange) {
+    return { status: 'fallback', reason: 'could not determine changed files from Git history' }
+  }
+  return { status: 'ok', files: [...changed].sort() }
 }
 
 async function main(): Promise<void> {
   const startedAt = performance.now()
+  const rootDir = process.cwd()
+  const fromGitHook = process.argv.includes('--from-git-hook')
 
   if (process.env.CUBIT_FULL_PUSH_CHECK === '1') {
     console.log('[pre-push] CUBIT_FULL_PUSH_CHECK=1 set; running full pnpm check.')
-    reportAndCheck([await runPnpm('check', ['run', 'check'])])
+    reportAndCheck('pre-push', [await runPnpm(rootDir, 'check', ['run', 'check'])])
     return
   }
 
-  const { files: changedFiles, deleteOnlyPush } = await detectChangedFiles()
-  if (deleteOnlyPush) {
+  const stdin = await readPushStdin(fromGitHook)
+  const detection = detectPushChanges(rootDir, { fromGitHook, stdin })
+  if (detection.status === 'delete-only') {
     console.log('[pre-push] Branch deletion push; skipping checks.')
     return
   }
+  if (detection.status === 'fallback') {
+    console.log(`[pre-push] Falling back to full pnpm check (${detection.reason}).`)
+    reportAndCheck('pre-push', [await runPnpm(rootDir, 'check', ['run', 'check'])])
+    console.log(`[pre-push] Passed in ${((performance.now() - startedAt) / 1000).toFixed(2)}s.`)
+    return
+  }
+
+  const changedFiles = detection.files
   if (changedFiles.length === 0) {
     console.log('[pre-push] No new file changes to verify; skipping checks.')
     return
@@ -210,8 +222,15 @@ async function main(): Promise<void> {
       `[pre-push] Docs-only changes (${changedFiles.length} file(s)); checking formatting only (CI validates PRs).`
     )
     if (existing.length > 0) {
-      reportAndCheck([
-        await runPnpm('prettier', ['exec', 'prettier', '--check', '--ignore-unknown', ...existing])
+      reportAndCheck('pre-push', [
+        await runPnpm(rootDir, 'prettier', [
+          'exec',
+          'prettier',
+          '--check',
+          '--ignore-unknown',
+          '--',
+          ...existing
+        ])
       ])
     }
     console.log(`[pre-push] Passed in ${((performance.now() - startedAt) / 1000).toFixed(2)}s.`)
@@ -233,18 +252,18 @@ async function main(): Promise<void> {
   }
 
   const staticTasks: Promise<CommandResult>[] = [
-    runPnpm('format:check', ['run', 'format:check']),
-    runPnpm('lint', ['run', 'lint']),
-    runPnpm('typecheck', ['run', 'typecheck'])
+    runPnpm(rootDir, 'format:check', ['run', 'format:check']),
+    runPnpm(rootDir, 'lint', ['run', 'lint']),
+    runPnpm(rootDir, 'typecheck', ['run', 'typecheck'])
   ]
-  if (checkCompiler) staticTasks.push(runPnpm('perf:compiler', ['run', 'perf:compiler']))
+  if (checkCompiler) staticTasks.push(runPnpm(rootDir, 'perf:compiler', ['run', 'perf:compiler']))
 
-  reportAndCheck(await Promise.all(staticTasks))
+  reportAndCheck('pre-push', await Promise.all(staticTasks))
 
   const testTasks: Promise<CommandResult>[] = []
   if (plan.nodeTests.length > 0) {
     testTasks.push(
-      runProcess(`node:test (${plan.nodeTests.length} file(s))`, process.execPath, [
+      runProcess(rootDir, `node:test (${plan.nodeTests.length} file(s))`, process.execPath, [
         '--require',
         './tests/support/canonicalTemp.cjs',
         '--test',
@@ -254,7 +273,7 @@ async function main(): Promise<void> {
   }
   if (plan.jestSuites.length > 0) {
     testTasks.push(
-      runPnpm(`jest (${plan.jestSuites.length} suite(s))`, [
+      runPnpm(rootDir, `jest (${plan.jestSuites.length} suite(s))`, [
         'exec',
         'jest',
         '--maxWorkers=50%',
@@ -266,10 +285,12 @@ async function main(): Promise<void> {
   }
 
   if (testTasks.length > 0) {
-    reportAndCheck(await Promise.all(testTasks))
+    reportAndCheck('pre-push', await Promise.all(testTasks))
   }
 
   console.log(`[pre-push] Passed in ${((performance.now() - startedAt) / 1000).toFixed(2)}s.`)
 }
 
-void main()
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  void main()
+}

@@ -131,7 +131,7 @@ export function antigravityEnvironment(homeDirectory: string | null): NodeJS.Pro
     ...providerEnvironment(),
     ...Object.fromEntries(
       Object.entries(process.env).filter(([name]) =>
-        /^(gemini_api_key|google_api_key|google_application_credentials|google_cloud_.*|google_genai_use_vertexai|gcloud_project|cloudsdk_core_project|ssh_connection)$/i.test(
+        /^(gemini_api_key|google_api_key|google_application_credentials|google_cloud_.*|google_genai_use_vertexai|gcloud_project|cloudsdk_core_project|ssh_connection|agy_cli_auto_compact_override)$/i.test(
           name
         )
       )
@@ -146,6 +146,11 @@ export function antigravityEnvironment(homeDirectory: string | null): NodeJS.Pro
 export function openCodeEnvironment(): NodeJS.ProcessEnv {
   return {
     ...providerEnvironment(),
+    ...Object.fromEntries(
+      Object.entries(process.env).filter(([name]) =>
+        /^(opencode_config|opencode_config_dir)$/i.test(name)
+      )
+    ),
     OPENCODE_CONFIG_CONTENT: JSON.stringify({
       permission: { edit: 'ask', bash: 'ask', webfetch: 'ask', external_directory: 'ask' }
     })

@@ -1,7 +1,7 @@
 import { IconButton } from '../IconButton'
 import { ActionIcon, Anchor, Button, Group, Loader, Stack, Text } from '@mantine/core'
 import { BookmarkSimpleIcon, CopyIcon, PaperclipIcon } from '@phosphor-icons/react'
-import { memo, useEffect, useState } from 'react'
+import { memo, useEffect, useRef, useState, type RefObject } from 'react'
 import {
   isConversationTurnActive,
   type Conversation,
@@ -17,7 +17,9 @@ import { AssistantMarkdown } from '../AssistantMarkdown'
 import { StreamingMarkdown } from '../StreamingMarkdown'
 import { buttonClass } from '../controlClasses'
 import { DiffCounts } from '../DiffCounts'
-import { ConversationActivityTimeline } from './ConversationActivityTimeline'
+import { usePlaceRequest } from '../navigation/placeContext'
+import { usePlaceTarget } from '../navigation/usePlaceTarget'
+import { ConversationActivityTimeline, type ActivityOwner } from './ConversationActivityTimeline'
 import { ConversationMethod } from './ConversationMethod'
 
 function TurnPrompt({ turn }: { turn: ConversationTurn }): React.JSX.Element {
@@ -166,25 +168,51 @@ function TurnTimer({
   )
 }
 
+/** The activity of the Turn that a place is opening. */
+function useRequestedActivity({ conversationId, turnId }: ActivityOwner): string | undefined {
+  const place = usePlaceRequest(
+    (place) =>
+      (place.kind === 'activity' || place.kind === 'request') &&
+      place.conversationId === conversationId &&
+      place.turnId === turnId
+  )?.place
+  return place && 'activityId' in place ? place.activityId : undefined
+}
+
 function CompletedTurnActivity({
   activities,
+  owner,
+  requestedId,
   elapsedLabel,
   onPermission
 }: {
+  owner: ActivityOwner
+  requestedId?: string
   activities: ConversationTurn['activities']
   elapsedLabel: string
   onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
 }): React.JSX.Element {
   const [expanded, setExpanded] = useState(false)
+  const details = useRef<HTMLDetailsElement>(null)
+  const requested = activities.some(({ id }) => id === requestedId)
+  // The activities are drawn only while the section is open.
+  useEffect(() => {
+    if (requested && details.current) details.current.open = true
+  }, [requested])
   return (
     <details
+      ref={details}
       className="my-2 text-sm text-foreground-secondary"
       onToggle={(event) => setExpanded(event.currentTarget.open)}
     >
       <summary className="cursor-pointer">Worked for {elapsedLabel}</summary>
       {expanded &&
         (activities.length > 0 ? (
-          <ConversationActivityTimeline activities={activities} onPermission={onPermission} />
+          <ConversationActivityTimeline
+            activities={activities}
+            owner={owner}
+            onPermission={onPermission}
+          />
         ) : (
           <Text size="sm">No activity</Text>
         ))}
@@ -194,11 +222,13 @@ function CompletedTurnActivity({
 
 function TurnActivity({
   turn,
+  conversationId,
   active,
   startedAt,
   onPermission
 }: {
   turn: ConversationTurn
+  conversationId: string
   active: boolean
   startedAt: string
   onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
@@ -210,20 +240,35 @@ function TurnActivity({
         ? { ...activity, detail: '' }
         : activity
     )
+  const owner = { conversationId, turnId: turn.id }
+  const requestedId = useRequestedActivity(owner)
+  const shown = active ? activities.filter(({ status }) => status === 'pending') : activities
+  // Reasoning and the finished steps of a working Turn are not drawn, so the whole section stands
+  // in for them.
+  const hiddenId = shown.some(({ id }) => id === requestedId) ? undefined : requestedId
+  const section = usePlaceTarget<HTMLDivElement>({
+    kind: 'activity',
+    ...owner,
+    activityId: hiddenId ?? ''
+  })
   if (!active) {
     const { label } = formatElapsed(startedAt, Date.parse(turn.updatedAt))
     return (
-      <CompletedTurnActivity
-        activities={activities}
-        elapsedLabel={label}
-        onPermission={onPermission}
-      />
+      <div ref={section}>
+        <CompletedTurnActivity
+          activities={shown}
+          owner={owner}
+          requestedId={requestedId}
+          elapsedLabel={label}
+          onPermission={onPermission}
+        />
+      </div>
     )
   }
   const status =
     turn.activities.findLast(({ status }) => status === 'inProgress')?.title ?? 'Thinking...'
   return (
-    <>
+    <div ref={section}>
       <TurnTimer startedAt={startedAt} starting={turn.status === 'starting'} />
       {turn.status !== 'starting' && (
         <Text className="animate-pulse text-foreground-secondary" size="sm">
@@ -232,10 +277,11 @@ function TurnActivity({
       )}
       <ConversationActivityTimeline
         allowForRun={Boolean(turn.runId)}
-        activities={activities.filter(({ status }) => status === 'pending')}
+        activities={shown}
+        owner={owner}
         onPermission={onPermission}
       />
-    </>
+    </div>
   )
 }
 
@@ -305,6 +351,27 @@ function TurnResponse({
   )
 }
 
+/** Connects the prompt or the response, each drawn for every message of its role in the Turn. */
+function useMessageTarget(
+  conversationId: string,
+  turn: ConversationTurn,
+  role: 'user' | 'assistant'
+): RefObject<HTMLDivElement | null> {
+  const place = usePlaceRequest(
+    (place) =>
+      place.kind === 'message' &&
+      place.conversationId === conversationId &&
+      place.turnId === turn.id &&
+      turn.messages.some((message) => message.id === place.messageId && message.role === role)
+  )?.place
+  return usePlaceTarget({
+    kind: 'message',
+    conversationId,
+    turnId: turn.id,
+    messageId: place?.kind === 'message' ? place.messageId : ''
+  })
+}
+
 /** One prompt with the activity and response that followed it. */
 export const TurnView = memo(function TurnView({
   onPermission,
@@ -316,10 +383,8 @@ export const TurnView = memo(function TurnView({
   hasWorkItem,
   conversationId,
   streamRevision,
-  onSaveFinding,
-  sourceMessageId
+  onSaveFinding
 }: {
-  sourceMessageId?: string
   onSaveFinding?: (turn: ConversationTurn) => void
   onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
   onOpenDiff: (diff: string, file?: string) => void
@@ -334,15 +399,13 @@ export const TurnView = memo(function TurnView({
   hasWorkItem: boolean
 }): React.JSX.Element {
   const active = isConversationTurnActive(turn)
-  const sourceRole = turn.messages.find((message) => message.id === sourceMessageId)?.role
+  const prompt = useMessageTarget(conversationId, turn, 'user')
+  const response = useMessageTarget(conversationId, turn, 'assistant')
   const startedAt = (turn.status === 'starting' && sentAt) || turn.createdAt
   return (
     <Stack gap="md">
       <div className="group ml-auto max-w-[85%]">
-        <div
-          data-source-message={sourceRole === 'user' ? sourceMessageId : undefined}
-          className={`rounded-xl surface-secondary px-4 py-3 text-left ${sourceRole === 'user' ? 'ring-1 ring-foreground-secondary' : ''}`}
-        >
+        <div ref={prompt} className="rounded-xl surface-secondary px-4 py-3 text-left">
           <TurnPrompt turn={turn} />
         </div>
         {turn.attachmentNames.length > 0 && (
@@ -373,16 +436,14 @@ export const TurnView = memo(function TurnView({
           />
         )}
       </div>
-      <div
-        className={`group rounded-sm ${sourceRole === 'assistant' ? 'ring-1 ring-foreground-secondary' : ''}`}
-        data-source-message={sourceRole === 'assistant' ? sourceMessageId : undefined}
-      >
+      <div className="group rounded-sm" ref={response}>
         <ConversationMethod method={turn.method} />
         <TurnActivity
           active={active}
           startedAt={startedAt}
           onPermission={onPermission}
           turn={turn}
+          conversationId={conversationId}
         />
         <TurnResponse
           onSaveFinding={onSaveFinding}

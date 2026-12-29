@@ -240,7 +240,7 @@ export class ImplementationWorkflow {
     const { projectId, title } = planning.projection()
     const runId = randomUUID()
     return runs.claimFor(runId, async () => {
-      const cwd = await dependencies.prepareWorkItemDirectory(workItemId)
+      const cwd = await dependencies.prepareWorkItemDirectory(workItemId, target)
       const { executionInput } = await store.item(workItemId)
       const method = await methods.prepare(planning, {
         cwd,
@@ -400,7 +400,8 @@ export class ImplementationWorkflow {
     run: Run,
     prompt: string
   ): Promise<void> {
-    const { methods, diffs, dependencies } = this.context
+    const { models, methods, diffs, dependencies } = this.context
+    const capabilities = models.find(run.profile.target)?.capabilities
     const readSkills = methods.skillsReader(session, cwd, run.profile.target)
     const method = await methods.prepare(session, {
       cwd,
@@ -421,7 +422,8 @@ export class ImplementationWorkflow {
       run: { id: run.id, target: run.profile.target },
       ...methods.turnOptions(session, method, readSkills),
       executionInput: run.executionInput,
-      developerInstructions: implementationConversationInstructions
+      developerInstructions: implementationConversationInstructions,
+      contextTokens: capabilities?.configuredContextTokens ?? capabilities?.maxContextTokens
     })
     diffs.track(session, cwd, before)
   }

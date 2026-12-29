@@ -28,6 +28,8 @@ export interface TurnRequest {
   singleTurn?: boolean
   planningIsAbsurd?: boolean
   developerInstructions?: string
+  /** Optional catalog context limit fallback when the runtime reports neither max nor configured. */
+  contextTokens?: number | null
   promptOrigin?: 'injected'
   attachments?: ConversationAttachment[]
   attachmentPolicy?: AttachmentPolicy
