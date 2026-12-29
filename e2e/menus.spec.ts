@@ -649,7 +649,9 @@ test('Window menu lists all windows, focuses and restores them, tracks renames a
     .toContain('Review renamed')
   await openWindowMenu(page)
   await expect(page.getByRole('menuitem', { name: 'Review renamed', exact: true })).toBeVisible()
-  await page.keyboard.press('Escape')
+  // Escape from inside the menu: focus may not have moved off the Window button yet.
+  await page.getByRole('menuitem', { name: 'Review renamed', exact: true }).press('Escape')
+  await expect(page.getByRole('menu')).toHaveCount(0)
 
   // Closing Logs removes it from the Window menu in remaining windows.
   await app!.evaluate(({ BrowserWindow }) =>
