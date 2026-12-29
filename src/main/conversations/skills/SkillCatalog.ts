@@ -22,6 +22,8 @@ export class SkillCatalog {
   private readonly entries = new Map<string, CatalogEntry>()
   private readonly tools = new WeakMap<InstalledSkill[], string[]>()
   private readonly watched = new WeakSet<Runtime>()
+  /** Changes announced while a new entry is still being read must also refresh that entry. */
+  private revision = 0
   /** Whether skills changed since the last reload of every entry began. */
   private outdated = false
   private reloading = false
@@ -60,8 +62,10 @@ export class SkillCatalog {
     ])
     const known = this.entries.get(key)
     if (known && !options.reload) return known.skills
+    const revision = this.revision
     const skills = await this.read(target, directory, options.reload ?? false)
     this.entries.set(key, { scopeId, directory, skills, target })
+    if (revision !== this.revision) void this.reloadAll()
     return skills
   }
 
@@ -89,6 +93,7 @@ export class SkillCatalog {
         message.method !== 'skills/changed'
       )
         return false
+      this.revision++
       void this.reloadAll()
       return true
     })

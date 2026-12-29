@@ -25,7 +25,7 @@ interface CatalogFixture {
 }
 
 /** A catalog whose scopes are named `<directory>:<name>`. */
-function catalogFixture(): CatalogFixture {
+function catalogFixture(supportsDelegation = async (): Promise<boolean> => true): CatalogFixture {
   const listeners: RuntimeMessageListener[] = []
   const listed: string[] = []
   const events: ConversationSkillsEvent[] = []
@@ -37,7 +37,7 @@ function catalogFixture(): CatalogFixture {
       listeners.push(listener)
       return () => {}
     },
-    supportsDelegation: async () => true,
+    supportsDelegation,
     listSkills: async (cwd: string) => {
       listed.push(cwd)
       mostListing = Math.max(mostListing, ++listing)
@@ -65,6 +65,27 @@ function catalogFixture(): CatalogFixture {
     announce: () => listeners.forEach((listener) => listener({ method: 'skills/changed' }))
   }
 }
+
+test('a change announced before the first load is cached still refreshes that scope', async () => {
+  const checking = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const { catalog, listed, changed, events, announce } = catalogFixture(async () => {
+    checking.resolve()
+    await release.promise
+    return true
+  })
+  const loading = catalog.load('a:1', target)
+  await checking.promise
+  announce()
+  release.resolve()
+  await loading
+  await waitFor(() => changed.length === 1)
+  assert.deepEqual(listed, ['a', 'a'])
+  assert.deepEqual(
+    events.map(({ scopeId }) => scopeId),
+    ['a:1']
+  )
+})
 
 test('changed skills are read once per directory and target, for every scope that uses them', async () => {
   const { catalog, listed, events, changed, announce } = catalogFixture()
