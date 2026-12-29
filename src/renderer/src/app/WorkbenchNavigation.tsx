@@ -56,6 +56,7 @@ export function WorkbenchNavigation({
           tabs.open({ kind: 'conversation', entityId: id, projectId }, permanent)
         }
         onOpenInbox={(permanent) => tabs.open({ kind: 'inbox' }, permanent)}
+        onOpenTab={(content, permanent) => tabs.open(content, permanent)}
         onOpenProject={({ id }, permanent) =>
           tabs.open({ kind: 'project', entityId: id }, permanent)
         }
