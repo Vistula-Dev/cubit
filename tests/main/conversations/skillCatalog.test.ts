@@ -25,7 +25,10 @@ interface CatalogFixture {
 }
 
 /** A catalog whose scopes are named `<directory>:<name>`. */
-function catalogFixture(supportsDelegation = async (): Promise<boolean> => true): CatalogFixture {
+function catalogFixture(
+  supportsDelegation = async (): Promise<boolean> => true,
+  onFirstList?: () => void
+): CatalogFixture {
   const listeners: RuntimeMessageListener[] = []
   const listed: string[] = []
   const events: ConversationSkillsEvent[] = []
@@ -40,6 +43,7 @@ function catalogFixture(supportsDelegation = async (): Promise<boolean> => true)
     supportsDelegation,
     listSkills: async (cwd: string) => {
       listed.push(cwd)
+      if (listed.length === 1) onFirstList?.()
       mostListing = Math.max(mostListing, ++listing)
       await delay(5)
       listing--
@@ -126,4 +130,15 @@ test('a scope that is forgotten during a reload stays forgotten', async () => {
   await waitFor(() => changed.length > 0)
   await delay(30)
   assert.deepEqual([changed, events.map(({ scopeId }) => scopeId)], [['a:2'], ['a:2']])
+})
+
+test('a change during the initial read refreshes the newly loaded scope', async () => {
+  const fixture = catalogFixture(undefined, () => fixture.announce())
+  await fixture.catalog.load('a:1', target)
+  await waitFor(() => fixture.changed.length > 0)
+  assert.deepEqual(fixture.listed, ['a', 'a'])
+  assert.deepEqual(
+    fixture.events.map((event) => event.scopeId),
+    ['a:1']
+  )
 })

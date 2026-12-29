@@ -20,7 +20,7 @@ import {
 
 type SessionDependencies = Pick<
   ConversationDependencies,
-  'defaultTarget' | 'emit' | 'emitStream' | 'persistence'
+  'activeWorkChanged' | 'defaultTarget' | 'emit' | 'emitStream' | 'persistence'
 >
 
 export interface SessionHooks {
@@ -92,6 +92,8 @@ export class ConversationSessions {
     return new RuntimeConversation(
       projectId,
       async (conversation, change) => {
+        // A Turn also ends when its result cannot be saved.
+        this.dependencies.activeWorkChanged()
         if (change !== 'activity') {
           if (change === 'checkpoint') await this.save(conversation, { coalesce: true })
           else await this.save(conversation)

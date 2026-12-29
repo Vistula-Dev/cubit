@@ -7,6 +7,7 @@ import { SavedState } from '../../../src/main/persistence/SavedState.ts'
 import { newRun, WorkItemRuns } from '../../../src/main/workItems/WorkItemRuns.ts'
 import { workItemSchema, type WorkItemData } from '../../../src/shared/projects.ts'
 import type { Run } from '../../../src/shared/workItems/runs.ts'
+import type { TurnEnd } from '../../../src/shared/conversations.ts'
 import { createWorkItemTimelineEntry } from '../../../src/shared/workItems/workItemTimeline.ts'
 import {
   removeTemporaryPersistence,
@@ -54,6 +55,7 @@ async function activeRun(): Promise<RunFixture> {
   const announced = new Promise<string>((resolve) => (announce = resolve))
   const runs = new WorkItemRuns(store, {
     claim: () => {},
+    describe: () => {},
     release: (runId) => released.push(runId),
     changed: async (workItemId) => announce(workItemId)
   })
@@ -68,6 +70,7 @@ test('a Run that cannot start gives up its slot even when the failure cannot be 
   } as unknown as PersistenceService
   const runs = new WorkItemRuns(new SavedState(persistence), {
     claim: () => {},
+    describe: () => {},
     release: (runId) => released.push(runId),
     changed: async () => {}
   })
@@ -105,12 +108,12 @@ test('continuing a Run fails it only once its Turn was attempted', async () => {
 test('the wall-clock limit stops a Turn that is still running', async (t) => {
   const { runs, run, workItemId, released } = await activeRun()
   t.mock.timers.enable({ apis: ['setTimeout'] })
-  const stop = t.mock.fn<(error?: unknown) => Promise<void>>(async () => {})
+  const stop = t.mock.fn<(endedBy?: TurnEnd, error?: unknown) => Promise<void>>(async () => {})
   runs.startDeadline({ active: true, stop }, workItemId, run)
   t.mock.timers.tick(run.profile.executionLimits.wallClockMinutes * 60_000 - 1)
   assert.equal(stop.mock.callCount(), 0)
   t.mock.timers.tick(1)
-  assert.deepEqual(stop.mock.calls[0].arguments, [limitMessage])
+  assert.deepEqual(stop.mock.calls[0].arguments, ['timeLimit', limitMessage])
   await new Promise(setImmediate)
   assert.deepEqual(released, [run.id])
 })

@@ -11,21 +11,36 @@ export function isPlanningConversation({ purpose }: Pick<ConversationRecord, 'pu
   return purpose !== 'implementation' && purpose !== 'review'
 }
 
-/** Marks a Turn that was running when the application closed as interrupted. */
+/**
+ * Marks a Turn that was still running in the saved state as interrupted. Quitting saves how each
+ * Turn ended, so only an unexpected end of the application leaves one.
+ */
 export function recoverRecord(record: ConversationRecord): ConversationRecord {
   const turn = record.turns.at(-1)
   if (!turn || !isConversationTurnActive(turn)) return record
   const updatedAt = new Date().toISOString()
-  const error = 'Conversation Turn interrupted by application restart.'
+  // Discussions, which have no Project, and Planning never write files.
+  const readOnly =
+    record.projectId === null || (record.workItemId !== null && isPlanningConversation(record))
   return {
     ...record,
     turns: record.turns.map((candidate) =>
       candidate.id === turn.id
-        ? { ...candidate, status: 'interrupted', error, updatedAt }
+        ? {
+            ...candidate,
+            status: 'interrupted',
+            endedBy: 'crash',
+            ...(readOnly ? { diff: '' } : {}),
+            activities: candidate.activities.map((activity) =>
+              activity.status === 'pending'
+                ? { ...activity, status: 'expired', updatedAt }
+                : activity
+            ),
+            updatedAt
+          }
         : candidate
     ),
     status: 'interrupted',
-    error,
     updatedAt
   }
 }
@@ -73,7 +88,8 @@ function toTurnRecord(turn: ConversationTurn): ConversationTurnRecord {
     ...(turn.implementationPlan ? { implementationPlan: turn.implementationPlan } : {}),
     ...(turn.method ? { method: turn.method } : {}),
     ...(turn.executionInput ? { executionInput: turn.executionInput } : {}),
-    ...(turn.diff ? { diff: turn.diff } : {}),
+    ...(turn.endedBy ? { endedBy: turn.endedBy } : {}),
+    ...(turn.diff !== undefined ? { diff: turn.diff } : {}),
     createdAt: turn.createdAt,
     updatedAt: turn.updatedAt
   }

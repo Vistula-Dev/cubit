@@ -7,7 +7,9 @@ import {
   attachmentMaxFiles,
   attachmentMaxImageBytes
 } from './attachmentPolicy.ts'
+import { contextChipMaxCount, contextChipSchema } from './contextChips.ts'
 import { activityStatusSchema, runSchema } from './workItems/runs.ts'
+import { savedVersionSchema } from './workItems/savedVersions.ts'
 import { implementationPlanSchema } from './workItems/implementationPlan.ts'
 import {
   installedSkillSchema,
@@ -30,6 +32,7 @@ export const conversationMessageSchema = z
     id,
     role: z.enum(['user', 'assistant']),
     content: z.string().max(conversationTextMax),
+    context: z.array(contextChipSchema).max(contextChipMaxCount).optional(),
     createdAt: timestamp
   })
   .strict()
@@ -99,8 +102,13 @@ const sendOptions = {
   permission: conversationPermissionSchema.optional(),
   branch: z.string().min(1).max(4096).optional(),
   confirmUnownedBranch: z.boolean().optional(),
-  attachments: z.array(conversationAttachmentSchema).max(attachmentMaxFiles).optional()
+  attachments: z.array(conversationAttachmentSchema).max(attachmentMaxFiles).optional(),
+  context: z.array(contextChipSchema).max(contextChipMaxCount).optional()
 }
+
+/** What ended a Turn that did not finish. A crash is an unexpected end of Cubit itself. */
+export const turnEndSchema = z.enum(['user', 'quit', 'restart', 'timeLimit', 'crash'])
+export type TurnEnd = z.infer<typeof turnEndSchema>
 
 export const conversationTurnRecordSchema = z
   .object({
@@ -113,6 +121,9 @@ export const conversationTurnRecordSchema = z
     attachmentMimeTypes: z.array(z.string().max(100)).default([]),
     status: z.enum(['starting', 'active', 'completed', 'interrupted', 'failed']),
     error: z.string().max(300).nullable(),
+    /** Missing for a Turn that finished or failed by itself. */
+    endedBy: turnEndSchema.optional(),
+    /** Empty if no files changed, and missing while that is unknown. */
     diff: z.string().max(10_000_000).optional(),
     implementationPlan: implementationPlanSchema.optional(),
     method: skillMethodSchema.optional(),
@@ -364,6 +375,7 @@ export const conversationRequestSchema = z.union([
   z.object({ action: z.literal('applyReviewChanges'), conversationId: id, prompt }).strict(),
   z.object({ action: z.literal('implementationChanges'), conversationId: id }).strict(),
   z.object({ action: z.literal('implementationStatus'), conversationId: id }).strict(),
+  z.object({ action: z.literal('saveVersion'), conversationId: id }).strict(),
   z.object({ action: z.literal('promote'), conversationId: id, turnId: id }).strict(),
   z
     .object({
@@ -438,7 +450,16 @@ const conversationReplies = {
     gitContext: { gitContext: conversationGitContextSchema },
     acceptPlan: { ...openConversation, implementationTargetRequired: z.boolean() },
     implementationChanges: { diff: z.string().max(10_000_000), hasChanges: z.boolean() },
-    implementationStatus: { hasChanges: z.boolean(), hasDiff: z.boolean() },
+    implementationStatus: {
+      hasChanges: z.boolean(),
+      hasDiff: z.boolean(),
+      hasUnsavedChanges: z.boolean()
+    },
+    saveVersion: {
+      saved: savedVersionSchema.optional(),
+      notSaved: z.string().min(1).max(10_000).optional(),
+      output: z.string().max(1_000_000).optional()
+    },
     generateReviewChanges: { implementationChangePrompt: prompt },
     read: { conversation: conversationSchema.nullable() },
     startPlanning: openConversation,

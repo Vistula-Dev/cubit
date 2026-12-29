@@ -17,7 +17,8 @@ export function useSettingsState(): SettingsContextValue {
     ok: true,
     settings: defaultSettings,
     text: '',
-    path: ''
+    path: '',
+    unknownKeys: []
   })
   const [loaded, setLoaded] = useState(false)
   const request = (input: SettingsRequest): Promise<SettingsReply> =>

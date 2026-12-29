@@ -19,6 +19,7 @@ import {
 import { useState } from 'react'
 import type { BreakdownContent, TicketProposal } from '../../../../shared/ideas/ideaDelivery'
 import type { SpecificationRevision } from '../../../../shared/ideas/ideas'
+import { formatRequirementLabel } from '../../../../shared/ideas/specificationIds'
 import { IconButton } from '../IconButton'
 import { buttonClass, inputClasses } from '../controlClasses'
 
@@ -97,7 +98,10 @@ function TicketReferences({
       <References
         label="Requirement references"
         name={`${ticket.id}:requirements`}
-        options={revision.content.requirements}
+        options={revision.content.requirements.map((requirement) => ({
+          id: requirement.id,
+          text: formatRequirementLabel(requirement)
+        }))}
         selected={ticket.requirementIds}
         editing={editing}
         onChange={onChange}
@@ -406,7 +410,7 @@ export function BreakdownCoverage({
       {revision.content.requirements.map((requirement) => (
         <RequirementCoverage
           key={requirement.id}
-          requirement={requirement}
+          requirement={{ id: requirement.id, text: formatRequirementLabel(requirement) }}
           content={content}
           editing={editing}
           onChange={onChange}

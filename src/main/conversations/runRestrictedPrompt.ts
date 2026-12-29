@@ -21,8 +21,8 @@ export interface RestrictedPrompt {
 export async function runRestrictedPrompt(request: RestrictedPrompt): Promise<string> {
   const { projectId, cwd, target, connect, prompt, subject, signal } = request
   const generator = new RuntimeConversation(projectId, () => {}, undefined, target)
-  const cancel = (): void => void generator.stop(`${subject} cancelled.`)
-  const timer = setTimeout(() => void generator.stop(`${subject} timed out.`), 90_000)
+  const cancel = (): void => void generator.stop('user', `${subject} cancelled.`)
+  const timer = setTimeout(() => void generator.stop('timeLimit', `${subject} timed out.`), 90_000)
   timer.unref()
   signal?.addEventListener('abort', cancel, { once: true })
   try {
