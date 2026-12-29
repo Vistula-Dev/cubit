@@ -12,9 +12,7 @@ import {
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ConversationSummary } from '../../../../shared/conversations'
 import type { Project } from '../../../../shared/projects'
-import type { WorkItem } from '../../models/WorkItem'
 import { useSettings } from '../workbench/useSettings'
-import { WorkItemStage } from '../workItems/WorkItemStage'
 import { ConversationStateIcon, SidebarConversationFilter } from './SidebarConversationFilter'
 import { NavigationRow } from './SidebarNavigationRow'
 import {
@@ -32,6 +30,11 @@ import {
 } from './sidebarState'
 import { useExpandedRows, type ExpandedRows } from './useExpandedRows'
 import { useSeenMessages } from './useSeenMessages'
+import { StatusDot } from '../StatusDot'
+import {
+  conversationPurposeColor,
+  workItemConversationPurpose
+} from '../../models/conversationPurpose'
 
 export interface SidebarConversationsProps {
   conversations: ConversationSummary[]
@@ -40,7 +43,6 @@ export interface SidebarConversationsProps {
   onOpenConversation: (conversation: ConversationSummary, permanent?: boolean) => void
   onRenameConversation: (conversation: ConversationSummary) => void
   projects: Project[]
-  workItems: WorkItem[]
 }
 
 function initials(name: string): string {
@@ -199,7 +201,6 @@ interface ConversationRowProps extends ConversationMenuProps {
   project?: Project
   selected: boolean
   seen?: string
-  workItem?: WorkItem
 }
 
 const ConversationRow = memo(function ConversationRow({
@@ -210,11 +211,11 @@ const ConversationRow = memo(function ConversationRow({
   onRename,
   project,
   selected,
-  seen,
-  workItem
+  seen
 }: ConversationRowProps): React.JSX.Element {
   const state = getConversationState(conversation, seen)
   const hasStatus = state.waitingForPermission || state.failed || state.working || state.unread
+  const purpose = workItemConversationPurpose(conversation)
   return (
     <NavigationRow
       content={{
@@ -224,10 +225,16 @@ const ConversationRow = memo(function ConversationRow({
       }}
       depth={grouped ? 2 : 0}
       end={
-        hasStatus || workItem ? (
+        hasStatus || purpose ? (
           <>
             <ConversationStatus state={state} />
-            {workItem && <WorkItemStage workItem={workItem} />}
+            {purpose && (
+              <StatusDot
+                label={purpose}
+                ariaLabel={`Conversation purpose: ${purpose}`}
+                color={conversationPurposeColor(purpose)}
+              />
+            )}
           </>
         ) : undefined
       }
@@ -446,8 +453,7 @@ export function SidebarConversations({
   onDeleteConversation,
   onOpenConversation,
   onRenameConversation,
-  projects,
-  workItems
+  projects
 }: SidebarConversationsProps): React.JSX.Element {
   const actions = useConversationActions({
     onDeleteConversation,
@@ -463,7 +469,6 @@ export function SidebarConversations({
   const sorted = useMemo(() => sortConversations(conversations), [conversations])
   const visible = useMemo(() => filterConversations(sorted, filter, seen), [sorted, filter, seen])
   const projectsById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects])
-  const workItemsById = useMemo(() => new Map(workItems.map((i) => [i.id, i])), [workItems])
   const handleFilter = (next: ConversationFilter | null): void => {
     setFilter(next)
     setFilteredCollapsed([])
@@ -481,7 +486,6 @@ export function SidebarConversations({
       project={projectsById.get(conversation.projectId ?? '')}
       selected={currentConversationId === conversation.id}
       seen={seen[conversation.id]}
-      workItem={workItemsById.get(conversation.workItemId ?? '')}
     />
   )
   return (
