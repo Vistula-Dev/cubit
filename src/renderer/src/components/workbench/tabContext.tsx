@@ -13,6 +13,7 @@ import type { z } from 'zod'
 export interface TabGuard {
   dirty: boolean
   saveLabel?: 'Upload'
+  changeLabels?: string[]
   transferError?: string
   save?: () => Promise<string | null>
   discard: () => void
