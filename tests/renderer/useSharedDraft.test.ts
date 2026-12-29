@@ -122,8 +122,9 @@ test('an edit based on an old revision is refused, and its text stays available'
     const first = openWindow()
     const second = openWindow()
     first.setValue('name', 'First', 'Fix login')
-    second.setValue('name', 'Second', 'Fix login')
     await first.flush()
+    // The second window edits before it receives the first window's revision.
+    second.setValue('name', 'Second', 'Fix login')
     deliver()
     assert.equal(second.read('name'), 'Second')
     await second.flush()

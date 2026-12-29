@@ -61,9 +61,13 @@ function workItemPanes(window: Page): Locator {
 test('two groups share unsaved edits without moving either reader', async () => {
   await createWorkItem('Fix login')
   await page.getByRole('tab', { name: 'Fix login', exact: true }).dblclick()
-  await page
-    .getByRole('textbox', { name: 'Description', exact: true })
-    .fill(Array.from({ length: 60 }, (_, index) => `Step ${index}`).join('\n'))
+  const description = page.getByRole('textbox', { name: 'Description', exact: true })
+  const unsavedLabel = '· Unsaved changes'
+  await description.fill(Array.from({ length: 60 }, (_, index) => `Step ${index}`).join('\n'))
+  await expect(page.getByText(unsavedLabel, { exact: true })).toBeVisible()
+  // Finish saving the setup text before editing another field of the shared draft.
+  await description.blur()
+  await expect(page.getByText(unsavedLabel, { exact: true })).toHaveCount(0)
   await page.keyboard.press('Control+Backslash')
   const panes = workItemPanes(page)
   await expect(panes).toHaveCount(2)
@@ -72,13 +76,15 @@ test('two groups share unsaved edits without moving either reader', async () => 
     pane.getByRole('textbox', { name: 'Name', exact: true })
   const descriptionIn = (pane: Locator): Locator =>
     pane.getByRole('textbox', { name: 'Description', exact: true })
-  const unsavedIn = (pane: Locator): Locator => pane.getByText('· Unsaved changes', { exact: true })
+  const unsavedIn = (pane: Locator): Locator => pane.getByText(unsavedLabel, { exact: true })
   await expect(descriptionIn(right)).toContainText('Step 59')
 
   await nameIn(left).fill('Fix sign-in')
   await expect(nameIn(right)).toHaveValue('Fix sign-in')
   await expect(unsavedIn(left)).toBeVisible()
   await expect(unsavedIn(right)).toBeVisible()
+  await nameIn(left).blur()
+  await expect(panes.getByText(unsavedLabel, { exact: true })).toHaveCount(0)
 
   await right.hover()
   await page.mouse.wheel(0, 400)
