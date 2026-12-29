@@ -40,7 +40,7 @@ import {
   moveKanbanItemOver
 } from '../../models/kanban'
 import type { WorkItem } from '../../models/WorkItem'
-import { useRef, useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { useTabValue } from '../workbench/tabContext'
 
 const savedColumnsSchema = z.array(z.enum(kanbanColumnIds))
@@ -58,6 +58,7 @@ interface KanbanCardProps {
 }
 
 interface WorkItemDetailsProps {
+  actions?: ReactNode
   workItem: WorkItem
 }
 
@@ -80,7 +81,7 @@ interface KanbanDragState {
   sensors: ReturnType<typeof useSensors>
 }
 
-function WorkItemDetails({ workItem }: WorkItemDetailsProps): React.JSX.Element {
+function WorkItemDetails({ actions, workItem }: WorkItemDetailsProps): React.JSX.Element {
   const column = getKanbanColumn(workItem.lifecycleState)
   const badgeColor = column.badgeColor ?? column.color
 
@@ -88,7 +89,7 @@ function WorkItemDetails({ workItem }: WorkItemDetailsProps): React.JSX.Element 
     <Stack gap="xs">
       <Group wrap="nowrap" justify="space-between">
         <Text fw={700}>{workItem.name}</Text>
-        <ArchiveControl item={workItem} menu />
+        {actions}
       </Group>
       <Group gap="xs">
         <Badge style={{ backgroundColor: badgeColor, color: 'var(--color-foreground)' }}>
@@ -107,6 +108,7 @@ function KanbanCard({ onOpenWorkItem, workItem }: KanbanCardProps): React.JSX.El
     id: workItem.id
   })
   const pointerDownAt = useRef<number | undefined>(undefined)
+  const [menuOpened, setMenuOpened] = useState(false)
 
   return (
     <Card
@@ -120,6 +122,10 @@ function KanbanCard({ onOpenWorkItem, workItem }: KanbanCardProps): React.JSX.El
         pointerDownAt.current = undefined
       }}
       onDoubleClick={() => onOpenWorkItem(workItem, true)}
+      onContextMenu={(event) => {
+        event.preventDefault()
+        setMenuOpened(true)
+      }}
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault()
@@ -138,7 +144,12 @@ function KanbanCard({ onOpenWorkItem, workItem }: KanbanCardProps): React.JSX.El
       }}
       withBorder
     >
-      <WorkItemDetails workItem={workItem} />
+      <WorkItemDetails
+        workItem={workItem}
+        actions={
+          <ArchiveControl item={workItem} menu={{ opened: menuOpened, onChange: setMenuOpened }} />
+        }
+      />
     </Card>
   )
 }

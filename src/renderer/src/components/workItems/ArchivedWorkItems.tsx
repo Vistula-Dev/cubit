@@ -30,7 +30,16 @@ export function RestoreButton({ item }: { item: WorkItem }): React.JSX.Element {
   )
 }
 
-function ArchiveMenu({ archive }: { archive: () => void }): React.JSX.Element {
+interface ArchiveMenuState {
+  opened: boolean
+  onChange: (opened: boolean) => void
+}
+
+function ArchiveMenu({
+  archive,
+  opened,
+  onChange
+}: ArchiveMenuState & { archive: () => void }): React.JSX.Element {
   return (
     <div
       onPointerDown={(e) => e.stopPropagation()}
@@ -39,6 +48,8 @@ function ArchiveMenu({ archive }: { archive: () => void }): React.JSX.Element {
       onKeyDown={(e) => e.stopPropagation()}
     >
       <Menu
+        opened={opened}
+        onChange={onChange}
         position="bottom-end"
         classNames={{
           dropdown: '!bg-background !border-foreground-secondary',
@@ -108,7 +119,7 @@ export function ArchiveControl({
   save
 }: {
   item: WorkItem
-  menu?: boolean
+  menu?: ArchiveMenuState
   save?: () => Promise<string | null>
 }): React.JSX.Element {
   const perform = useUndo()
@@ -130,7 +141,7 @@ export function ArchiveControl({
   return (
     <>
       {menu ? (
-        <ArchiveMenu archive={() => void archive()} />
+        <ArchiveMenu {...menu} archive={() => void archive()} />
       ) : (
         <Button className={button} leftSection={<ArchiveIcon />} onClick={() => void archive()}>
           Archive
