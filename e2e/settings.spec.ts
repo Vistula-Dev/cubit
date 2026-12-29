@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
+import { preferenceFields } from '../src/renderer/src/components/settings/preferenceFields'
 import { providerNames } from '../src/shared/providers'
 import { restoreProjectConversation } from './support/restoreProjectConversation'
 import { openPlace } from './support/openPlace'
@@ -18,6 +19,38 @@ test('app windows are granted only the web permissions the interface uses', asyn
     notifications: await Notification.requestPermission()
   }))
   expect(outcome).toEqual({ copied: true, geolocation: 'denied', notifications: 'denied' })
+})
+
+test('grouped settings give each preference one home and link to Git models', async () => {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await expect(modal.locator('[role="tablist"] h2')).toHaveText([
+    'Preferences',
+    'Agents',
+    'Connections',
+    'Cubit'
+  ])
+  const reset = modal.getByRole('button', { name: 'Reset all saved data' })
+  const labels: string[] = []
+  for (const name of ['General', 'Appearance', 'Terminal', 'Agents', 'Git & GitHub']) {
+    await modal.getByRole('tab', { name, exact: true }).click()
+    await expect(reset).toHaveCount(0)
+    labels.push(...(await modal.locator('fieldset > div:first-child label[for]').allTextContents()))
+  }
+  expect(labels.sort()).toEqual(preferenceFields.map((field) => field.label).sort())
+  for (const label of ['Remove agent credits', 'Default pull request target']) {
+    await expect(modal.getByText(label, { exact: true })).toBeVisible()
+  }
+  await modal.getByRole('button', { name: /models in Agents/ }).click()
+  await expect(modal.getByRole('tab', { name: 'Agents', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
+  for (const label of ['Commit message model', 'Pull request summary model']) {
+    await expect(modal.getByText(label, { exact: true })).toBeVisible()
+  }
+  await modal.getByRole('tab', { name: 'Advanced' }).click()
+  await expect(reset).toBeVisible()
 })
 
 test('settings mounts selected controls and caps font results after filtering', async () => {
@@ -182,7 +215,7 @@ test('settings UI and JSON share a local file, recover from invalid external edi
   await expect
     .poll(() => floating.evaluate(() => document.documentElement.style.fontSize))
     .toBe('18px')
-  await modal.getByRole('tab', { name: 'JSON', exact: true }).click()
+  await modal.getByRole('tab', { name: 'Advanced', exact: true }).click()
   const json = modal.getByRole('textbox', { name: 'Settings JSON' })
   document['appearance.fontSize'] = 20
   document['sidebar.groupByProject'] = false
@@ -195,7 +228,7 @@ test('settings UI and JSON share a local file, recover from invalid external edi
   const unsavedJson = JSON.stringify({ ...document, 'terminal.fontSize': 22 })
   await json.fill(unsavedJson)
   await modal.getByRole('tab', { name: 'General', exact: true }).click()
-  await modal.getByRole('tab', { name: 'JSON', exact: true }).click()
+  await modal.getByRole('tab', { name: 'Advanced', exact: true }).click()
   await expect(json).toHaveValue(unsavedJson)
   await writeFile(settingsPath, '{broken')
   await expect(modal.getByRole('alert').first()).toContainText('Invalid settings JSON')
@@ -320,6 +353,10 @@ test('unsaved provider edits survive a search that leaves every category reachab
   await modal.getByRole('tab', { name: 'Providers', exact: true }).click()
   await codex.getByText('Connection settings', { exact: true }).click()
   await executable.fill('unsaved-codex')
+  for (const name of ['General', 'Appearance', 'Terminal', 'Providers']) {
+    await modal.getByRole('tab', { name, exact: true }).click()
+  }
+  await expect(executable).toHaveValue('unsaved-codex')
   await search.fill('UI font size')
   await expect(executable).toHaveCount(0)
   await search.press('Tab')
