@@ -1,3 +1,4 @@
+import type { SavedVersions } from '../../workItems/SavedVersions.ts'
 import type { WorkItemRuns } from '../../workItems/WorkItemRuns.ts'
 import type { SavedState } from '../../persistence/SavedState.ts'
 import type { ConversationDependencies } from '../ConversationDependencies.ts'
@@ -17,4 +18,5 @@ export interface WorkflowContext {
   methods: ConversationMethods
   runs: WorkItemRuns
   diffs: TurnDiffs
+  savedVersions: SavedVersions
 }

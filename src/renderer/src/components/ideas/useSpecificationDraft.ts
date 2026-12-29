@@ -6,9 +6,13 @@ import type {
   SpecificationContent,
   SpecificationRevision
 } from '../../../../shared/ideas/ideas'
-import { specificationHasChanges } from '../../../../shared/ideas/specificationChanges'
+import { projectStore } from '../workbench/entityStores'
+import {
+  specificationHasChanges,
+  specificationTextChanged
+} from '../../../../shared/ideas/specificationChanges'
 import { useTabGuard } from '../workbench/tabContext'
-import { readSpecification } from './ideaForms'
+import { discardedRevisionNote, readSpecification, specificationChanges } from './ideaForms'
 import type { IdeaState } from './useIdeas'
 import {
   useSpecificationGeneration,
@@ -78,12 +82,23 @@ export function useSpecificationDraft({
   const key = `${generated?.id ?? revision?.id ?? 'new'}:${resetKey}`
   const content = preview?.key === key ? preview.content : (generated?.content ?? revision?.content)
   useEffect(() => onRevision(revision?.id ?? null), [revision?.id, onRevision])
-  useEffect(() => onDirty(unsaved), [unsaved, onDirty])
+  useEffect(() => {
+    onDirty(
+      pending ||
+        (dirty &&
+          !!form.current &&
+          specificationTextChanged(readSpecification(form.current, idea), revision))
+    )
+  }, [pending, dirty, idea, revision, onDirty, edited, generated])
   useEffect(() => () => cancelAnimationFrame(changeFrame.current), [])
   useEffect(() => {
     cancelAnimationFrame(changeFrame.current)
     if (pending || idea.archived || !content || !form.current) return
-    setDirty(specificationHasChanges(readSpecification(form.current, idea), idea, revision))
+    // Wait for child controls (such as RequirementEditor) to commit their hidden fields.
+    changeFrame.current = requestAnimationFrame(() => {
+      if (!form.current) return
+      setDirty(specificationHasChanges(readSpecification(form.current, idea), idea, revision))
+    })
   }, [content, idea, revision, pending])
   const reset = (saved: SpecificationRevision | undefined): void => {
     setRevision(saved)
@@ -119,6 +134,19 @@ export function useSpecificationDraft({
       : dirty
         ? 'Save or discard the specification draft before opening a floating window.'
         : undefined,
+    describe: () => ({
+      id: `specification:${idea.id}`,
+      name: idea.title,
+      type: 'Specification',
+      project: projectStore.get(idea.projectId ?? '')?.name,
+      changes:
+        pending || !form.current
+          ? []
+          : specificationChanges(readSpecification(form.current, idea), idea, revision),
+      discardNote: pending
+        ? 'A draft is still being generated. Discarding drops it.'
+        : discardedRevisionNote('specification revision', idea.revisions.at(-1)?.number)
+    }),
     save,
     discard: () => {
       setDirty(false)
@@ -141,12 +169,9 @@ export function useSpecificationDraft({
         // Child controls must commit their hidden fields before comparing the form.
         changeFrame.current = requestAnimationFrame(() => {
           if (!form.current) return
-          const changed = specificationHasChanges(
-            readSpecification(form.current, idea),
-            idea,
-            revision
-          )
-          setEdited(changed)
+          const updated = readSpecification(form.current, idea)
+          const changed = specificationHasChanges(updated, idea, revision)
+          setEdited(specificationTextChanged(updated, revision))
           setDirty(changed)
         })
       },

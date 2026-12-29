@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { WorkbenchTab } from '../../models/workbenchTabs'
-import type { TabGuard } from './tabContext'
+import type { DraftDescription, TabGuard } from './tabContext'
 
 /** Gives a double-click time to open permanently without replacing the dirty preview. */
 const previewDelayMs = 350
 
 export interface PendingTabAction {
   guards: TabGuard[]
+  /** The only draft this affects, when it can be described. */
+  draft?: DraftDescription
   proceed: () => void
 }
 
@@ -59,7 +61,12 @@ export function useTabGuards(): TabGuards {
     const ask = (): void => {
       const dirty = guardsOf(tabs, innerOnly).filter(({ dirty }) => dirty)
       waiting.current = dirty.length > 0
-      if (dirty.length) setPending({ guards: dirty, proceed })
+      if (dirty.length)
+        setPending({
+          guards: dirty,
+          draft: dirty.length === 1 ? dirty[0].describe?.() : undefined,
+          proceed
+        })
       else proceed()
     }
     if (!preview || !guardsOf(tabs, innerOnly).some(({ dirty }) => dirty)) return ask()

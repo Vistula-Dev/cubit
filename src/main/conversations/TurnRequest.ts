@@ -1,5 +1,6 @@
 import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
 import type { AttachmentPolicy } from '../../shared/attachmentPolicy.ts'
+import type { ContextChip } from '../../shared/contextChips.ts'
 import type {
   ConversationAttachment,
   ConversationPermission,
@@ -31,6 +32,7 @@ export interface TurnRequest {
   /** Optional catalog context limit fallback when the runtime reports neither max nor configured. */
   contextTokens?: number | null
   promptOrigin?: 'injected'
+  context?: ContextChip[]
   attachments?: ConversationAttachment[]
   attachmentPolicy?: AttachmentPolicy
   saveAttachments?: (turnId: string, attachments: ConversationAttachment[]) => Promise<void>

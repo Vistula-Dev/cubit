@@ -49,7 +49,8 @@ export function replySchemaFor<Contract extends ReplyContract, Request extends {
   const schema = z.discriminatedUnion('ok', [
     z.object({ ok: z.literal(true), ...contract.success, ...contract.actions[key] }).strict(),
     z
-      .object({ ok: z.literal(false), error: z.string().min(1).max(500), ...contract.failure })
+      // Long enough to name the Runs that hold all 16 places.
+      .object({ ok: z.literal(false), error: z.string().min(1).max(10_000), ...contract.failure })
       .strict()
   ])
   actions.set(key, schema)

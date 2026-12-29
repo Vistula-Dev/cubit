@@ -38,7 +38,7 @@ export interface PullRequestOptions {
   runActive: () => boolean
   pullRequestTarget: () => Preferences['github.pullRequestTarget']
   removeCredits: () => boolean
-  summarize: (input: PullRequestSummaryInput) => Promise<PullRequestSummaries>
+  summarize: (input: PullRequestSummaryInput, workItemId: string) => Promise<PullRequestSummaries>
 }
 
 const pullRequestStatesSchema = z.object({
@@ -325,7 +325,7 @@ export class GitHubPullRequests {
     const source = JSON.stringify(input)
     const current = this.summaryCache.get(workItemId)
     if (current?.source === source) return current.summaries
-    const summaries = this.options.summarize(input)
+    const summaries = this.options.summarize(input, workItemId)
     const entry = { source, summaries }
     this.summaryCache.set(workItemId, entry)
     try {

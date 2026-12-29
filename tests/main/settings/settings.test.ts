@@ -254,3 +254,82 @@ test('settings refuse changes until the services that must accept them are conne
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+test('unknown settings at both levels are ignored, kept through patches, and listed', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-settings-'))
+  try {
+    const codex = { ...defaultProviderConfig(), model: 'chosen', transport: { kind: 'socket' } }
+    const gemini = { enabled: true }
+    const file = {
+      'appearance.fontSize': 20,
+      'removed.setting': ['kept'],
+      providers: { codex, gemini }
+    }
+    await writeFile(join(directory, 'settings.json'), JSON.stringify(file))
+    const store = await openSettings(directory)
+    const names = ['providers.codex.transport', 'providers.gemini', 'removed.setting']
+    assert.equal(store.snapshot().ok, true)
+    assert.equal(store.snapshot().settings['appearance.fontSize'], 20)
+    assert.equal(store.snapshot().settings.providers.codex.model, 'chosen')
+    assert.deepEqual(store.snapshot().unknownKeys, names)
+    assert.equal(settingsSchema.safeParse(store.snapshot().settings).success, true)
+
+    await store.patch({ 'search.fuzzy': false })
+    await store.patch({ providers: { codex: { ...defaultProviderConfig(), model: 'other' } } })
+    assert.deepEqual(JSON.parse(await readFile(store.path, 'utf8')), {
+      ...file,
+      'search.fuzzy': false,
+      providers: { codex: { ...codex, model: 'other' }, gemini }
+    })
+    assert.deepEqual(store.snapshot().unknownKeys, names)
+
+    await store.write('{}', store.snapshot().text)
+    assert.deepEqual(store.snapshot().unknownKeys, [])
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('unknown settings added by another editor reach subscribers and do not excuse invalid values', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-settings-'))
+  try {
+    const store = await openSettings(directory)
+    let listed: string[] = []
+    store.subscribe((reply) => (listed = reply.unknownKeys))
+    await writeFile(store.path, '{"appearance.fontSize":20,"removed.setting":1}')
+    await store.refresh()
+    assert.deepEqual(listed, ['removed.setting'])
+
+    const invalid = '{"appearance.fontSize":99,"other.setting":1}'
+    await writeFile(store.path, invalid)
+    await store.refresh()
+    const error = replyError(store.snapshot()) ?? ''
+    assert.match(error, /^appearance\.fontSize: /)
+    assert.doesNotMatch(error, /other\.setting/)
+    assert.equal(store.snapshot().settings['appearance.fontSize'], 20)
+    assert.deepEqual(listed, ['other.setting'])
+    await assert.rejects(store.patch({ 'search.fuzzy': false }), /appearance\.fontSize/)
+    assert.equal(await readFile(store.path, 'utf8'), invalid)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('a window can save only known settings', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-settings-'))
+  try {
+    const store = await openSettings(directory)
+    const original = store.snapshot().text
+    for (const patch of [
+      { 'removed.setting': 1 },
+      { providers: { gemini: defaultProviderConfig() } },
+      { providers: { codex: { ...defaultProviderConfig(), transport: 'socket' } } }
+    ]) {
+      assert.equal(settingsRequestSchema.safeParse({ action: 'patch', patch }).success, false)
+      await assert.rejects(store.patch(patch))
+    }
+    assert.equal(await readFile(store.path, 'utf8'), original)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})

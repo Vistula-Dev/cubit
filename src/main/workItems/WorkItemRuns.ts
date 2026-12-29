@@ -3,7 +3,8 @@ import type { Run } from '../../shared/workItems/runs.ts'
 import {
   isConversationTurnActive,
   type Conversation,
-  type ConversationTurn
+  type ConversationTurn,
+  type TurnEnd
 } from '../../shared/conversations.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
 import {
@@ -11,6 +12,7 @@ import {
   type WorkItemTimelineEntryInput
 } from '../../shared/workItems/workItemTimeline.ts'
 import { reportUnexpectedError, userMessage } from '../UserFacingError.ts'
+import type { RunWork } from '../AgentRunSlot.ts'
 import type { SavedState } from '../persistence/SavedState.ts'
 
 type RunCollection = 'implementationRuns' | 'reviewRuns'
@@ -19,6 +21,7 @@ interface RunHooks {
   /** Reserves application-wide Run capacity, or throws if none is available. */
   claim: (runId: string) => void
   release: (runId: string) => void
+  describe: (runId: string, read: () => RunWork) => void
   /** Announces the Conversations of a Work Item after its Run changed outside a Turn. */
   changed: (workItemId: string) => Promise<void>
 }
@@ -26,7 +29,7 @@ interface RunHooks {
 /** The part of a Conversation that a Run needs in order to stop its Turn. */
 interface RunSession {
   readonly active: boolean
-  stop: (error?: unknown) => Promise<void>
+  stop: (endedBy?: TurnEnd, error?: unknown) => Promise<void>
 }
 
 /** Owns the lifecycle of Implementation and Review Runs, including their slot and deadline. */
@@ -44,6 +47,11 @@ export class WorkItemRuns {
 
   claim(runId: string): void {
     this.hooks.claim(runId)
+  }
+
+  /** Says what a Run that holds a place is doing from now on. */
+  describe(runId: string, read: () => RunWork): void {
+    this.hooks.describe(runId, read)
   }
 
   /** Claims the slot for work that starts a Turn, and gives it up again if that work fails. */
@@ -176,7 +184,7 @@ export class WorkItemRuns {
   private async expire(session: RunSession, workItemId: string, runId: string): Promise<void> {
     const message = 'Run exceeded its wall-clock limit.'
     try {
-      if (session.active) await session.stop(message)
+      if (session.active) await session.stop('timeLimit', message)
       else {
         await this.fail(workItemId, runId, message)
         await this.hooks.changed(workItemId)
