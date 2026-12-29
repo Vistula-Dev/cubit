@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { findMissingParts } from '../../scripts/check-visual-pr.ts'
+import { findMissingParts, findUnknownDemos } from '../../scripts/check-visual-pr.ts'
 
 const renderer = ['src/renderer/src/App.tsx']
 const before = '![panel before](https://example.com/1.png)'
@@ -31,4 +31,17 @@ test('other changes and labelled pull requests are exempt', () => {
   assert.equal(missingCount(null, ['src/main/index.ts', 'docs/development.md']), 0)
   assert.equal(missingCount(null, renderer, ['no-visual-change']), 0)
   assert.equal(missingCount(null, renderer, ['bug']), 3)
+})
+
+test('demo commands must name an existing scenario', () => {
+  const unknown = (body: string | null): string[] => findUnknownDemos(body, ['planning-error'])
+  assert.deepEqual(unknown(null), [])
+  assert.deepEqual(unknown('1. Run `pnpm demo planning-error`.\r\n'), [])
+  assert.deepEqual(unknown('Run `pnpm demo plan` or pnpm run demo planning-error-2.'), [
+    'plan',
+    'planning-error-2'
+  ])
+  assert.deepEqual(unknown('`pnpm demo gone`, then `pnpm demo gone` again'), ['gone'])
+  assert.deepEqual(unknown('`pnpm demo <name>` and `pnpm demo` open Cubit'), [])
+  assert.deepEqual(unknown('<!-- pnpm demo gone -->'), [])
 })

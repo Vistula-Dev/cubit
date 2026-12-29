@@ -1,9 +1,11 @@
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
+import { listDemos } from './demo.ts'
 import { gitRaw, parseNullSeparatedPaths } from './hook-utils.ts'
 
 const OPT_OUT_LABEL = 'no-visual-change'
 const IMAGE = /!\[([^\]]*)\]\([^)\s]+|<img\s[^>]*>/gi
+const DEMO_COMMAND = /\bpnpm (?:run )?demo[ \t]+(\w[\w-]*)/g
 const TEST_STEPS = /^#{1,6}[ \t]+How to test\b[^\n]*\n\s*(?!\s|#{1,6}\s)\S/im
 
 interface PullRequest {
@@ -13,6 +15,17 @@ interface PullRequest {
   head: { sha: string }
 }
 
+/** Comments are invisible to the reader. */
+function visibleText(body: string | null): string {
+  return (body ?? '').replaceAll(/<!--[\s\S]*?-->/g, '')
+}
+
+/** Lists the scenarios that a description tells the reader to open but that do not exist. */
+export function findUnknownDemos(body: string | null, demos: string[]): string[] {
+  const names = [...visibleText(body).matchAll(DEMO_COMMAND)].map(([, name]) => name)
+  return [...new Set(names)].filter((name) => !demos.includes(name))
+}
+
 /** Lists what the description of a pull request with visible changes is missing. */
 export function findMissingParts(
   { body, labels }: Pick<PullRequest, 'body' | 'labels'>,
@@ -20,8 +33,7 @@ export function findMissingParts(
 ): string[] {
   if (!changedFiles.some((file) => file.startsWith('src/renderer/'))) return []
   if (labels.some(({ name }) => name === OPT_OUT_LABEL)) return []
-  // Comments are invisible to the reader.
-  const visibleBody = (body ?? '').replaceAll(/<!--[\s\S]*?-->/g, '')
+  const visibleBody = visibleText(body)
   const missing: string[] = []
   const names = [...visibleBody.matchAll(IMAGE)].map(
     ([tag, markdownAlt]) => markdownAlt ?? /\balt="([^"]*)"/i.exec(tag)?.[1] ?? ''
@@ -47,6 +59,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(
       `Edit the description, or add the ${OPT_OUT_LABEL} label if nothing looks different.`
     )
+    process.exitCode = 1
+  }
+  const demos = listDemos()
+  for (const name of findUnknownDemos(event.pull_request.body, demos)) {
+    console.log(`::error::There is no demo "${name}". Available demos: ${demos.join(', ')}.`)
     process.exitCode = 1
   }
 }

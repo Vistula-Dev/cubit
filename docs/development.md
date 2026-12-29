@@ -42,7 +42,7 @@ The [main source workflow](../.github/workflows/main-source.yml) fails every pul
 
 Their description needs a **Screenshots** section and a **How to test** section.
 
-The [visual changes workflow](../.github/workflows/visual-changes.yml) fails a pull request that changes `src/renderer` without a before image, an after image, and steps directly under a "How to test" heading. It runs again when the description or labels change. If nothing looks different, such as after a refactor, add the `no-visual-change` label. The check cannot tell whether an image shows the right thing, and it does not notice visible changes made outside `src/renderer`.
+The [visual changes workflow](../.github/workflows/visual-changes.yml) fails a pull request that changes `src/renderer` without a before image, an after image, and steps directly under a "How to test" heading. It runs again when the description or labels change. If nothing looks different, such as after a refactor, add the `no-visual-change` label. It also fails any pull request whose description names a `pnpm demo` scenario that does not exist. The check cannot tell whether an image shows the right thing or whether a demo is needed, and it does not notice visible changes made outside `src/renderer`.
 
 ### How to test
 
@@ -51,6 +51,24 @@ Write numbered steps that someone can follow without reading code:
 1. Start with `gh pr checkout <number>`, `pnpm install` and `pnpm dev`. Mention any setup, such as a connected GitHub account.
 2. Say what to open and click, and what should appear after each action.
 3. Include a case that should be refused or stay unchanged, if there is one.
+
+If the state is hard to reach by hand, replace `pnpm dev` with a demo.
+
+### Demos
+
+`pnpm demo <name>` builds the app and opens it already in a given state, for example `pnpm demo planning-error`. It uses the fake Codex, a temporary data directory and a throwaway repository, so it needs no accounts and leaves your own Cubit data alone. The window stays open and usable. Closing it deletes the temporary data. Run the command without a name to list the scenarios.
+
+Add a demo only for states that are hard to reach by hand, such as errors, limits and interrupted operations:
+
+1. Create `e2e/demos/<name>.ts` and export `openDemo`. The file name is the scenario name.
+2. Reach the state through the interface, with the steps in `e2e/support/`. Do not load saved state: it can show something users cannot reach, and it breaks when the data format changes.
+3. Pass a repository from `createRepository()`. The steps otherwise use this checkout, which the reviewer could then change.
+4. End by waiting for the state to appear, so that a broken demo fails instead of opening the wrong view.
+5. If the fake Codex needs a new behavior, add it to `e2e/support/fakeCodexServer.ts`.
+
+A spec can call the same `openDemo` before it takes a screenshot, so that the images and the demo show the same state.
+
+A demo shows how the interface presents a state. It does not prove that the real Codex reports the error in that form.
 
 ### Screenshots
 

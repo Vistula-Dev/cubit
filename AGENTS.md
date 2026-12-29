@@ -65,7 +65,7 @@ This list may be updated as the project develops, but the foundations will stay 
 - Only run tests whose outcome may plausibly have changed.
 - When a pull request changes anything the user can see, its description **MUST** have both of these sections. See [Pull requests with visible changes](docs/development.md#pull-requests-with-visible-changes).
   - **Screenshots** shows the same view before and after the change. Capture the before image first, while the base branch is still built. For something new, before is the same place without it.
-  - **How to test** gives numbered steps for trying the change by hand, without reading code: how to start the app, what to open and click, and what should appear.
+  - **How to test** gives numbered steps for trying the change by hand, without reading code: how to start the app, what to open and click, and what should appear. When the state is hard to reach by hand, such as an error, a limit or an interrupted operation, start from a [demo](docs/development.md#demos) and add the scenario if it does not exist.
 
 ## Agent skills
 

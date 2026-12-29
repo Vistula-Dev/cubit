@@ -30,6 +30,7 @@
     "check:commit": "node scripts/pre-commit.ts",
     "check:push": "node scripts/pre-push.ts",
     "pr:screenshots": "node scripts/pr-screenshots.ts",
+    "demo": "node scripts/demo.ts",
     "start": "electron-vite preview",
     "test:description": "node --test tests/renderer/truncateDescription.test.ts",
     "test:work-item": "node --test tests/shared/workItemLifecycle.test.ts",
