@@ -1,6 +1,8 @@
 import { Button, Group, Modal, Select, Stack, Text, Textarea, TextInput } from '@mantine/core'
 import { PlusIcon } from '@phosphor-icons/react'
 import { useEffect, useRef, useState, type RefObject } from 'react'
+import { ideaObjectiveMaxLength } from '../../../../../shared/ideas/ideaEvidence'
+import { ideaTitleMaxLength } from '../../../../../shared/ideas/ideas'
 import type { Project } from '../../../../../shared/projects'
 import { unavailableMessage } from '../../../utils/useTrackedRequest'
 import { buttonClass, inputClasses, secondaryClass } from '../../controlClasses'
@@ -15,10 +17,8 @@ export interface CaptureIdeaDraft {
   projectId: string | null
 }
 
-type ValidationField = 'description' | 'title'
-
 interface ValidationError {
-  field: ValidationField
+  field: 'description' | 'title'
   message: string
 }
 
@@ -42,27 +42,24 @@ const fieldInputClasses = {
   error: '!text-danger'
 }
 
-const maxDescriptionLength = 100_000
-const maxTitleLength = 200
-
-function validateDraft(draft: CaptureIdeaDraft): ValidationError | null {
-  const objective = draft.description.trim()
+function validateInput(description: string, title: string): ValidationError | null {
+  const objective = description.trim()
   if (!objective) return { field: 'description', message: 'Describe your idea before saving.' }
-  if (objective.length > maxDescriptionLength)
+  if (objective.length > ideaObjectiveMaxLength)
     return { field: 'description', message: 'Keep the idea within 100,000 characters.' }
-  if (draft.title.trim().length > maxTitleLength)
+  if (title.trim().length > ideaTitleMaxLength)
     return { field: 'title', message: 'Keep the title within 200 characters.' }
   return null
 }
 
 function DescriptionField({
   inputRef,
-  value,
+  defaultValue,
   error,
   onChange
 }: {
   inputRef: RefObject<HTMLTextAreaElement | null>
-  value: string
+  defaultValue: string
   error?: string
   onChange: (value: string) => void
 }): React.JSX.Element {
@@ -73,12 +70,12 @@ function DescriptionField({
       label="What’s your idea?"
       placeholder="Describe a problem, feature, question or anything you’d like to explore."
       required
-      maxLength={maxDescriptionLength}
+      maxLength={ideaObjectiveMaxLength}
       autosize
       minRows={4}
       maxRows={10}
       data-autofocus
-      value={value}
+      defaultValue={defaultValue}
       error={error}
       onChange={(event) => onChange(event.currentTarget.value)}
     />
@@ -88,7 +85,7 @@ function DescriptionField({
 function OptionalTitleField({
   visible,
   inputRef,
-  value,
+  defaultValue,
   error,
   disabled,
   onReveal,
@@ -96,7 +93,7 @@ function OptionalTitleField({
 }: {
   visible: boolean
   inputRef: RefObject<HTMLInputElement | null>
-  value: string
+  defaultValue: string
   error?: string
   disabled: boolean
   onReveal: () => void
@@ -124,8 +121,8 @@ function OptionalTitleField({
       classNames={fieldInputClasses}
       label="Title"
       placeholder="Optional — derived from your idea if left blank"
-      maxLength={maxTitleLength}
-      value={value}
+      maxLength={ideaTitleMaxLength}
+      defaultValue={defaultValue}
       error={error}
       onChange={(event) => onChange(event.currentTarget.value)}
     />
@@ -134,13 +131,11 @@ function OptionalTitleField({
 
 function ProjectRecoveryActions({
   disabled,
-  canChooseAnother,
   onChooseAnother,
   onSavePersonal
 }: {
   disabled: boolean
-  canChooseAnother: boolean
-  onChooseAnother: () => void
+  onChooseAnother?: () => void
   onSavePersonal: () => void
 }): React.JSX.Element {
   return (
@@ -149,7 +144,7 @@ function ProjectRecoveryActions({
         type="button"
         size="compact-sm"
         className={secondaryClass}
-        disabled={disabled || !canChooseAnother}
+        disabled={disabled || !onChooseAnother}
         onClick={onChooseAnother}
       >
         Choose another Project
@@ -170,12 +165,10 @@ function ProjectRecoveryActions({
 function EmptyProjectField({
   error,
   disabled,
-  onChooseAnother,
   onSavePersonal
 }: {
   error: string | null
   disabled: boolean
-  onChooseAnother: () => void
   onSavePersonal: () => void
 }): React.JSX.Element {
   return (
@@ -188,16 +181,24 @@ function EmptyProjectField({
           <Text role="alert" size="sm" className="!text-danger">
             {error}
           </Text>
-          <ProjectRecoveryActions
-            disabled={disabled}
-            canChooseAnother={false}
-            onChooseAnother={onChooseAnother}
-            onSavePersonal={onSavePersonal}
-          />
+          <ProjectRecoveryActions disabled={disabled} onSavePersonal={onSavePersonal} />
         </>
       )}
     </Stack>
   )
+}
+
+interface ProjectFieldProps {
+  projects: Project[]
+  projectId: string | null
+  inputRef: RefObject<HTMLInputElement | null>
+  dropdownOpen: boolean
+  error: string | null
+  disabled: boolean
+  onDropdownChange: (opened: boolean) => void
+  onChange: (projectId: string | null) => void
+  onChooseAnother: () => void
+  onSavePersonal: () => void
 }
 
 function ProjectField({
@@ -211,27 +212,9 @@ function ProjectField({
   onChange,
   onChooseAnother,
   onSavePersonal
-}: {
-  projects: Project[]
-  projectId: string | null
-  inputRef: RefObject<HTMLInputElement | null>
-  dropdownOpen: boolean
-  error: string | null
-  disabled: boolean
-  onDropdownChange: (opened: boolean) => void
-  onChange: (projectId: string | null) => void
-  onChooseAnother: () => void
-  onSavePersonal: () => void
-}): React.JSX.Element {
+}: ProjectFieldProps): React.JSX.Element {
   if (!projects.length)
-    return (
-      <EmptyProjectField
-        error={error}
-        disabled={disabled}
-        onChooseAnother={onChooseAnother}
-        onSavePersonal={onSavePersonal}
-      />
-    )
+    return <EmptyProjectField error={error} disabled={disabled} onSavePersonal={onSavePersonal} />
   return (
     <Stack gap="xs">
       <Select
@@ -251,7 +234,6 @@ function ProjectField({
       {error && (
         <ProjectRecoveryActions
           disabled={disabled}
-          canChooseAnother
           onChooseAnother={onChooseAnother}
           onSavePersonal={onSavePersonal}
         />
@@ -311,6 +293,8 @@ interface CaptureIdeaFormState {
   descriptionRef: RefObject<HTMLTextAreaElement | null>
   titleRef: RefObject<HTMLInputElement | null>
   projectRef: RefObject<HTMLInputElement | null>
+  titleVisible: boolean
+  projectId: string | null
   validation: ValidationError | null
   submissionError: SubmissionError | null
   projectDropdownOpen: boolean
@@ -339,6 +323,9 @@ function useCaptureIdeaForm({
   const descriptionRef = useRef<HTMLTextAreaElement>(null)
   const titleRef = useRef<HTMLInputElement>(null)
   const projectRef = useRef<HTMLInputElement>(null)
+  const textRef = useRef({ description: draft.description, title: draft.title })
+  const [titleVisible, setTitleVisible] = useState(draft.titleVisible)
+  const [projectId, setProjectId] = useState<string | null>(draft.projectId)
   const [validation, setValidation] = useState<ValidationError | null>(null)
   const [submissionError, setSubmissionError] = useState<SubmissionError | null>(null)
   const [projectDropdownOpen, setProjectDropdownOpen] = useState(false)
@@ -358,14 +345,15 @@ function useCaptureIdeaForm({
 
   const submit = async (mode: CaptureSaveMode, projectOverride?: string | null): Promise<void> => {
     if (saving) return
-    const issue = validateDraft(draft)
+    const { description, title } = textRef.current
+    const issue = validateInput(description, title)
     if (issue) {
       setValidation(issue)
       if (issue.field === 'description') descriptionRef.current?.focus()
       else titleRef.current?.focus()
       return
     }
-    const projectId = projectOverride !== undefined ? projectOverride : draft.projectId
+    const targetProject = projectOverride !== undefined ? projectOverride : projectId
     setValidation(null)
     setSubmissionError(null)
     setSavingMode(mode)
@@ -373,9 +361,9 @@ function useCaptureIdeaForm({
       .request({
         action: 'create',
         id: draft.ideaId,
-        objective: draft.description,
-        ...(draft.title.trim() ? { title: draft.title } : {}),
-        ...(projectId ? { projectId } : {})
+        objective: description,
+        ...(title.trim() ? { title } : {}),
+        ...(targetProject ? { projectId: targetProject } : {})
       })
       .catch(() => ({ ok: false as const, error: unavailableMessage }))
     setSavingMode(null)
@@ -385,7 +373,7 @@ function useCaptureIdeaForm({
     }
     if ('projectUnavailable' in reply && reply.projectUnavailable) {
       setSubmissionError({ kind: 'project', message: reply.error, mode })
-      projectRef.current?.focus()
+      requestAnimationFrame(() => projectRef.current?.focus())
       return
     }
     setSubmissionError({ kind: 'storage', message: reply.error, mode })
@@ -395,27 +383,33 @@ function useCaptureIdeaForm({
     descriptionRef,
     titleRef,
     projectRef,
+    titleVisible,
+    projectId,
     validation,
     submissionError,
     projectDropdownOpen,
     setProjectDropdownOpen,
     saving,
     submit,
-    onDescriptionChange: (description: string) => {
-      if (validation?.field === 'description') setValidation(null)
+    onDescriptionChange: (description) => {
+      textRef.current.description = description
       onDraftChange({ description })
+      if (validation?.field === 'description') setValidation(null)
     },
     onRevealTitle: () => {
+      setTitleVisible(true)
       onDraftChange({ titleVisible: true })
       requestAnimationFrame(() => titleRef.current?.focus())
     },
-    onTitleChange: (title: string) => {
-      if (validation?.field === 'title') setValidation(null)
+    onTitleChange: (title) => {
+      textRef.current.title = title
       onDraftChange({ title })
+      if (validation?.field === 'title') setValidation(null)
     },
-    onProjectChange: (projectId: string | null) => {
+    onProjectChange: (nextProjectId) => {
+      setProjectId(nextProjectId)
+      onDraftChange({ projectId: nextProjectId })
       if (submissionError?.kind === 'project') setSubmissionError(null)
-      onDraftChange({ projectId })
     },
     onChooseAnotherProject: () => {
       projectRef.current?.focus()
@@ -423,10 +417,59 @@ function useCaptureIdeaForm({
     },
     onSavePersonal: () => {
       const mode = submissionError?.mode ?? 'save'
+      setProjectId(null)
       onDraftChange({ projectId: null })
       void submit(mode, null)
     }
   }
+}
+
+function CaptureIdeaFields({
+  draft,
+  projects,
+  descriptionRef,
+  titleRef,
+  projectRef,
+  form
+}: {
+  draft: CaptureIdeaDraft
+  projects: Project[]
+  descriptionRef: RefObject<HTMLTextAreaElement | null>
+  titleRef: RefObject<HTMLInputElement | null>
+  projectRef: RefObject<HTMLInputElement | null>
+  form: Omit<CaptureIdeaFormState, 'descriptionRef' | 'titleRef' | 'projectRef'>
+}): React.JSX.Element {
+  return (
+    <>
+      <DescriptionField
+        inputRef={descriptionRef}
+        defaultValue={draft.description}
+        error={form.validation?.field === 'description' ? form.validation.message : undefined}
+        onChange={form.onDescriptionChange}
+      />
+      <OptionalTitleField
+        visible={form.titleVisible}
+        inputRef={titleRef}
+        defaultValue={draft.title}
+        error={form.validation?.field === 'title' ? form.validation.message : undefined}
+        disabled={form.saving}
+        onReveal={form.onRevealTitle}
+        onChange={form.onTitleChange}
+      />
+      <ProjectField
+        projects={projects}
+        projectId={form.projectId}
+        inputRef={projectRef}
+        dropdownOpen={form.projectDropdownOpen}
+        error={form.submissionError?.kind === 'project' ? form.submissionError.message : null}
+        disabled={form.saving}
+        onDropdownChange={form.setProjectDropdownOpen}
+        onChange={form.onProjectChange}
+        onChooseAnother={form.onChooseAnotherProject}
+        onSavePersonal={form.onSavePersonal}
+      />
+    </>
+  )
 }
 
 function CaptureIdeaForm(
@@ -435,7 +478,7 @@ function CaptureIdeaForm(
     setSavingMode: (mode: CaptureSaveMode | null) => void
   }
 ): React.JSX.Element {
-  const form = useCaptureIdeaForm(props)
+  const { descriptionRef, titleRef, projectRef, ...form } = useCaptureIdeaForm(props)
   return (
     <form
       noValidate
@@ -447,32 +490,13 @@ function CaptureIdeaForm(
     >
       <fieldset disabled={form.saving} className="m-0 min-w-0 border-0 p-0">
         <Stack gap="sm">
-          <DescriptionField
-            inputRef={form.descriptionRef}
-            value={props.draft.description}
-            error={form.validation?.field === 'description' ? form.validation.message : undefined}
-            onChange={form.onDescriptionChange}
-          />
-          <OptionalTitleField
-            visible={props.draft.titleVisible}
-            inputRef={form.titleRef}
-            value={props.draft.title}
-            error={form.validation?.field === 'title' ? form.validation.message : undefined}
-            disabled={form.saving}
-            onReveal={form.onRevealTitle}
-            onChange={form.onTitleChange}
-          />
-          <ProjectField
+          <CaptureIdeaFields
+            draft={props.draft}
             projects={props.projects}
-            projectId={props.draft.projectId}
-            inputRef={form.projectRef}
-            dropdownOpen={form.projectDropdownOpen}
-            error={form.submissionError?.kind === 'project' ? form.submissionError.message : null}
-            disabled={form.saving}
-            onDropdownChange={form.setProjectDropdownOpen}
-            onChange={form.onProjectChange}
-            onChooseAnother={form.onChooseAnotherProject}
-            onSavePersonal={form.onSavePersonal}
+            descriptionRef={descriptionRef}
+            titleRef={titleRef}
+            projectRef={projectRef}
+            form={form}
           />
           {form.submissionError?.kind === 'storage' && (
             <Text role="alert" size="sm" className="!text-danger">
@@ -515,7 +539,6 @@ export function CaptureIdeaDialog(props: CaptureIdeaDialogProps): React.JSX.Elem
       }}
     >
       <CaptureIdeaForm
-        key={String(props.opened)}
         opened={props.opened}
         draft={props.draft}
         projects={props.projects}

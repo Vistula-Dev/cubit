@@ -1,5 +1,6 @@
 import { Button, Checkbox, Stack, Textarea, TextInput } from '@mantine/core'
-import type { Idea } from '../../../../shared/ideas/ideas'
+import { ideaTitleMaxLength, type Idea } from '../../../../shared/ideas/ideas'
+import { ideaObjectiveMaxLength } from '../../../../shared/ideas/ideaEvidence'
 import type { IdeaState } from './useIdeas'
 import { buttonClass, inputClasses } from '../controlClasses'
 
@@ -11,7 +12,7 @@ function IdeaFields({ idea }: { idea: Idea }): React.JSX.Element {
         label="Idea title"
         name="title"
         required
-        maxLength={200}
+        maxLength={ideaTitleMaxLength}
         defaultValue={idea.title}
       />
       <Textarea
@@ -19,7 +20,7 @@ function IdeaFields({ idea }: { idea: Idea }): React.JSX.Element {
         label="Objective"
         name="objective"
         required
-        maxLength={100_000}
+        maxLength={ideaObjectiveMaxLength}
         defaultValue={idea.objective}
         autosize
       />

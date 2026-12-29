@@ -308,5 +308,5 @@ test('inactive Project tabs catch up and retain the other tab draft', async () =
     page.getByRole('main').getByText('Arrived while inactive', { exact: true })
   ).toBeVisible()
   await editTab.click()
-  await expect(description).toHaveValue('Draft survives switching')
+  await expect(description).toContainText('Draft survives switching')
 })

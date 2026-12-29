@@ -852,6 +852,8 @@ test('capture dialog recovers from an unavailable Project and retries a lost rep
   // Rename the selected Project's folder on disk and try saving.
   await rename(repository, renamed)
   await dialog.getByRole('button', { name: 'Save Idea', exact: true }).click()
+  const projectSelect = dialog.getByRole('combobox', { name: 'Project', exact: true })
+  await expect(projectSelect).toBeFocused()
   const recovery = dialog.getByRole('group', { name: 'Project recovery', exact: true })
   await expect(
     recovery.getByRole('button', { name: 'Choose another Project', exact: true })
@@ -861,7 +863,6 @@ test('capture dialog recovers from an unavailable Project and retries a lost rep
   ).toBeVisible()
 
   await recovery.getByRole('button', { name: 'Choose another Project', exact: true }).click()
-  const projectSelect = dialog.getByRole('combobox', { name: 'Project', exact: true })
   await expect(projectSelect).toBeFocused()
   await expect(page.getByRole('option', { name: 'E2E project', exact: true })).toBeVisible()
   await projectSelect.click()

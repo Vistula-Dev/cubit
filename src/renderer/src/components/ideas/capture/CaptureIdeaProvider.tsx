@@ -43,28 +43,32 @@ function useCaptureFocusReturn(): {
   restore: () => void
   clear: () => void
 } {
-  const lastWorkspaceFocus = useRef<HTMLElement | null>(null)
+  const lastFocus = useRef<HTMLElement | null>(null)
   const returnTarget = useRef<HTMLElement | null>(null)
 
   useEffect(() => {
     const onFocusIn = (event: FocusEvent): void => {
       const target = event.target
       if (!(target instanceof HTMLElement)) return
-      if (target.closest('[data-capture-idea-dialog]') || target.closest('[data-application-menu]'))
+      if (
+        target.closest('[data-capture-idea-dialog]') ||
+        target.closest('[data-application-menu]') ||
+        target.closest('aside[aria-label="Main navigation"]')
+      )
         return
-      if (target.closest('[aria-label="Workspace editors"]')) lastWorkspaceFocus.current = target
+      lastFocus.current = target
     }
     document.addEventListener('focusin', onFocusIn, true)
     return () => document.removeEventListener('focusin', onFocusIn, true)
   }, [])
 
   const remember = useCallback((): void => {
-    const panel = visibleTabPanel()
-    const workspaceTarget = lastWorkspaceFocus.current
-    if (workspaceTarget?.isConnected && panel?.contains(workspaceTarget)) {
-      returnTarget.current = workspaceTarget
+    const previous = lastFocus.current
+    if (previous?.isConnected && !previous.closest('[hidden]')) {
+      returnTarget.current = previous
       return
     }
+    const panel = visibleTabPanel()
     if (panel) {
       returnTarget.current = panel
       return
@@ -127,17 +131,22 @@ function openIdeaTab(tabs: WorkbenchTabs, ideaId: string, focusComposer: boolean
   tabs.setValue(tab.id, session.innerFocusedId === tab.id, ideaTabKeys.focusComposer, true)
 }
 
-export function CaptureIdeaProvider({
-  projects,
-  tabs,
-  children
-}: {
-  projects: Project[]
-  tabs: WorkbenchTabs
-  children: ReactNode
-}): React.JSX.Element {
+interface CaptureIdeaController {
+  opened: boolean
+  initialDraft: CaptureIdeaDraft
+  savedNotice: { ideaId: string; key: number } | null
+  openCapture: CaptureIdea
+  onDraftChange: (patch: Partial<CaptureIdeaDraft>) => void
+  onClose: () => void
+  onSaved: (ideaId: string, mode: CaptureSaveMode) => void
+  onOpenSaved: () => void
+  onDismissSaved: () => void
+}
+
+function useCaptureIdeaController(tabs: WorkbenchTabs): CaptureIdeaController {
   const [opened, setOpened] = useState(false)
-  const [draft, setDraft] = useState<CaptureIdeaDraft>(emptyDraft)
+  const [initialDraft, setInitialDraft] = useState<CaptureIdeaDraft>(emptyDraft)
+  const draftRef = useRef<CaptureIdeaDraft>(initialDraft)
   const [savedNotice, setSavedNotice] = useState<{ ideaId: string; key: number } | null>(null)
   const noticeCounter = useRef(0)
   const latestTabs = useRef(tabs)
@@ -149,24 +158,31 @@ export function CaptureIdeaProvider({
   const openCapture = useCallback<CaptureIdea>(
     (options) => {
       focusReturn.remember()
-      setDraft((current) => ({
-        ...current,
-        ...(options?.description !== undefined ? { description: options.description } : {}),
-        ...(options?.projectId !== undefined ? { projectId: options.projectId } : {})
-      }))
+      if (options?.description !== undefined || options?.projectId !== undefined) {
+        draftRef.current = {
+          ...emptyDraft(),
+          description: options.description ?? '',
+          projectId: options.projectId ?? null
+        }
+      }
+      setInitialDraft({ ...draftRef.current })
       setOpened(true)
     },
     [focusReturn]
   )
 
-  const handleClose = useCallback((): void => {
+  const onDraftChange = useCallback((patch: Partial<CaptureIdeaDraft>): void => {
+    draftRef.current = { ...draftRef.current, ...patch }
+  }, [])
+
+  const onClose = useCallback((): void => {
     setOpened(false)
     focusReturn.restore()
   }, [focusReturn])
 
-  const handleSaved = useCallback(
+  const onSaved = useCallback(
     (ideaId: string, mode: CaptureSaveMode): void => {
-      setDraft(emptyDraft())
+      draftRef.current = emptyDraft()
       setOpened(false)
       if (mode === 'discuss') {
         focusReturn.clear()
@@ -180,30 +196,56 @@ export function CaptureIdeaProvider({
     [focusReturn]
   )
 
+  const onOpenSaved = useCallback((): void => {
+    if (!savedNotice) return
+    const { ideaId } = savedNotice
+    setSavedNotice(null)
+    openIdeaTab(latestTabs.current, ideaId, false)
+  }, [savedNotice])
+
+  return {
+    opened,
+    initialDraft,
+    savedNotice,
+    openCapture,
+    onDraftChange,
+    onClose,
+    onSaved,
+    onOpenSaved,
+    onDismissSaved: () => setSavedNotice(null)
+  }
+}
+
+export function CaptureIdeaProvider({
+  projects,
+  tabs,
+  children
+}: {
+  projects: Project[]
+  tabs: WorkbenchTabs
+  children: ReactNode
+}): React.JSX.Element {
+  const controller = useCaptureIdeaController(tabs)
   return (
-    <CaptureIdeaContext.Provider value={openCapture}>
+    <CaptureIdeaContext.Provider value={controller.openCapture}>
       {children}
-      {opened && (
+      {controller.opened && (
         <Suspense fallback={null}>
           <CaptureIdeaDialog
-            opened={opened}
-            draft={draft}
+            opened={controller.opened}
+            draft={controller.initialDraft}
             projects={projects}
-            onDraftChange={(patch) => setDraft((current) => ({ ...current, ...patch }))}
-            onClose={handleClose}
-            onSaved={handleSaved}
+            onDraftChange={controller.onDraftChange}
+            onClose={controller.onClose}
+            onSaved={controller.onSaved}
           />
         </Suspense>
       )}
-      {savedNotice && (
+      {controller.savedNotice && (
         <IdeaSavedNotice
-          key={savedNotice.key}
-          onOpen={() => {
-            const ideaId = savedNotice.ideaId
-            setSavedNotice(null)
-            openIdeaTab(latestTabs.current, ideaId, false)
-          }}
-          onDismiss={() => setSavedNotice(null)}
+          key={controller.savedNotice.key}
+          onOpen={controller.onOpenSaved}
+          onDismiss={controller.onDismissSaved}
         />
       )}
     </CaptureIdeaContext.Provider>

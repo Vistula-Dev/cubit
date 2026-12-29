@@ -2,7 +2,8 @@ import { z } from 'zod'
 
 const id = z.uuid()
 const recordNumber = z.number().int().positive()
-export const ideaText = z.string().trim().min(1).max(100_000)
+export const ideaObjectiveMaxLength = 100_000
+export const ideaText = z.string().trim().min(1).max(ideaObjectiveMaxLength)
 export const ideaSourceSchema = z.object({ conversationId: id, turnId: id, messageId: id }).strict()
 export const ideaCriterionSchema = z
   .object({
