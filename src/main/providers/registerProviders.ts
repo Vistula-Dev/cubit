@@ -12,6 +12,7 @@ import {
   type ProviderReply,
   type ProviderRequest
 } from '../../shared/providers.ts'
+import type { ActiveWorkRegistry } from '../activeWork/ActiveWorkRegistry.ts'
 import type { AgentRunSlot } from '../AgentRunSlot.ts'
 import type { PerformanceTracker } from '../performance/PerformanceTracker.ts'
 import type { SettingsStore } from '../settings/SettingsStore.ts'
@@ -31,6 +32,7 @@ export async function registerProviders(
   directory: string,
   settings: SettingsStore,
   runs: AgentRunSlot,
+  activeWork: ActiveWorkRegistry,
   performance?: PerformanceTracker
 ): Promise<ProviderManager> {
   const store = new ProviderStore(directory, safeStorage, settings)
@@ -47,11 +49,16 @@ export async function registerProviders(
     return error ? { ok: false, error, statuses } : { ok: true, statuses }
   }
 
-  manager.onChanged = snapshotPublisher(
+  const publishStatuses = snapshotPublisher(
     () => reply(loadFailure ?? undefined),
     providerReplySchema,
     (value) => ipc.broadcast('providers:changed', value)
   )
+  manager.onChanged = () => {
+    publishStatuses()
+    activeWork.changed()
+  }
+  activeWork.addSource(() => manager.activeWork())
   ipc.handle('providers:request', async (input, window) => {
     const request = providerRequestSchema.safeParse(input)
     if (!request.success) return reply('Invalid provider request.')

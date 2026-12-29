@@ -196,6 +196,7 @@ test('stopping drafting calls cancelReviewChanges and keeps typed text untouched
 
   const controller = new ChangeRequestController(owner, drafts.api, conversations.api)
   controller.setText('Typed before stopping.')
+  await controller.ensureLoaded()
   const drafting = controller.startDrafting()
   await Promise.resolve()
   expect(controller.getSnapshot().drafting).toBe(true)

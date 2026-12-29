@@ -1,16 +1,15 @@
 import type { ConversationModelTarget } from '../../../../../shared/modelTargets'
 import { replyError } from '../../../../../shared/actionReply'
 import { conversationStore } from '../../workbench/entityStores'
-import { useCallback, useSyncExternalStore } from 'react'
+import { useCallback, useState, useSyncExternalStore } from 'react'
 import type { ReportError } from '../useConversation'
 import { useConversationAction } from '../useConversationAction'
 import { StartReviewModal } from './StartReviewModal'
 import { useOpenConversation } from '../conversationNavigationContext'
 import { Button, Stack, Text } from '@mantine/core'
-import { ArrowRightIcon, GitDiffIcon } from '@phosphor-icons/react'
+import { ArrowRightIcon, FloppyDiskIcon, GitDiffIcon } from '@phosphor-icons/react'
 import { useVisibleQuery } from '../../../utils/useVisibleQuery'
 import { useTabActive } from '../../workbench/tabContext'
-import { useState } from 'react'
 import { useWorkbenchCommands } from '../../workbench/useWorkbenchCommands'
 import {
   isConversationTurnActive,
@@ -60,11 +59,13 @@ function useImplementationActions(
 ): {
   active: boolean
   busy: boolean
+  saving: boolean
   changesError: string | null
   /** Shown in the dialog that starts the Review. */
   reviewError: string | null
   changes: ImplementationChanges | null
   finish: (target?: ConversationModelTarget) => Promise<boolean>
+  saveVersion: () => Promise<void>
   resume: () => Promise<void>
   review: ConversationSummary | undefined
 } {
@@ -87,11 +88,13 @@ function useImplementationActions(
   const review = useSyncExternalStore(subscribe, getReview)
   const { changes, error: changesError, clear } = useImplementationChanges(conversation)
   const action = useConversationAction(onError)
+  const saveAction = useConversationAction(onError)
   const reviewStart = useConversationAction()
   const conversationId = conversation.id
   return {
     active: isConversationTurnActive(conversation.turns.at(-1)),
-    busy: action.busy || reviewStart.busy,
+    busy: action.busy || saveAction.busy || reviewStart.busy,
+    saving: saveAction.busy,
     changesError,
     reviewError: reviewStart.error,
     changes,
@@ -102,6 +105,13 @@ function useImplementationActions(
       clear()
       if (reply.conversation.purpose === 'review') openConversation(reply.conversation)
       return true
+    },
+    saveVersion: async () => {
+      const reply = await saveAction.run({ action: 'saveVersion', conversationId })
+      if (!reply) return
+      clear()
+      if (reply.notSaved)
+        onError(reply.output ? `${reply.notSaved}\n${reply.output}` : reply.notSaved)
     },
     resume: async () => {
       if (await action.run({ action: 'retryImplementation', conversationId })) clear()
@@ -146,14 +156,39 @@ function ViewChanges({
   )
 }
 
+function SaveVersionButton({
+  busy,
+  saving,
+  onSave
+}: {
+  busy: boolean
+  saving: boolean
+  onSave: () => Promise<void>
+}): React.JSX.Element {
+  return (
+    <Button
+      radius="xl"
+      className="!bg-background-secondary !text-foreground hover:!bg-foreground/10"
+      leftSection={<FloppyDiskIcon aria-hidden size={16} />}
+      disabled={busy}
+      loading={saving}
+      onClick={() => void onSave()}
+    >
+      Save version
+    </Button>
+  )
+}
+
 function ImplementationButtons({
   onOpenDiff,
   controls,
-  conversation
+  conversation,
+  canSaveVersion
 }: Pick<ImplementationActionsProps, 'onOpenDiff' | 'conversation'> & {
   controls: ReturnType<typeof useImplementationActions>
+  canSaveVersion: boolean
 }): React.JSX.Element {
-  const { active, busy, changes, finish, review } = controls
+  const { active, busy, saving, changes, finish, saveVersion, review } = controls
   const [modal, setModal] = useState(false)
   const accept = (): void => {
     if (review) void finish()
@@ -169,11 +204,12 @@ function ImplementationButtons({
         enabled={!!changes?.hasDiff}
         onOpenDiff={onOpenDiff}
       />
+      {canSaveVersion && <SaveVersionButton busy={busy} saving={saving} onSave={saveVersion} />}
       <Button
         radius="xl"
         className={buttonClass}
         rightSection={<ArrowRightIcon aria-hidden size={16} />}
-        loading={busy}
+        loading={busy && !saving}
         disabled={active || busy || !changes?.hasChanges}
         onClick={accept}
       >
@@ -196,15 +232,17 @@ function ImplementationButtons({
 
 export function ImplementationActions(props: ImplementationActionsProps): React.JSX.Element {
   const controls = useImplementationActions(props.conversation, props.onError)
+  const interruptedOrFailed = ['failed', 'interrupted'].includes(
+    props.conversation.turns.at(-1)?.status ?? ''
+  )
+  const canSaveVersion =
+    !controls.active && interruptedOrFailed && !!controls.changes?.hasUnsavedChanges
   return (
     <Stack align="center" gap="xs" className="py-2">
-      <ImplementationButtons {...props} controls={controls} />
-      {!controls.active &&
-        !props.modelBlocked &&
-        controls.changes &&
-        ['failed', 'interrupted'].includes(props.conversation.turns.at(-1)?.status ?? '') && (
-          <RetryConversationButton label="Retry" disabled={controls.busy} retry={controls.resume} />
-        )}
+      <ImplementationButtons {...props} controls={controls} canSaveVersion={canSaveVersion} />
+      {!controls.active && !props.modelBlocked && controls.changes && interruptedOrFailed && (
+        <RetryConversationButton label="Retry" disabled={controls.busy} retry={controls.resume} />
+      )}
       {controls.changesError && (
         <Text role="alert" className="text-danger">
           {controls.changesError}

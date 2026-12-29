@@ -180,7 +180,7 @@ test('planning proposals, estimate details and saved versions share the conversa
     proposedTurn,
     {
       status: 'interrupted',
-      error: 'Conversation Turn interrupted by application restart.'
+      error: null
     }
   ])
   const retry = page.getByRole('button', { name: 'Retry planning', exact: true })
@@ -234,6 +234,8 @@ test('planning proposals, estimate details and saved versions share the conversa
   await expect(implementationModal).toBeVisible()
   await implementationModal.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(viewer.getByText('Proposal', { exact: true })).toBeVisible()
+  // Keep the automatic version save running while the test closes the app.
+  await writeFile(join(userData, 'slow-commit-message'), '')
   await accept.click()
   await implementationModal
     .getByRole('button', { name: 'Accept plan and implement', exact: true })
@@ -262,6 +264,20 @@ test('planning proposals, estimate details and saved versions share the conversa
   await expect
     .poll(async () => (await readConversation('implementation'))!.status)
     .toBe('completed')
+  await expect
+    .poll(() =>
+      readFile(join(userData, 'commit-message-started')).then(
+        () => true,
+        () => false
+      )
+    )
+    .toBe(true)
+  await closeApp()
+  await launchApp()
+  const restored = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+  expect(
+    restored.ok && restored.workItems[0].timeline.filter(({ type }) => type === 'version_saved')
+  ).toHaveLength(1)
 })
 
 test('an accepted plan is implemented, reviewed with its checks and corrected in the same Conversations', async () => {
@@ -328,6 +344,24 @@ test('an accepted plan is implemented, reviewed with its checks and corrected in
   await expect(
     page.getByRole('tab', { name: 'Planning sidebar - Review', exact: true })
   ).toHaveAttribute('aria-selected', 'true')
+  const sidebarConversations = page
+    .getByRole('complementary', { name: 'Main navigation' })
+    .getByRole('region', { name: 'Conversations', exact: true })
+  for (const [title, purpose, color] of [
+    ['Planning sidebar', 'planning', 'rgb(161, 98, 7)'],
+    ['Planning sidebar - Implementation', 'implementation', 'rgb(29, 78, 216)'],
+    ['Planning sidebar - Review', 'review', 'rgb(126, 34, 206)']
+  ] as const) {
+    const marker = sidebarConversations
+      .locator('[data-sidebar-row]')
+      .filter({ has: page.getByText(title, { exact: true }) })
+      .getByRole('img', { name: `Conversation purpose: ${purpose}`, exact: true })
+    await expect(marker.locator('span')).toHaveCSS('background-color', color)
+    await expect(page.getByRole('tab', { name: title, exact: true }).locator('svg')).toHaveCSS(
+      'color',
+      color
+    )
+  }
   await expect(page.getByRole('button', { name: 'Automated checks', exact: false })).toBeVisible()
   await expect(
     page.getByRole('button', { name: 'Accept and merge locally', exact: true })
@@ -560,6 +594,17 @@ test('switching to an unowned branch and deleting a Conversation ask first', asy
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0)
 
   await page.getByRole('button', { name: 'Recent conversations', exact: true }).click()
+  const projectConversationRow = page
+    .getByRole('complementary', { name: 'Main navigation' })
+    .getByRole('region', { name: 'Conversations', exact: true })
+    .locator('[data-sidebar-row]')
+    .filter({ hasText: 'Work on the other branch' })
+  await expect(
+    projectConversationRow.getByRole('img', { name: /Conversation purpose:/ })
+  ).toHaveCount(0)
+  await expect(
+    page.getByRole('tab', { name: 'Work on the other branch', exact: true }).locator('svg')
+  ).toHaveCSS('color', 'rgb(184, 184, 192)')
   const manage = page
     .getByRole('region', { name: 'Conversations', exact: true })
     .getByRole('button', { name: /^Manage / })
@@ -649,6 +694,64 @@ test('a first message can be stopped while it starts, and a retry continues the 
   await send.click()
   await expect(page.getByText('Retained response', { exact: true })).toBeVisible()
   expect(await conversations()).toBe(before + 1)
+})
+
+async function sendWithPermission(prompt: string, permission: string): Promise<void> {
+  await page.getByRole('combobox', { name: 'Permission level' }).click()
+  await page.getByRole('option', { name: permission, exact: true }).click()
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill(prompt)
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+}
+
+const messages = (): Locator =>
+  page.getByRole('region', { name: 'Conversation messages', exact: true })
+
+test('a stopped Turn says how long it worked and that its file changes remain', async () => {
+  await createAndOpenProject(await createRepository())
+  await restoreProjectConversation(page)
+  await sendWithPermission('CHANGE_AND_WAIT', 'Allow all')
+  await expect(messages().getByText('Partial answer', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+
+  await expect(messages().getByText(/^Stopped after \d+min \d+s$/)).toBeVisible()
+  await expect(
+    messages().getByText('File changes made before stopping remain.', { exact: true })
+  ).toBeVisible()
+  await expect(messages().getByRole('button', { name: 'Open diff', exact: true })).toBeVisible()
+  await expect(messages().getByText('Partial answer', { exact: true })).toBeVisible()
+  await expect(messages().getByText(/^Worked for/)).toHaveCount(0)
+})
+
+test('an open request expires when Cubit quits or ends unexpectedly', async () => {
+  await createAndOpenProject(await createRepository())
+  await restoreProjectConversation(page)
+  const allow = (): Locator => page.getByRole('button', { name: 'Allow once', exact: true })
+  await sendWithPermission('PERMISSION_STREAM', 'Always ask')
+  await expect(allow()).toBeVisible()
+  await closeApp()
+  await launchApp()
+  const quit = messages().getByText('Stopped when you quit', { exact: true })
+  await expect(quit).toBeVisible()
+  await expect(allow()).toHaveCount(0)
+  await quit.click()
+  await expect(messages().getByText('expired', { exact: true })).toBeVisible()
+
+  await sendWithPermission('PERMISSION_STREAM', 'Always ask')
+  await expect(allow()).toBeVisible()
+  const closed = app!.waitForEvent('close')
+  // The process that Playwright started can be a shell around the app.
+  process.kill(await app!.evaluate(() => process.pid), 'SIGKILL')
+  await closed
+  await launchApp()
+  await expect(
+    messages().getByText('Interrupted because Cubit ended unexpectedly', { exact: true })
+  ).toBeVisible()
+  await expect(allow()).toHaveCount(0)
+  await messages().getByRole('button', { name: 'Open changes', exact: true }).click()
+  await expect(page.getByRole('tab', { name: 'Changes', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
 })
 
 test('a failed stage action shows its error below the composer', async () => {
@@ -838,7 +941,8 @@ test('change request draft survives a restart, supports stopping drafting, and e
       description: project.description,
       color: project.color,
       checks: project.checks.filter((check) => check.name !== 'Review failure'),
-      commitInstructions: project.commitInstructions
+      commitInstructions: project.commitInstructions,
+      branchInstructions: project.branchInstructions
     })
     if (!updated.ok) throw new Error(updated.error)
   })

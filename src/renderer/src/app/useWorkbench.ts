@@ -2,6 +2,10 @@ import { useCallback, useEffect, useState } from 'react'
 import type { ConversationSummary } from '../../../shared/conversations'
 import type { Project } from '../../../shared/projects'
 import { activeTabId, pruneWorkbench, type WorkbenchTab } from '../models/workbenchTabs'
+import {
+  conversationPurposeColor,
+  workItemConversationPurpose
+} from '../models/conversationPurpose'
 import type { WorkItem } from '../models/WorkItem'
 import { useIdeas, type IdeaState } from '../components/ideas/useIdeas'
 import type { SupportingPanelSection } from '../components/workbench/supportingPanelContext'
@@ -10,6 +14,7 @@ import {
   type ConversationsState
 } from '../components/conversations/useConversations'
 import { useProjects, type ProjectsState } from '../components/projects/useProjects'
+import { useArrivingViews } from '../components/workbench/useArrivingViews'
 import { useWorkbenchTabs, type WorkbenchTabs } from '../components/workbench/useWorkbenchTabs'
 
 /** Everything the open tabs show or act on. */
@@ -19,6 +24,8 @@ export interface Workbench {
   conversations: ConversationsState
   tabs: WorkbenchTabs
   ready: boolean
+  /** Changes when another window sends newer views, which the editors then show afresh. */
+  viewsRevision: number
 }
 
 export interface ActiveContext {
@@ -73,7 +80,8 @@ export function useWorkbench(): Workbench {
       return pruneWorkbench({ ...current, tabs: valid })
     })
   }, [ready, savedProjects, workItems, savedConversations, setSession])
-  return { projects, ideas, conversations, tabs, ready }
+  const viewsRevision = useArrivingViews(ready, tabs)
+  return { projects, ideas, conversations, tabs, ready, viewsRevision }
 }
 
 /** The Project and Work Item that a tab belongs to. */
@@ -139,6 +147,15 @@ export function tabTitle({ content }: WorkbenchTab, workbench: Workbench): strin
             'Conversation')
         : `New conversation · ${projects.find(({ id }) => id === content.projectId)?.name ?? 'Project'}`
   }
+}
+
+export function tabIconColor({ content }: WorkbenchTab, workbench: Workbench): string | undefined {
+  if (content.kind !== 'conversation' || !content.entityId) return undefined
+  const conversation = workbench.conversations.conversations.find(
+    ({ id }) => id === content.entityId
+  )
+  const purpose = conversation && workItemConversationPurpose(conversation)
+  return purpose ? conversationPurposeColor(purpose) : undefined
 }
 
 export type RegisterIdeaSections = (

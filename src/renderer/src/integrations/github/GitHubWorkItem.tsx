@@ -3,10 +3,12 @@ import { GitBranchIcon } from '@phosphor-icons/react'
 import { AssistantMarkdown } from '../../components/AssistantMarkdown'
 import type {
   GitHubPullRequest,
+  GitHubPullRequestRequirements,
   GitHubReply
 } from '../../../../shared/integrations/github/contracts'
 import { GitHubPullRequestStatusBadge } from './GitHubStatusBadge'
 import { GitHubSetup } from './GitHubSetup'
+import { PullRequestRequirementList } from './PullRequestRequirementList'
 import {
   GitHubBranchRow,
   GitHubPublicationControls,
@@ -14,23 +16,36 @@ import {
 } from './GitHubWorkItemControls'
 import { useGitHubWorkItem, type GitHubWorkItemScope } from './useGitHubWorkItem'
 
-function PullRequestDetails({ pr }: { pr: GitHubPullRequest }): React.JSX.Element {
+function PullRequestHeader({ pr }: { pr: GitHubPullRequest }): React.JSX.Element {
+  return (
+    <Stack gap={4} className="border-b border-foreground-secondary/30 pb-3">
+      <Group gap="xs" wrap="nowrap">
+        <Text component="h3" size="lg" fw={600} className="min-w-0 break-words">
+          {pr.title} (#{pr.number})
+        </Text>
+        <GitHubPullRequestStatusBadge pr={pr} />
+      </Group>
+      <Group gap="xs" wrap="nowrap">
+        <GitBranchIcon size={18} className="shrink-0" aria-hidden="true" />
+        <Text size="xs" className="min-w-0 break-all">
+          {pr.headBranch} → {pr.baseBranch}
+        </Text>
+      </Group>
+    </Stack>
+  )
+}
+
+function PullRequestDetails({
+  pr,
+  requirements
+}: {
+  pr: GitHubPullRequest
+  requirements?: GitHubPullRequestRequirements
+}): React.JSX.Element {
   return (
     <Stack gap="xs">
-      <Stack gap={4} className="border-b border-foreground-secondary/30 pb-3">
-        <Group gap="xs" wrap="nowrap">
-          <Text component="h3" size="lg" fw={600} className="min-w-0 break-words">
-            {pr.title} (#{pr.number})
-          </Text>
-          <GitHubPullRequestStatusBadge pr={pr} />
-        </Group>
-        <Group gap="xs" wrap="nowrap">
-          <GitBranchIcon size={18} className="shrink-0" aria-hidden="true" />
-          <Text size="xs" className="min-w-0 break-all">
-            {pr.headBranch} → {pr.baseBranch}
-          </Text>
-        </Group>
-      </Stack>
+      <PullRequestHeader pr={pr} />
+      <PullRequestRequirementList requirements={requirements} pullRequestUrl={pr.url} />
       <div className="text-sm">
         <AssistantMarkdown content={pr.body} />
       </div>
@@ -67,7 +82,9 @@ function WorkItemGitHubStatus({
           </Text>
         )
       )}
-      {pr && <PullRequestDetails pr={pr} />}
+      {pr && (
+        <PullRequestDetails pr={pr} requirements={reply?.ok ? reply.requirements : undefined} />
+      )}
     </>
   )
 }

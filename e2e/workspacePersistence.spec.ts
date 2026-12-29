@@ -41,7 +41,7 @@ test('floating windows move drafts, share project changes, restore sessions and 
       .close()
   )
   const sessionId = new URL(restored.url()).hash.slice('#workspace='.length)
-  await restored.getByRole('button', { name: 'Discard', exact: true }).click()
+  await restored.getByRole('button', { name: 'Discard changes', exact: true }).click()
   await expect.poll(() => app!.windows().length).toBe(1)
   const savedName = await page.evaluate(async (id) => {
     const database = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -65,6 +65,134 @@ test('floating windows move drafts, share project changes, restore sessions and 
     }
   }, sessionId)
   expect(savedName).toBe('Floating draft')
+})
+
+/** Keeps the next window from loading until `releaseWindow` runs in the main process. */
+async function holdNextWindow(): Promise<void> {
+  await app!.evaluate(({ app }) => {
+    app.once('browser-window-created', (_event, window) => {
+      const load = window.loadFile.bind(window)
+      window.loadFile = async (...args) => {
+        Object.assign(globalThis, {
+          releaseWindow: () => (window.isDestroyed() ? undefined : load(...args))
+        })
+      }
+    })
+  })
+}
+
+async function releaseWindow(): Promise<void> {
+  await app!.evaluate(() =>
+    (globalThis as unknown as { releaseWindow: () => Promise<void> | undefined }).releaseWindow()
+  )
+}
+
+const openWindowCount = (): Promise<number> =>
+  app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
+
+async function moveIntoNewWindow(name: string): Promise<void> {
+  await page.getByRole('tab', { name, exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Move into New Window', exact: true }).click()
+}
+
+test('a moved group keeps its tab order and active tab', async () => {
+  await createWorkItem('Grouped item')
+  const tabs = page.getByRole('tablist', { name: 'Workspace tabs' }).getByRole('tab')
+  await tabs.filter({ hasText: 'Grouped item' }).dblclick()
+  await page.getByRole('button', { name: 'Inbox', exact: true }).dblclick()
+  await page.getByRole('button', { name: 'All Ideas', exact: true }).dblclick()
+  await expect(tabs).toHaveCount(4)
+  const order = await tabs.allTextContents()
+  await tabs.nth(2).click()
+  await page.getByRole('button', { name: 'Arrange tabs', exact: true }).click()
+  const opened = app!.waitForEvent('window')
+  await page.getByRole('menuitem', { name: 'Move Group into New Window', exact: true }).click()
+  const floating = await opened
+  const moved = floating.getByRole('tablist', { name: 'Workspace tabs' }).getByRole('tab')
+  await expect(moved).toHaveText(order)
+  await expect(moved.nth(2)).toHaveAttribute('aria-selected', 'true')
+  await expect(tabs).toHaveCount(0)
+})
+
+test('a window that fails to load keeps the originals, and Retry leaves one copy', async () => {
+  await createWorkItem('Failing item')
+  const name = page.getByRole('textbox', { name: 'Name', exact: true })
+  await name.fill('Failing draft')
+  await app!.evaluate(({ app }) => {
+    app.once('browser-window-created', (_event, window) => {
+      window.loadFile = () => window.loadURL('file:///missing-cubit-page.html').catch(() => {})
+    })
+  })
+  await moveIntoNewWindow('Failing item')
+  const notice = page.getByRole('alert').filter({ hasText: 'The new window could not load.' })
+  await expect(notice).toContainText('Could not move Failing draft to a new window.')
+  await expect(name).toHaveValue('Failing draft')
+  expect(await openWindowCount()).toBe(1)
+  await name.fill('Edited after failure')
+  await holdNextWindow()
+  await notice.getByRole('button', { name: 'Retry', exact: true }).click()
+  await expect(notice).toHaveCount(0)
+  await expect(page.getByText(/^Moving .+ to a new window$/)).toBeVisible()
+  const opened = app!.waitForEvent('window')
+  await releaseWindow()
+  const floating = await opened
+  await expect(floating.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
+    'Edited after failure'
+  )
+  await expect(
+    floating.getByRole('tablist', { name: 'Workspace tabs' }).getByRole('tab')
+  ).toHaveCount(1)
+  await expect(
+    page.getByRole('tablist', { name: 'Workspace tabs' }).getByRole('tab', { name: /fail/i })
+  ).toHaveCount(0)
+  expect(await openWindowCount()).toBe(2)
+})
+
+test('a canceled transfer moves nothing even if its window finishes later', async () => {
+  await createWorkItem('Canceled item')
+  await holdNextWindow()
+  await moveIntoNewWindow('Canceled item')
+  const notice = page.getByText('Moving Canceled item to a new window')
+  await expect(notice).toBeVisible()
+  await expect.poll(openWindowCount).toBe(2)
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(notice).toHaveCount(0)
+  await expect.poll(openWindowCount).toBe(1)
+  await releaseWindow()
+  await expect(page.getByRole('tab', { name: 'Canceled item', exact: true })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
+    'Canceled item'
+  )
+  expect(await openWindowCount()).toBe(1)
+})
+
+test('other tabs stay usable and edits typed during a transfer arrive', async () => {
+  await createWorkItem('Slow item')
+  await page.getByRole('tab', { name: 'Slow item', exact: true }).dblclick()
+  await holdNextWindow()
+  await moveIntoNewWindow('Slow item')
+  await expect.poll(openWindowCount).toBe(2)
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Typed while moving')
+  await page.getByRole('tab', { name: 'Slow item', exact: true }).click({ button: 'right' })
+  await expect(page.getByRole('menuitem', { name: 'Close', exact: true })).toBeDisabled()
+  await expect(
+    page.getByRole('menuitem', { name: 'Move into New Window', exact: true })
+  ).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await page.getByRole('tab', { name: 'E2E project', exact: true }).click()
+  await page.getByRole('button', { name: 'New Work Item' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Typed elsewhere')
+  const opened = app!.waitForEvent('window')
+  await releaseWindow()
+  const floating = await opened
+  await expect(floating.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
+    'Typed while moving'
+  )
+  await expect(page.locator('[aria-label="Workspace tabs"] [data-workbench-tab]')).toHaveCount(1)
+  await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
+    'Typed elsewhere'
+  )
 })
 
 test('floating transfers wait for attachments before moving the conversation draft', async () => {

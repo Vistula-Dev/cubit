@@ -78,6 +78,7 @@ async function fixture(): Promise<PublicationFixture> {
           color: 'theme',
           repositoryLocation: directory,
           commitInstructions: '',
+          branchInstructions: '',
           checks: [],
           taskSource: binding
         }
