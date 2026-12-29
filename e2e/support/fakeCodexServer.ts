@@ -260,9 +260,7 @@ function runTurn(turn: FakeTurn): void {
     setTimeout(() => turn.delta(text), answer),
     setTimeout(() => {
       running.delete(turn.id)
-      if (prompt === 'FAIL_TURN')
-        turn.finish('failed', 'stream disconnected before completion: Connection reset by peer')
-      else turn.finish()
+      turn.finish(prompt === 'FAIL_TURN' ? 'failed' : 'completed')
     }, end)
   ]
   if (prompt === 'WEB_CITATIONS')

@@ -4,7 +4,7 @@ import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { restoreProjectConversation } from './support/restoreProjectConversation'
 import { app, launchApp, page, test, userData } from './support/app'
-import { createProject, createWorkItem } from './support/steps'
+import { createProject, createWorkItem, openInboxMenu } from './support/steps'
 
 test('floating windows move drafts, share project changes, restore sessions and protect closing', async () => {
   await createWorkItem('Floating item')
@@ -183,7 +183,7 @@ test('a moved group keeps its tab order and active tab', async () => {
   await createWorkItem('Grouped item')
   const tabs = page.getByRole('tablist', { name: 'Workspace tabs' }).getByRole('tab')
   await tabs.filter({ hasText: 'Grouped item' }).dblclick()
-  await page.getByRole('button', { name: 'Inbox', exact: true }).dblclick()
+  await openInboxMenu()
   await page.getByRole('button', { name: 'All Ideas', exact: true }).dblclick()
   await expect(tabs).toHaveCount(4)
   const order = await tabs.allTextContents()
@@ -329,7 +329,7 @@ test('workspace keyboard controls reorder, split, focus groups, maximize, pin an
     .getByRole('region', { name: 'Projects', exact: true })
     .getByRole('button', { name: 'E2E project', exact: true })
     .press('Enter')
-  await page.getByRole('button', { name: 'Inbox', exact: true }).press('Enter')
+  await openInboxMenu()
   await expect(page.getByRole('tab', { name: 'Inbox', exact: true })).toHaveAttribute(
     'aria-selected',
     'true'
@@ -395,7 +395,7 @@ test('workspace restores tab order, selection, work item drafts, scroll and pane
   })
   await expect.poll(() => pane.evaluate((element) => element.scrollTop)).toBeGreaterThan(100)
   const scroll = await pane.evaluate((element) => element.scrollTop)
-  await page.getByRole('button', { name: 'Inbox', exact: true }).press('Enter')
+  await openInboxMenu()
   await page.getByRole('button', { name: 'Expand E2E project', exact: true }).click()
   const resize = page.getByRole('separator', { name: 'Resize left side bar' })
   await resize.press('ArrowRight')
@@ -534,6 +534,16 @@ test('workspace restores scroll after work item content becomes tall enough', as
 
 test('conversation drafts and attachments survive restart and offer discard without sending on Save', async () => {
   await createProject()
+  await page.evaluate(async (repositoryLocation) => {
+    const reply = await window.api.projects.request({
+      action: 'create',
+      name: 'Preview project',
+      description: '',
+      color: 'var(--color-foreground)',
+      repositoryLocation
+    })
+    if (!reply.ok) throw new Error(reply.error)
+  }, process.cwd())
   await page
     .getByRole('region', { name: 'Projects', exact: true })
     .getByRole('button', { name: 'E2E project', exact: true })
@@ -559,7 +569,10 @@ test('conversation drafts and attachments survive restart and offer discard with
     'font-style',
     'italic'
   )
-  await page.getByRole('button', { name: 'Inbox', exact: true }).click()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'Preview project', exact: true })
+    .click()
   const dialog = page.getByRole('dialog', { name: 'Unsaved changes' })
   await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
@@ -603,7 +616,7 @@ test('restoration removes tabs for deleted entities and preserves the remaining 
     .getByRole('tablist', { name: 'Workspace tabs' })
     .getByRole('tab', { name: 'Deleted item', exact: true })
     .dblclick()
-  await page.getByRole('button', { name: 'Inbox', exact: true }).press('Enter')
+  await openInboxMenu()
   await page.evaluate(async () => {
     const state = await window.api.projects.request({ action: 'state' })
     if (!state.ok) throw new Error(state.error)
@@ -668,7 +681,7 @@ test('locked groups route navigation elsewhere and layout presets retain empty d
     .press('Enter')
   await page.getByRole('button', { name: 'Arrange tabs', exact: true }).click()
   await page.getByRole('menuitem', { name: 'Lock Group', exact: true }).click()
-  await page.getByRole('button', { name: 'Inbox', exact: true }).press('Enter')
+  await openInboxMenu()
   await expect(page.getByRole('tablist', { name: 'Workspace tabs' })).toHaveCount(2)
   await expect(
     page.getByRole('tablist', { name: 'Workspace tabs' }).first().getByRole('tab')
@@ -700,7 +713,7 @@ test('sidebar counts permissions, failures and unread messages, filters groups a
   await dialog.getByRole('button', { name: 'Create', exact: true }).click()
   await expect(dialog).toHaveCount(0)
 
-  await page.getByRole('button', { name: 'Inbox', exact: true }).click()
+  await openInboxMenu()
   await page.getByRole('tab', { name: 'Inbox', exact: true }).click({ button: 'right' })
   const opened = app!.waitForEvent('window')
   await page.getByRole('menuitem', { name: 'Copy into New Window', exact: true }).click()
@@ -759,7 +772,7 @@ test('sidebar counts permissions, failures and unread messages, filters groups a
   await mainConversations.getByRole('button', { name: /^E2E project/ }).click()
   await mainConversations.getByRole('button', { name: /^PERMISSION_STREAM/ }).click()
   await expect(page.getByRole('button', { name: 'Allow once', exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Inbox', exact: true }).click()
+  await openInboxMenu()
   await mainConversations.getByRole('button', { name: /^E2E project/ }).click()
 
   for (const region of [mainConversations, floatingConversations]) {

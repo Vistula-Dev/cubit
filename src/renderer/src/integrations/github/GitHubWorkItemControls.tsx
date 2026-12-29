@@ -303,9 +303,7 @@ export function GitHubPublicationControls(props: PublicationProps): React.JSX.El
   const readiness = usePublicationReadiness({ ...scope, status: reply })
   const push = useGitHubPush(scope.workItemId)
   const blocker =
-    push?.receipt?.state === 'unknown' && !push.step
-      ? 'Check GitHub first. The result of the last push is unknown.'
-      : readiness.blocker
+    push?.receipt?.state === 'unknown' && !push.step ? 'Check GitHub first.' : readiness.blocker
   const [mode, setMode] = useState<PublicationMode>(null)
   const publication = branch.snapshot.publication
   const published = publication?.state === 'published' || publication?.state === 'unpushed'

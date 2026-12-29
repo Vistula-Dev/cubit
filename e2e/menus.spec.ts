@@ -250,6 +250,9 @@ test('top menus expose existing actions, keyboard navigation and hidden-sidebar 
   await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
   await menu('Go').click()
+  await expect(item('Inbox')).toContainText(
+    process.platform === 'darwin' ? '⌘+Shift+Y' : 'Ctrl+Shift+Y'
+  )
   await item('Search…').click()
   await expect(
     page.getByRole('textbox', { name: 'Search projects, work items, and conversations' })
