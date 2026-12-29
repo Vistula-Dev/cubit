@@ -48,11 +48,18 @@ export class ImplementationWorkflow {
   private readonly context: WorkflowContext
   private readonly planning: PlanningWorkflow
   private readonly review: ReviewWorkflow
+  private readonly onAccepted?: (conversationId: string) => Promise<void>
 
-  constructor(context: WorkflowContext, planning: PlanningWorkflow, review: ReviewWorkflow) {
+  constructor(
+    context: WorkflowContext,
+    planning: PlanningWorkflow,
+    review: ReviewWorkflow,
+    onAccepted?: (conversationId: string) => Promise<void>
+  ) {
     this.context = context
     this.planning = planning
     this.review = review
+    this.onAccepted = onAccepted
   }
 
   /** Accepts a plan and implements it, or asks for a target if none was chosen yet. */
@@ -471,6 +478,7 @@ export class ImplementationWorkflow {
     const commit = await headCommit(cwd)
     const changes = await acceptedChanges(cwd, item.workspace.baseCommit, commit)
     await this.recordAcceptance(workItemId, conversation, run, { commit, message }, changes)
+    await this.onAccepted?.(session.id)
     await sessions.announce(session)
     return sessions.reply(await this.review.start(conversation, reviewTarget))
   }

@@ -20,7 +20,17 @@ import { useTabActive, useTabValue } from '../workbench/tabContext'
 
 type OpenConversationRequest = Extract<
   ConversationRequest,
-  { action: 'read' | 'send' | 'stop' | 'selectTarget' | 'respondToPermission' | 'restartMethod' }
+  {
+    action:
+      | 'read'
+      | 'send'
+      | 'stop'
+      | 'removeQueuedMessage'
+      | 'resumeQueue'
+      | 'selectTarget'
+      | 'respondToPermission'
+      | 'restartMethod'
+  }
 >
 
 const savedTargetSchema = conversationModelTargetSchema.nullable()
@@ -64,6 +74,8 @@ export interface ConversationController {
   selectTarget: (target: ConversationModelTarget) => Promise<void>
   send: SendMessage
   stop: () => Promise<void>
+  removeQueuedMessage: (messageId: string) => Promise<void>
+  resumeQueue: (confirmReopenImplementation?: boolean) => Promise<void>
   restartMethod: () => Promise<void>
 }
 
@@ -168,9 +180,10 @@ export function useConversation(
   )
 
   const turns = conversation?.turns ?? []
+  const active = isConversationTurnActive(conversation?.turns.at(-1))
 
   return {
-    active: isConversationTurnActive(conversation?.turns.at(-1)),
+    active,
     conversation,
     turns: starting && starting.previousTurnId === latestTurnId ? [...turns, starting.turn] : turns,
     sentAt: starting?.turn.createdAt,
@@ -203,10 +216,12 @@ export function useConversation(
             setConversation((previous) => preserveUnchangedTurns(previous, reply.conversation))
             selectionChanged.current({ conversationId: id, projectId })
           })
-      setStarting({
-        turn: startingTurn(prompt, options.attachments),
-        previousTurnId: latestTurnId
-      })
+      if (!active) {
+        setStarting({
+          turn: startingTurn(prompt, options.attachments),
+          previousTurnId: latestTurnId
+        })
+      }
       return request(
         selectedId
           ? { action: 'send', conversationId: selectedId, prompt, ...options }
@@ -220,7 +235,7 @@ export function useConversation(
             }
       ).finally(() => {
         unwatch?.()
-        setStarting(null)
+        if (!active) setStarting(null)
       })
     },
     restartMethod: async () => {
@@ -228,6 +243,22 @@ export function useConversation(
     },
     stop: async () => {
       if (conversation) await request({ action: 'stop', conversationId: conversation.id })
+    },
+    removeQueuedMessage: async (messageId) => {
+      if (conversation)
+        await request({
+          action: 'removeQueuedMessage',
+          conversationId: conversation.id,
+          messageId
+        })
+    },
+    resumeQueue: async (confirmReopenImplementation) => {
+      if (conversation)
+        await request({
+          action: 'resumeQueue',
+          conversationId: conversation.id,
+          ...(confirmReopenImplementation ? { confirmReopenImplementation: true } : {})
+        })
     }
   }
 }

@@ -95,6 +95,34 @@ export const conversationCitationSchema = z
   })
   .strict()
 export type ConversationCitation = z.infer<typeof conversationCitationSchema>
+export const queuedMessageHoldReasonSchema = z.enum([
+  'stopped',
+  'failed',
+  'restarted',
+  'branchChanged',
+  'checkoutChanged',
+  'accessChanged',
+  'implementationAccepted',
+  'runCapacity'
+])
+export type QueuedMessageHoldReason = z.infer<typeof queuedMessageHoldReasonSchema>
+export const queuedMessageRecordSchema = z
+  .object({
+    id,
+    prompt,
+    attachmentNames: z.array(z.string().min(1).max(255)).default([]),
+    attachmentMimeTypes: z.array(z.string().max(100)).default([]),
+    permission: conversationPermissionSchema,
+    branch: z.string().min(1).max(4096).nullable().default(null),
+    checkoutBranch: z.string().min(1).max(4096).nullable().default(null),
+    confirmUnownedBranch: z.boolean().default(false),
+    checkout: z.string().min(1).max(4096).nullable().default(null),
+    holdReason: queuedMessageHoldReasonSchema.nullable().default(null),
+    holdDetail: z.string().max(300).nullable().default(null),
+    createdAt: timestamp
+  })
+  .strict()
+export type QueuedMessage = z.infer<typeof queuedMessageRecordSchema>
 const sendOptions = {
   permission: conversationPermissionSchema.optional(),
   branch: z.string().min(1).max(4096).optional(),
@@ -165,7 +193,8 @@ export const conversationRecordSchema = z
     provider: conversationProviderStateSchema,
     target: conversationModelTargetSchema.nullable().default(null),
     workItemId: id.nullable().default(null),
-    purpose: z.enum(['general', 'planning', 'implementation', 'review']).default('general')
+    purpose: z.enum(['general', 'planning', 'implementation', 'review']).default('general'),
+    queuedMessages: z.array(queuedMessageRecordSchema).max(100).default([])
   })
   .strict()
 export type ConversationRecord = z.infer<typeof conversationRecordSchema>
@@ -322,6 +351,20 @@ export const conversationRequestSchema = z.union([
       ])
     ),
   z.object({ action: z.literal('stop'), conversationId: id }).strict(),
+  z
+    .object({
+      action: z.literal('removeQueuedMessage'),
+      conversationId: id,
+      messageId: id
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('resumeQueue'),
+      conversationId: id,
+      confirmReopenImplementation: z.boolean().optional()
+    })
+    .strict(),
   z.object({ action: z.literal('gitContext'), projectId: id, workItemId: id.nullable() }).strict(),
   z.object({ action: z.literal('retryImplementation'), conversationId: id }).strict(),
   z.object({ action: z.literal('restartMethod'), conversationId: id }).strict(),
@@ -428,7 +471,9 @@ const conversationReplies = {
     rename: openConversation,
     respondToPermission: openConversation,
     selectTarget: openConversation,
-    stop: openConversation
+    stop: openConversation,
+    removeQueuedMessage: openConversation,
+    resumeQueue: openConversation
   }
 } satisfies ReplyContract
 export type ConversationAction = ConversationRequest['action']

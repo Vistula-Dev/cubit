@@ -6,7 +6,26 @@ interface CommandDefinition {
   label: string
   menu: WorkbenchMenuName
   shortcut?: string
+  macShortcut?: string
   section?: string
+}
+
+/** Label for the Stop Turn shortcut (VS Code `workbench.action.chat.cancel` defaults). */
+export function stopShortcutLabel(mac: boolean): string {
+  return mac ? 'Ctrl+Esc' : 'Alt+Backspace'
+}
+
+/** Whether a keyboard event matches the platform Stop Turn shortcut with exact modifiers. */
+export function isStopShortcut(
+  event: Pick<
+    KeyboardEvent,
+    'key' | 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'repeat' | 'isComposing'
+  >,
+  mac: boolean
+): boolean {
+  if (event.repeat || event.isComposing || event.shiftKey || event.metaKey) return false
+  if (mac) return event.ctrlKey && !event.altKey && event.key === 'Escape'
+  return event.altKey && !event.ctrlKey && event.key === 'Backspace'
 }
 
 export const commandDefinitions = [
@@ -108,7 +127,13 @@ export const commandDefinitions = [
     shortcut: 'Ctrl+Alt+Right',
     section: 'Editors'
   },
-  { id: 'run.stop', label: 'Stop', menu: 'Run' },
+  {
+    id: 'run.stop',
+    label: 'Stop',
+    menu: 'Run',
+    shortcut: 'Alt+Backspace',
+    macShortcut: 'Ctrl+Esc'
+  },
   { id: 'run.retry', label: 'Retry', menu: 'Run' },
   { id: 'run.accept', label: 'Accept Implementation…', menu: 'Run' },
   { id: 'terminal.new', label: 'New Terminal', menu: 'Terminal', shortcut: 'Ctrl+Shift+`' },

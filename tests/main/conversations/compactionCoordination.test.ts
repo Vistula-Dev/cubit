@@ -199,7 +199,8 @@ function existingRecord(threadId = 'thread-1'): ConversationRecord {
     provider: { threadId, turnId: null },
     target: { providerId: 'codex', modelId: 'test-model', effort: null },
     workItemId: null,
-    purpose: 'general'
+    purpose: 'general',
+    queuedMessages: []
   }
 }
 

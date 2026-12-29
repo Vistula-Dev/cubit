@@ -9,21 +9,40 @@ export function isPlanningConversation({ purpose }: Pick<ConversationRecord, 'pu
   return purpose !== 'implementation' && purpose !== 'review'
 }
 
-/** Marks a Turn that was running when the application closed as interrupted. */
+/** Marks an active Turn interrupted and holds any waiting queued messages after a restart. */
 export function recoverRecord(record: ConversationRecord): ConversationRecord {
   const turn = record.turns.at(-1)
-  if (!turn || !isConversationTurnActive(turn)) return record
+  const activeTurn = Boolean(turn && isConversationTurnActive(turn))
+  const hasUnheldQueue = record.queuedMessages.some((message) => message.holdReason === null)
+  if (!activeTurn && !hasUnheldQueue) return record
   const updatedAt = new Date().toISOString()
   const error = 'Conversation Turn interrupted by application restart.'
   return {
     ...record,
-    turns: record.turns.map((candidate) =>
-      candidate.id === turn.id
-        ? { ...candidate, status: 'interrupted', error, updatedAt }
-        : candidate
-    ),
-    status: 'interrupted',
-    error,
+    ...(activeTurn && turn
+      ? {
+          turns: record.turns.map((candidate) =>
+            candidate.id === turn.id
+              ? { ...candidate, status: 'interrupted' as const, error, updatedAt }
+              : candidate
+          ),
+          status: 'interrupted' as const,
+          error
+        }
+      : {}),
+    ...(hasUnheldQueue
+      ? {
+          queuedMessages: record.queuedMessages.map((message) =>
+            message.holdReason === null
+              ? {
+                  ...message,
+                  holdReason: 'restarted' as const,
+                  holdDetail: 'Queue held after Cubit restarted.'
+                }
+              : message
+          )
+        }
+      : {}),
     updatedAt
   }
 }
