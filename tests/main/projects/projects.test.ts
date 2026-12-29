@@ -112,6 +112,18 @@ test('public Project commands reject unusable repositories and retain the canoni
       acceptedAt: now
     })
     assert.equal(workItem.ok && (await readWorkItems(projects)).length, 1)
+    const [{ id: editedId }] = await readWorkItems(projects)
+    for (const change of [{ description: '<p>From one view</p>' }, { name: 'From another' }])
+      assert.deepEqual(
+        await projects.request({ action: 'editWorkItem', workItemId: editedId, ...change }),
+        {
+          ok: true
+        }
+      )
+    const [partlyEdited] = await readWorkItems(projects)
+    assert.equal(partlyEdited.name, 'From another')
+    assert.equal(partlyEdited.description, '<p>From one view</p>')
+    assert.equal(partlyEdited.assistanceMode, true)
     if (workItem.ok) {
       assert.equal(
         await projects.executionDirectory((await readWorkItems(projects))[0].projectId),

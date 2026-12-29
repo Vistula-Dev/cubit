@@ -2,6 +2,7 @@ import type { ActiveWorkAPI } from './activeWork.ts'
 import type { AppUpdatesAPI } from './appUpdates.ts'
 import type { AttentionAPI } from './attention.ts'
 import type { DraftsAPI } from './drafts.ts'
+import type { LiveDraftsAPI } from './liveDrafts.ts'
 import type { IdeaAPI } from './ideas/ideas.ts'
 import type { DiagnosticAPI } from './diagnostics.ts'
 import type { EditingAPI } from './editing.ts'
@@ -23,6 +24,7 @@ export interface AppApi {
   attention: AttentionAPI
   diagnostics: DiagnosticAPI
   drafts: DraftsAPI
+  liveDrafts: LiveDraftsAPI
   editing: EditingAPI
   ideas: IdeaAPI
   integrations: IntegrationsAPI

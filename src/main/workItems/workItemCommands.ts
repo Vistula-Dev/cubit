@@ -146,7 +146,8 @@ function editWorkItem(
   item: WorkItemData,
   state: PersistedAppState
 ): PersistedAppState {
-  if (item.name !== command.name || item.description !== command.description) {
+  const { name = item.name, description = item.description } = command
+  if (item.name !== name || item.description !== description) {
     if (
       item.clickUpPublication?.state === 'uncertain' ||
       item.githubIssuePublication?.state === 'uncertain'
@@ -159,9 +160,12 @@ function editWorkItem(
   }
   return replaceItem(state, {
     ...item,
-    name: command.name,
-    description: command.description,
-    assistanceMode: lifecycleOf(item) === 'draft' ? command.assistanceMode : item.assistanceMode
+    name,
+    description,
+    assistanceMode:
+      lifecycleOf(item) === 'draft'
+        ? (command.assistanceMode ?? item.assistanceMode)
+        : item.assistanceMode
   })
 }
 

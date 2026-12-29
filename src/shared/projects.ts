@@ -139,7 +139,7 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
     .strict(),
   z
     .object({ action: z.literal('editWorkItem'), workItemId: z.uuid() })
-    .extend(workItemFields.shape)
+    .extend(workItemFields.partial().shape)
     .strict(),
   z.object({ action: z.literal('archiveWorkItem'), workItemId: z.uuid() }).strict(),
   z
