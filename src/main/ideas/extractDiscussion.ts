@@ -1,6 +1,7 @@
 import { UserFacingError } from '../UserFacingError.ts'
 import {
   ideaDiscussionSuggestionsSchema,
+  isSuggestedAnswerDismissed,
   type IdeaDiscussionSuggestions
 } from '../../shared/ideas/ideas.ts'
 import {
@@ -35,5 +36,8 @@ export async function extractDiscussion(
     questionIds.add(answer.questionId)
     validateDiscussionSources(answer.sources, input.conversations, 'user')
   }
-  return suggestions
+  return {
+    ...suggestions,
+    answers: suggestions.answers.filter((answer) => !isSuggestedAnswerDismissed(input.idea, answer))
+  }
 }

@@ -747,3 +747,201 @@ test('Project scaffolding from an Idea retains dismissed edits and creates only 
   )
   expect(await readdir(join(userData, 'action-repository'))).toContain('.git')
 })
+
+test('inline question answers keep drafts across restart, expand to Markdown, and advance with Save & next', async () => {
+  test.setTimeout(60_000)
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await openIdeas()
+  await page
+    .getByRole('textbox', { name: 'Idea title', exact: true })
+    .fill('Inline answer workflow')
+  await page
+    .getByRole('textbox', { name: 'Objective', exact: true })
+    .fill('Answer open questions in place')
+  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await page.evaluate(async () => {
+    const state = await window.api.ideas.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const ideaId = state.ideas[0].id
+    for (const text of ['First question?', 'Second question?', 'Third question?']) {
+      const reply = await window.api.ideas.request({
+        action: 'addQuestion',
+        ideaId,
+        text,
+        blocking: false
+      })
+      if (!reply.ok) throw new Error(reply.error)
+    }
+  })
+
+  const right = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
+  const firstQuestion = right.locator('details').filter({ hasText: 'First question?' })
+
+  await firstQuestion.locator('summary').click()
+  await expect(firstQuestion.getByRole('button', { name: 'Answer', exact: true })).toBeVisible()
+  await expect(firstQuestion.getByRole('button', { name: 'Edit answer', exact: true })).toHaveCount(
+    0
+  )
+  await firstQuestion.getByRole('button', { name: 'Answer', exact: true }).click()
+  const firstInput = firstQuestion.getByRole('textbox', { name: 'Human answer', exact: true })
+  await expect(firstInput).toBeFocused()
+  await firstInput.fill('Half-written answer')
+  await expect(firstQuestion.locator('summary')).toContainText('Draft answer')
+
+  // Expand shares the same text in a larger Markdown editor with preview.
+  await firstQuestion.getByRole('button', { name: 'Expand', exact: true }).click()
+  const expandedDialog = page.getByRole('dialog', { name: 'First question?', exact: true })
+  const expandedInput = expandedDialog.getByRole('textbox', { name: 'Human answer', exact: true })
+  await expect(expandedInput).toHaveValue('Half-written answer')
+  await expandedInput.fill('Half-written **markdown**')
+  await expandedDialog.getByRole('button', { name: 'Preview', exact: true }).click()
+  await expect(expandedDialog.locator('strong', { hasText: 'markdown' })).toBeVisible()
+  await expandedDialog.getByRole('button', { name: 'Collapse', exact: true }).click()
+  await expect(expandedDialog).toHaveCount(0)
+  await expect(firstInput).toHaveValue('Half-written **markdown**')
+
+  // Escape leaves the field and keeps the draft across restart while the question stays open.
+  await firstInput.press('Escape')
+  await expect(firstInput).toHaveCount(0)
+  await expect(firstQuestion.getByText('Half-written **markdown**', { exact: true })).toBeVisible()
+  await closeApp()
+  await launchApp()
+
+  const restoredRight = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
+  const restoredFirst = restoredRight.locator('details').filter({ hasText: 'First question?' })
+  const restoredSecond = restoredRight.locator('details').filter({ hasText: 'Second question?' })
+  const restoredThird = restoredRight.locator('details').filter({ hasText: 'Third question?' })
+  await expect(restoredFirst.locator('summary')).toContainText('Draft answer')
+  await expect(restoredFirst.getByText('Half-written **markdown**', { exact: true })).toBeVisible()
+  const beforeSave = await page.evaluate(() => window.api.ideas.request({ action: 'state' }))
+  expect(beforeSave.ok && beforeSave.ideas[0].questions[0].answer).toBeNull()
+
+  // Save & next saves the first question and focuses the second open question.
+  await restoredFirst.getByRole('button', { name: 'Answer', exact: true }).click()
+  await expect(
+    restoredFirst.getByRole('textbox', { name: 'Human answer', exact: true })
+  ).toHaveValue('Half-written **markdown**')
+  await restoredFirst.getByRole('button', { name: 'Save & next', exact: true }).click()
+  await expect(
+    restoredFirst.getByText('Answer: Half-written **markdown**', { exact: true })
+  ).toBeVisible()
+  await expect(
+    restoredFirst.getByRole('button', { name: 'Edit answer', exact: true })
+  ).toBeVisible()
+
+  const secondInput = restoredSecond.getByRole('textbox', { name: 'Human answer', exact: true })
+  await expect(secondInput).toBeVisible()
+  await expect(secondInput).toBeFocused()
+
+  // A failed Save & next keeps both text and focus on the second question.
+  const tooLong = 'x'.repeat(100_001)
+  await secondInput.fill(tooLong)
+  await restoredSecond.getByRole('button', { name: 'Save & next', exact: true }).click()
+  await expect(restoredSecond.getByRole('alert')).toBeVisible()
+  await expect(secondInput).toHaveValue(tooLong)
+  await expect(secondInput).toBeFocused()
+  await expect(
+    restoredThird.getByRole('textbox', { name: 'Human answer', exact: true })
+  ).toHaveCount(0)
+
+  // Fixing the text and pressing Save & next advances to the third open question.
+  await secondInput.fill('Second answer')
+  await restoredSecond.getByRole('button', { name: 'Save & next', exact: true }).click()
+  await expect(restoredSecond.getByText('Answer: Second answer', { exact: true })).toBeVisible()
+  const thirdInput = restoredThird.getByRole('textbox', { name: 'Human answer', exact: true })
+  await expect(thirdInput).toBeVisible()
+  await expect(thirdInput).toBeFocused()
+
+  // Ctrl+Enter (Cmd+Enter on macOS) saves the third answer.
+  await thirdInput.fill('Third answer')
+  await thirdInput.press(process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter')
+  await expect(restoredThird.getByText('Answer: Third answer', { exact: true })).toBeVisible()
+  await expect(thirdInput).toHaveCount(0)
+})
+
+test('suggested answers offer Confirm, Edit with evidence, Dismiss, protect typing on late extraction, and show concurrent answers', async () => {
+  test.setTimeout(60_000)
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await openIdeas()
+  await page
+    .getByRole('textbox', { name: 'Idea title', exact: true })
+    .fill('Suggested and concurrent answers')
+  await page
+    .getByRole('textbox', { name: 'Objective', exact: true })
+    .fill('Review suggested answers safely')
+  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  const ids = await page.evaluate(async () => {
+    const state = await window.api.ideas.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const ideaId = state.ideas[0].id
+    for (const text of ['Dismiss this format?', 'Edit this format?', 'Write while extracting?']) {
+      const reply = await window.api.ideas.request({
+        action: 'addQuestion',
+        ideaId,
+        text,
+        blocking: false
+      })
+      if (!reply.ok) throw new Error(reply.error)
+    }
+    const updated = await window.api.ideas.request({ action: 'state' })
+    if (!updated.ok) throw new Error(updated.error)
+    return { ideaId, questionIds: updated.ideas[0].questions.map(({ id }) => id) }
+  })
+
+  const right = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
+  const dismissQ = right.locator('details').filter({ hasText: 'Dismiss this format?' })
+  const editQ = right.locator('details').filter({ hasText: 'Edit this format?' })
+  const liveQ = right.locator('details').filter({ hasText: 'Write while extracting?' })
+
+  // Start writing before extraction completes: late extraction must never overwrite the field.
+  await liveQ.locator('summary').click()
+  await liveQ.getByRole('button', { name: 'Answer', exact: true }).click()
+  const liveInput = liveQ.getByRole('textbox', { name: 'Human answer', exact: true })
+  await liveInput.fill('My in-progress answer')
+
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Use JSON for storage')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(liveQ.getByRole('region', { name: 'Suggested answer', exact: true })).toBeVisible()
+  await expect(liveInput).toHaveValue('My in-progress answer')
+  await expect(liveQ.locator('blockquote')).toContainText('Use JSON for storage')
+
+  // Answering the same question elsewhere shows both texts before saving.
+  await page.evaluate(
+    async ({ ideaId, questionId }) => {
+      const reply = await window.api.ideas.request({
+        action: 'answer',
+        ideaId,
+        questionId,
+        answer: 'Answered in another window',
+        expectedAnswer: null
+      })
+      if (!reply.ok) throw new Error(reply.error)
+    },
+    { ideaId: ids.ideaId, questionId: ids.questionIds[2] }
+  )
+  await expect(liveQ.getByRole('alert')).toContainText('Answered in another window')
+  await expect(liveQ.getByRole('alert')).toContainText('My in-progress answer')
+  await liveQ.getByRole('button', { name: 'Save my answer', exact: true }).click()
+  await expect(liveQ.getByText('Answer: My in-progress answer', { exact: true })).toBeVisible()
+
+  // Dismissed answer hides immediately and does not return after refresh without new evidence.
+  await dismissQ.locator('summary').click()
+  const dismissSuggestion = dismissQ.getByRole('region', { name: 'Suggested answer', exact: true })
+  await expect(dismissSuggestion.locator('blockquote')).toContainText('Use JSON for storage')
+  await dismissSuggestion.getByRole('button', { name: 'Dismiss', exact: true }).click()
+  await expect(dismissSuggestion).toHaveCount(0)
+  await right.getByRole('button', { name: 'Refresh from discussion', exact: true }).click()
+  await expect(right.getByText('Reading discussion…', { exact: true })).toHaveCount(0)
+  await expect(dismissSuggestion).toHaveCount(0)
+
+  // Edit answer on a suggested answer puts text and evidence into the inline field without answering yet.
+  await editQ.locator('summary').click()
+  const editSuggestion = editQ.getByRole('region', { name: 'Suggested answer', exact: true })
+  await editSuggestion.getByRole('button', { name: 'Edit answer', exact: true }).click()
+  const editInput = editQ.getByRole('textbox', { name: 'Human answer', exact: true })
+  await expect(editInput).toHaveValue('JSON')
+  await expect(editQ.getByText('Evidence from your messages', { exact: true })).toBeVisible()
+  await editInput.fill('JSON with schema')
+  await editQ.getByRole('button', { name: 'Save answer', exact: true }).click()
+  await expect(editQ.getByText('Answer: JSON with schema', { exact: true })).toBeVisible()
+})

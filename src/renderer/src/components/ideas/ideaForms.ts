@@ -1,7 +1,12 @@
-import type { Idea, IdeaSource, SpecificationContent } from '../../../../shared/ideas/ideas'
+import {
+  ideaSourceKey,
+  type Idea,
+  type IdeaSource,
+  type SpecificationContent
+} from '../../../../shared/ideas/ideas'
 
 export function sourceKey(source: IdeaSource): string {
-  return `${source.conversationId}/${source.turnId}/${source.messageId}`
+  return ideaSourceKey(source)
 }
 
 export function readSources(data: FormData, name: string): IdeaSource[] {

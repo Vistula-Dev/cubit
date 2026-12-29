@@ -39,10 +39,11 @@ export class DurableDraftController<T> {
   private snapshot: DurableDraftSnapshot<T>
   private knownUpdatedAt: string | null = null
   private dirty = false
-  private hasEdited = false
+  private editVersion = 0
   private generation = 0
   private loadPromise: Promise<void> | undefined
   private inFlightPromise: Promise<void> | undefined
+  private unsubscribeChanged: (() => void) | undefined
 
   constructor(key: string, schema: z.ZodType<T>, fallback: T, owner: DraftOwner, api: DraftsAPI) {
     this.key = key
@@ -74,15 +75,32 @@ export class DurableDraftController<T> {
       this.generation++
       this.knownUpdatedAt = null
       this.dirty = false
-      this.hasEdited = false
+      this.editVersion = 0
       this.loadPromise = undefined
       this.inFlightPromise = undefined
       this.setSnapshot(this.fallback, 'saved', null)
     }
+    this.unsubscribeChanged?.()
+    this.unsubscribeChanged = this.api.onChanged((event) => {
+      if (this.dirty || this.timer.pending || this.inFlightPromise) return
+      const summary = event.drafts.find((draft) => draft.key === this.key)
+      if (!summary) {
+        if (this.knownUpdatedAt !== null) {
+          this.knownUpdatedAt = null
+          this.setSnapshot(this.fallback, 'saved', null)
+        }
+        return
+      }
+      if (summary.updatedAt !== this.knownUpdatedAt) {
+        this.startLoad()
+      }
+    })
     this.startLoad()
   }
 
   disconnect(): void {
+    this.unsubscribeChanged?.()
+    this.unsubscribeChanged = undefined
     this.flushDetached()
   }
 
@@ -90,7 +108,7 @@ export class DurableDraftController<T> {
     const value =
       typeof next === 'function' ? (next as (current: T) => T)(this.snapshot.value) : next
     if (Object.is(value, this.snapshot.value)) return
-    this.hasEdited = true
+    this.editVersion++
     this.dirty = true
     this.setSnapshot(value, 'saving', null)
     this.timer.schedule()
@@ -101,7 +119,7 @@ export class DurableDraftController<T> {
     const clearGeneration = ++this.generation
     const key = this.key
     this.dirty = false
-    this.hasEdited = true
+    this.editVersion++
     this.knownUpdatedAt = null
     this.setSnapshot(this.fallback, 'saved', null)
 
@@ -158,6 +176,7 @@ export class DurableDraftController<T> {
 
   private startLoad(): void {
     const loadGeneration = this.generation
+    const loadEditVersion = this.editVersion
     const key = this.key
     const loading = this.api
       .request({ action: 'read', key })
@@ -168,7 +187,7 @@ export class DurableDraftController<T> {
           this.knownUpdatedAt = null
           return
         }
-        if (this.hasEdited) return
+        if (this.editVersion !== loadEditVersion) return
         this.knownUpdatedAt = reply.draft.updatedAt
         const parsed = this.schema.safeParse(reply.draft.value)
         if (parsed.success) {

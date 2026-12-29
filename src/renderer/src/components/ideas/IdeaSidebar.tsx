@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { Button, Group, Menu, Modal, Stack, Text, Textarea, Title } from '@mantine/core'
+import { useMemo, useState } from 'react'
+import { Button, Group, Menu, Stack, Text, Title } from '@mantine/core'
 import {
   ArrowCounterClockwiseIcon,
   CheckIcon,
@@ -11,13 +11,23 @@ import {
   XIcon
 } from '@phosphor-icons/react'
 import type { IdeaSidebarProps } from './ideaViewProps'
-import type { Idea } from '../../../../shared/ideas/ideas'
+import { isSuggestedAnswerDismissed, type Idea } from '../../../../shared/ideas/ideas'
 import {
   DiscussionRefresh,
   SuggestedFindings,
-  SuggestedQuestions,
-  SuggestedAnswer
+  SuggestedQuestions
 } from './IdeaDiscussionSuggestions'
+import { AnswerEditor } from './AnswerEditor'
+import { SuggestedAnswer, type SuggestedAnswerCandidate } from './SuggestedAnswer'
+import {
+  emptyQuestionAnswerDraft,
+  findNextUnansweredQuestionId,
+  flushOrClearDraft,
+  hasQuestionAnswerDraft,
+  questionAnswerDraftKey,
+  questionAnswerDraftSchema,
+  type QuestionAnswerDraft
+} from './answerEditorModel'
 import { SourceLinks } from './IdeaSources'
 import { IconButton } from '../IconButton'
 import { IdeaProjectCreator } from './IdeaProjectCreator'
@@ -26,167 +36,337 @@ import {
   ideaDiscussionMaxBytes
 } from '../../../../shared/ideas/ideaDiscussionSize'
 import { IdeaDiscussionLimitNotice } from './IdeaDiscussionLimitNotice'
-import { buttonClass, inputClasses } from '../controlClasses'
+import { buttonClass, secondaryClass } from '../controlClasses'
+import { useDurableDraft, type DurableDraftResult } from '../drafts/useDurableDraft'
 
-function HumanAnswerInput({ answer }: { answer: string | null }): React.JSX.Element {
-  const input = useRef<HTMLTextAreaElement>(null)
-  const edited = useRef(false)
-  useEffect(() => {
-    if (input.current && !edited.current) input.current.value = answer ?? ''
-  }, [answer])
-  return (
-    <Textarea
-      ref={input}
-      classNames={inputClasses}
-      label="Human answer"
-      name="answer"
-      required
-      autosize
-      minRows={3}
-      defaultValue={answer ?? ''}
-      onChange={() => {
-        edited.current = true
-      }}
-    />
-  )
-}
-
-interface QuestionAnswerProps extends Pick<IdeaSidebarProps, 'idea' | 'state'> {
-  question: Idea['questions'][number]
-}
-
-function AnswerFields({
-  question,
-  idea,
-  state,
-  onSaved
-}: QuestionAnswerProps & { onSaved: () => void }): React.JSX.Element {
-  const [pending, setPending] = useState(false)
-  return (
-    <form
-      onSubmit={async (event) => {
-        event.preventDefault()
-        const answer = String(new FormData(event.currentTarget).get('answer'))
-        setPending(true)
-        return await (async () => {
-          if (
-            await state.request({
-              action: 'answer',
-              ideaId: idea.id,
-              questionId: question.id,
-              answer
-            })
-          )
-            onSaved()
-        })().finally(() => {
-          setPending(false)
-        })
-      }}
-    >
-      <Stack gap="xs" mt="xs">
-        <Text size="sm">{question.text}</Text>
-        <HumanAnswerInput answer={question.answer} />
-        {state.error && (
-          <Text role="alert" size="sm">
-            {state.error}
-          </Text>
-        )}
-        <Button
-          className={buttonClass}
-          type="submit"
-          disabled={idea.archived}
-          loading={pending}
-          loaderProps={{ color: 'var(--color-background)' }}
-        >
-          Save answer
-        </Button>
-      </Stack>
-    </form>
-  )
-}
-
-function QuestionAnswerForm(props: QuestionAnswerProps): React.JSX.Element {
-  const [opened, setOpened] = useState(false)
-  const [version, setVersion] = useState(0)
-  return (
-    <>
-      <IconButton
-        label="Edit answer"
-        icon={<PencilSimpleIcon aria-hidden size={16} />}
-        disabled={props.idea.archived}
-        onClick={() => setOpened(true)}
-      />
-      <Modal
-        opened={opened}
-        onClose={() => setOpened(false)}
-        title="Edit answer"
-        size="sm"
-        centered
-        keepMounted
-        classNames={{
-          content: '!bg-background !text-foreground',
-          header: '!bg-background !text-foreground',
-          close: 'sidebar-button'
-        }}
-      >
-        <AnswerFields
-          key={version}
-          {...props}
-          onSaved={() => {
-            setOpened(false)
-            setVersion((current) => current + 1)
-          }}
-        />
-      </Modal>
-    </>
-  )
-}
-
-function QuestionAnswer({
-  question,
-  idea,
-  state,
+function QuestionDraftPreview({
+  text,
+  sources,
   conversations,
-  discovery,
-  onSource,
-  onResearchQuestion
-}: { question: Idea['questions'][number] } & Pick<
-  IdeaSidebarProps,
-  'idea' | 'state' | 'conversations' | 'discovery' | 'onSource' | 'onResearchQuestion'
->): React.JSX.Element {
-  const answer = !question.answer
-    ? discovery.suggestions?.answers.find((answer) => answer.questionId === question.id)
-    : undefined
+  onSource
+}: Pick<IdeaSidebarProps, 'conversations' | 'onSource'> & {
+  text: string
+  sources: Idea['questions'][number]['answerSources']
+}): React.JSX.Element {
   return (
-    <details className="border-b border-foreground-secondary/20 pb-3">
-      <summary className="cursor-pointer text-sm">
-        {question.text}
-        {question.blocking && !question.answer ? ' · Blocks review' : ''}
-      </summary>
-      {question.answer && (
-        <Text size="sm" mt="xs">
-          Answer: {question.answer}
-        </Text>
+    <Stack gap={4} mt="xs" className="rounded border border-foreground-secondary/20 p-2">
+      <Text size="xs" className="!text-foreground-secondary">
+        Draft answer
+      </Text>
+      <Text size="sm" className="whitespace-pre-wrap break-words">
+        {text}
+      </Text>
+      {sources && sources.length > 0 && (
+        <SourceLinks sources={sources} conversations={conversations} onSource={onSource} />
       )}
-      {answer && (
-        <SuggestedAnswer
-          answer={answer}
-          idea={idea}
-          state={state}
+    </Stack>
+  )
+}
+
+function QuestionActionRow({
+  question,
+  archived,
+  onStartEdit,
+  onResearchQuestion
+}: {
+  question: Idea['questions'][number]
+  archived: boolean
+  onStartEdit: () => void
+  onResearchQuestion: (question: Idea['questions'][number]) => void
+}): React.JSX.Element {
+  return (
+    <Group gap="xs" mt="xs">
+      <Button className={secondaryClass} size="xs" disabled={archived} onClick={onStartEdit}>
+        {question.answer ? 'Edit answer' : 'Answer'}
+      </Button>
+      <IconButton
+        label="Research this question"
+        icon={<MagnifyingGlassIcon aria-hidden size={16} />}
+        disabled={archived}
+        onClick={() => onResearchQuestion(question)}
+      />
+    </Group>
+  )
+}
+
+function QuestionSavedAnswer({
+  question,
+  conversations,
+  onSource
+}: Pick<IdeaSidebarProps, 'conversations' | 'onSource'> & {
+  question: Idea['questions'][number]
+}): React.JSX.Element | null {
+  if (!question.answer) return null
+  return (
+    <Stack gap={4} mt="xs">
+      <Text size="sm" className="whitespace-pre-wrap break-words">
+        Answer: {question.answer}
+      </Text>
+      {question.answerSources && question.answerSources.length > 0 && (
+        <SourceLinks
+          sources={question.answerSources}
           conversations={conversations}
           onSource={onSource}
         />
       )}
-      <Group gap={2}>
-        <IconButton
-          label="Research this question"
-          icon={<MagnifyingGlassIcon aria-hidden size={16} />}
-          disabled={idea.archived}
-          onClick={() => onResearchQuestion(question)}
+    </Stack>
+  )
+}
+
+interface QuestionAnswerProps extends Pick<
+  IdeaSidebarProps,
+  'idea' | 'state' | 'conversations' | 'discovery' | 'onSource' | 'onResearchQuestion'
+> {
+  question: Idea['questions'][number]
+  editing: boolean
+  focusNonce: number
+  hasNextUnanswered: boolean
+  onStartEdit: () => void
+  onLeaveEdit: () => void
+  onSavedAndNext: () => void
+}
+
+interface QuestionAnswerView {
+  draft: DurableDraftResult<QuestionAnswerDraft>
+  hasDraft: boolean
+  isOpen: boolean
+  candidate: SuggestedAnswerCandidate | undefined
+  toggleSummary: (event: React.MouseEvent<HTMLElement>) => void
+  startEdit: () => void
+  finishSave: () => void
+  finishSaveAndNext: () => void
+  editSuggested: (suggested: SuggestedAnswerCandidate) => void
+  confirmSuggested: () => Promise<void>
+}
+
+function useQuestionAnswerState({
+  question,
+  idea,
+  discovery,
+  editing,
+  onStartEdit,
+  onLeaveEdit,
+  onSavedAndNext
+}: QuestionAnswerProps): QuestionAnswerView {
+  const [openPreference, setOpenPreference] = useState<boolean | null>(null)
+  const draftOwner = useMemo(
+    () => ({
+      kind: 'idea' as const,
+      title: question.text.slice(0, 500),
+      ideaId: idea.id,
+      ...(idea.projectId ? { projectId: idea.projectId } : {})
+    }),
+    [idea.id, idea.projectId, question.text]
+  )
+  const draft = useDurableDraft(
+    questionAnswerDraftKey(idea.id, question.id),
+    questionAnswerDraftSchema,
+    emptyQuestionAnswerDraft,
+    draftOwner
+  )
+  const hasDraft = hasQuestionAnswerDraft(draft.value, question.answer)
+  const isOpen = editing || (openPreference ?? hasDraft)
+  const candidate = !question.answer
+    ? discovery.suggestions?.answers.find(
+        (answer) => answer.questionId === question.id && !isSuggestedAnswerDismissed(idea, answer)
+      )
+    : undefined
+
+  return {
+    draft,
+    hasDraft,
+    isOpen,
+    candidate,
+    toggleSummary: (event: React.MouseEvent<HTMLElement>) => {
+      event.preventDefault()
+      if (editing) {
+        flushOrClearDraft(draft, draft.value.text)
+        onLeaveEdit()
+        setOpenPreference(false)
+        return
+      }
+      setOpenPreference(!isOpen)
+    },
+    startEdit: () => {
+      setOpenPreference(true)
+      onStartEdit()
+    },
+    finishSave: () => {
+      setOpenPreference(true)
+      onLeaveEdit()
+    },
+    finishSaveAndNext: () => {
+      setOpenPreference(true)
+      onSavedAndNext()
+    },
+    editSuggested: (suggested: SuggestedAnswerCandidate) => {
+      draft.setValue({
+        text: suggested.answer,
+        baseAnswer: question.answer,
+        sources: suggested.sources
+      })
+      setOpenPreference(true)
+      onStartEdit()
+    },
+    confirmSuggested: async () => {
+      await draft.clear()
+      onLeaveEdit()
+    }
+  }
+}
+
+function QuestionReadView({
+  entry,
+  view,
+  suggested
+}: {
+  entry: QuestionAnswerProps
+  view: QuestionAnswerView
+  suggested: React.ReactNode
+}): React.JSX.Element {
+  return (
+    <>
+      <QuestionSavedAnswer
+        question={entry.question}
+        conversations={entry.conversations}
+        onSource={entry.onSource}
+      />
+      {view.hasDraft && (
+        <QuestionDraftPreview
+          text={view.draft.value.text}
+          sources={view.draft.value.sources}
+          conversations={entry.conversations}
+          onSource={entry.onSource}
         />
-        <QuestionAnswerForm question={question} idea={idea} state={state} />
-      </Group>
+      )}
+      {suggested}
+      <QuestionActionRow
+        question={entry.question}
+        archived={entry.idea.archived}
+        onStartEdit={view.startEdit}
+        onResearchQuestion={entry.onResearchQuestion}
+      />
+    </>
+  )
+}
+
+function QuestionAnswer(props: QuestionAnswerProps): React.JSX.Element {
+  const { question, idea, state, conversations, onSource, editing } = props
+  const view = useQuestionAnswerState(props)
+  const suggested = view.candidate ? (
+    <SuggestedAnswer
+      answer={view.candidate}
+      idea={idea}
+      state={state}
+      conversations={conversations}
+      onSource={onSource}
+      onEdit={view.editSuggested}
+      onConfirmed={view.confirmSuggested}
+    />
+  ) : null
+  return (
+    <details open={view.isOpen} className="border-b border-foreground-secondary/20 pb-3">
+      <summary className="cursor-pointer text-sm" onClick={view.toggleSummary}>
+        {question.text}
+        {question.blocking && !question.answer ? ' · Blocks review' : ''}
+        {view.hasDraft ? ' · Draft answer' : ''}
+      </summary>
+      {editing ? (
+        <AnswerEditor
+          question={question}
+          idea={idea}
+          state={state}
+          conversations={conversations}
+          onSource={onSource}
+          draft={view.draft}
+          hasNextUnanswered={props.hasNextUnanswered}
+          autoFocusNonce={props.focusNonce}
+          suggestedAnswer={suggested}
+          onLeave={props.onLeaveEdit}
+          onSaved={view.finishSave}
+          onSavedAndNext={view.finishSaveAndNext}
+        />
+      ) : (
+        <QuestionReadView entry={props} view={view} suggested={suggested} />
+      )}
     </details>
+  )
+}
+
+function QuestionListHeader({
+  archived,
+  onAdd
+}: {
+  archived: boolean
+  onAdd: () => void
+}): React.JSX.Element {
+  return (
+    <Group justify="space-between">
+      <Title order={3} size="h5">
+        Open questions
+      </Title>
+      <IconButton
+        label="Add question"
+        icon={<PlusIcon aria-hidden size={16} />}
+        disabled={archived}
+        onClick={onAdd}
+      />
+    </Group>
+  )
+}
+
+function QuestionList(
+  props: Pick<
+    IdeaSidebarProps,
+    | 'idea'
+    | 'state'
+    | 'conversations'
+    | 'discovery'
+    | 'onSource'
+    | 'onDialog'
+    | 'onResearchQuestion'
+  >
+): React.JSX.Element {
+  const { idea, state, conversations, discovery, onSource } = props
+  const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null)
+  const [focusNonce, setFocusNonce] = useState(0)
+  const suggestion = { idea, state, conversations, discovery, onSource }
+  const startEditing = (questionId: string): void => {
+    setEditingQuestionId(questionId)
+    setFocusNonce((current) => current + 1)
+  }
+  const stopEditing = (questionId: string): void => {
+    setEditingQuestionId((current) => (current === questionId ? null : current))
+  }
+  const advance = (questionId: string): void => {
+    const target = findNextUnansweredQuestionId(idea.questions, questionId)
+    setEditingQuestionId(target)
+    if (target) setFocusNonce((current) => current + 1)
+  }
+  return (
+    <Stack gap="sm">
+      <QuestionListHeader archived={idea.archived} onAdd={() => props.onDialog('question')} />
+      {!idea.questions.length && (
+        <Text size="sm" className="!text-foreground-secondary">
+          No tracked questions yet.
+        </Text>
+      )}
+      {idea.questions.map((question) => (
+        <QuestionAnswer
+          key={question.id}
+          question={question}
+          {...suggestion}
+          editing={editingQuestionId === question.id}
+          focusNonce={editingQuestionId === question.id ? focusNonce : 0}
+          hasNextUnanswered={findNextUnansweredQuestionId(idea.questions, question.id) !== null}
+          onStartEdit={() => startEditing(question.id)}
+          onLeaveEdit={() => stopEditing(question.id)}
+          onSavedAndNext={() => advance(question.id)}
+          onResearchQuestion={props.onResearchQuestion}
+        />
+      ))}
+      <SuggestedQuestions {...suggestion} />
+    </Stack>
   )
 }
 
@@ -297,7 +477,6 @@ function IdeaIdentity({
 
 export function IdeaOverview(props: IdeaSidebarProps): React.JSX.Element {
   const { idea, state, conversations, discovery, onSource } = props
-  const suggestion = { idea, state, conversations, discovery, onSource }
   return (
     <Stack gap="lg" aria-label="Idea overview">
       <IdeaNextStep
@@ -315,33 +494,15 @@ export function IdeaOverview(props: IdeaSidebarProps): React.JSX.Element {
         onDialog={props.onDialog}
         onCreateProject={props.onCreateProject}
       />
-      <Stack gap="sm">
-        <Group justify="space-between">
-          <Title order={3} size="h5">
-            Open questions
-          </Title>
-          <IconButton
-            label="Add question"
-            icon={<PlusIcon aria-hidden size={16} />}
-            disabled={idea.archived}
-            onClick={() => props.onDialog('question')}
-          />
-        </Group>
-        {!idea.questions.length && (
-          <Text size="sm" className="!text-foreground-secondary">
-            No tracked questions yet.
-          </Text>
-        )}
-        {idea.questions.map((question) => (
-          <QuestionAnswer
-            key={question.id}
-            question={question}
-            {...suggestion}
-            onResearchQuestion={props.onResearchQuestion}
-          />
-        ))}
-        <SuggestedQuestions {...suggestion} />
-      </Stack>
+      <QuestionList
+        idea={idea}
+        state={state}
+        conversations={conversations}
+        discovery={discovery}
+        onSource={onSource}
+        onDialog={props.onDialog}
+        onResearchQuestion={props.onResearchQuestion}
+      />
     </Stack>
   )
 }
