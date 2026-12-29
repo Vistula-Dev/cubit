@@ -1,3 +1,4 @@
+import { terminalMarks } from './terminalMarks.ts'
 import { answerRequest } from '../answerRequest.ts'
 import { BoundedTextBuffer } from '../BoundedTextBuffer.ts'
 import { UserFacingError } from '../UserFacingError.ts'
@@ -10,6 +11,8 @@ import {
   type TerminalEvent,
   type TerminalReply,
   type TerminalRequest,
+  type TerminalSessionInfo,
+  type TerminalFilter,
   type TerminalScope
 } from '../../shared/terminal.ts'
 import { discoverShells, type DiscoverShellsOptions, type ShellProfile } from './shells.ts'
@@ -20,6 +23,8 @@ const DEFAULT_FLUSH_INTERVAL_MS = 16
 const DEFAULT_FLUSH_BYTE_LIMIT = 64 * 1024
 
 export interface TerminalTarget {
+  windowId?: number
+  sendSessions?: (sessions: TerminalSessionInfo[]) => void
   send: (event: TerminalEvent) => void
   isDestroyed?: () => boolean
   onDestroyed?: (listener: () => void) => () => void
@@ -31,6 +36,9 @@ export interface TerminalServiceOptions {
 }
 
 interface TerminalSession {
+  owner?: TerminalTarget
+  info?: TerminalSessionInfo
+  readMarks: ReturnType<typeof terminalMarks>
   process: IPty
   targets: Map<TerminalTarget, () => void>
   pending: BoundedTextBuffer
@@ -51,6 +59,8 @@ const githubSignIn: ShellProfile = {
 
 export class TerminalService {
   private generation = 0
+  private readonly windowGenerations = new Map<number, number>()
+
   private readonly sessions = new Map<string, TerminalSession>()
   private readonly openDirectory: (scope: TerminalScope) => Promise<string>
   private readonly defaultTarget?: TerminalTarget
@@ -74,6 +84,35 @@ export class TerminalService {
     this.flushByteLimit = options.flushByteLimit ?? DEFAULT_FLUSH_BYTE_LIMIT
   }
 
+  list(filter: TerminalFilter): TerminalSessionInfo[] {
+    const results: TerminalSessionInfo[] = []
+    for (const { info, exited } of this.sessions.values()) {
+      if (!info || exited) continue
+      if (
+        'windowId' in filter
+          ? info.windowId === filter.windowId
+          : 'projectId' in filter
+            ? info.projectId === filter.projectId
+            : info.workItemId === filter.workItemId
+      )
+        results.push(info)
+    }
+    return results
+  }
+
+  private publish(session: TerminalSession): void {
+    if (session.info) session.owner?.sendSessions?.(this.list({ windowId: session.info.windowId }))
+  }
+
+  closeWindow(windowId: number): void {
+    this.windowGenerations.set(windowId, (this.windowGenerations.get(windowId) ?? 0) + 1)
+    for (const [id, session] of this.sessions) {
+      if (session.owner?.windowId !== windowId) continue
+      this.sessions.delete(id)
+      this.disposeSession(session)
+    }
+  }
+
   request<Request extends TerminalRequest>(
     input: Request,
     target?: TerminalTarget
@@ -89,22 +128,42 @@ export class TerminalService {
   }
 
   private async execute(request: TerminalRequest, target?: TerminalTarget): Promise<TerminalReply> {
+    const owner = target ?? this.defaultTarget
+    const windowId = owner?.windowId ?? 0
+    const windowGeneration = this.windowGenerations.get(windowId)
     switch (request.action) {
+      case 'list':
+        return { ok: true, sessions: this.list(request.filter ?? { windowId }) }
       case 'shells':
         return {
           ok: true,
           shells: (await this.shells({ refresh: true })).map(({ id, name }) => ({ id, name }))
         }
       case 'githubSignIn':
-        return this.start(this.generation, githubSignIn, homedir(), { cols: 100, rows: 24 })
+        return this.start(
+          this.generation,
+          githubSignIn,
+          homedir(),
+          { cols: 100, rows: 24 },
+          owner,
+          windowGeneration
+        )
       case 'open': {
         const { generation } = this
         const shell = await this.shell(request.shellId)
         const directory = await this.openDirectory(request.scope)
-        return this.start(generation, shell, directory, {
-          cols: request.columns,
-          rows: request.rows
-        })
+        return this.start(
+          generation,
+          shell,
+          directory,
+          {
+            cols: request.columns,
+            rows: request.rows
+          },
+          owner,
+          windowGeneration,
+          request.scope
+        )
       }
       case 'attach':
         this.attach(request.sessionId, target ?? this.defaultTarget)
@@ -113,6 +172,7 @@ export class TerminalService {
         const session = this.session(request.sessionId)
         this.sessions.delete(request.sessionId)
         this.disposeSession(session)
+        this.publish(session)
         break
       }
       case 'clear':
@@ -151,12 +211,25 @@ export class TerminalService {
     generation: number,
     shell: ShellProfile,
     directory: string,
-    size: { cols: number; rows: number }
+    size: { cols: number; rows: number },
+    owner: TerminalTarget | undefined,
+    windowGeneration: number | undefined,
+    scope?: TerminalScope
   ): Promise<TerminalReply<'open'>> {
     const workingDirectory = await realpath(directory)
-    if (generation !== this.generation) throw new UserFacingError('Terminal startup was cancelled.')
+    const windowId = owner?.windowId ?? 0
+    if (
+      generation !== this.generation ||
+      windowGeneration !== this.windowGenerations.get(windowId) ||
+      owner?.isDestroyed?.()
+    )
+      throw new UserFacingError('Terminal startup was cancelled.')
     const sessionId = randomUUID()
+    const opened = { sessionId, workingDirectory, shell: { id: shell.id, name: shell.name } }
     const session: TerminalSession = {
+      owner,
+      readMarks: terminalMarks(),
+      info: scope ? { ...scope, ...opened, windowId, state: 'unknown', title: '' } : undefined,
       process: this.spawnTerminal(shell.executable, shell.args, {
         ...size,
         cwd: workingDirectory,
@@ -175,14 +248,24 @@ export class TerminalService {
     )
     session.exitDisposable = session.process.onExit(({ exitCode }) => {
       session.exited = true
+      this.publish(session)
       this.receive(sessionId, session, `\r\n[terminal exited ${exitCode}]\r\n`)
     })
-    return { ok: true, sessionId, workingDirectory, shell: { id: shell.id, name: shell.name } }
+    this.publish(session)
+    return { ok: true, ...opened }
   }
 
   /** Coalesces output for attached windows, or buffers the tail until a window attaches. */
   private receive(sessionId: string, session: TerminalSession, data: string): void {
     if (this.sessions.get(sessionId) !== session) return
+    const info = session.info
+    if (info && !session.exited) {
+      const next = session.readMarks(data, info)
+      if (next.state !== info.state || next.command !== info.command || next.title !== info.title) {
+        session.info = { ...info, ...next }
+        this.publish(session)
+      }
+    }
     if (session.targets.size === 0) {
       session.pending.append(data)
       return

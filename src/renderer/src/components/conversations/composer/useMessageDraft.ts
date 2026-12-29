@@ -19,6 +19,7 @@ export interface MessageDraft {
   getHtml: () => string
   isEmpty: () => boolean
   save: (source?: Editor) => void
+  focus: () => void
   /** Empties the message after it was sent or discarded. */
   clear: () => void
   /** Empties the message to send it. The returned function puts it back before any newer text. */
@@ -108,6 +109,7 @@ export function useMessageDraft({
     getHtml,
     isEmpty: () => editor.current?.isEmpty() ?? !hasText(initialHtml),
     save,
+    focus: () => editor.current?.focus(),
     clear,
     take
   }

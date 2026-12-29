@@ -308,12 +308,12 @@ export class ClickUpClient implements TaskSourceClient {
       depends_on: dependsOn
     })
   }
-  async postPR(id: string, url: string): Promise<void> {
+  async postPR(id: string, url: string): Promise<'posted' | 'existing'> {
     const text = `Cubit pull request: ${url}`
-    await this.postOnce(id, text, text)
+    return this.postOnce(id, text, text)
   }
   /** Posts `text` unless an existing comment already contains `marker`. */
-  async postOnce(id: string, text: string, marker: string): Promise<void> {
+  async postOnce(id: string, text: string, marker: string): Promise<'posted' | 'existing'> {
     let cursor: { start: string; start_id: string } | undefined
     for (;;) {
       const query = cursor ? `?${new URLSearchParams(cursor)}` : ''
@@ -324,8 +324,17 @@ export class ClickUpClient implements TaskSourceClient {
             z.object({ id: z.string(), date: z.string(), comment_text: z.string().optional() })
           )
         })
-      )
-      if (comments.some((comment) => comment.comment_text?.includes(marker))) return
+      ).catch((error: unknown) => {
+        if (error instanceof TaskSourceError && error.sent === 'unknown') {
+          throw new TaskSourceError(
+            error.message,
+            { reason: error.reason, sent: 'no', retryAt: error.retryAt },
+            { cause: error }
+          )
+        }
+        throw error
+      })
+      if (comments.some((comment) => comment.comment_text?.includes(marker))) return 'existing'
       if (comments.length < 25) break
       const last = comments.at(-1)!
       if (cursor?.start_id === last.id)
@@ -338,5 +347,6 @@ export class ClickUpClient implements TaskSourceClient {
       comment_text: text,
       notify_all: false
     })
+    return 'posted'
   }
 }

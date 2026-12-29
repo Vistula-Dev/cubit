@@ -20,7 +20,7 @@ interface TitleBarColors {
 interface AppWindowHooks {
   /** Runs before the main window closes; floating windows have their own close protocol. */
   onMainClose: (event: Event, window: BrowserWindow) => void
-  onRendererGone: (details: RenderProcessGoneDetails, floating: boolean) => void
+  onRendererGone: (details: RenderProcessGoneDetails, floating: boolean, windowId: number) => void
   onMainWindowReadyToShow?: () => void
 }
 
@@ -71,7 +71,7 @@ export class AppWindows {
     })
     if (!workspace) window.on('close', (event) => this.hooks.onMainClose(event, window))
     window.webContents.on('render-process-gone', (_event, details) =>
-      this.hooks.onRendererGone(details, Boolean(workspace))
+      this.hooks.onRendererGone(details, Boolean(workspace), window.id)
     )
 
     registerSpellchecking(window.webContents)

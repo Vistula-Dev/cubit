@@ -244,7 +244,10 @@ export class IdeaService {
         this.store.update(change)
       )
     await this.projects.executionDirectory(command.projectId)
-    await this.conversations.changeContext(conversationIds, busyMessage, change)
+    await this.conversations.changeContext(conversationIds, busyMessage, change, (state) => {
+      const previous = state.ideas.find(({ id }) => id === command.ideaId)?.projectId
+      return previous === null || previous === command.projectId
+    })
   }
 
   /** Opens another discussion of an Idea and returns its ID. */
