@@ -375,6 +375,7 @@ export const conversationRequestSchema = z.union([
   z.object({ action: z.literal('completeReview'), conversationId: id }).strict(),
   z.object({ action: z.literal('retryReview'), conversationId: id }).strict(),
   z.object({ action: z.literal('generateReviewChanges'), conversationId: id }).strict(),
+  z.object({ action: z.literal('cancelReviewChanges'), conversationId: id }).strict(),
   z.object({ action: z.literal('applyReviewChanges'), conversationId: id, prompt }).strict(),
   z.object({ action: z.literal('implementationChanges'), conversationId: id }).strict(),
   z.object({ action: z.literal('implementationStatus'), conversationId: id }).strict(),
@@ -464,6 +465,7 @@ const conversationReplies = {
       output: z.string().max(1_000_000).optional()
     },
     generateReviewChanges: { implementationChangePrompt: prompt },
+    cancelReviewChanges: {},
     read: { conversation: conversationSchema.nullable() },
     startPlanning: openConversation,
     promote: openConversation,
