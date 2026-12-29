@@ -2,6 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { getAcceptedPlans } from '../../../src/shared/workItems/planning.ts'
 import { ImplementationFixture, otherTarget, target } from '../../support/implementationFixture.ts'
+import { waitFor } from '../../support/waitFor.ts'
 
 let fixture: ImplementationFixture
 
@@ -118,4 +119,98 @@ test('a message to an accepted implementation reopens it', async () => {
   })
   expect((await fixture.finished(id, 2)).turns.at(-1)!.promptOrigin).toBe('user')
   expect(await fixture.lifecycle()).toBe('implementing')
+})
+
+test('retrying an implementation uses the selected permission level and keeps pending requests open if raised', async () => {
+  const id = await fixture.implement()
+  expect(fixture.latest(id).turns[0].permission).toBe('allowAll')
+
+  await fixture.run({
+    action: 'send',
+    conversationId: id,
+    prompt: 'fail turn',
+    permission: 'allowSafe'
+  })
+  expect(await fixture.finished(id, 2)).toMatchObject({
+    status: 'failed',
+    permission: 'allowSafe'
+  })
+
+  expect(
+    await fixture.refusal({
+      action: 'selectPermission',
+      conversationId: fixture.planningId,
+      permission: 'allowAll'
+    })
+  ).toContain('read-only')
+  expect(
+    await fixture.refusal({
+      action: 'selectPermission',
+      conversationId: id,
+      permission: 'restricted'
+    })
+  ).toContain('requires write permission')
+  expect(
+    await fixture.refusal({
+      action: 'retryImplementation',
+      conversationId: id,
+      permission: 'restricted'
+    })
+  ).toContain('requires write permission')
+
+  const selected = await fixture.run({
+    action: 'selectPermission',
+    conversationId: id,
+    permission: 'alwaysAsk'
+  })
+  expect(selected.conversation.permission).toBe('alwaysAsk')
+  const planning = await fixture.run({ action: 'read', conversationId: fixture.planningId })
+  expect(planning.conversation?.permission).toBeUndefined()
+
+  await fixture.run({
+    action: 'retryImplementation',
+    conversationId: id,
+    permission: 'alwaysAsk'
+  })
+  const pending = await waitFor(() => {
+    const turn = fixture.latest(id).turns[2]
+    const request = turn?.activities.find(
+      (activity) => activity.type === 'permission' && activity.status === 'pending'
+    )
+    return request ? { turn, request } : null
+  })
+  expect(pending.turn.permission).toBe('alwaysAsk')
+
+  const raised = await fixture.run({
+    action: 'selectPermission',
+    conversationId: id,
+    permission: 'allowAll'
+  })
+  expect(raised.conversation.permission).toBe('allowAll')
+  expect(raised.conversation.turns[2].permission).toBe('alwaysAsk')
+  expect(
+    raised.conversation.turns[2].activities.find(
+      ({ id: activityId }) => activityId === pending.request.id
+    )?.status
+  ).toBe('pending')
+  expect(fixture.service.pendingPermissions().map(({ activityId }) => activityId)).toContain(
+    pending.request.id
+  )
+
+  await fixture.run({
+    action: 'respondToPermission',
+    conversationId: id,
+    activityId: pending.request.id,
+    decision: 'allowOnce'
+  })
+  const resumed = await fixture.finished(id, 3)
+  expect(resumed.status).toBe('completed')
+  expect(resumed.turns[2].permission).toBe('alwaysAsk')
+  expect(await readFile(join(await fixture.workspace(), 'implementation.txt'), 'utf8')).toBe(
+    'recovered yellow'
+  )
+
+  await fixture.run({ action: 'send', conversationId: id, prompt: 'continue with raised level' })
+  const next = await fixture.finished(id, 4)
+  expect(next.turns[3].permission).toBe('allowAll')
 })

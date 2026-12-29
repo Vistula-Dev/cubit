@@ -6,23 +6,19 @@ import type { ConversationStage } from '../ConversationHeader'
 import { Divider, Group, Stack, Text } from '@mantine/core'
 import { UploadSimpleIcon } from '@phosphor-icons/react'
 import { useLayoutEffect, useRef } from 'react'
-import {
-  conversationPermissionSchema,
-  type ConversationAttachment,
-  type ConversationPermission
-} from '../../../../../shared/conversations'
+import type { ConversationAttachment } from '../../../../../shared/conversations'
 import type { Editor } from '@tiptap/react'
 import { ConfirmationModal } from '../../ConfirmationModal'
 import { ModelTargetSelect } from '../../modelTargets/ModelTargetSelect'
 import { RichTextEditor } from '../../richTextEditor/RichTextEditor'
 import { isEditorBlank } from '../../richTextEditor/useDescriptionEditor'
-import { useTabValue } from '../../workbench/tabContext'
 import { useWorkbenchCommands } from '../../workbench/useWorkbenchCommands'
 import type { ReportError, SendMessage } from '../useConversation'
 import { AttachButton } from './AttachButton'
 import { ConversationAttachments } from './ConversationAttachments'
 import { PermissionSelect, ReadOnlyLabel } from './PermissionSelect'
 import { SendButton } from './SendButton'
+import type { ConversationAccess } from './useConversationPermission'
 import { useFileDrop } from './useFileDrop'
 import { useMessageAttachments, type MessageAttachments } from './useMessageAttachments'
 import { useMessageBranch } from './useMessageBranch'
@@ -30,14 +26,12 @@ import { useMessageDraft, type MessageDraft } from './useMessageDraft'
 import { useMessageSending } from './useMessageSending'
 import { WorktreeBar } from './WorktreeBar'
 
-const savedPermissionSchema = conversationPermissionSchema.nullable()
-
 interface ComposerProps {
   advisory?: boolean
   stage: ConversationStage
   active: boolean
   blocked: boolean
-  defaultPermission: ConversationPermission
+  access: ConversationAccess
   disabled: boolean
   conversationId?: string
   projectId?: string
@@ -51,20 +45,6 @@ interface ComposerProps {
   onSend: SendMessage
   onStop: () => Promise<void>
   onPreviewAttachment: (attachment: ConversationAttachment) => void
-}
-
-function useMessagePermission({
-  advisory,
-  stage,
-  defaultPermission
-}: Pick<ComposerProps, 'advisory' | 'stage' | 'defaultPermission'>): [
-  ConversationPermission,
-  (permission: ConversationPermission) => void
-] {
-  const [selected, setSelected] = useTabValue('message-permission', savedPermissionSchema, null)
-  if (advisory) return ['restricted', setSelected]
-  const allowed = stage !== 'planning' && selected === 'restricted' ? null : selected
-  return [allowed ?? defaultPermission, setSelected]
 }
 
 function DropOverlay({ available }: { available: boolean }): React.JSX.Element {
@@ -136,22 +116,17 @@ function MessageInput({
 }
 
 function MessageOptions({
-  advisory,
+  access,
   stage,
   active,
   disabled,
   target,
   targets,
-  onTarget,
-  permission,
-  onPermission
+  onTarget
 }: Pick<
   ComposerProps,
-  'advisory' | 'stage' | 'active' | 'disabled' | 'target' | 'targets' | 'onTarget'
-> & {
-  permission: ConversationPermission
-  onPermission: (permission: ConversationPermission) => void
-}): React.JSX.Element {
+  'access' | 'stage' | 'active' | 'disabled' | 'target' | 'targets' | 'onTarget'
+>): React.JSX.Element {
   return (
     <Group gap="xs">
       <ModelTargetSelect
@@ -169,14 +144,14 @@ function MessageOptions({
         opacity={0.4}
         orientation="vertical"
       />
-      {advisory ? (
-        <ReadOnlyLabel />
+      {access.readOnly ? (
+        <ReadOnlyLabel tooltip={access.readOnlyTooltip} />
       ) : (
         <PermissionSelect
-          permission={permission}
-          allowRestricted={stage === 'planning'}
+          permission={access.displayedPermission}
+          allowRestricted={access.allowRestricted}
           disabled={active}
-          onChange={onPermission}
+          onChange={access.select}
         />
       )}
     </Group>
@@ -184,7 +159,16 @@ function MessageOptions({
 }
 
 export function ConversationComposer(props: ComposerProps): React.JSX.Element {
-  const { advisory = false, active, blocked, disabled, projectId, workItemId, target } = props
+  const {
+    access,
+    advisory = false,
+    active,
+    blocked,
+    disabled,
+    projectId,
+    workItemId,
+    target
+  } = props
   const { targets, onStop } = props
   const files = useMessageAttachments(
     targets.find(
@@ -192,8 +176,7 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
     )?.capabilities
   )
   const draft = useMessageDraft(files)
-  const [permission, setPermission] = useMessagePermission(props)
-  const writable = permission !== 'restricted'
+  const writable = !access.readOnly && access.permission !== 'restricted'
   const git = useMessageBranch({ projectId, workItemId, active, writable })
   const unavailable = active || disabled || blocked
   const message = useMessageSending({
@@ -201,7 +184,7 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
     draft,
     files,
     git: advisory ? null : git,
-    permission,
+    permission: access.permission,
     onSend: props.onSend,
     onError: props.onError
   })
@@ -248,7 +231,7 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
           />
         </div>
         <Group className="shrink-0" justify="space-between" mt="sm" wrap="wrap">
-          <MessageOptions {...props} permission={permission} onPermission={setPermission} />
+          <MessageOptions {...props} />
           <Group gap="xs">
             <AttachButton
               policy={files.policy}

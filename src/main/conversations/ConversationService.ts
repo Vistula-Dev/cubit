@@ -2,6 +2,7 @@ import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
 import {
   conversationRequestSchema,
   isConversationTurnActive,
+  type ConversationPermission,
   type ConversationRecord,
   type ConversationReply,
   type ConversationRequest,
@@ -16,7 +17,11 @@ import { IdeaAgents } from './IdeaAgents.ts'
 import type { ConversationDependencies } from './ConversationDependencies.ts'
 import { ConversationDirectories } from './ConversationDirectories.ts'
 import { ConversationMethods } from './ConversationMethods.ts'
-import { recoverRecord, withoutProviderSession } from './conversationRecords.ts'
+import {
+  isPlanningConversation,
+  recoverRecord,
+  withoutProviderSession
+} from './conversationRecords.ts'
 import { ConversationSessions } from './ConversationSessions.ts'
 import { ConversationTurns } from './ConversationTurns.ts'
 import { ModelTargets } from './ModelTargets.ts'
@@ -57,6 +62,7 @@ const failureMessages: Partial<Record<Action, string>> = {
   rename: 'Conversation could not be renamed.',
   delete: 'Conversation could not be deleted.',
   respondToPermission: 'Permission response could not be sent.',
+  selectPermission: 'Permission level could not be updated.',
   stop: 'Conversation could not be stopped.',
   send: 'Conversation Turn could not start. Check its provider and the Project repository.'
 }
@@ -294,7 +300,7 @@ export class ConversationService {
           request.target
         )
       case 'retryImplementation':
-        return this.implementation.retry(request.conversationId)
+        return this.implementation.retry(request.conversationId, request.permission)
       case 'implementationChanges':
         return this.implementation.changes(request.conversationId)
       case 'implementationStatus':
@@ -325,7 +331,9 @@ export class ConversationService {
   /** Requests that change one open Conversation and answer with its new state. */
   private async changeSession(
     session: RuntimeConversation,
-    request: RequestFor<'rename' | 'respondToPermission' | 'selectTarget' | 'stop'>
+    request: RequestFor<
+      'rename' | 'respondToPermission' | 'selectPermission' | 'selectTarget' | 'stop'
+    >
   ): Promise<OpenConversationReply> {
     switch (request.action) {
       case 'rename':
@@ -333,6 +341,9 @@ export class ConversationService {
         break
       case 'respondToPermission':
         await session.respondToPermission(request.activityId, request.decision)
+        break
+      case 'selectPermission':
+        await this.selectPermission(session, request.permission)
         break
       case 'selectTarget':
         await this.selectTarget(session, request.target)
@@ -546,6 +557,22 @@ export class ConversationService {
         ? this.planning.restart(session, workItemId)
         : this.implementation.restart(session, workItemId)
     })
+  }
+
+  private async selectPermission(
+    session: RuntimeConversation,
+    permission: ConversationPermission
+  ): Promise<void> {
+    const conversation = session.projection()
+    if (conversation.sourceIdeaId || (await this.context.directories.ideaFor(session.id)))
+      throw new UserFacingError('Idea discussions are read-only.')
+    if (conversation.workItemId && isPlanningConversation(conversation))
+      throw new UserFacingError('Planning is read-only.')
+    if (conversation.purpose === 'implementation' && permission === 'restricted')
+      throw new UserFacingError('Implementation requires write permission.')
+    if (conversation.purpose === 'review' && permission === 'restricted')
+      throw new UserFacingError('Review requires workspace-write access.')
+    await session.selectPermission(permission)
   }
 
   private async selectTarget(

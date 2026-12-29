@@ -7,6 +7,7 @@ import { getAttachmentPolicy } from '../../../shared/attachmentPolicy.ts'
 import type { ProjectCheck } from '../../../shared/workItems/checks.ts'
 import type {
   Conversation,
+  ConversationPermission,
   ConversationTurnRecord,
   ConversationReply,
   OpenConversationReply,
@@ -134,12 +135,15 @@ export class ReviewWorkflow {
       throw new UserFacingError('Retry Review before continuing.')
     const item = await store.item(workItemId)
     assertInReview(item, 'Accept implementation before continuing Review.')
-    if (request.permission === 'restricted')
+    const permission = request.permission ?? conversation.permission ?? 'allowAll'
+    if (permission === 'restricted')
       throw new UserFacingError('Review requires workspace-write access.')
     if (request.branch && request.branch !== item.workspace?.branch)
       throw new UserFacingError('Review must stay on the Work Item branch.')
     models.require(run.profile.target)
-    await runs.continue(session, workItemId, run, () => this.send(session, run, request))
+    await runs.continue(session, workItemId, run, () =>
+      this.send(session, run, request, permission)
+    )
     return sessions.reply(session)
   }
 
@@ -380,9 +384,15 @@ export class ReviewWorkflow {
     return headCommit(cwd)
   }
 
-  private async send(session: RuntimeConversation, run: Run, request?: SendRequest): Promise<void> {
+  private async send(
+    session: RuntimeConversation,
+    run: Run,
+    request?: SendRequest,
+    permission?: ConversationPermission
+  ): Promise<void> {
     const { store, models, dependencies } = this.context
     const conversation = session.projection()
+    const nextPermission = permission ?? conversation.permission ?? 'allowAll'
     const { conversations } = await store.state()
     const item = await store.item(conversation.workItemId)
     const project = await store.project(conversation.projectId)
@@ -419,7 +429,8 @@ export class ReviewWorkflow {
         prompt,
         cwd,
         connect: dependencies.connect,
-        permission: request?.permission ?? 'allowAll',
+        permission: nextPermission,
+        rememberPermission: Boolean(request?.permission),
         run: { id: run.id, target: run.profile.target },
         ...(request ? {} : { promptOrigin: 'injected' }),
         developerInstructions: reviewConversationInstructions,

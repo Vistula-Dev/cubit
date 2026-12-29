@@ -15,6 +15,7 @@ import { useWorkbenchCommands } from '../../workbench/useWorkbenchCommands'
 import {
   isConversationTurnActive,
   type Conversation,
+  type ConversationPermission,
   type ConversationReply,
   type ConversationSummary
 } from '../../../../../shared/conversations'
@@ -24,6 +25,7 @@ import { buttonClass } from '../../controlClasses'
 
 interface ImplementationActionsProps {
   conversation: Conversation
+  permission: ConversationPermission
   onOpenDiff: (diff: string) => void
   modelBlocked: boolean
   onError: ReportError
@@ -56,6 +58,7 @@ function useImplementationChanges({ id, turns }: Conversation): {
 
 function useImplementationActions(
   conversation: Conversation,
+  permission: ConversationPermission,
   onError: ReportError
 ): {
   active: boolean
@@ -104,7 +107,7 @@ function useImplementationActions(
       return true
     },
     resume: async () => {
-      if (await action.run({ action: 'retryImplementation', conversationId })) clear()
+      if (await action.run({ action: 'retryImplementation', conversationId, permission })) clear()
     },
     review
   }
@@ -195,7 +198,7 @@ function ImplementationButtons({
 }
 
 export function ImplementationActions(props: ImplementationActionsProps): React.JSX.Element {
-  const controls = useImplementationActions(props.conversation, props.onError)
+  const controls = useImplementationActions(props.conversation, props.permission, props.onError)
   return (
     <Stack align="center" gap="xs" className="py-2">
       <ImplementationButtons {...props} controls={controls} />

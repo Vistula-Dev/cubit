@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import {
   isConversationTurnActive,
   type Conversation,
+  type ConversationPermission,
   type ConversationReply,
   type OpenConversationReply
 } from '../../../shared/conversations.ts'
@@ -105,7 +106,10 @@ export class ImplementationWorkflow {
   }
 
   /** Continues the latest Run after its Turn failed or was interrupted. */
-  async retry(conversationId: string): Promise<OpenConversationReply> {
+  async retry(
+    conversationId: string,
+    permission?: ConversationPermission
+  ): Promise<OpenConversationReply> {
     const { sessions, diffs } = this.context
     return sessions.change(
       conversationId,
@@ -114,10 +118,14 @@ export class ImplementationWorkflow {
         const session = sessions.get(conversationId)
         if (session?.active) throw new UserFacingError('A Conversation Turn is already active.')
         await diffs.settled(conversationId)
-        const status = session?.projection().turns.at(-1)?.status
-        if (!session || (status !== 'failed' && status !== 'interrupted'))
+        const conversation = session?.projection()
+        const status = conversation?.turns.at(-1)?.status
+        if (!session || !conversation || (status !== 'failed' && status !== 'interrupted'))
           throw new UserFacingError('Implementation cannot be retried now.')
-        return this.continueLatestRun(session, retryPrompt)
+        const nextPermission = permission ?? conversation.permission ?? 'allowAll'
+        if (nextPermission === 'restricted')
+          throw new UserFacingError('Implementation requires write permission.')
+        return this.continueLatestRun(session, retryPrompt, nextPermission, Boolean(permission))
       }
     )
   }
@@ -359,7 +367,7 @@ export class ImplementationWorkflow {
         }
       })
       runs.startDeadline(session, workItemId, run)
-      await this.send(session, cwd, run, prompt)
+      await this.send(session, cwd, run, prompt, session.projection().permission ?? 'allowAll')
       return await sessions.reply(session)
     } catch (error) {
       await runs.abandon(workItemId, run.id, error)
@@ -369,7 +377,9 @@ export class ImplementationWorkflow {
 
   private async continueLatestRun(
     session: RuntimeConversation,
-    prompt: string
+    prompt: string,
+    permission?: ConversationPermission,
+    rememberPermission = false
   ): Promise<OpenConversationReply> {
     const { sessions, models, runs, diffs } = this.context
     const { workItemId, implementationRun: run } = await sessions.describe(session.projection())
@@ -377,7 +387,7 @@ export class ImplementationWorkflow {
     models.require(run.profile.target)
     await diffs.settled(session.id)
     return runs.continue(session, workItemId, run, () =>
-      this.sendAgain(session, workItemId, run, prompt)
+      this.sendAgain(session, workItemId, run, prompt, permission, rememberPermission)
     )
   }
 
@@ -386,11 +396,20 @@ export class ImplementationWorkflow {
     session: RuntimeConversation,
     workItemId: string,
     run: Run,
-    prompt: string
+    prompt: string,
+    permission?: ConversationPermission,
+    rememberPermission = false
   ): Promise<OpenConversationReply> {
     const { sessions, dependencies } = this.context
     const cwd = await dependencies.workItemDirectory(workItemId)
-    await this.send(session, cwd, run, prompt)
+    await this.send(
+      session,
+      cwd,
+      run,
+      prompt,
+      permission ?? session.projection().permission ?? 'allowAll',
+      rememberPermission
+    )
     return sessions.reply(session)
   }
 
@@ -398,7 +417,9 @@ export class ImplementationWorkflow {
     session: RuntimeConversation,
     cwd: string,
     run: Run,
-    prompt: string
+    prompt: string,
+    permission: ConversationPermission = 'allowAll',
+    rememberPermission = false
   ): Promise<void> {
     const { models, methods, diffs, dependencies } = this.context
     const capabilities = models.find(run.profile.target)?.capabilities
@@ -417,7 +438,8 @@ export class ImplementationWorkflow {
       prompt,
       cwd,
       connect: dependencies.connect,
-      permission: 'allowAll',
+      permission,
+      rememberPermission,
       promptOrigin: 'injected',
       run: { id: run.id, target: run.profile.target },
       ...methods.turnOptions(session, method, readSkills),

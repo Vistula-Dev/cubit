@@ -20,7 +20,16 @@ import { useTabActive, useTabValue } from '../workbench/tabContext'
 
 type OpenConversationRequest = Extract<
   ConversationRequest,
-  { action: 'read' | 'send' | 'stop' | 'selectTarget' | 'respondToPermission' | 'restartMethod' }
+  {
+    action:
+      | 'read'
+      | 'send'
+      | 'stop'
+      | 'selectPermission'
+      | 'selectTarget'
+      | 'respondToPermission'
+      | 'restartMethod'
+  }
 >
 
 const savedTargetSchema = conversationModelTargetSchema.nullable()
@@ -61,19 +70,25 @@ export interface ConversationController {
   reportError: ReportError
   target: ConversationModelTarget | null
   respondToPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
+  selectPermission: (permission: ConversationPermission) => Promise<void>
   selectTarget: (target: ConversationModelTarget) => Promise<void>
   send: SendMessage
   stop: () => Promise<void>
   restartMethod: () => Promise<void>
 }
 
-function startingTurn(prompt: string, attachments: ConversationAttachment[]): ConversationTurn {
+function startingTurn(
+  prompt: string,
+  attachments: ConversationAttachment[],
+  permission: ConversationPermission
+): ConversationTurn {
   const now = new Date().toISOString()
   return {
     id: crypto.randomUUID(),
     messages: [],
     activities: [],
     promptOrigin: 'user',
+    permission,
     attachmentNames: attachments.map(({ name }) => name),
     attachmentMimeTypes: attachments.map(({ mimeType }) => mimeType),
     status: 'starting',
@@ -178,6 +193,10 @@ export function useConversation(
     reportError,
     target: conversation?.target ?? draftTarget,
     respondToPermission,
+    selectPermission: async (permission) => {
+      if (conversation)
+        await request({ action: 'selectPermission', conversationId: conversation.id, permission })
+    },
     selectTarget: async (target) => {
       if (conversation)
         await request({ action: 'selectTarget', conversationId: conversation.id, target })
@@ -204,7 +223,7 @@ export function useConversation(
             selectionChanged.current({ conversationId: id, projectId })
           })
       setStarting({
-        turn: startingTurn(prompt, options.attachments),
+        turn: startingTurn(prompt, options.attachments, options.permission),
         previousTurnId: latestTurnId
       })
       return request(

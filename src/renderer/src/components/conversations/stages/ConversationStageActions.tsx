@@ -1,6 +1,6 @@
 import { Button, Group, Text } from '@mantine/core'
 import { ArrowClockwiseIcon } from '@phosphor-icons/react'
-import type { Conversation } from '../../../../../shared/conversations'
+import type { Conversation, ConversationPermission } from '../../../../../shared/conversations'
 import { getPlanningProposal } from '../../../../../shared/workItems/planning'
 import { getWorkItemLifecycle } from '../../../../../shared/workItems/workItemLifecycle'
 import type { WorkItem } from '../../../models/WorkItem'
@@ -81,11 +81,13 @@ function PlanningActions({
 
 /** What the user can do next at the workflow stage of a Conversation. */
 export function ConversationStageActions({
+  permission,
   planningBlocked,
   send,
   onRestartMethod,
   ...props
 }: StageActionsProps & {
+  permission: ConversationPermission
   planningBlocked: boolean
   send: SendMessage
   onRestartMethod: () => void
@@ -109,6 +111,7 @@ export function ConversationStageActions({
         <ImplementationActions
           modelBlocked={modelBlocked}
           conversation={conversation}
+          permission={permission}
           onError={onError}
           onOpenDiff={(diff) =>
             show({

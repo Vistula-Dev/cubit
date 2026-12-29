@@ -89,7 +89,7 @@ export class ConversationTurns {
       const { implementationRun: run } = await sessions.describe(conversation)
       if (!run || !conversation.workItemId)
         throw new UserFacingError('Implementation is unavailable.')
-      if (request.permission === 'restricted')
+      if ((request.permission ?? conversation.permission) === 'restricted')
         throw new UserFacingError('Implementation requires write permission.')
       if (conversation.turns.at(-1)?.runId !== run.id)
         throw new UserFacingError('Implementation Run cannot be continued from this Conversation.')
@@ -132,7 +132,7 @@ export class ConversationTurns {
     )
     if (attachmentProblem) throw new UserFacingError(attachmentProblem)
     const isKnown = sessions.get(session.id) === session
-    const permission = turnPermission(subject, request)
+    const permission = turnPermission(subject, conversation, request)
     const readOnly = permission === 'restricted'
     const checkout =
       subject.kind === 'run'
@@ -167,6 +167,7 @@ export class ConversationTurns {
         cwd,
         connect: dependencies.connect,
         permission,
+        rememberPermission: subject.kind === 'chat' || subject.kind === 'run',
         skills: direct,
         ...(run ? { run: { id: run.id, target: run.profile.target } } : {}),
         ...methods.turnOptions(session, method, readSkills),
@@ -205,9 +206,17 @@ export class ConversationTurns {
 }
 
 /** Discovery and Planning never write; a Run writes unless the user asks to confirm changes. */
-function turnPermission(subject: TurnSubject, request: SendRequest): ConversationPermission {
+function turnPermission(
+  subject: TurnSubject,
+  conversation: Conversation,
+  request: SendRequest
+): ConversationPermission {
   if (subject.kind === 'idea' || subject.kind === 'planning') return 'restricted'
-  return request.permission ?? (subject.kind === 'run' ? 'allowAll' : 'restricted')
+  return (
+    request.permission ??
+    conversation.permission ??
+    (subject.kind === 'run' ? 'allowAll' : 'restricted')
+  )
 }
 
 /** The method accepted when the attempt began, which later messages keep using. */

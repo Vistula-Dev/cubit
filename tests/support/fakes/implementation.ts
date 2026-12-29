@@ -30,6 +30,7 @@ ${requiredMarker}`
 
 let workspace = ''
 let instructions = ''
+const pendingApprovals = new Map<string, () => void>()
 
 function requireSandbox(turn: FakeTurn, type: string, message: string): void {
   if (turn.params.sandboxPolicy.type !== type) throw new Error(message)
@@ -122,11 +123,39 @@ serveFakeCodex({
     workspace = params.cwd
     instructions = params.developerInstructions
   },
+  answered(id) {
+    const finish = pendingApprovals.get(String(id))
+    if (!finish) return
+    pendingApprovals.delete(String(id))
+    finish()
+  },
   runTurn(turn) {
     const text = turn.prompt.split('Current request:\n').at(-1)!
-    const response = reply(turn, text)
-    turn.delta(response)
-    turn.answer(response, { phase: 'final_answer' })
-    turn.finish(text === 'fail turn' ? 'failed' : 'completed')
+    const complete = (): void => {
+      const response = reply(turn, text)
+      turn.delta(response)
+      turn.answer(response, { phase: 'final_answer' })
+      turn.finish(text === 'fail turn' ? 'failed' : 'completed')
+    }
+    if (
+      !text.startsWith(promptTasks.commitMessage) &&
+      !text.startsWith(promptTasks.reviewChanges) &&
+      !instructions.includes(reviewConversationInstructions) &&
+      turn.params.approvalPolicy === 'untrusted'
+    ) {
+      const requestId = `approval-${turn.number}`
+      pendingApprovals.set(requestId, complete)
+      setTimeout(
+        () =>
+          turn.ask(requestId, 'item/commandExecution/requestApproval', {
+            itemId: `cmd-${turn.number}`,
+            cwd: workspace,
+            commandActions: []
+          }),
+        20
+      )
+      return
+    }
+    complete()
   }
 })

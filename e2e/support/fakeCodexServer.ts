@@ -117,6 +117,7 @@ const codeBlockSource = `if (ready) {\n    start()\n\n\tlog('${'long '.repeat(80
 let workspace = ''
 let reviewing = false
 const running = new Map<string, { turn: FakeTurn; timers: NodeJS.Timeout[] }>()
+const waitingApprovals = new Map<string, () => void>()
 
 function reply(prompt: string): string {
   if (prompt === 'WEB_CITATIONS') return citationAnswer
@@ -181,6 +182,27 @@ function runTurn(turn: FakeTurn): void {
       setTimeout(() => turn.ask('permission', approval, { itemId: 'command', cwd: '.' }), 300),
       setTimeout(() => turn.delta('Opening line.\n\n'.repeat(80)), 300),
       setInterval(() => turn.delta('Another line.\n\n'), 100)
+    ]
+    running.set(turn.id, { turn, timers })
+    return
+  }
+  if (
+    prompt.startsWith('Retry the interrupted turn') &&
+    turn.params.approvalPolicy === 'untrusted'
+  ) {
+    const requestId = `retry-permission-${turn.number}`
+    const timers = [
+      setTimeout(() => {
+        waitingApprovals.set(requestId, () => {
+          running.delete(turn.id)
+          turn.delta('Retried with approval')
+          turn.finish('completed')
+        })
+        turn.ask(requestId, 'item/commandExecution/requestApproval', {
+          itemId: `retry-command-${turn.number}`,
+          cwd: '.'
+        })
+      }, 150)
     ]
     running.set(turn.id, { turn, timers })
     return
@@ -255,6 +277,12 @@ serveFakeCodex({
   resumeThread: openThread,
   acceptTurn,
   runTurn,
+  answered(id) {
+    const finish = waitingApprovals.get(String(id))
+    if (!finish) return
+    waitingApprovals.delete(String(id))
+    finish()
+  },
   interruptTurn({ turnId }) {
     const interrupted = running.get(turnId)
     interrupted?.timers.forEach(clearTimeout)

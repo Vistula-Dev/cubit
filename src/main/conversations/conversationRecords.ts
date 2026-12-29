@@ -60,6 +60,7 @@ export function toRecord(conversation: Conversation): ConversationRecord {
       citations: turn.citations,
       activities: turn.activities,
       promptOrigin: turn.promptOrigin,
+      ...(turn.permission ? { permission: turn.permission } : {}),
       attachmentNames: turn.attachmentNames,
       attachmentMimeTypes: turn.attachmentMimeTypes,
       runId: turn.runId,
