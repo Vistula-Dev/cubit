@@ -9,11 +9,15 @@ import {
   MAIN_WINDOW_ID,
   MAIN_WINDOW_NAME,
   formatWorkbenchWindowName,
+  shownViewsSchema,
+  viewTransferRequestSchema,
   workbenchWindowIdSchema,
   workbenchWindowRequestSchema,
   workbenchWindowViewsReportSchema,
   type WorkbenchWindowId,
   type WorkbenchWindowListReply,
+  type ViewTransferReply,
+  type ViewTransferRequest,
   type WorkbenchWindowReply,
   type WorkbenchWindowRequest,
   type WorkbenchWindowSummary,
@@ -23,6 +27,7 @@ import type { TrustedIpc } from '../TrustedIpc.ts'
 import { persistenceFailure } from '../persistence/SavedState.ts'
 import { UserFacingError, reportUnexpectedError, userMessage } from '../UserFacingError.ts'
 import { ensureReachableBounds, sameWindowRect, type WindowRect } from './reachableBounds.ts'
+import { ViewTransfers } from './ViewTransfers.ts'
 
 const MAX_FLOATING_WINDOWS = 32
 
@@ -53,13 +58,18 @@ async function reply(
   }
 }
 
+type CreateWindow = (request: WorkbenchWindowRequest, hidden?: boolean) => BrowserWindow
+
 export class WorkbenchWindows {
   private readonly ipc: TrustedIpc
-  private readonly create: (request: WorkbenchWindowRequest) => BrowserWindow
+  private readonly create: CreateWindow
+  private readonly transfers: ViewTransfers
   private readonly file: AtomicJsonFile<z.infer<typeof documentSchema>>
   private savedFloating = new Map<string, WorkbenchWindowRequest>()
   private openWindows = new Map<WorkbenchWindowId, OpenWindow>()
   private windowIds = new Map<number, WorkbenchWindowId>()
+  /** Windows whose views are still in transfer, which a restart must not restore. */
+  private readonly arriving = new Set<string>()
   private preserving = false
   private restored = false
   private approved = new Set<number>()
@@ -67,12 +77,11 @@ export class WorkbenchWindows {
   private lastPublishedJson = ''
   private displayListenersAttached = false
 
-  constructor(
-    directory: string,
-    ipc: TrustedIpc,
-    create: (request: WorkbenchWindowRequest) => BrowserWindow
-  ) {
+  constructor(directory: string, ipc: TrustedIpc, create: CreateWindow) {
     this.ipc = ipc
+    this.transfers = new ViewTransfers((window, update) =>
+      ipc.send(window, 'workspace:views-updated', update)
+    )
     this.create = create
     this.file = new AtomicJsonFile(
       directory,
@@ -111,8 +120,18 @@ export class WorkbenchWindows {
     this.ipc.handle('workspace:close-window', (_input, window) =>
       reply('Could not close the floating window.', () => this.close(window))
     )
-    this.ipc.handle('workspace:open-window', (input) =>
-      reply('Could not open a floating window.', () => this.openRequested(input))
+    this.ipc.handle('workspace:transfer', async (input, window): Promise<ViewTransferReply> => {
+      try {
+        const request = viewTransferRequestSchema.parse(input)
+        return { ok: true, transferId: await this.transfer(request, window) }
+      } catch (error) {
+        return { ok: false, error: userMessage(error, 'Could not open a floating window.') }
+      }
+    })
+    this.ipc.handle('workspace:views-shown', (input, window) =>
+      reply('Could not confirm the views.', () =>
+        this.transfers.shown(window, shownViewsSchema.parse(input))
+      )
     )
     this.ipc.handle('workspace:list-windows', (): WorkbenchWindowListReply => ({
       ok: true,
@@ -130,7 +149,7 @@ export class WorkbenchWindows {
     if (!result.ok) throw persistenceFailure(result.error)
     let boundsAdjusted = false
     for (const request of result.value.windows) {
-      if (this.open(request)) boundsAdjusted = true
+      if (this.open(request).boundsAdjusted) boundsAdjusted = true
     }
     this.restored = true
     this.publish()
@@ -150,7 +169,8 @@ export class WorkbenchWindows {
     const main = this.openWindows.get(MAIN_WINDOW_ID)
     if (main && !main.window.isDestroyed()) ordered.push(main)
     for (const entry of this.openWindows.values()) {
-      if (!entry.isMain && !entry.window.isDestroyed()) ordered.push(entry)
+      if (entry.isMain || entry.window.isDestroyed() || this.arriving.has(entry.id)) continue
+      ordered.push(entry)
     }
     return ordered.map((entry) => ({
       id: entry.id,
@@ -221,10 +241,56 @@ export class WorkbenchWindows {
     window.close()
   }
 
+  /** Returns the transfer's ID once the requested step is done. */
+  private async transfer(request: ViewTransferRequest, source: BrowserWindow): Promise<string> {
+    if (request.action === 'start') return this.startTransfer(request, source)
+    const { transferId } = request
+    switch (request.action) {
+      case 'wait':
+        await this.transfers.wait(transferId, source)
+        break
+      case 'update':
+        await this.transfers.update(transferId, source, request.views)
+        break
+      case 'complete':
+        this.transfers.complete(transferId, source)
+        break
+      case 'cancel':
+        this.transfers.cancel(transferId, source)
+    }
+    return transferId
+  }
+
+  private startTransfer(
+    { window: request, views, copy }: Extract<ViewTransferRequest, { action: 'start' }>,
+    source: BrowserWindow
+  ): string {
+    if (this.savedFloating.has(request.id))
+      throw new UserFacingError('This window is already open.')
+    if (this.savedFloating.size >= MAX_FLOATING_WINDOWS)
+      throw new UserFacingError('Close a floating window before opening another.')
+    this.arriving.add(request.id)
+    // Hidden until the views arrive, so that nobody edits them in both windows.
+    const { window: destination } = this.open(request, true)
+    return this.transfers.start({
+      source,
+      destination,
+      views,
+      copy,
+      finish: () => {
+        this.arriving.delete(request.id)
+        destination.show()
+        this.publish()
+        void this.save().catch(reportUnexpectedError)
+      },
+      abandon: () => destination.destroy()
+    })
+  }
+
   private focusRequested(input: unknown, callerWindow: BrowserWindow): void {
     const id = workbenchWindowIdSchema.parse(input)
     const entry = this.openWindows.get(id)
-    if (!entry || entry.window.isDestroyed())
+    if (!entry || entry.window.isDestroyed() || this.arriving.has(id))
       throw new UserFacingError('That window is no longer open.')
     const target = entry.window
     if (target.isMinimized()) target.restore()
@@ -250,23 +316,17 @@ export class WorkbenchWindows {
     this.publish()
   }
 
-  private async openRequested(input: unknown): Promise<void> {
-    const request = workbenchWindowRequestSchema.parse(input)
-    if (this.savedFloating.has(request.id)) return
-    if (this.savedFloating.size >= MAX_FLOATING_WINDOWS)
-      throw new UserFacingError('Close a floating window before opening another.')
-    this.open(request)
-    await this.save()
-  }
-
-  /** Opens a floating window and returns whether its saved bounds were adjusted to stay reachable. */
-  private open(request: WorkbenchWindowRequest): boolean {
+  /** Opens a floating window and tells whether its saved bounds were adjusted to stay reachable. */
+  private open(
+    request: WorkbenchWindowRequest,
+    hidden = false
+  ): { window: BrowserWindow; boundsAdjusted: boolean } {
     const workAreas = this.workAreas()
     const adjusted = request.bounds ? ensureReachableBounds(request.bounds, workAreas) : undefined
     const boundsChanged = Boolean(
       request.bounds && (!adjusted || !sameWindowRect(request.bounds, adjusted))
     )
-    const window = this.create({ ...request, bounds: adjusted })
+    const window = this.create({ ...request, bounds: adjusted }, hidden)
     const name = formatWorkbenchWindowName(false, [])
     if (!window.isDestroyed()) window.setTitle(name)
     const entry: OpenWindow = {
@@ -297,12 +357,13 @@ export class WorkbenchWindows {
       this.windowIds.delete(window.id)
       if (!this.preserving) {
         this.savedFloating.delete(request.id)
+        this.arriving.delete(request.id)
         void this.save().catch(reportUnexpectedError)
       }
       this.publish()
     })
     this.publish()
-    return boundsChanged
+    return { window, boundsAdjusted: boundsChanged }
   }
 
   /** Keeps the saved list if quitting comes before it was restored. */
@@ -331,7 +392,7 @@ export class WorkbenchWindows {
   private save(): Promise<void> {
     const document = {
       schemaVersion: PERSISTENCE_SCHEMA_VERSION,
-      windows: [...this.savedFloating.values()]
+      windows: [...this.savedFloating.values()].filter(({ id }) => !this.arriving.has(id))
     }
     const write = this.writes
       .catch(() => undefined)

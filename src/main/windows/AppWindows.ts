@@ -39,7 +39,8 @@ export class AppWindows {
 
   trusted = (window: BrowserWindow, url: string): boolean => url === this.urls.get(window.id)
 
-  create = (workspace?: WorkbenchWindowRequest): BrowserWindow => {
+  /** A hidden window stays so until its creator shows it. */
+  create = (workspace?: WorkbenchWindowRequest, hidden = false): BrowserWindow => {
     const window = new BrowserWindow({
       width: 900,
       height: 670,
@@ -66,7 +67,7 @@ export class AppWindows {
     window.on('closed', () => this.urls.delete(window.id))
     window.on('ready-to-show', () => {
       if (!workspace) this.hooks.onMainWindowReadyToShow?.()
-      window.show()
+      if (!hidden) window.show()
     })
     if (!workspace) window.on('close', (event) => this.hooks.onMainClose(event, window))
     window.webContents.on('render-process-gone', (_event, details) =>

@@ -1,14 +1,18 @@
+import type { ActiveWork } from '../../shared/activeWork.ts'
 import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
 import {
   conversationRequestSchema,
   isConversationTurnActive,
+  type ConversationEarlierAttemptRecord,
   type ConversationRecord,
   type ConversationReply,
   type ConversationRequest,
-  type OpenConversationReply
+  type OpenConversationReply,
+  type TurnEnd
 } from '../../shared/conversations.ts'
 import type { PersistedAppState, PersistenceResult } from '../persistence/PersistenceService.ts'
 import { UserFacingError, reportUnexpectedError, userMessage } from '../UserFacingError.ts'
+import { SavedVersions } from '../workItems/SavedVersions.ts'
 import { WorkItemRuns, recoverInterruptedWorkItem } from '../workItems/WorkItemRuns.ts'
 import { SavedState } from '../persistence/SavedState.ts'
 import { CitationRecovery } from './CitationRecovery.ts'
@@ -16,11 +20,20 @@ import { IdeaAgents } from './IdeaAgents.ts'
 import type { ConversationDependencies } from './ConversationDependencies.ts'
 import { ConversationDirectories } from './ConversationDirectories.ts'
 import { ConversationMethods } from './ConversationMethods.ts'
-import { recoverRecord, withoutProviderSession } from './conversationRecords.ts'
+import {
+  findConversationTurn,
+  recoverRecord,
+  withoutProviderSession
+} from './conversationRecords.ts'
 import { ConversationSessions } from './ConversationSessions.ts'
 import { ConversationTurns } from './ConversationTurns.ts'
 import { ModelTargets } from './ModelTargets.ts'
-import type { PendingPermission, RuntimeConversation } from './RuntimeConversation.ts'
+import type {
+  ConversationRewindCheck,
+  ConversationRewindOptions,
+  PendingPermission,
+  RuntimeConversation
+} from './RuntimeConversation.ts'
 import { publicSkills, SkillCatalog } from './skills/SkillCatalog.ts'
 import { SkillMethodError } from './skills/SkillMethodError.ts'
 import { SkillPresets, type PresetRequest } from './skills/SkillPresets.ts'
@@ -64,6 +77,7 @@ const failureMessages: Partial<Record<Action, string>> = {
 /** Answers Conversation requests by passing each one to the part that owns it. */
 export class ConversationService {
   readonly ideaAgents: IdeaAgents
+  readonly savedVersions: SavedVersions
   private readonly context: WorkflowContext
   private readonly catalog: SkillCatalog
   private readonly presets: SkillPresets
@@ -86,6 +100,7 @@ export class ConversationService {
     const runs = new WorkItemRuns(store, {
       claim: dependencies.claimRun,
       release: dependencies.releaseRun,
+      describe: dependencies.describeRun,
       changed: (workItemId) =>
         sessions.announceWhere((conversation) => conversation.workItemId === workItemId)
     })
@@ -100,15 +115,33 @@ export class ConversationService {
       directories,
       dependencies.workItemDirectory
     )
+    const models = new ModelTargets(dependencies)
+    const diffs = new TurnDiffs(sessions, async (session, turnId) => {
+      if (session.projection().purpose !== 'implementation') return
+      await savedVersions.save({
+        conversationId: session.id,
+        trigger: 'turnFinished',
+        turnId
+      })
+    })
+    const savedVersions = new SavedVersions({
+      dependencies,
+      store,
+      sessions,
+      models,
+      diffs
+    })
+    this.savedVersions = savedVersions
     this.context = {
       dependencies,
       store,
       sessions,
       directories,
-      models: new ModelTargets(dependencies),
+      models,
       methods,
       runs,
-      diffs: new TurnDiffs(sessions)
+      diffs,
+      savedVersions
     }
     this.ideaAgents = new IdeaAgents(this.context)
     this.presets = new SkillPresets(this.catalog, methods.skillMethods, store)
@@ -175,22 +208,48 @@ export class ConversationService {
     await Promise.all(this.context.sessions.all().map((session) => session.processStopped()))
   }
 
+  /** Names what ends the running Turns, before their providers are stopped. */
+  expectEnd(endedBy: TurnEnd): void {
+    for (const session of this.context.sessions.all()) session.expectEnd(endedBy)
+  }
+
   /** Stops everything that is running and waits until it is saved. */
-  async flush(): Promise<void> {
+  async flush(endedBy: TurnEnd = 'quit'): Promise<void> {
     const { sessions, diffs, dependencies } = this.context
+    this.expectEnd(endedBy)
     this.planning.cancelAll()
     await this.review.flush()
-    await Promise.all(sessions.all().map((session) => session.stop()))
+    await Promise.all(sessions.all().map((session) => session.stop(endedBy)))
     await this.planning.flush()
     await Promise.all(sessions.all().map((session) => session.flush()))
     await diffs.flush()
+    await this.savedVersions.flush()
     await dependencies.persistence.flush()
+  }
+
+  /** Waits until post-turn diffs and any in-progress version save have finished. */
+  async settled(conversationId: string): Promise<void> {
+    await this.context.diffs.settled(conversationId)
+    const workItemId = this.context.sessions.get(conversationId)?.projection().workItemId
+    if (workItemId) await this.savedVersions.settled(workItemId)
   }
 
   hasActiveTurn(projectId?: string): boolean {
     return this.context.sessions
       .all()
       .some((session) => (!projectId || session.projectId === projectId) && this.isBusy(session))
+  }
+
+  /** The active Turns that use no Run place. Runs describe themselves to the place they hold. */
+  activeWork(): ActiveWork[] {
+    const { sessions, dependencies } = this.context
+    const ideas = dependencies.persistence.cachedState()?.ideas ?? []
+    return sessions.all().flatMap((session) => {
+      const work = this.planning.isStarting(session.id) ? null : session.ordinaryTurnWork()
+      if (!work) return []
+      const idea = ideas.find(({ conversationIds }) => conversationIds.includes(session.id))
+      return [{ ...work, ideaId: work.ideaId ?? idea?.id ?? null }]
+    })
   }
 
   pendingPermissions(): PendingPermission[] {
@@ -225,6 +284,64 @@ export class ConversationService {
 
   whileIdle<T>(ids: string[], busyMessage: string, operation: () => Promise<T>): Promise<T> {
     return this.context.sessions.whileIdle(ids, busyMessage, operation)
+  }
+
+  canRewind(
+    conversationId: string,
+    turnId: string,
+    options: Omit<ConversationRewindOptions, 'changing'> = {}
+  ): ConversationRewindCheck {
+    if (this.planning.isStarting(conversationId))
+      return { ok: false, reason: 'Cannot rewind while Planning is starting.' }
+    return this.context.sessions.canRewind(conversationId, turnId, options)
+  }
+
+  async rewind(
+    conversationId: string,
+    turnId: string,
+    options: Omit<ConversationRewindOptions, 'changing'> = {}
+  ): Promise<ConversationEarlierAttemptRecord | null> {
+    const check = this.canRewind(conversationId, turnId, options)
+    if (!check.ok) throw new UserFacingError(check.reason)
+    const { sessions, diffs } = this.context
+    const session = sessions.require(conversationId)
+    return sessions.change(
+      conversationId,
+      'Cannot rewind while the Conversation is changing.',
+      async () => {
+        await diffs.settled(conversationId)
+        return session.rewind(turnId, options)
+      }
+    )
+  }
+
+  canRestoreAttempt(
+    conversationId: string,
+    attemptId: string,
+    options: Omit<ConversationRewindOptions, 'changing'> = {}
+  ): ConversationRewindCheck {
+    if (this.planning.isStarting(conversationId))
+      return { ok: false, reason: 'Cannot restore an earlier attempt while Planning is starting.' }
+    return this.context.sessions.canRestoreAttempt(conversationId, attemptId, options)
+  }
+
+  async restoreAttempt(
+    conversationId: string,
+    attemptId: string,
+    options: Omit<ConversationRewindOptions, 'changing'> = {}
+  ): Promise<ConversationEarlierAttemptRecord[]> {
+    const check = this.canRestoreAttempt(conversationId, attemptId, options)
+    if (!check.ok) throw new UserFacingError(check.reason)
+    const { sessions, diffs } = this.context
+    const session = sessions.require(conversationId)
+    return sessions.change(
+      conversationId,
+      'Cannot restore an earlier attempt while the Conversation is changing.',
+      async () => {
+        await diffs.settled(conversationId)
+        return session.restoreAttempt(attemptId, options)
+      }
+    )
   }
 
   /**
@@ -299,6 +416,14 @@ export class ConversationService {
         return this.implementation.changes(request.conversationId)
       case 'implementationStatus':
         return this.implementation.status(request.conversationId)
+      case 'saveVersion':
+        return {
+          ok: true,
+          ...(await this.savedVersions.save({
+            conversationId: request.conversationId,
+            trigger: 'user'
+          }))
+        }
       case 'finishImplementation':
         return this.implementation.finish(request.conversationId, request.target)
       case 'applyReviewChanges':
@@ -340,7 +465,7 @@ export class ConversationService {
       case 'stop':
         this.review.cancel(session.id)
         this.planning.cancel(session.id)
-        await session.stop()
+        await session.stop('user')
         break
     }
     return this.context.sessions.reply(session)
@@ -507,10 +632,8 @@ export class ConversationService {
     index
   }: RequestFor<'readAttachment'>): Promise<ConversationReply<'readAttachment'>> {
     const { sessions, dependencies } = this.context
-    const turn = sessions
-      .get(conversationId)
-      ?.projection()
-      .turns.find(({ id }) => id === turnId)
+    const conversation = sessions.get(conversationId)?.projection()
+    const turn = conversation ? findConversationTurn(conversation, turnId) : undefined
     const name = turn?.attachmentNames[index]
     if (!name) throw new UserFacingError('Attachment is unavailable.')
     const data = await dependencies.persistence.readAttachment(conversationId, turnId, index)
@@ -542,6 +665,7 @@ export class ConversationService {
       await diffs.settled(conversationId)
       const { workItemId, purpose } = session.projection()
       if (!workItemId) throw new SkillMethodError('Only Work Item methods can be restarted here.')
+      await this.savedVersions.settled(workItemId)
       return purpose === 'planning'
         ? this.planning.restart(session, workItemId)
         : this.implementation.restart(session, workItemId)

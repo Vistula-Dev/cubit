@@ -6,6 +6,7 @@ import {
   providerIds,
   type ProviderReply
 } from '../../../src/shared/providers.ts'
+import { ActiveWorkRegistry } from '../../../src/main/activeWork/ActiveWorkRegistry.ts'
 import { AgentRunSlot } from '../../../src/main/AgentRunSlot.ts'
 import { openSettings } from '../../support/settings'
 import type { TrustedIpc } from '../../../src/main/TrustedIpc.ts'
@@ -37,7 +38,13 @@ beforeEach(async () => {
     handle: (_channel: string, handler: typeof request) => (request = handler),
     broadcast: jest.fn()
   } as unknown as TrustedIpc
-  const manager = await registerProviders(ipc, directory, settings, new AgentRunSlot())
+  const manager = await registerProviders(
+    ipc,
+    directory,
+    settings,
+    new AgentRunSlot(),
+    new ActiveWorkRegistry(() => {})
+  )
   settings.connect(manager.settingsHooks)
 })
 afterEach(() => rm(directory, { recursive: true, force: true }))

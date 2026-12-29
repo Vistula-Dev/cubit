@@ -96,8 +96,50 @@ export function formatWorkbenchWindowName(
   return extra > 0 ? `${title} and ${extra} more` : title
 }
 
+const transferTarget = { transferId: z.uuid() }
+const viewIdsSchema = z.array(z.string().min(1)).max(10_000)
+/** A tab as its window saves it. Only the renderer knows the rest of its shape. */
+export interface TransferredView {
+  id: string
+}
+const transferredViewSchema: z.ZodType<TransferredView> = z.looseObject({ id: z.string().min(1) })
+
+export const viewTransferRequestSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('start'),
+    window: workbenchWindowRequestSchema,
+    views: viewIdsSchema.min(1),
+    copy: z.boolean()
+  }),
+  /** Answers once the destination shows the views. */
+  z.object({ action: z.literal('wait'), ...transferTarget }),
+  /** Sends views that changed since, and answers once the destination shows them. */
+  z.object({
+    action: z.literal('update'),
+    ...transferTarget,
+    views: z.array(transferredViewSchema).min(1)
+  }),
+  z.object({ action: z.literal('complete'), ...transferTarget }),
+  z.object({ action: z.literal('cancel'), ...transferTarget })
+])
+export type ViewTransferRequest = z.infer<typeof viewTransferRequestSchema>
+export type ViewTransferReply = { ok: true; transferId: string } | { ok: false; error: string }
+
+/** The destination's answer that it shows the views of this revision. */
+export const shownViewsSchema = z.object({
+  revision: z.number().int().nonnegative(),
+  views: viewIdsSchema
+})
+export type ShownViews = z.infer<typeof shownViewsSchema>
+export interface ViewsUpdate {
+  revision: number
+  views: TransferredView[]
+}
+
 export interface WorkbenchWindowAPI {
-  open: (request: WorkbenchWindowRequest) => Promise<WorkbenchWindowReply>
+  transfer: (request: ViewTransferRequest) => Promise<ViewTransferReply>
+  confirmViews: (shown: ShownViews) => Promise<WorkbenchWindowReply>
+  onViewsUpdated: (listener: (update: ViewsUpdate) => void) => () => void
   close: () => Promise<WorkbenchWindowReply>
   list: () => Promise<WorkbenchWindowListReply>
   focus: (id: WorkbenchWindowId) => Promise<WorkbenchWindowReply>
