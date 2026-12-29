@@ -437,7 +437,7 @@ export const TurnView = memo(function TurnView({
   return (
     <Stack gap="md">
       <div className="group ml-auto max-w-[85%]">
-        <div ref={prompt} className="rounded-xl bg-background-secondary px-4 py-3 text-left">
+        <div ref={prompt} className="rounded-xl surface-secondary px-4 py-3 text-left">
           <TurnPrompt turn={turn} />
         </div>
         {contextChips.length > 0 && (
