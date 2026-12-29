@@ -84,7 +84,7 @@ export const commandDefinitions = [
   { id: 'view.appearance', label: 'Appearance Settings…', menu: 'View', section: 'Preferences' },
   { id: 'go.search', label: 'Search…', menu: 'Go', shortcut: 'Ctrl+P' },
   { id: 'go.ideas', label: 'Ideas', menu: 'Go' },
-  { id: 'go.inbox', label: 'Inbox', menu: 'Go' },
+  { id: 'go.inbox', label: 'Inbox', menu: 'Go', shortcut: 'Ctrl+Shift+Y' },
   { id: 'go.project', label: 'Current Project', menu: 'Go' },
   {
     id: 'go.previousTab',
@@ -177,4 +177,8 @@ export function getCommandDefinition(id: WorkbenchCommandId): WorkbenchCommandDe
   const definition = definitions.find((entry) => entry.id === id)
   if (!definition) throw new Error(`Unknown workbench command: ${id}`)
   return definition
+}
+
+export function formatCommandShortcut(shortcut: string, mac: boolean): string {
+  return mac ? shortcut.replace('Ctrl', '⌘').replace('Alt', '⌥') : shortcut
 }

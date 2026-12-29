@@ -6,6 +6,7 @@ import { useRef, useState } from 'react'
 import { workbenchCommands } from '../components/workbench/WorkbenchCommands'
 import {
   commandDefinitions,
+  formatCommandShortcut,
   menuNames,
   type WorkbenchCommandDefinition,
   type WorkbenchMenuName
@@ -25,7 +26,7 @@ function CommandItem({
 }): React.JSX.Element {
   const command = useWorkbenchCommand(definition.id)
   const keys = command?.shortcut ?? definition.shortcut
-  const shortcut = isMac ? keys?.replace('Ctrl', '⌘').replace('Alt', '⌥') : keys
+  const shortcut = keys ? formatCommandShortcut(keys, isMac) : undefined
   return (
     <Menu.Item
       className={itemClass}

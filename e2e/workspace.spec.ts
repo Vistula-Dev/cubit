@@ -6,7 +6,8 @@ import {
   createProject,
   createWorkItem,
   openIdeaSpecification,
-  openIdeas
+  openIdeas,
+  openInboxMenu
 } from './support/steps'
 
 async function activateArrangeAction(name: string, groupIndex = 0): Promise<void> {
@@ -181,9 +182,20 @@ test('a Project creates a Conversation and reopens its tab from the sidebar', as
 
 test('workspace tabs replace previews, deduplicate entities and support keyboard and middle-click closing', async () => {
   await createProject()
-  const project = page
-    .getByRole('region', { name: 'Projects', exact: true })
-    .getByRole('button', { name: 'E2E project', exact: true })
+  await page.evaluate(async (repositoryLocation) => {
+    const reply = await window.api.projects.request({
+      action: 'create',
+      name: 'Preview project',
+      description: '',
+      color: 'var(--color-foreground)',
+      repositoryLocation
+    })
+    if (!reply.ok) throw new Error(reply.error)
+  }, process.cwd())
+  const projectsRegion = page.getByRole('region', { name: 'Projects', exact: true })
+  const project = projectsRegion.getByRole('button', { name: 'E2E project', exact: true })
+  const otherProject = projectsRegion.getByRole('button', { name: 'Preview project', exact: true })
+  await expect(otherProject).toBeVisible()
   const strip = page.getByRole('tablist', { name: 'Workspace tabs' })
   await project.click()
   await expect(strip.getByRole('tab')).toHaveCount(1)
@@ -191,15 +203,15 @@ test('workspace tabs replace previews, deduplicate entities and support keyboard
     'font-style',
     'italic'
   )
-  await page.getByRole('button', { name: 'Inbox', exact: true }).click()
+  await otherProject.click()
   await expect(strip.getByRole('tab')).toHaveCount(1)
-  await expect(strip.getByRole('tab', { name: 'Inbox' })).toBeVisible()
+  await expect(strip.getByRole('tab', { name: 'Preview project', exact: true })).toBeVisible()
   await project.dblclick()
   await expect(strip.getByRole('tab', { name: 'E2E project', exact: true })).not.toHaveClass(
     /italic/
   )
   await expect(strip.getByRole('tab')).toHaveCount(1)
-  await page.getByRole('button', { name: 'Inbox', exact: true }).press('Space')
+  await openInboxMenu()
   await expect(strip.getByRole('tab')).toHaveCount(2)
   await project.focus()
   await project.press('ArrowUp')
@@ -219,12 +231,10 @@ test('workspace tabs replace previews, deduplicate entities and support keyboard
   )
   await strip.getByRole('tab', { name: 'Inbox' }).click({ button: 'middle' })
   await expect(strip.getByRole('tab')).toHaveCount(1)
-  const before = await page.getByRole('region', { name: 'Projects', exact: true }).boundingBox()
+  const before = await projectsRegion.boundingBox()
   await page.keyboard.press('Control+F4')
   await expect(strip).not.toBeVisible()
-  expect(await page.getByRole('region', { name: 'Projects', exact: true }).boundingBox()).toEqual(
-    before
-  )
+  expect(await projectsRegion.boundingBox()).toEqual(before)
   await app!.close()
   await launchApp()
   await expect(page.getByRole('tablist', { name: 'Workspace tabs' })).not.toBeVisible()
@@ -378,7 +388,7 @@ test('arrange controls reorder, split and move tabs using the keyboard', async (
     .getByRole('region', { name: 'Projects', exact: true })
     .getByRole('button', { name: 'E2E project', exact: true })
   await project.press('Enter')
-  await page.getByRole('button', { name: 'Inbox', exact: true }).press('Enter')
+  await openInboxMenu()
   await activateArrangeAction('Move tab left')
   await expect(page.getByRole('tablist', { name: 'Workspace tabs' }).getByRole('tab')).toHaveText([
     'Inbox',
@@ -398,7 +408,7 @@ test('tab context controls pin tabs, preserve them on bulk close, reopen, and pr
   await page.getByRole('menuitem', { name: 'Pin Tab', exact: true }).click()
   await expect(page.getByRole('menu')).toHaveCount(0)
   await expect(project.locator('..').locator('[aria-label="Pinned tab"]')).toBeVisible()
-  await page.getByRole('button', { name: 'Inbox', exact: true }).press('Enter')
+  await openInboxMenu()
   await page.getByRole('tab', { name: 'Inbox', exact: true }).click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Close Others', exact: true }).click()
   await expect(page.getByRole('tablist', { name: 'Workspace tabs' }).getByRole('tab')).toHaveText([
@@ -537,7 +547,7 @@ test('split commands copy sole tabs, layouts preserve mounted drafts, and inner 
 
 test('multi-selection drags tabs together, group handles move whole groups, and hovering activates a tab', async () => {
   await createWorkItem('Multi item')
-  await page.getByRole('button', { name: 'Inbox', exact: true }).press('Enter')
+  await openInboxMenu()
   const project = page.getByRole('tab', { name: 'E2E project', exact: true })
   await project.click()
   await page.getByRole('tab', { name: 'Multi item', exact: true }).click({ modifiers: ['Shift'] })
