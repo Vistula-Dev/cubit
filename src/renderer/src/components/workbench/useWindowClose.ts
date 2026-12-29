@@ -12,22 +12,22 @@ export function useWindowClose({
   session,
   getSession,
   protect,
-  isDetaching,
+  transferring,
   onError
 }: Pick<ReturnType<typeof useWorkbenchSession>, 'session' | 'getSession'> &
   Pick<TabGuards, 'protect'> &
-  Pick<TabDetach, 'isDetaching'> & { onError: (error: string) => void }): void {
+  Pick<TabDetach, 'transferring'> & { onError: (error: string) => void }): void {
   const [closing, setClosing] = useState(false)
   const saving = useRef(false)
-  const latest = useRef({ session, protect, isDetaching })
+  const latest = useRef({ session, protect, transferring })
   useLayoutEffect(() => {
-    latest.current = { session, protect, isDetaching }
-  }, [session, protect, isDetaching])
+    latest.current = { session, protect, transferring }
+  }, [session, protect, transferring])
   useEffect(
     () =>
       window.api.workspace.onCloseRequested(() => {
-        const { session, protect, isDetaching } = latest.current
-        if (isDetaching()) return
+        const { session, protect, transferring } = latest.current
+        if (transferring.size) return
         protect(session.tabs, () => setClosing(true))
       }),
     []

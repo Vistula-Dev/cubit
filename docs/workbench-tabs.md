@@ -22,7 +22,8 @@ Closing or replacing a view with unsaved edits to one Work Item, Project, Specif
 
 ## Floating windows
 
-Drag a tab or group outside the app to detach it, or use the window commands in its menu. Floating windows save their own tabs and drafts, restore their positions after restarting, and receive live Conversation and Project updates. A move saves the destination view before removing the original.
+Drag a tab or group outside the app to detach it, or use the window commands in its menu. Floating windows save their own tabs and drafts, restore their positions after restarting, and receive live Conversation and Project updates.
+The new window stays hidden until it has restored the views. The original window then sends any edits typed since, and removes moved views only once the new window shows the latest version. A notice names the views and offers **Cancel**. Meanwhile, those views cannot be closed, moved or split, but you can keep typing in them. If the new window fails, crashes or takes longer than 30 seconds, it is removed, the originals stay open and the notice offers **Retry**. [ViewTransfers](../src/main/windows/ViewTransfers.ts) tracks each transfer.
 
 ## Keyboard shortcuts
 

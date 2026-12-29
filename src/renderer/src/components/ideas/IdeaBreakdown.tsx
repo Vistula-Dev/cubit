@@ -431,6 +431,9 @@ function useBreakdownEditor(
       changes: breakdownChanges(current?.content ?? { tickets: [], deferrals: [] }, read()),
       discardNote: discardedRevisionNote('task breakdown', latest?.number)
     }),
+    transferError: dirty
+      ? 'Save or discard the breakdown draft before opening a floating window.'
+      : undefined,
     save,
     discard
   })
