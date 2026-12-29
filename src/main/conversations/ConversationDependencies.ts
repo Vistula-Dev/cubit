@@ -5,6 +5,7 @@ import type {
   ConversationSkillsEvent,
   ConversationStreamEvent
 } from '../../shared/conversations.ts'
+import type { WorkItemData } from '../../shared/projects.ts'
 import type { DifficultyEstimate } from '../../shared/workItems/difficultyEstimate.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import type { ConnectRuntime } from '../providers/RuntimeConnection.ts'
@@ -42,4 +43,6 @@ export interface ConversationDependencies {
   emitStream: (event: ConversationStreamEvent) => void
   emitSkills: (event: ConversationSkillsEvent) => void
   emitPublicationChanged?: () => void
+  /** Whether the Work Item's linked pull request currently has merge conflicts. */
+  hasPullRequestConflict?: (item: WorkItemData) => Promise<boolean>
 }

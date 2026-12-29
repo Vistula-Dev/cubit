@@ -5,12 +5,14 @@ import { reviewConversationInstructions } from '../../../src/main/conversations/
 import { serveFakeCodex, type FakeTurn } from '../fakeCodex.ts'
 
 interface ReviewContext {
+  checks: Array<{ name: string }>
   conversations: Array<{ purpose: string }>
   results: Array<{ outcome: string }>
   standards: Array<{ path: string }>
 }
 interface ChangeContext {
   review: Array<{ messages: Array<{ content: string }> }>
+  pullRequestConflict?: boolean
 }
 
 const requiredMarker = '<!-- cubit-review-changes: required -->'
@@ -30,6 +32,7 @@ ${requiredMarker}`
 
 let workspace = ''
 let instructions = ''
+const pendingDrafts = new Map<string, { turn: FakeTurn; timer: NodeJS.Timeout }>()
 
 function requireSandbox(turn: FakeTurn, type: string, message: string): void {
   if (turn.params.sandboxPolicy.type !== type) throw new Error(message)
@@ -50,11 +53,26 @@ function commitMessage(turn: FakeTurn, text: string): string {
   return 'feat: Make the interface yellow'
 }
 
-function changePrompt(turn: FakeTurn, text: string): string {
+function changePrompt(turn: FakeTurn, text: string): string | null {
   requireSandbox(turn, 'readOnly', 'Prompt generation must be read-only')
-  const { review } = readContext<ChangeContext>(text, 'full review context')
+  const { review, pullRequestConflict } = readContext<ChangeContext>(text, 'full review context')
   if (!review.some(({ messages }) => messages.some((m) => m.content.includes('Fulfillment'))))
     throw new Error('Missing review findings')
+  if (
+    review.some(({ messages }) =>
+      messages.some((m) => m.content.includes('Hold change prompt draft'))
+    )
+  ) {
+    const timer = setTimeout(() => {
+      pendingDrafts.delete(turn.id)
+      turn.answer('Late draft', { phase: 'final_answer' })
+      turn.finish('completed')
+    }, 30_000)
+    pendingDrafts.set(turn.id, { turn, timer })
+    return null
+  }
+  if (pullRequestConflict)
+    return 'Resolve the pull request merge conflicts and verify the configured checks.'
   return 'Resolve the outstanding review findings and verify the configured checks.'
 }
 
@@ -65,8 +83,9 @@ function review(turn: FakeTurn, text: string): string {
     for (const purpose of ['planning', 'implementation'])
       if (!context.conversations.some((conversation) => conversation.purpose === purpose))
         throw new Error(`Missing ${purpose} conversation context`)
+    const expectsFailure = context.checks.some((check) => check.name === 'Fail')
     if (
-      !context.results.some((result) => result.outcome === 'fail') ||
+      (expectsFailure && !context.results.some((result) => result.outcome === 'fail')) ||
       !context.standards.some((standard) => standard.path === 'AGENTS.md')
     )
       throw new Error('Missing check or standards evidence')
@@ -102,7 +121,7 @@ function implement(turn: FakeTurn, text: string): string {
   return 'Implemented changes.'
 }
 
-function reply(turn: FakeTurn, text: string): string {
+function reply(turn: FakeTurn, text: string): string | null {
   if (text.startsWith(promptTasks.commitMessage)) return commitMessage(turn, text)
   if (text.startsWith(promptTasks.reviewChanges)) return changePrompt(turn, text)
   if (instructions.includes(reviewConversationInstructions)) return review(turn, text)
@@ -125,8 +144,16 @@ serveFakeCodex({
   runTurn(turn) {
     const text = turn.prompt.split('Current request:\n').at(-1)!
     const response = reply(turn, text)
+    if (response === null) return
     turn.delta(response)
     turn.answer(response, { phase: 'final_answer' })
     turn.finish(text === 'fail turn' ? 'failed' : 'completed')
+  },
+  interruptTurn({ turnId }) {
+    const held = pendingDrafts.get(turnId)
+    if (!held) return
+    clearTimeout(held.timer)
+    pendingDrafts.delete(turnId)
+    setImmediate(() => held.turn.finish('interrupted'))
   }
 })

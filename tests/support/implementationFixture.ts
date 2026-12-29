@@ -98,6 +98,7 @@ export class ImplementationFixture {
   /** The Agent Run that holds the only slot. */
   slot: string | null = null
   executionBlocked = false
+  pullRequestConflict = false
   publicationChanges = 0
   private readonly directory: string
   private readonly repository: string
@@ -357,7 +358,8 @@ export class ImplementationFixture {
       prepareWorkItemDirectory: (id) => this.projects.workspaces.prepare(id),
       prepareWorkItemForExecution: async () => {
         if (this.executionBlocked) throw new UserFacingError('Task source blocks execution.')
-      }
+      },
+      hasPullRequestConflict: async () => this.pullRequestConflict
     })
   }
 }
