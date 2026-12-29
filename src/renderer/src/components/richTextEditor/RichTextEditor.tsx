@@ -53,7 +53,7 @@ export function RichTextEditor({
       {inline && hideToolbar && <Box h={28} aria-hidden />}
       {!hideToolbar && <EditorControls editor={editor} inline={inline} />}
       <Box
-        className={`work-item-description-editor relative rounded-md ${inline ? 'bg-background focus-within:bg-background-secondary' : 'bg-background-secondary'}`}
+        className={`work-item-description-editor relative rounded-md ${inline ? 'surface-primary focus-within:surface-secondary' : 'surface-secondary'}`}
         p="xs"
       >
         {placeholder && editor && <EditorPlaceholder editor={editor} placeholder={placeholder} />}

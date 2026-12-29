@@ -26,6 +26,7 @@ import { GitHubService } from './github/GitHubService.ts'
 import { GitHubStore } from './github/GitHubStore.ts'
 import { GitHubWorkspace } from './github/GitHubWorkspace.ts'
 import { PullRequestLinks } from './github/PullRequestLinks.ts'
+import { PullRequestRequirements } from './github/PullRequestRequirements.ts'
 
 export interface Integrations {
   projectHooks: Pick<
@@ -53,25 +54,37 @@ export function registerIntegrations({
   persistence,
   settings,
   providers,
-  runs
+  runs,
+  activeWork
 }: AppServices): Integrations {
   const store = new GitHubStore(directory)
   const client = new GitHubClient()
   const connection = new GitHubConnection(store, client, projects)
   const prerequisites = new GitHubPrerequisites(store, client, connection, persistence)
   const workspace = new GitHubWorkspace()
-  const summarize = async (input: PullRequestSummaryInput): Promise<PullRequestSummaries> => {
+  const summarize = async (
+    input: PullRequestSummaryInput,
+    workItemId: string
+  ): Promise<PullRequestSummaries> => {
+    const target =
+      settings.snapshot().settings['git.pullRequestSummaryTarget'] ??
+      input.target ??
+      providers.defaultConversationTarget()
     const reservation = randomUUID()
     runs.claim(reservation)
+    runs.describe(reservation, () => ({
+      activity: 'describing',
+      waiting: false,
+      projectId: input.projectId,
+      workItemId,
+      ideaId: null,
+      conversationId: null,
+      providerId: target?.providerId ?? null,
+      sessionId: null
+    }))
     try {
       return await generatePullRequestSummaries(
-        {
-          ...input,
-          target:
-            settings.snapshot().settings['git.pullRequestSummaryTarget'] ??
-            input.target ??
-            providers.defaultConversationTarget()
-        },
+        { ...input, target },
         await projects.executionDirectory(input.projectId),
         (target, signal) => providers.connectConversation(target, signal)
       )
@@ -89,19 +102,31 @@ export function registerIntegrations({
     {
       workspace,
       autoPublishEnabled: () => settings.snapshot().settings['github.autoPublishBranches'],
-      changed: githubChanged
+      changed: githubChanged,
+      activeWorkChanged: () => activeWork.changed()
     }
   )
+  activeWork.addSource(() => publication.activeWork())
   const links = new PullRequestLinks(store, client, connection, persistence)
   const removeCredits = (): boolean => settings.snapshot().settings['git.removeAgentCredits']
   const merging = new GitHubMerging(client, connection, links, removeCredits)
-  const pullRequests = new GitHubPullRequests(store, client, connection, links, merging, projects, {
-    workspace,
-    runActive: () => runs.active,
-    pullRequestTarget: () => settings.snapshot().settings['github.pullRequestTarget'],
-    removeCredits,
-    summarize
-  })
+  const requirements = new PullRequestRequirements(client)
+  const pullRequests = new GitHubPullRequests(
+    store,
+    client,
+    connection,
+    links,
+    merging,
+    requirements,
+    projects,
+    {
+      workspace,
+      runActive: () => runs.active,
+      pullRequestTarget: () => settings.snapshot().settings['github.pullRequestTarget'],
+      removeCredits,
+      summarize
+    }
+  )
   const github = new GitHubService(client, connection, pullRequests, merging, githubChanged)
   const answerGitHub = async (input: unknown): Promise<GitHubReply> => {
     const { data: request } = githubRequestSchema.safeParse(input)

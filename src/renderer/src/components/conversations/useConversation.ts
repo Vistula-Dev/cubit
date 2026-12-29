@@ -16,6 +16,7 @@ import {
   type ConversationTurn,
   type PermissionDecision
 } from '../../../../shared/conversations'
+import type { ContextChip } from '../../../../shared/contextChips'
 import { useTabActive, useTabValue } from '../workbench/tabContext'
 
 type OpenConversationRequest = Extract<
@@ -47,6 +48,7 @@ export type SendMessage = (
     branch?: string
     confirmUnownedBranch?: boolean
     attachments: ConversationAttachment[]
+    context?: ContextChip[]
   }
 ) => Promise<string | null>
 
@@ -77,11 +79,17 @@ export interface ConversationController {
   restartMethod: (expectedTurnId?: string | null) => Promise<void>
 }
 
-function startingTurn(prompt: string, attachments: ConversationAttachment[]): ConversationTurn {
+function startingTurn(
+  prompt: string,
+  attachments: ConversationAttachment[],
+  context?: ContextChip[]
+): ConversationTurn {
   const now = new Date().toISOString()
   return {
     id: crypto.randomUUID(),
-    messages: [],
+    messages: context?.length
+      ? [{ id: crypto.randomUUID(), role: 'user', content: prompt, context, createdAt: now }]
+      : [],
     activities: [],
     promptOrigin: 'user',
     attachmentNames: attachments.map(({ name }) => name),
@@ -214,7 +222,7 @@ export function useConversation(
             selectionChanged.current({ conversationId: id, projectId })
           })
       setStarting({
-        turn: startingTurn(prompt, options.attachments),
+        turn: startingTurn(prompt, options.attachments, options.context),
         previousTurnId: latestTurnId
       })
       return request(

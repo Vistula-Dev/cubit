@@ -49,10 +49,21 @@ export class GitHubIssuesClient implements TaskSourceClient {
       return await request()
     } catch (error) {
       if (!(error instanceof GitHubError)) throw error
-      throw new TaskSourceError(error.message, error.kind === 'offline' ? 'pending' : 'failed', {
+      if (error.failure.retryAt) this.retryAt = error.failure.retryAt
+      const message = error.failure.retryAt
+        ? this.limitMessage()
+        : error.kind === 'offline'
+          ? 'GitHub could not be reached. Check the connection and retry.'
+          : error.kind === 'failed'
+            ? 'GitHub Issues request failed. Check repository access and retry.'
+            : error.message
+      throw new TaskSourceError(message, error.failure, {
         cause: error
       })
     }
+  }
+  private limitMessage(): string {
+    return `GitHub Issues request budget is resting. Retry after ${new Date(this.retryAt).toLocaleTimeString()}.`
   }
   private spendRequestBudget(): void {
     const now = Date.now()
@@ -62,10 +73,11 @@ export class GitHubIssuesClient implements TaskSourceClient {
     }
     if (now < this.retryAt || this.requests >= 45) {
       this.retryAt = Math.max(this.retryAt, this.windowStart + 60_000)
-      throw new TaskSourceError(
-        'GitHub Issues request budget is resting. Retry in a minute.',
-        'pending'
-      )
+      throw new TaskSourceError(this.limitMessage(), {
+        reason: 'limit',
+        sent: 'no',
+        retryAt: this.retryAt
+      })
     }
     this.requests++
   }
@@ -136,13 +148,18 @@ export class GitHubIssuesClient implements TaskSourceClient {
   async task(id: string): Promise<RemoteTask> {
     const { repositoryId, number } = this.parts(id)
     const issue = await this.api(`/repositories/${repositoryId}/issues/${number}`, issueSchema)
-    if (String(issue.number) !== number) throw new TaskSourceError('GitHub Issue identity changed.')
+    if (String(issue.number) !== number)
+      throw new TaskSourceError('GitHub Issue identity changed.', {
+        reason: 'moved',
+        sent: 'unknown'
+      })
     // Transfers redirect to a different repository; never silently retarget an association.
     const repository = await this.repository(repositoryId)
     const expected = `https://github.com/${repository.owner.login}/${repository.name}/issues/${number}`
     if (issue.html_url.toLowerCase() !== expected.toLowerCase())
       throw new TaskSourceError(
-        'This Issue moved repositories. Review its association before continuing.'
+        'This Issue moved repositories. Review its association before continuing.',
+        { reason: 'moved', sent: 'unknown' }
       )
     return this.taskValue(repositoryId, issue)
   }

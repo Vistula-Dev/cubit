@@ -181,7 +181,13 @@ test('batches frames and tool updates independently of disk saves and restart ch
   const emitStream = jest.fn()
   const methodRestartAvailable = jest.fn(async () => false)
   const sessions = new ConversationSessions(
-    { persistence, emit, emitStream, defaultTarget: () => null },
+    {
+      persistence,
+      emit,
+      emitStream,
+      activeWorkChanged: () => {},
+      defaultTarget: () => null
+    },
     store,
     { changed: async () => {}, methodRestartAvailable }
   )
