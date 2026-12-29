@@ -28,6 +28,7 @@ import {
   questionAnswerDraftSchema,
   type QuestionAnswerDraft
 } from './answerEditorModel'
+import { useSelectedSuggestion } from './useIdeaDiscussion'
 import { SourceLinks } from './IdeaSources'
 import { IconButton } from '../IconButton'
 import { IdeaProjectCreator } from './IdeaProjectCreator'
@@ -165,13 +166,15 @@ function useQuestionAnswerState({
     emptyQuestionAnswerDraft,
     draftOwner
   )
-  const hasDraft = hasQuestionAnswerDraft(draft.value, question.answer)
-  const isOpen = editing || (openPreference ?? hasDraft)
+  const [selectedId] = useSelectedSuggestion()
   const candidate = !question.answer
     ? discovery.suggestions?.answers.find(
         (answer) => answer.questionId === question.id && !isSuggestedAnswerDismissed(idea, answer)
       )
     : undefined
+  const hasDraft = hasQuestionAnswerDraft(draft.value, question.answer)
+  const isOpen =
+    editing || (openPreference ?? (hasDraft || Boolean(candidate && selectedId === candidate.id)))
 
   return {
     draft,
@@ -258,6 +261,7 @@ function QuestionAnswer(props: QuestionAnswerProps): React.JSX.Element {
   const suggested = view.candidate ? (
     <SuggestedAnswer
       answer={view.candidate}
+      currentTarget={props.discovery.stage.target}
       idea={idea}
       state={state}
       conversations={conversations}

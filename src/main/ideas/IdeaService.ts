@@ -16,11 +16,17 @@ import {
   discussionRecords
 } from './ideaDiscussion.ts'
 import {
+  ideaDiscussionSuggestionsSchema,
   ideaRequestSchema,
   type Idea,
+  type IdeaDiscussionSuggestions,
   type IdeaRequest,
   type IdeaReply
 } from '../../shared/ideas/ideas.ts'
+import {
+  mergeDiscussionSuggestions,
+  pruneSettledSuggestions
+} from '../../shared/ideas/suggestions.ts'
 import { conversationTitleFromPrompt } from '../../shared/conversations.ts'
 import type { ConversationRecord } from '../../shared/conversations.ts'
 import type { PersistedAppState } from '../persistence/schemas.ts'
@@ -125,8 +131,53 @@ export class IdeaService {
       return { projectDefaults }
     }
     if (command.action === 'extract') {
-      const discussionSuggestions = await this.generation.extractDiscussion(active, request)
-      await settled()
+      const result = await this.generation.extractDiscussion(active, {
+        ...request,
+        mode: command.mode
+      })
+      let discussionSuggestions: IdeaDiscussionSuggestions | undefined
+      await this.store.update((state) => {
+        active.assertActive()
+        const current = state.ideas.find((record) => record.id === idea.id)
+        if (!current || current.archived)
+          throw new UserFacingError('Open an active Idea before drafting.')
+        if (result.extracted === null) {
+          if (!current.suggestions)
+            throw new UserFacingError('Discuss your Idea before extracting content.')
+          const pruned = pruneSettledSuggestions(current.suggestions, current)
+          discussionSuggestions = pruned
+          if (JSON.stringify(pruned) === JSON.stringify(current.suggestions)) return state
+          return {
+            ...state,
+            ideas: state.ideas.map((record) =>
+              record.id === idea.id ? { ...record, suggestions: pruned } : record
+            )
+          }
+        }
+        const merged = ideaDiscussionSuggestionsSchema.parse(
+          mergeDiscussionSuggestions({
+            previous: current.suggestions,
+            incoming: result.extracted,
+            idea: current,
+            analyzedMessageIds: result.analyzedMessageIds,
+            analyzedIdeaUpdatedAt: result.analyzedIdeaUpdatedAt,
+            provenance: {
+              providerId: result.providerId,
+              modelId: result.modelId,
+              extractedAt: new Date().toISOString()
+            },
+            mode: result.mode
+          })
+        )
+        discussionSuggestions = merged
+        // Saving suggestions is not an Idea content change and must not bump updatedAt.
+        return {
+          ...state,
+          ideas: state.ideas.map((record) =>
+            record.id === idea.id ? { ...record, suggestions: merged } : record
+          )
+        }
+      })
       return { discussionSuggestions }
     }
     const generated = await this.generation.draftSpecification(active, request)

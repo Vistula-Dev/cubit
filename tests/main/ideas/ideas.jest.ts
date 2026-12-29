@@ -1027,16 +1027,46 @@ test('discussion extraction prepares sourced content and human answers without a
   expect(reply.discussionSuggestions).toMatchObject({
     title: 'Extracted title',
     objective: 'Extracted objective',
-    findings: [{ text: 'Use JSON' }],
-    questions: [{ text: 'What should be verified?' }],
-    answers: [{ questionId: idea.questions[0].id, answer: 'JSON' }]
+    providerId: 'codex',
+    modelId: 'test-model',
+    findings: [{ text: 'Use JSON', providerId: 'codex', modelId: 'test-model' }],
+    questions: [{ text: 'What should be verified?', providerId: 'codex', modelId: 'test-model' }],
+    answers: [
+      {
+        questionId: idea.questions[0].id,
+        answer: 'JSON',
+        providerId: 'codex',
+        modelId: 'test-model'
+      }
+    ]
   })
-  expect(await persistence.load()).toEqual(before)
+  const after = await persistence.load()
+  if (!before.ok || !after.ok) throw new Error('State unavailable')
+  expect(after.value).toEqual({
+    ...before.value,
+    ideas: before.value.ideas.map((record) =>
+      record.id === idea.id ? { ...record, suggestions: reply.discussionSuggestions } : record
+    )
+  })
   const suggestion = reply.discussionSuggestions.answers[0]
-  idea = await command({ action: 'confirmAnswer', ideaId: idea.id, ...suggestion })
+  idea = await command({
+    action: 'confirmAnswer',
+    ideaId: idea.id,
+    questionId: suggestion.questionId,
+    answer: suggestion.answer,
+    sources: suggestion.sources,
+    suggestionId: suggestion.id
+  })
   expect(idea.questions[0].answer).toBe('JSON')
+  expect(idea.suggestions?.answers).toEqual([])
   expect(
-    await ideas.request({ action: 'confirmAnswer', ideaId: idea.id, ...suggestion, answer: 'XML' })
+    await ideas.request({
+      action: 'confirmAnswer',
+      ideaId: idea.id,
+      questionId: suggestion.questionId,
+      answer: 'XML',
+      sources: suggestion.sources
+    })
   ).toMatchObject({ ok: false })
   expect(idea.revisions).toEqual([])
 })
@@ -1273,7 +1303,174 @@ test('fallback generation is cancellable, rejects concurrent generation, and pre
     ok: true
   })
   expect(await pending).toMatchObject({ ok: false, error: expect.stringContaining('cancelled') })
-  expect(await persistence.load()).toEqual(before)
+  const after = await persistence.load()
+  if (!before.ok || !after.ok) throw new Error('State unavailable')
+  expect(after.value).toEqual({
+    ...before.value,
+    ideas: before.value.ideas.map((record) =>
+      record.id === idea.id ? { ...record, suggestions: expect.any(Object) } : record
+    )
+  })
+})
+
+test('incremental extraction sends only new messages as new material, preserves earlier model provenance, and keeps results on failure', async () => {
+  runtime = startFakeCodex('ideas', directory)
+  const projects = new ProjectService(persistence)
+  conversations = createConversationService({
+    executionDirectory: (id) => projects.executionDirectory(id),
+    connect: async () => ({ process: runtime! }),
+    persistence,
+    targets: () => [
+      {
+        providerId: 'codex',
+        modelId: 'model-a',
+        name: 'Model A',
+        efforts: null,
+        defaultEffort: null
+      },
+      {
+        providerId: 'codex',
+        modelId: 'model-b',
+        name: 'Model B',
+        efforts: null,
+        defaultEffort: null
+      }
+    ],
+    defaultTarget: () => ({ providerId: 'codex', modelId: 'model-a', effort: null })
+  })
+  ideas = new IdeaService(persistence, projects, conversations)
+  let idea = await command({
+    action: 'create',
+    title: 'Incremental store',
+    objective: 'Keep results'
+  })
+  const conversationId = idea.conversationIds[0]
+  await conversations.request({ action: 'send', conversationId, prompt: 'First decision' })
+  await waitForTurn(conversationId)
+  await conversations.context.sessions.get(conversationId)?.flush()
+
+  const prompts: string[] = []
+  const send = RuntimeConversation.prototype.send
+  jest.spyOn(RuntimeConversation.prototype, 'send').mockImplementation(async function (...args) {
+    if (args[0].prompt.startsWith('Extract Idea discoveries')) prompts.push(args[0].prompt)
+    return send.apply(this, args)
+  })
+
+  const first = await ideas.request({
+    action: 'extract',
+    ideaId: idea.id,
+    conversationId,
+    target: { providerId: 'codex', modelId: 'model-a', effort: null }
+  })
+  if (!first.ok || !first.discussionSuggestions) throw new Error(JSON.stringify(first))
+  expect(first.discussionSuggestions.analyzedMessageIds).toHaveLength(2)
+  const firstFinding = first.discussionSuggestions.findings[0]
+  expect(firstFinding).toMatchObject({
+    text: 'First decision',
+    providerId: 'codex',
+    modelId: 'model-a'
+  })
+
+  // Saving suggestions does not change updatedAt or invalidate a saved revision or running generation.
+  idea = await command({
+    action: 'saveSpecification',
+    ideaId: idea.id,
+    baseRevisionId: null,
+    content: specification()
+  })
+  const updatedBeforeExtract = idea.updatedAt
+
+  // Add four more exchanges (8 new messages).
+  for (const label of ['Second', 'Third', 'Fourth', 'Fifth']) {
+    await conversations.request({ action: 'send', conversationId, prompt: `${label} decision` })
+    await waitForTurn(conversationId)
+  }
+  await conversations.context.sessions.get(conversationId)?.flush()
+
+  // Simulate a failed extraction: all earlier suggestions and analyzedMessageIds stay intact.
+  const extractSpy = jest
+    .spyOn(ideas.generation, 'extractDiscussion')
+    .mockRejectedValueOnce(new Error('Provider interrupted'))
+  const failed = await ideas.request({
+    action: 'extract',
+    ideaId: idea.id,
+    conversationId,
+    target: { providerId: 'codex', modelId: 'model-b', effort: null }
+  })
+  expect(failed).toMatchObject({ ok: false })
+  extractSpy.mockRestore()
+  const afterFailure = (await savedIdeas())[0]
+  expect(afterFailure.suggestions).toEqual(first.discussionSuggestions)
+  expect(afterFailure.suggestions?.analyzedMessageIds).toHaveLength(2)
+
+  // Retry incremental extraction with model-b: only the 8 new messages are non-contextOnly.
+  prompts.length = 0
+  const second = await ideas.request({
+    action: 'extract',
+    ideaId: idea.id,
+    conversationId,
+    target: { providerId: 'codex', modelId: 'model-b', effort: null }
+  })
+  if (!second.ok || !second.discussionSuggestions) throw new Error(JSON.stringify(second))
+  expect(prompts).toHaveLength(1)
+  const incrementalContext = JSON.parse(prompts[0].split('\nContext:\n')[1]) as {
+    messages: Array<{ text: string; contextOnly?: boolean }>
+  }
+  expect(incrementalContext.messages.filter((message) => !message.contextOnly)).toHaveLength(8)
+  expect(incrementalContext.messages.filter((message) => message.contextOnly)).toHaveLength(2)
+  expect(second.discussionSuggestions.analyzedMessageIds).toHaveLength(10)
+  expect(second.discussionSuggestions.providerId).toBe('codex')
+  expect(second.discussionSuggestions.modelId).toBe('model-b')
+  // Old finding stays with its original ID and model-a provenance; new finding has model-b.
+  expect(second.discussionSuggestions.findings[0]).toEqual(firstFinding)
+  expect(second.discussionSuggestions.findings[1]).toMatchObject({
+    text: 'Fifth decision',
+    providerId: 'codex',
+    modelId: 'model-b'
+  })
+  const afterSecond = (await savedIdeas())[0]
+  expect(afterSecond.updatedAt).toBe(updatedBeforeExtract)
+  // Saved revision is still reviewable because saving suggestions did not mutate Idea content.
+  expect(
+    await ideas.request({
+      action: 'reviewSpecification',
+      ideaId: idea.id,
+      revisionId: idea.revisions[0].id
+    })
+  ).toMatchObject({ ok: true })
+
+  // Keep the first finding with edited text, then run full reanalysis: settled item does not return.
+  await command({
+    action: 'propose',
+    ideaId: idea.id,
+    text: 'First decision (edited)',
+    sources: firstFinding.sources,
+    suggestionId: firstFinding.id
+  })
+  prompts.length = 0
+  const full = await ideas.request({
+    action: 'extract',
+    ideaId: idea.id,
+    conversationId,
+    mode: 'full',
+    target: { providerId: 'codex', modelId: 'model-b', effort: null }
+  })
+  if (!full.ok || !full.discussionSuggestions) throw new Error(JSON.stringify(full))
+  const fullContext = JSON.parse(prompts[0].split('\nContext:\n')[1]) as {
+    messages: Array<{ contextOnly?: boolean }>
+  }
+  expect(fullContext.messages).toHaveLength(10)
+  expect(fullContext.messages.every((message) => !message.contextOnly)).toBe(true)
+  expect(full.discussionSuggestions.findings.some((item) => item.id === firstFinding.id)).toBe(
+    false
+  )
+
+  // Archived Ideas can still be read with their saved suggestions, but cannot be extracted.
+  const archived = await command({ action: 'archive', ideaId: idea.id, archived: true })
+  expect(archived.suggestions?.findings).toHaveLength(full.discussionSuggestions.findings.length)
+  expect(await ideas.request({ action: 'extract', ideaId: idea.id, conversationId })).toMatchObject(
+    { ok: false }
+  )
 })
 
 test.each(['Valid breakdown', 'Cyclic breakdown'])(

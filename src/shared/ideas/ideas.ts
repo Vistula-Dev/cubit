@@ -10,6 +10,17 @@ import {
   ideaText as text
 } from './ideaEvidence.ts'
 import { specificationCountersSchema, specificationRecordIdSchema } from './specificationIds.ts'
+import {
+  extractionModeSchema,
+  ideaDiscussionSuggestionsSchema,
+  type ExtractionMode,
+  type ExtractedDiscussionSuggestions,
+  type IdeaDiscussionSuggestions,
+  type SuggestedAnswer,
+  type SuggestedFinding,
+  type SuggestedQuestion,
+  type SuggestionProvenance
+} from './suggestions.ts'
 
 const id = z.uuid()
 export const ideaTitleMaxLength = 200
@@ -33,20 +44,17 @@ export function isSuggestedAnswerDismissed(
     candidate.sources.every((source) => dismissedKeys.has(ideaSourceKey(source)))
   )
 }
-export const ideaDiscussionSuggestionsSchema = z
-  .object({
-    title: ideaTitle,
-    objective: text,
-    findings: z.array(z.object({ text, sources: sources.min(1) }).strict()).max(20),
-    questions: z
-      .array(z.object({ text, blocking: z.boolean(), sources: sources.min(1) }).strict())
-      .max(20),
-    answers: z
-      .array(z.object({ questionId: id, answer: text, sources: sources.min(1) }).strict())
-      .max(20)
-  })
-  .strict()
-export type IdeaDiscussionSuggestions = z.infer<typeof ideaDiscussionSuggestionsSchema>
+export {
+  extractionModeSchema,
+  ideaDiscussionSuggestionsSchema,
+  type ExtractionMode,
+  type ExtractedDiscussionSuggestions,
+  type IdeaDiscussionSuggestions,
+  type SuggestedAnswer,
+  type SuggestedFinding,
+  type SuggestedQuestion,
+  type SuggestionProvenance
+}
 export const specificationContentSchema = z
   .object({
     problem: text,
@@ -149,6 +157,7 @@ export const ideaSchema = z
       .object({ content: specificationContentSchema, method: skillMethodSchema.optional() })
       .strict()
       .optional(),
+    suggestions: ideaDiscussionSuggestionsSchema.optional(),
     createdAt: z.iso.datetime(),
     updatedAt: z.iso.datetime()
   })
@@ -214,7 +223,13 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
         .optional()
     })
     .strict(),
-  z.object({ action: z.literal('cancelGeneration'), ideaId: id }).strict(),
+  z
+    .object({
+      action: z.literal('cancelGeneration'),
+      ideaId: id,
+      kind: z.enum(['discovery', 'artifact']).optional()
+    })
+    .strict(),
   z.object({ action: z.literal('state') }).strict(),
   z
     .object({
@@ -243,7 +258,15 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
       target: conversationModelTargetSchema.optional()
     })
     .strict(),
-  z.object({ action: z.literal('propose'), ideaId: id, text, sources: sources.min(1) }).strict(),
+  z
+    .object({
+      action: z.literal('propose'),
+      ideaId: id,
+      text,
+      sources: sources.min(1),
+      suggestionId: id.optional()
+    })
+    .strict(),
   z
     .object({
       action: z.literal('decide'),
@@ -252,8 +275,23 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
       status: z.enum(['adopted', 'rejected', 'proposed'])
     })
     .strict(),
-  z.object({ action: z.literal('addQuestion'), ideaId: id, text, blocking: z.boolean() }).strict(),
-  z.object({ action: z.literal('dismissQuestion'), ideaId: id, text }).strict(),
+  z
+    .object({
+      action: z.literal('addQuestion'),
+      ideaId: id,
+      text,
+      blocking: z.boolean(),
+      suggestionId: id.optional()
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('dismissQuestion'),
+      ideaId: id,
+      text,
+      suggestionId: id.optional()
+    })
+    .strict(),
   z.object({ action: z.literal('dismissScopeProposal'), ideaId: id, proposalId: id }).strict(),
   z
     .object({
@@ -271,7 +309,8 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
       ideaId: id,
       questionId: id,
       answer: text,
-      sources: sources.min(1)
+      sources: sources.min(1),
+      suggestionId: id.optional()
     })
     .strict(),
   z
@@ -287,7 +326,8 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
       action: z.literal('extract'),
       ideaId: id,
       conversationId: id,
-      target: generationTarget
+      target: generationTarget,
+      mode: extractionModeSchema.optional()
     })
     .strict(),
   z

@@ -2,8 +2,8 @@ import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
 import type { ConversationRecord } from '../../shared/conversations.ts'
 import type { BreakdownContent } from '../../shared/ideas/ideaDelivery.ts'
 import type {
+  ExtractionMode,
   Idea,
-  IdeaDiscussionSuggestions,
   IdeaProjectDefaults,
   SpecificationContent
 } from '../../shared/ideas/ideas.ts'
@@ -11,7 +11,7 @@ import type { SkillMethod } from '../../shared/skillMethods.ts'
 import type { IdeaAgents } from '../conversations/IdeaAgents.ts'
 import { UserFacingError } from '../UserFacingError.ts'
 import { ActiveGeneration } from './ActiveGeneration.ts'
-import { extractDiscussion } from './extractDiscussion.ts'
+import { extractDiscussion, type ExtractDiscussionResult } from './extractDiscussion.ts'
 import { generateBreakdown } from './generateBreakdown.ts'
 import type { IdeaGenerationInput } from './generateIdeaContent.ts'
 import { generateProjectDefaults } from './generateProjectDefaults.ts'
@@ -70,9 +70,13 @@ export class IdeaGeneration {
 
   async extractDiscussion(
     active: ActiveGeneration,
-    request: IdeaGenerationRequest
-  ): Promise<IdeaDiscussionSuggestions> {
-    return (await this.generate(active, request, 'discovery', extractDiscussion)).content
+    request: IdeaGenerationRequest & { mode?: ExtractionMode }
+  ): Promise<ExtractDiscussionResult> {
+    return (
+      await this.generate(active, request, 'discovery', (input) =>
+        extractDiscussion({ ...input, mode: request.mode })
+      )
+    ).content
   }
 
   async suggestProject(
@@ -82,7 +86,11 @@ export class IdeaGeneration {
     return (await this.generate(active, request, 'discovery', generateProjectDefaults)).content
   }
 
-  async cancel(ideaId: string): Promise<void> {
+  async cancel(ideaId: string, kind?: 'discovery' | 'artifact'): Promise<void> {
+    if (kind) {
+      await this.active.get(`${ideaId}:${kind}`)?.cancel()
+      return
+    }
     await Promise.all(
       [...this.active.values()]
         .filter((generation) => generation.ideaId === ideaId)

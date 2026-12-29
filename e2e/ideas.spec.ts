@@ -63,11 +63,11 @@ test('Idea overview organizes tracked and suggested questions and remembers disc
   await expect(right.locator('summary').filter({ hasText: 'Which theme?' })).toBeVisible()
   await discard.click()
   await expect(blocker).toHaveCount(0)
-  await right.getByRole('button', { name: 'Refresh from discussion', exact: true }).click()
+  await right.getByRole('button', { name: 'Extract new suggestions', exact: true }).click()
   await expect(right.getByText('Reading discussion…', { exact: true })).toHaveCount(0)
   await expect(blocker).toHaveCount(0)
   await page.reload()
-  await right.getByRole('button', { name: 'Refresh from discussion', exact: true }).click()
+  await right.getByRole('button', { name: 'Extract new suggestions', exact: true }).click()
   await expect(right.getByText('Reading discussion…', { exact: true })).toHaveCount(0)
   await expect(blocker).toHaveCount(0)
   const state = await page.evaluate(() => window.api.ideas.request({ action: 'state' }))
@@ -1480,7 +1480,7 @@ test('suggested answers offer Confirm, Edit with evidence, Dismiss, protect typi
   await expect(dismissSuggestion.locator('blockquote')).toContainText('Use JSON for storage')
   await dismissSuggestion.getByRole('button', { name: 'Dismiss', exact: true }).click()
   await expect(dismissSuggestion).toHaveCount(0)
-  await right.getByRole('button', { name: 'Refresh from discussion', exact: true }).click()
+  await right.getByRole('button', { name: 'Extract new suggestions', exact: true }).click()
   await expect(right.getByText('Reading discussion…', { exact: true })).toHaveCount(0)
   await expect(dismissSuggestion).toHaveCount(0)
 
@@ -1494,4 +1494,128 @@ test('suggested answers offer Confirm, Edit with evidence, Dismiss, protect typi
   await editInput.fill('JSON with schema')
   await editQ.getByRole('button', { name: 'Save answer', exact: true }).click()
   await expect(editQ.getByText('Answer: JSON with schema', { exact: true })).toBeVisible()
+})
+
+test('failed or interrupted extraction keeps suggestions, edits, selection, and old model labels across restarts', async () => {
+  test.setTimeout(90_000)
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await createIdea('Retain suggestions across errors', 'Keep suggestions')
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Initial 20 suggestions')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+
+  const right = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
+  await right.getByRole('tab', { name: 'Decisions', exact: true }).click()
+  await expect(right.getByRole('group', { name: 'Suggestion 20', exact: true })).toBeVisible()
+  await expect(right.getByRole('status', { name: 'Suggestion status', exact: true })).toContainText(
+    'Codex · Fake Model · 0 messages not analyzed'
+  )
+
+  // Send a message while reviewing: the 20 suggestions stay visible during active discussion and after failure.
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Follow-up 1')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(right.getByRole('group', { name: 'Suggestion 20', exact: true })).toBeVisible()
+  const messages = page.getByRole('region', { name: 'Conversation messages' })
+  await expect(messages.getByText('Retained response', { exact: true })).toHaveCount(2)
+  await expect(right.getByRole('alert')).toBeVisible()
+  await expect(right.getByRole('group', { name: 'Suggestion 20', exact: true })).toBeVisible()
+
+  // Add three more exchanges so eight new messages await analysis, with the last triggering slow extraction.
+  await page.evaluate(async () => {
+    const state = await window.api.ideas.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const conversationId = state.ideas[0].conversationIds[0]
+    const sendAndWait = async (prompt: string): Promise<void> => {
+      const sent = await window.api.conversations.request({
+        action: 'send',
+        conversationId,
+        prompt
+      })
+      if (!sent.ok) throw new Error(sent.error)
+      for (;;) {
+        const read = await window.api.conversations.request({ action: 'read', conversationId })
+        if (read.ok && read.conversation?.status === 'completed') break
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
+    }
+    await sendAndWait('Follow-up 2')
+    await sendAndWait('Follow-up 3')
+    await sendAndWait('INTERRUPT_EXTRACT')
+  })
+
+  // Interrupt the running extraction: all 20 suggestions remain and status says 8 messages.
+  const cancelButton = right.getByRole('button', { name: 'Cancel extraction', exact: true })
+  await expect(cancelButton).toBeVisible()
+  await cancelButton.click()
+  const alert = right.getByRole('alert')
+  await expect(alert).toBeVisible()
+  await expect(alert.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
+  await expect(alert.getByRole('button', { name: 'Change model', exact: true })).toBeVisible()
+  await expect(alert.getByRole('button', { name: 'Continue reviewing', exact: true })).toBeVisible()
+  await expect(right.locator('[data-suggestion-id]')).toHaveCount(20)
+  await expect(right.getByRole('status', { name: 'Suggestion status', exact: true })).toContainText(
+    '8 messages not analyzed · Older than discussion'
+  )
+
+  // Continue reviewing hides the error alert while keeping all 20 suggestions intact.
+  await alert.getByRole('button', { name: 'Continue reviewing', exact: true }).click()
+  await expect(alert).toHaveCount(0)
+  await expect(right.locator('[data-suggestion-id]')).toHaveCount(20)
+
+  // Settle Suggestion 1, then select and start editing Suggestion 3 before restarting.
+  const first = right.getByRole('group', { name: 'Suggestion 1', exact: true })
+  await first.getByRole('button', { name: 'Keep finding', exact: true }).click()
+  await expect(first).toHaveCount(0)
+
+  const third = right.getByRole('group', { name: 'Suggestion 3', exact: true })
+  await third.getByRole('button', { name: 'Edit suggested finding', exact: true }).click()
+  await third
+    .getByRole('textbox', { name: 'Edit suggested finding', exact: true })
+    .fill('Suggestion 3 (draft edit)')
+
+  // Wait for tab draft settle, then restart the app.
+  await page.waitForTimeout(400)
+  await closeApp()
+  await launchApp()
+
+  const restoredRight = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
+  await restoredRight.getByRole('tab', { name: 'Decisions', exact: true }).click()
+  const restoredThird = restoredRight.getByRole('group', { name: 'Suggestion 3', exact: true })
+  await expect(restoredThird).toHaveAttribute('aria-current', 'true')
+  await expect(
+    restoredThird.getByRole('textbox', { name: 'Edit suggested finding', exact: true })
+  ).toHaveValue('Suggestion 3 (draft edit)')
+  await expect(
+    restoredRight.getByRole('status', { name: 'Suggestion status', exact: true })
+  ).toContainText('8 messages not analyzed · Older than discussion')
+
+  // Switch model to Text Only: old suggestions immediately name Fake Model.
+  await restoredRight.getByRole('combobox', { name: 'Model Target', exact: true }).click()
+  await page.getByRole('option', { name: /Text Only/ }).click()
+  await expect(restoredThird).toContainText('From Fake Model')
+
+  // Extract new suggestions with the new model: incremental merge keeps edits, settled Suggestion 1 does not return, and old results still name Fake Model.
+  await restoredRight.getByRole('button', { name: 'Extract new suggestions', exact: true }).click()
+  await expect(
+    restoredRight.getByRole('group', { name: 'New from second model', exact: true })
+  ).toBeVisible()
+  await expect(restoredRight.getByRole('group', { name: 'Suggestion 1', exact: true })).toHaveCount(
+    0
+  )
+  await expect(
+    restoredThird.getByRole('textbox', { name: 'Edit suggested finding', exact: true })
+  ).toHaveValue('Suggestion 3 (draft edit)')
+  await expect(restoredThird).toContainText('From Fake Model')
+  await expect(
+    restoredRight.getByRole('status', { name: 'Suggestion status', exact: true })
+  ).toContainText('Codex · Text Only · 0 messages not analyzed')
+
+  // Reanalyze everything menu item merges full reanalysis without returning settled Suggestion 1.
+  await restoredRight.getByRole('button', { name: 'More extraction actions', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Reanalyze everything', exact: true }).click()
+  await expect(
+    restoredRight.getByRole('group', { name: 'Full reanalysis result', exact: true })
+  ).toBeVisible()
+  await expect(restoredRight.getByRole('group', { name: 'Suggestion 1', exact: true })).toHaveCount(
+    0
+  )
 })
