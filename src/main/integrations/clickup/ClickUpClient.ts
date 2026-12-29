@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { TaskSourceError } from '../taskSources/TaskSourceError.ts'
+import { errorCode } from '../../errorCode.ts'
+import { httpFailure, TaskSourceError } from '../taskSources/TaskSourceError.ts'
 import type {
   DiscoveredTask,
   NewTask,
@@ -63,11 +64,15 @@ export class ClickUpClient implements TaskSourceClient {
       this.retryAt = Math.max(this.retryAt, this.windowStart + 60_000)
       throw new TaskSourceError(
         `ClickUp request budget is resting. Retry after ${new Date(this.retryAt).toLocaleTimeString()}.`,
-        'pending',
-        { retryAt: this.retryAt }
+        { reason: 'limit', sent: 'no', retryAt: this.retryAt }
       )
     }
     const token = suppliedToken ?? (await this.token())
+    if (!token)
+      throw new TaskSourceError('Connect ClickUp in Settings → Integrations first.', {
+        reason: 'signedOut',
+        sent: 'no'
+      })
     const content = body === undefined ? undefined : JSON.stringify(body)
     if (token && content?.includes(token))
       throw new TaskSourceError('Remove the connected credential from the content first.')
@@ -85,10 +90,18 @@ export class ClickUpClient implements TaskSourceClient {
         redirect: 'error'
       })
     } catch (error) {
+      const code = errorCode(error instanceof Error ? error.cause : undefined) ?? errorCode(error)
+      const unsent = [
+        'ECONNREFUSED',
+        'ENOTFOUND',
+        'EAI_AGAIN',
+        'ENETUNREACH',
+        'EHOSTUNREACH'
+      ].includes(String(code))
       throw new TaskSourceError(
         'ClickUp could not be reached. Local work was preserved; refresh before retrying.',
-        'pending',
-        { cause: error, uncertain: method !== 'GET' }
+        { reason: 'offline', sent: unsent ? 'no' : 'unknown' },
+        { cause: error }
       )
     }
     const remaining = response.headers.get('X-RateLimit-Remaining')
@@ -103,23 +116,23 @@ export class ClickUpClient implements TaskSourceClient {
       )
       throw new TaskSourceError(
         'ClickUp rate limit reached. Automatic refresh will slow down; manual refresh uses the same budget.',
-        'pending',
-        { retryAt: this.retryAt }
+        { ...httpFailure(response.status), retryAt: this.retryAt }
       )
     }
     if (!response.ok)
       throw new TaskSourceError(
         response.status === 401 || response.status === 403
           ? 'ClickUp access denied. Check the token and task permissions.'
-          : `ClickUp request failed (${response.status}). Refresh before retrying.`
+          : `ClickUp request failed (${response.status}). Refresh before retrying.`,
+        httpFailure(response.status)
       )
     try {
       return schema.parse(await response.json())
     } catch (error) {
       throw new TaskSourceError(
         'ClickUp returned unsupported task data. Local work was preserved.',
-        'failed',
-        { cause: error, uncertain: method !== 'GET' }
+        { reason: 'unreadable', sent: 'unknown' },
+        { cause: error }
       )
     }
   }
@@ -311,7 +324,16 @@ export class ClickUpClient implements TaskSourceClient {
             z.object({ id: z.string(), date: z.string(), comment_text: z.string().optional() })
           )
         })
-      )
+      ).catch((error: unknown) => {
+        if (error instanceof TaskSourceError && error.sent === 'unknown') {
+          throw new TaskSourceError(
+            error.message,
+            { reason: error.reason, sent: 'no', retryAt: error.retryAt },
+            { cause: error }
+          )
+        }
+        throw error
+      })
       if (comments.some((comment) => comment.comment_text?.includes(marker))) return 'existing'
       if (comments.length < 25) break
       const last = comments.at(-1)!

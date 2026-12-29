@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { ImplementationFixture } from '../../support/implementationFixture.ts'
+import { ImplementationFixture, reviewChecks } from '../../support/implementationFixture.ts'
+import { waitFor } from '../../support/waitFor.ts'
 
 let fixture: ImplementationFixture
 
@@ -11,6 +12,7 @@ afterEach(() => fixture.close())
 jest.setTimeout(45_000)
 
 test('unresolved Review findings become a new implementation Turn', async () => {
+  await fixture.setChecks([reviewChecks[0]])
   const id = await fixture.implement()
   const reviewId = await fixture.review(id)
   const followUp = { action: 'send', conversationId: reviewId, permission: 'allowAll' } as const
@@ -49,6 +51,72 @@ test('unresolved Review findings become a new implementation Turn', async () => 
   expect(await fixture.refusal({ action: 'retryReview', conversationId: reviewId })).toContain(
     'Accept implementation'
   )
+})
+
+test('failed checks and pull request conflicts allow change requests without findings', async () => {
+  const id = await fixture.implement()
+  const reviewId = await fixture.review(id)
+  const followUp = { action: 'send', conversationId: reviewId, permission: 'allowAll' } as const
+  await fixture.run({ ...followUp, prompt: 'All findings resolved' })
+  await fixture.finished(reviewId, 2)
+  expect(
+    await fixture.run({ action: 'generateReviewChanges', conversationId: reviewId })
+  ).toMatchObject({
+    implementationChangePrompt:
+      'Resolve the outstanding review findings and verify the configured checks.'
+  })
+
+  await fixture.setChecks([reviewChecks[0]])
+  await fixture.run({ action: 'retryReview', conversationId: reviewId })
+  await fixture.finished(reviewId, 3)
+  await fixture.run({ ...followUp, prompt: 'All findings resolved' })
+  await fixture.finished(reviewId, 4)
+  expect(
+    await fixture.refusal({ action: 'generateReviewChanges', conversationId: reviewId })
+  ).toContain('no unresolved')
+
+  fixture.pullRequestConflict = true
+  expect(
+    await fixture.run({ action: 'generateReviewChanges', conversationId: reviewId })
+  ).toMatchObject({
+    implementationChangePrompt:
+      'Resolve the pull request merge conflicts and verify the configured checks.'
+  })
+  expect(
+    await fixture.run({
+      action: 'applyReviewChanges',
+      conversationId: reviewId,
+      prompt: 'Edited post-review prompt: resolve pull request merge conflicts.'
+    })
+  ).toMatchObject({ conversation: { id } })
+  await fixture.finished(id, 2)
+})
+
+test('cancelled change-request drafting stops the model Turn and releases the Run slot', async () => {
+  const id = await fixture.implement()
+  const reviewId = await fixture.review(id)
+  const followUp = { action: 'send', conversationId: reviewId, permission: 'allowAll' } as const
+  await fixture.run({ ...followUp, prompt: 'Hold change prompt draft' })
+  await fixture.finished(reviewId, 2)
+
+  const pendingDraft = fixture.service.request({
+    action: 'generateReviewChanges',
+    conversationId: reviewId
+  })
+  await waitFor(() => (fixture.slot ? true : null))
+  expect(await fixture.run({ action: 'cancelReviewChanges', conversationId: reviewId })).toEqual({
+    ok: true
+  })
+  const cancelledReply = await pendingDraft
+  expect(cancelledReply).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('cancelled')
+  })
+  expect(fixture.slot).toBeNull()
+  expect(fixture.latest(id).turns).toHaveLength(1)
+  expect(await fixture.run({ action: 'cancelReviewChanges', conversationId: reviewId })).toEqual({
+    ok: true
+  })
 })
 
 test('Review follow-ups use the chosen permission and never run restricted', async () => {

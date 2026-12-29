@@ -66,7 +66,6 @@ export const externalTaskSchema = z
     notice: z.string().nullable(),
     keptAssignment: z.string().nullable(),
     touched: z.boolean(),
-    archived: z.boolean(),
     lastEvent: z.string().nullable(),
     postedPRs: z.array(z.url()),
     writeError: z.string().nullable(),

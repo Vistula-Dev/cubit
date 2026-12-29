@@ -86,6 +86,7 @@ const snapshotFields = {
       projectId: z.uuid(),
       name: z.string(),
       description: z.string(),
+      archivedAt: z.iso.datetime().optional(),
       task: externalTaskSchema
     })
   ),

@@ -12,7 +12,7 @@ import {
 import { PanelResizeHandles } from './PanelResizeHandles'
 import { TitleBar } from './TitleBar'
 import { useSupportingTabs } from './useSupportingTabs'
-import { useWorkbenchPanels, type WorkbenchPanels } from './useWorkbenchPanels'
+import { fitPanels, useWorkbenchPanels, type WorkbenchPanels } from './useWorkbenchPanels'
 
 const TerminalPanel = lazy(() =>
   import('../components/terminal/TerminalPanel').then(({ TerminalPanel }) => ({
@@ -139,7 +139,18 @@ export function WorkbenchLayout({
   supportingSections = []
 }: WorkbenchLayoutProps): React.JSX.Element {
   const layout = useRef<HTMLDivElement>(null)
-  const savedPanels = useWorkbenchPanels(!!terminalScope)
+  const preferences = useWorkbenchPanels(!!terminalScope)
+  const [bounds, setBounds] = useState({ width: window.innerWidth, height: window.innerHeight })
+  useEffect(() => {
+    const element = layout.current
+    if (!element) return
+    const observer = new ResizeObserver(() =>
+      setBounds({ width: element.clientWidth, height: element.clientHeight })
+    )
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+  const savedPanels = fitPanels(preferences, bounds.width, bounds.height)
   const [preview, setPreview] = useState<{
     side: 'left' | 'right' | 'bottom'
     open: boolean

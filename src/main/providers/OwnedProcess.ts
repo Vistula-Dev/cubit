@@ -6,7 +6,7 @@ import { rpcMessageSchema } from './runtimeMessages.ts'
 
 export interface OwnedProcessOptions extends Pick<
   ProviderChildOptions,
-  'executable' | 'args' | 'env' | 'cwd' | 'onExit'
+  'executable' | 'args' | 'env' | 'cwd' | 'onExit' | 'onStderr'
 > {
   /** What happens to the JSON lines the process prints: a function receives each parsed line. */
   output: 'rpc' | ((value: unknown) => void)

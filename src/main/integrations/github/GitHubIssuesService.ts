@@ -46,7 +46,7 @@ export class GitHubIssuesService {
       const priorItems = new Map(previous.workItems.map((item) => [item.id, item]))
       for (const item of state.workItems) {
         const task = item.externalTask
-        if (task?.vendor !== 'github' || task.archived) continue
+        if (task?.vendor !== 'github' || item.archivedAt) continue
         const prior = priorItems.get(item.id)
         if (
           prior === item ||

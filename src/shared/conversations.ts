@@ -21,6 +21,7 @@ import {
   skillSlotSchema,
   skillCompatibilitySchema
 } from './skillMethods.ts'
+import { retryActionModeSchema, retrySummarySchema } from './retrySummary.ts'
 
 const id = z.uuid()
 const prompt = z.string().trim().min(1).max(100_000)
@@ -130,7 +131,10 @@ export const conversationTurnRecordSchema = z
     executionInput: executionInputSchema.optional(),
     createdAt: timestamp,
     updatedAt: timestamp,
-    runId: id.nullable().default(null)
+    runId: id.nullable().default(null),
+    /** Set on a Turn that began a new context. A new session must not learn of earlier Turns. */
+    startsContext: z.boolean().optional(),
+    excludedFromContinuation: z.boolean().optional()
   })
   .strict()
 export type ConversationTurnRecord = z.infer<typeof conversationTurnRecordSchema>
@@ -143,6 +147,25 @@ export const conversationTurnSchema = conversationTurnRecordSchema
   .strict()
 export type ConversationTurn = z.infer<typeof conversationTurnSchema>
 
+export const conversationEarlierAttemptRecordSchema = z
+  .object({
+    id,
+    createdAt: timestamp,
+    afterTurnId: id.nullable(),
+    turns: z.array(conversationTurnRecordSchema).min(1).max(10_000)
+  })
+  .strict()
+export type ConversationEarlierAttemptRecord = z.infer<
+  typeof conversationEarlierAttemptRecordSchema
+>
+
+export const conversationEarlierAttemptSchema = conversationEarlierAttemptRecordSchema
+  .extend({
+    turns: z.array(conversationTurnSchema).min(1).max(10_000)
+  })
+  .strict()
+export type ConversationEarlierAttempt = z.infer<typeof conversationEarlierAttemptSchema>
+
 export function isConversationTurnActive(turn?: Pick<ConversationTurn, 'status'>): boolean {
   return turn?.status === 'starting' || turn?.status === 'active'
 }
@@ -153,7 +176,13 @@ export function conversationTitleFromPrompt(value: string): string {
 }
 
 export const conversationProviderStateSchema = z
-  .object({ threadId: z.string().max(200).nullable(), turnId: z.string().max(200).nullable() })
+  .object({
+    threadId: z.string().max(200).nullable(),
+    turnId: z.string().max(200).nullable(),
+    /** Whether a replacement session still needs the retained records, or works from them. */
+    // True means the next Turn owes a handoff. False marks a session that received one.
+    replayHistory: z.boolean().optional()
+  })
   .strict()
 export type ConversationProviderState = z.infer<typeof conversationProviderStateSchema>
 
@@ -168,6 +197,7 @@ export const conversationRecordSchema = z
     title: z.string().min(1).max(200),
     titleIsCustom: z.boolean(),
     turns: z.array(conversationTurnRecordSchema).max(10_000),
+    earlierAttempts: z.array(conversationEarlierAttemptRecordSchema).max(1_000).default([]),
     selectedTurnId: id.nullable(),
     status: z.enum(['idle', 'starting', 'active', 'completed', 'interrupted', 'failed']),
     error: z.string().max(300).nullable(),
@@ -184,6 +214,7 @@ export type ConversationRecord = z.infer<typeof conversationRecordSchema>
 export const conversationSchema = conversationRecordSchema
   .extend({
     turns: z.array(conversationTurnSchema).max(10_000),
+    earlierAttempts: z.array(conversationEarlierAttemptSchema).max(1_000).default([]),
     streamRevision: z.number().int().nonnegative().optional(),
     implementationRun: runSchema.nullable().optional(),
     reviewRun: runSchema.nullable().optional(),
@@ -334,8 +365,34 @@ export const conversationRequestSchema = z.union([
     ),
   z.object({ action: z.literal('stop'), conversationId: id }).strict(),
   z.object({ action: z.literal('gitContext'), projectId: id, workItemId: id.nullable() }).strict(),
-  z.object({ action: z.literal('retryImplementation'), conversationId: id }).strict(),
-  z.object({ action: z.literal('restartMethod'), conversationId: id }).strict(),
+  z
+    .object({
+      action: z.literal('retrySummary'),
+      conversationId: id,
+      mode: retryActionModeSchema
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('retryPlanning'),
+      conversationId: id,
+      expectedTurnId: id.nullable().optional()
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('retryImplementation'),
+      conversationId: id,
+      expectedTurnId: id.nullable().optional()
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('restartMethod'),
+      conversationId: id,
+      expectedTurnId: id.nullable().optional()
+    })
+    .strict(),
   z
     .object({
       action: z.literal('finishImplementation'),
@@ -345,8 +402,15 @@ export const conversationRequestSchema = z.union([
     .strict(),
   z.object({ action: z.literal('finalizeReview'), conversationId: id }).strict(),
   z.object({ action: z.literal('completeReview'), conversationId: id }).strict(),
-  z.object({ action: z.literal('retryReview'), conversationId: id }).strict(),
+  z
+    .object({
+      action: z.literal('retryReview'),
+      conversationId: id,
+      expectedTurnId: id.nullable().optional()
+    })
+    .strict(),
   z.object({ action: z.literal('generateReviewChanges'), conversationId: id }).strict(),
+  z.object({ action: z.literal('cancelReviewChanges'), conversationId: id }).strict(),
   z.object({ action: z.literal('applyReviewChanges'), conversationId: id, prompt }).strict(),
   z.object({ action: z.literal('implementationChanges'), conversationId: id }).strict(),
   z.object({ action: z.literal('implementationStatus'), conversationId: id }).strict(),
@@ -411,7 +475,8 @@ const conversationReplies = {
       matches: z.array(
         z.object({
           id,
-          snippet: z.array(z.object({ text: z.string(), highlighted: z.boolean() })).optional()
+          snippet: z.array(z.object({ text: z.string(), highlighted: z.boolean() })).optional(),
+          earlierAttempt: z.boolean().optional()
         })
       )
     },
@@ -422,6 +487,7 @@ const conversationReplies = {
     selectPresetSkill: skillPresetReply,
     readAttachment: { attachment: conversationAttachmentSchema },
     gitContext: { gitContext: conversationGitContextSchema },
+    retrySummary: { summary: retrySummarySchema },
     acceptPlan: { ...openConversation, implementationTargetRequired: z.boolean() },
     implementationChanges: { diff: z.string().max(10_000_000), hasChanges: z.boolean() },
     implementationStatus: {
@@ -435,9 +501,11 @@ const conversationReplies = {
       output: z.string().max(1_000_000).optional()
     },
     generateReviewChanges: { implementationChangePrompt: prompt },
+    cancelReviewChanges: {},
     read: { conversation: conversationSchema.nullable() },
     startPlanning: openConversation,
     promote: openConversation,
+    retryPlanning: openConversation,
     retryImplementation: openConversation,
     finishImplementation: openConversation,
     applyReviewChanges: openConversation,

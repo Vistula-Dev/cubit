@@ -1,7 +1,7 @@
 import { errorCode } from '../../errorCode.ts'
 import { ExpiringCache } from '../../ExpiringCache.ts'
 import { z } from 'zod'
-import { GitHubError } from './GitHubError.ts'
+import { GitHubError, githubCommandFailure } from './GitHubError.ts'
 import { execFile } from 'node:child_process'
 import { redactDiagnostic } from '../../diagnostics/redact.ts'
 import {
@@ -26,6 +26,7 @@ export function executeGitHub(args: string[], input?: string): Promise<string> {
           return
         }
         const code = errorCode(error)
+        const failure = githubCommandFailure(stderr, !!error.killed)
         if (code === 'ENOENT')
           reject(
             new GitHubError(
@@ -40,7 +41,8 @@ export function executeGitHub(args: string[], input?: string): Promise<string> {
           reject(
             new GitHubError(
               'GitHub CLI is not signed in. Run gh auth login --hostname github.com and refresh.',
-              'signed-out'
+              'signed-out',
+              { failure: failure.sent === 'refused' ? failure : undefined }
             )
           )
         else {
@@ -50,10 +52,8 @@ export function executeGitHub(args: string[], input?: string): Promise<string> {
               typeof detail === 'string' && detail
                 ? `GitHub CLI request failed: ${detail.slice(0, 2000)}`
                 : 'GitHub CLI request failed. Check network, repository access, and rate limits, then retry.',
-              error.killed || /error connecting to|no such host|dial tcp/i.test(stderr)
-                ? 'offline'
-                : 'failed',
-              { output: stdout }
+              failure.reason === 'offline' ? 'offline' : 'failed',
+              { output: stdout, failure }
             )
           )
         }
@@ -257,7 +257,7 @@ export class GitHubClient {
       throw new GitHubError(
         'GitHub CLI returned an unexpected response. Refresh and retry.',
         'failed',
-        { cause }
+        { cause, failure: { reason: 'unreadable', sent: 'unknown' } }
       )
     }
   }

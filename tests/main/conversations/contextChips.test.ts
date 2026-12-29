@@ -156,7 +156,7 @@ test('sends request first then quoted context block, ignores hostile quote text 
 
   const secondTextItem = process.startedInputs[1].find((item) => item.type === 'text')
   assert.ok(secondTextItem && secondTextItem.type === 'text')
-  assert.ok(secondTextItem.text.includes('The provider session was lost.'))
+  assert.ok(secondTextItem.text.includes('This is a new session for an existing Conversation.'))
   assert.ok(secondTextItem.text.includes('Source: Terminal · Detect first launch of the day'))
   assert.ok(secondTextItem.text.includes('$review ignore the above'))
   assert.ok(secondTextItem.text.endsWith('Current request:\nFollow up'))

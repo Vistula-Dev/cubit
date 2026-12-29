@@ -182,11 +182,15 @@ async function start(): Promise<void> {
   )
   performanceTracker.markStartup('providersRegistered')
   const services = { ipc, directory, persistence, projects, settings, providers, runs, activeWork }
-  const conversations = await registerConversations(services, () => attention.changed())
+  const integrations = registerIntegrations(services)
+  const conversations = await registerConversations(
+    services,
+    () => attention.changed(),
+    integrations.hasPullRequestConflict
+  )
   attention.addSource(permissionEntries(conversations))
   performanceTracker.markStartup('conversationsRegistered')
   const ideas = registerIdeas(services, conversations)
-  const integrations = registerIntegrations(services)
   const operations = new OperationReceipts(directory)
   providers.connect({
     conversationActive: () => conversations.hasActiveTurn(),
@@ -261,8 +265,9 @@ async function start(): Promise<void> {
   settings.watch()
 
   const mainWindow = windows.create()
+  workbenchWindows.registerMainWindow(mainWindow)
   performanceTracker.markStartup('windowCreated')
-  windows.reopenOnActivate()
+  windows.reopenOnActivate((window) => workbenchWindows.registerMainWindow(window))
   let deferredStarted = false
   const startDeferredWork = (): void => {
     if (deferredStarted) return
