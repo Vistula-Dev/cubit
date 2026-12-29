@@ -1,0 +1,28 @@
+name: Visual changes
+
+# Separate from Quality so that editing a description or label does not rerun every test.
+on:
+  pull_request:
+    # Releases from dev to main contain changes that were already checked.
+    branches-ignore: [main]
+    types: [opened, reopened, synchronize, edited, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: visual-changes-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  visual-changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/check-visual-pr.ts
