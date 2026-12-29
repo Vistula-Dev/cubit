@@ -63,6 +63,7 @@ This list may be updated as the project develops, but the foundations will stay 
 - Ask questions liberally. Make sure to ask whenever the prompt is ambiguous, or when creative decisions need to be made.
 - When asked to fix an issue, with or without prior diagnosis, only apply the changes needed to address that issue, without touching unrelated or superfluous functionality.
 - Only run tests whose outcome may plausibly have changed.
+- When a pull request changes anything the user can see, its description **MUST** have a **Screenshots** section showing the result. When changing an existing view, show it before and after. See [Pull request screenshots](docs/development.md#pull-request-screenshots).
 
 ## Agent skills
 
