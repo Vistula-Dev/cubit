@@ -21,6 +21,7 @@ import type {
 } from '../../../../src/shared/integrations/github/contracts.ts'
 import type { OperationReceipt } from '../../../../src/shared/operationReceipt.ts'
 import { readWorkItems } from '../../../support/readWorkItems.ts'
+import { waitFor } from '../../../support/waitFor.ts'
 
 const execute = promisify(execFile)
 const identity = ['-c', 'user.name=Test', '-c', 'user.email=test@example.com']
@@ -85,7 +86,9 @@ interface Fixture extends Cubit {
   push: (item: Item, headCommit: string, createsBranch?: boolean) => Promise<unknown>
   /** Starts Cubit again with the same saved data. */
   restart: () => Cubit
-  refuse: (reason: string | null) => void
+  refuse: (reason: string | null, kind?: GitHubError['kind']) => void
+  /** Connects the Project to another repository on GitHub. */
+  reconnect: (repositoryId: number) => Promise<void>
   receipt: (cubit?: Cubit) => Promise<OperationReceipt>
   timeline: () => Promise<string[]>
 }
@@ -132,7 +135,7 @@ async function fixture(t: TestContext): Promise<Fixture> {
     )
   )
   const github = new LocalGitHub(remote)
-  let refusal: string | null = null
+  let refusal: GitHubError | null = null
   const start = (): Cubit => {
     const receipts = new OperationReceipts(app)
     const shown: GitHubPush[][] = []
@@ -140,7 +143,7 @@ async function fixture(t: TestContext): Promise<Fixture> {
     const pushes = new BranchPushes(store, client, connection, projects, persistence, receipts, {
       workspace: github,
       validate: async () => {
-        if (refusal) throw new GitHubError(refusal)
+        if (refusal) throw refusal
       },
       changed: (list) => shown.push(list),
       activeWorkChanged: () => {},
@@ -190,8 +193,14 @@ async function fixture(t: TestContext): Promise<Fixture> {
         createsBranch
       }),
     restart: start,
-    refuse: (reason) => {
-      refusal = reason
+    refuse: (reason, kind) => {
+      refusal = reason ? new GitHubError(reason, kind) : null
+    },
+    reconnect: async (repositoryId) => {
+      await store.update((document) => ({
+        ...document,
+        projects: { [projectId]: { ...binding, repositoryId } }
+      }))
     },
     receipt: async ({ pushes } = cubit) => {
       const [push] = await pushes.snapshot()
@@ -303,6 +312,7 @@ test('a second click or window joins the running push and sees its result', asyn
   const results = await Promise.all([f.push(f.item, commit), f.push(f.item, commit)])
   assert.equal(results[0], results[1])
   assert.deepEqual(f.github.pushed, [commit])
+  await waitFor(() => f.shown.at(-1)?.[0].step === null)
   const steps = f.shown.map(([push]) => push?.step ?? null)
   assert.deepEqual(
     steps.filter((step, index) => step !== steps[index - 1]),
@@ -377,6 +387,81 @@ test('a push that was refused before it started is answered and not kept', async
   await assert.rejects(f.push(f.item, await f.commit(f.item, 'one')), /details changed/)
   assert.deepEqual(await f.receipts.list(), [])
   assert.deepEqual(f.github.pushed, [])
+})
+
+test('a push that could not be checked because of the account keeps its reason', async (t) => {
+  const f = await fixture(t)
+  f.refuse('Sign in to GitHub CLI.', 'signed-out')
+  await f.push(f.item, await f.commit(f.item, 'one'))
+  const receipt = await f.receipt(f.restart())
+  assert.deepEqual([receipt.state, receipt.error], ['failed', 'Sign in to GitHub CLI.'])
+})
+
+test('trying again looks at GitHub before the approval', async (t) => {
+  const f = await fixture(t)
+  f.github.offline = true
+  await f.push(f.item, await f.commit(f.item, 'one'))
+  f.github.offline = false
+  await git(f.item.cwd, 'push', 'origin', `HEAD:refs/heads/${f.item.branch}`)
+  f.refuse('Publication details changed.')
+  await f.pushes.retry(f.item)
+  assert.equal((await f.receipt()).state, 'confirmed')
+})
+
+test('a push to a repository that is no longer connected blocks nothing', async (t) => {
+  const f = await fixture(t)
+  f.github.losesAnswer = true
+  await f.push(f.item, await f.commit(f.item, 'one'))
+  await f.reconnect(6)
+  assert.deepEqual(await f.pushes.snapshot(), [])
+  await f.reconnect(5)
+  assert.equal((await f.receipt()).state, 'unknown')
+})
+
+test('pushing a commit again does not report success when GitHub cannot be read', async (t) => {
+  const f = await fixture(t)
+  const commit = await f.commit(f.item, 'one')
+  await f.push(f.item, commit)
+  f.github.offline = true
+  await assert.rejects(f.push(f.item, commit), /Could not verify/)
+  assert.equal((await f.receipt()).state, 'confirmed')
+})
+
+test('a commit whose branch was deleted on GitHub is pushed again', async (t) => {
+  const f = await fixture(t)
+  const commit = await f.commit(f.item, 'one')
+  await f.push(f.item, commit)
+  await git(f.remote, 'update-ref', '-d', `refs/heads/${f.item.branch}`)
+  await f.push(f.item, commit)
+  assert.deepEqual(f.github.pushed, [commit, commit])
+  assert.deepEqual(await f.timeline(), [commit])
+})
+
+test('automatic publication does not claim a branch that already existed', async (t) => {
+  const f = await fixture(t)
+  await git(f.item.cwd, 'push', 'origin', `HEAD:refs/heads/${f.item.branch}`)
+  assert.equal(await f.push(f.item, f.item.base, true), null)
+  assert.deepEqual(await f.receipts.list(), [])
+  assert.deepEqual(await f.timeline(), [])
+})
+
+test('a retry from the list of operations answers when the branch exists by now', async (t) => {
+  const f = await fixture(t)
+  f.github.offline = true
+  await f.push(f.item, f.item.base, true)
+  f.github.offline = false
+  const unrelated = await git(
+    f.item.cwd,
+    ...identity,
+    'commit-tree',
+    'HEAD^{tree}',
+    '-m',
+    'unrelated'
+  )
+  await git(f.item.cwd, 'push', 'origin', `${unrelated}:refs/heads/${f.item.branch}`)
+  const result = await f.receipts.retry((await f.receipt()).id)
+  assert.equal(result.state, 'failed')
+  assert.match(result.error!, /already exists/)
 })
 
 test('trying again checks the approval again and keeps the push when it is refused', async (t) => {

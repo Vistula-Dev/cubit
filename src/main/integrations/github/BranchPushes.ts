@@ -60,6 +60,13 @@ function isPushReceipt(receipt: OperationReceipt): receipt is PushReceipt {
   return receipt.kind === 'push' && receipt.push !== undefined
 }
 
+const branchExists = 'This branch already exists on GitHub and was not changed.'
+
+/** Whether the approval no longer holds, so that trying the same push again cannot succeed. */
+function isRefusal(error: unknown): boolean {
+  return error instanceof GitHubError && error.kind === 'failed' && error.failure.reason === 'other'
+}
+
 function isOpen({ state }: OperationReceipt): boolean {
   return state === 'saved' || state === 'failed' || state === 'unknown'
 }
@@ -138,11 +145,10 @@ export class BranchPushes {
   /** The running or last push of every Work Item. */
   async snapshot(): Promise<GitHubPush[]> {
     const pushes = new Map<string, GitHubPush>()
-    for (const receipt of await this.receipts.list())
-      if (isPushReceipt(receipt) && receipt.workItemId) {
-        const { projectId, workItemId } = receipt
-        pushes.set(workItemId, { projectId, workItemId, step: null, receipt })
-      }
+    for (const receipt of await this.connected()) {
+      const { projectId, workItemId } = receipt
+      if (workItemId) pushes.set(workItemId, { projectId, workItemId, step: null, receipt })
+    }
     for (const [workItemId, { push, step }] of this.running)
       pushes.set(workItemId, {
         projectId: push.projectId,
@@ -155,7 +161,17 @@ export class BranchPushes {
 
   /** The last push of a Work Item. */
   async latest(workItemId: string): Promise<PushReceipt | undefined> {
-    return (await this.receipts.list({ workItemId })).filter(isPushReceipt).at(-1)
+    return (await this.connected(workItemId)).at(-1)
+  }
+
+  /** The saved pushes, without those to a repository that their Project has replaced. */
+  private async connected(workItemId?: string): Promise<PushReceipt[]> {
+    const { projects } = await this.store.read()
+    return (await this.receipts.list({ workItemId }))
+      .filter(isPushReceipt)
+      .filter(
+        ({ projectId, push }) => (projects[projectId] ?? push).repositoryId === push.repositoryId
+      )
   }
 
   /** Confirms an open push whose commit another read just found on GitHub. */
@@ -218,20 +234,26 @@ export class BranchPushes {
     const { push } = running
     this.client.forget()
     let receipt = await this.openReceipt(push)
+    const isNew = receipt.state === 'saved'
     if (receipt.state === 'unknown') {
       const checked = await this.receipts.check(receipt.id)
       if (checked.state !== 'failed') return checked
       receipt = { ...receipt, ...checked }
+    } else if (receipt.state === 'confirmed') {
+      // If GitHub cannot be read, whoever asked is told, and the earlier result stays.
+      if ((await this.check(receipt)).outcome === 'found') return receipt
+      receipt = await this.begin(push)
+    } else if (!isNew) {
+      const check = await this.check(receipt).catch(() => null)
+      if (check?.outcome === 'found') return this.settlePushed(receipt)
     }
-    const isNew = receipt.state === 'saved'
     if (!push.createsBranch)
       try {
         await this.options.validate(push)
       } catch (error) {
-        // Whoever asked is told why. Trying again could not change a refusal.
-        const refused = error instanceof GitHubError && error.kind !== 'offline'
+        // Whoever asked is told why.
         const kept = await this.settleFailed(receipt, error)
-        if (!isNew || !refused) return kept
+        if (!isNew || !isRefusal(error)) return kept
         await this.receipts.dismiss(receipt.id)
         throw error
       }
@@ -242,17 +264,13 @@ export class BranchPushes {
       const cwd = await this.projects.workspaces.directory(push.workItemId)
       const target = await this.options.workspace.pushTarget(cwd, binding)
       const remote = await this.options.workspace.remoteBranch(cwd, target, branch, headCommit)
-      if (remote.hasCommit) return await this.settlePushed(receipt)
       if (push.createsBranch && remote.head) {
-        await this.settleFailed(
-          receipt,
-          new GitHubError('This branch already exists on GitHub and was not changed.')
-        )
-        await this.receipts.dismiss(receipt.id)
+        await this.settleFailed(receipt, new GitHubError(branchExists))
+        // A retry from outside this service still settles its receipt.
+        if (receipt.state !== 'requested') await this.receipts.dismiss(receipt.id)
         return null
       }
-      // The branch was removed from GitHub after an earlier push of this commit.
-      if (receipt.state === 'confirmed') receipt = await this.begin(push)
+      if (remote.hasCommit) return await this.settlePushed(receipt)
       const current = await this.connection.writableBinding(push.projectId)
       if (JSON.stringify(current) !== JSON.stringify(binding))
         throw new GitHubError('GitHub configuration changed. Refresh before pushing the branch.')
@@ -384,7 +402,7 @@ export class BranchPushes {
       ? { state: 'confirmed', remote: result.remote }
       : {
           state: result?.state === 'unknown' ? 'unknown' : 'failed',
-          error: result?.error ?? 'This branch already exists on GitHub and was not changed.'
+          error: result?.error ?? branchExists
         }
   }
 
@@ -435,7 +453,8 @@ export class BranchPushes {
     this.announce()
   }
 
-  private announce(): void {
+  /** Sends the pushes to every window. */
+  announce(): void {
     void this.snapshot().then(this.options.changed).catch(reportUnexpectedError)
   }
 }

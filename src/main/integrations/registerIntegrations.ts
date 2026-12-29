@@ -112,7 +112,11 @@ export function registerIntegrations({
       runs.release(reservation)
     }
   }
-  const githubChanged = (): void => ipc.broadcast('integrations:github-changed')
+  const githubChanged = (): void => {
+    ipc.broadcast('integrations:github-changed')
+    // Pushes to a replaced repository are not shown.
+    pushes.announce()
+  }
   const pushes: BranchPushes = new BranchPushes(
     store,
     client,
