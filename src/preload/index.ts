@@ -14,9 +14,17 @@ const api: AppApi = {
     request: (request) => ipcRenderer.invoke('app-updates:request', request),
     onState: (listener) => listen('app-updates:state', listener)
   },
+  attention: {
+    request: (request) => ipcRenderer.invoke('attention:request', request),
+    onChanged: (listener) => listen('attention:changed', listener)
+  },
   diagnostics: {
     onChanged: (listener) => listen('diagnostics:changed', listener),
     request: (request) => ipcRenderer.invoke('diagnostics:request', request)
+  },
+  drafts: {
+    request: (request) => ipcRenderer.invoke('drafts:request', request),
+    onChanged: (listener) => listen('drafts:changed', listener)
   },
   editing: {
     execute: (request) => ipcRenderer.invoke('editing:execute', request),

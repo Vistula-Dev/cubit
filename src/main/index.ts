@@ -3,13 +3,18 @@ import { release } from 'node:os'
 import { join } from 'node:path'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import { appUpdateRequestSchema, type AppUpdateReply } from '../shared/appUpdates.ts'
+import { attentionRequestSchema, type AttentionReply } from '../shared/attention.ts'
 import { editingRequestSchema } from '../shared/editing.ts'
 import { AgentRunSlot } from './AgentRunSlot.ts'
 import { AppLifecycle } from './AppLifecycle.ts'
+import { AttentionRegistry } from './attention/AttentionRegistry.ts'
+import { permissionEntries } from './attention/permissionEntries.ts'
 import { AppWindows } from './windows/AppWindows.ts'
 import { registerConversations } from './conversations/registerConversations.ts'
 import { DiagnosticService } from './diagnostics/DiagnosticService.ts'
 import { registerDiagnostics } from './diagnostics/registerDiagnostics.ts'
+import { DraftStore } from './drafts/DraftStore.ts'
+import { registerDrafts } from './drafts/registerDrafts.ts'
 import { registerIdeas } from './ideas/registerIdeas.ts'
 import { registerIntegrations } from './integrations/registerIntegrations.ts'
 import { OperationReceipts } from './operations/OperationReceipts.ts'
@@ -145,15 +150,21 @@ async function start(): Promise<void> {
   })
   const ipc = new TrustedIpc(windows.trusted, performanceTracker)
   broadcastSavedState(ipc, persistence)
+  const attention = new AttentionRegistry((snapshot) =>
+    ipc.broadcast('attention:changed', snapshot)
+  )
+  persistence.onSaved(() => attention.changed())
 
   const settings = new SettingsStore(directory)
+  const drafts = new DraftStore(directory)
   await settings.load()
   performanceTracker.markStartup('settingsLoaded')
   const runs = new AgentRunSlot(() => settings.snapshot().settings['agents.maxConcurrentRuns'])
   const providers = await registerProviders(ipc, directory, settings, runs, performanceTracker)
   performanceTracker.markStartup('providersRegistered')
   const services = { ipc, directory, persistence, projects, settings, providers, runs }
-  const conversations = await registerConversations(services)
+  const conversations = await registerConversations(services, () => attention.changed())
+  attention.addSource(permissionEntries(conversations))
   performanceTracker.markStartup('conversationsRegistered')
   const ideas = registerIdeas(services, conversations)
   const integrations = registerIntegrations(services)
@@ -168,8 +179,14 @@ async function start(): Promise<void> {
   projects.connect({
     ...integrations.projectHooks,
     conversationActive: (projectId) => conversations.hasActiveTurn(projectId) || runs.active,
-    projectDeleted: (projectId) => conversations.projectDeleted(projectId),
-    workItemDeleted: (workItemId) => conversations.workItemDeleted(workItemId)
+    projectDeleted: (projectId) => {
+      conversations.projectDeleted(projectId)
+      attention.changed()
+    },
+    workItemDeleted: (workItemId) => {
+      conversations.workItemDeleted(workItemId)
+      attention.changed()
+    }
   } satisfies ProjectHooks)
   settings.connect(providers.settingsHooks)
 
@@ -190,6 +207,7 @@ async function start(): Promise<void> {
       await conversations.flush()
       await persistence.flush()
       await operations.flush()
+      await drafts.flush()
     },
     preserveWindows: () => workbenchWindows.preserveForQuit(),
     closeSettings: () => settings.close(),
@@ -209,9 +227,10 @@ async function start(): Promise<void> {
 
   registerDiagnostics(ipc, diagnostics)
   registerOperations(ipc, operations)
+  registerDrafts(ipc, drafts)
   registerPerformance(ipc, performanceTracker)
   registerSettings(ipc, settings, () => lifecycle!.reset())
-  registerWorkspaceRequests(ipc, projects, terminals, updater)
+  registerWorkspaceRequests(ipc, projects, terminals, updater, attention)
   await diagnostics.watch()
   settings.watch()
 
@@ -240,8 +259,16 @@ function registerWorkspaceRequests(
   ipc: TrustedIpc,
   projects: ProjectService,
   terminals: TerminalService,
-  updater: AppUpdater
+  updater: AppUpdater,
+  attention: AttentionRegistry
 ): void {
+  ipc.handle('attention:request', async (input): Promise<AttentionReply> => {
+    const parsed = attentionRequestSchema.safeParse(input)
+    if (!parsed.success)
+      return { ok: false, error: 'Invalid attention request.', entries: [], incomplete: false }
+    const snapshot = await attention.snapshot()
+    return { ok: true, ...snapshot }
+  })
   const workspaceTools = new WorkspaceToolsService((projectId, workItemId) =>
     projects.supportingDirectory(projectId, workItemId)
   )

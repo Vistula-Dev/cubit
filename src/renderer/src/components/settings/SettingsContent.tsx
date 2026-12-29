@@ -5,6 +5,7 @@ import { IntegrationSettings } from '../../integrations/IntegrationSettings'
 import { Box, Button, Divider, Group, Modal, Stack, Tabs, Text, TextInput } from '@mantine/core'
 import { ArrowSquareOutIcon, MagnifyingGlassIcon } from '@phosphor-icons/react'
 import { useEffect, useState, type ReactNode } from 'react'
+import { usePlaceRequest } from '../navigation/placeContext'
 import { useSettings } from '../workbench/useSettings'
 import { FileTypeIcon } from '../FileViewerRow'
 import { DeleteConfirmationControl } from '../DeleteConfirmationControl'
@@ -49,6 +50,17 @@ const preferenceCategories: {
   },
   { value: 'terminal', label: 'Terminal', sections: { terminal: 'Terminal' } }
 ]
+
+/** The section with the field, which is the prefix of its key unless the field names another. */
+function sectionOf({ key, section }: PreferenceField): string {
+  return section ?? key.split('.')[0]
+}
+
+function categoryOf(key: PreferenceField['key']): PreferenceCategory | undefined {
+  const field = preferenceFields.find((field) => field.key === key)
+  return field && preferenceCategories.find(({ sections }) => sectionOf(field) in sections)?.value
+}
+
 const otherTabs: { value: SettingsTab; label: string }[] = [
   { value: 'providers', label: 'Providers' },
   { value: 'updates', label: 'Updates' },
@@ -114,7 +126,7 @@ function PreferenceList({
       label,
       fields: preferenceFields.filter(
         (field) =>
-          (field.section ?? field.key.split('.')[0]) === prefix &&
+          sectionOf(field) === prefix &&
           `${field.key} ${field.label} ${field.description}`
             .toLowerCase()
             .includes(search.toLowerCase())
@@ -199,8 +211,15 @@ function useSelectedTab(
     window.addEventListener('open-diagnostics-settings', open)
     return () => window.removeEventListener('open-diagnostics-settings', open)
   }, [onSearch])
+  const place = usePlaceRequest(({ kind }) => kind === 'setting')?.place
+  const category = place?.kind === 'setting' ? categoryOf(place.key) : undefined
+  if (category && category !== tab) setTab(category)
+  useEffect(() => {
+    if (category) onSearch('')
+  }, [category, onSearch])
   return { value: tab, onChange: select }
 }
+
 function SettingsPanels({
   initialTab,
   onSearch,

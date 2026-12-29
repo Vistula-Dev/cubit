@@ -1,5 +1,6 @@
 import type { ConversationModelTarget } from '../../../../shared/modelTargets'
 import { FieldAction, FieldHeader } from '../FieldHeader'
+import { usePlaceTarget } from '../navigation/usePlaceTarget'
 import { SettingSwitch } from '../SettingSwitch'
 import { FontPreference } from './FontPreference'
 import { ModelTargetSelect } from '../modelTargets/ModelTargetSelect'
@@ -158,10 +159,12 @@ export function PreferenceControl({
   saving
 }: Omit<PreferenceInputProps, 'id'> & { saving: boolean }): React.JSX.Element {
   const id = useId()
+  const target = usePlaceTarget<HTMLFieldSetElement>({ kind: 'setting', key: field.key })
   const valid = preferenceSchema.shape[field.key].safeParse(value).success
   return (
     <Box
       component="fieldset"
+      ref={target}
       disabled={saving}
       className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0"
     >

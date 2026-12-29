@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { restoreProjectConversation } from './support/restoreProjectConversation'
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
+import { openPlace } from './support/openPlace'
 import { createAndOpenProject, createProject, openIdeas, openProjectSection } from './support/steps'
 
 test('Codex search citations resolve, persist, and recover from retained thread history', async () => {
@@ -565,4 +566,72 @@ test('message lists hide the placeholder and Shift+Enter continues or exits the 
     await composer.press('Shift+Enter')
     await expect(composer.locator(':scope > p').first().locator('br')).toHaveCount(2)
   }
+})
+
+test('a place opens its request or message once per call and leaves the view to the user', async () => {
+  await createAndOpenProject()
+  const ids = await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw Error(state.error)
+    const reply = await window.api.conversations.request({
+      action: 'send',
+      projectId: state.projects[0].id,
+      newConversationId: crypto.randomUUID(),
+      prompt: 'PERMISSION_STREAM',
+      permission: 'alwaysAsk'
+    })
+    if (!reply.ok) throw Error(reply.error)
+    return { conversationId: reply.conversation.id, turnId: reply.conversation.turns[0].id }
+  })
+  const readTurn = (): Promise<{ activityId?: string; messageId?: string }> =>
+    page.evaluate(async ({ conversationId }) => {
+      const reply = await window.api.conversations.request({ action: 'read', conversationId })
+      const turn = reply.ok ? reply.conversation?.turns[0] : undefined
+      return {
+        activityId: turn?.activities.find(({ type }) => type === 'permission')?.id,
+        messageId: turn?.messages.find(({ role }) => role === 'user')?.id
+      }
+    }, ids)
+  await expect.poll(async () => (await readTurn()).activityId).toBeTruthy()
+  const { activityId, messageId } = await readTurn()
+  await expect(page.getByRole('region', { name: 'Conversation messages' })).toHaveCount(0)
+
+  const requestPlace = { kind: 'request', ...ids, activityId: activityId! } as const
+  expect(await openPlace(page, requestPlace)).toBe('opened')
+  const messages = page.getByRole('region', { name: 'Conversation messages' })
+  const request = messages.locator('details:focus')
+  await expect(request.getByRole('button', { name: 'Allow once' })).toBeInViewport()
+  await expect(request).toHaveAttribute('data-place-highlight')
+
+  const scrollTop = (): Promise<number> => messages.evaluate((node) => node.scrollTop)
+  const height = (): Promise<number> => messages.evaluate((node) => node.scrollHeight)
+  await messages.hover()
+  await page.mouse.wheel(0, 700)
+  await expect.poll(scrollTop).toBeGreaterThan(400)
+  await expect(page.locator('[data-place-highlight]')).toHaveCount(0, { timeout: 5000 })
+  const left = await scrollTop()
+  const before = await height()
+  await expect.poll(height).toBeGreaterThan(before + 100)
+  expect(await scrollTop()).toBe(left)
+  await expect(page.locator('[data-place-highlight]')).toHaveCount(0)
+
+  const message = { kind: 'message', ...ids, messageId: messageId! } as const
+  const prompt = messages.locator('div:focus', { hasText: 'PERMISSION_STREAM' })
+  for (let time = 0; time < 2; time++) {
+    expect(await openPlace(page, message)).toBe('opened')
+    await expect(prompt).toBeInViewport()
+    await messages.hover()
+    await page.mouse.wheel(0, 700)
+    await expect(prompt).not.toBeInViewport()
+  }
+
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(messages.getByText(/^Worked for/)).toBeAttached()
+  await expect(messages.getByText('Activity', { exact: true })).toHaveCount(0)
+  expect(await openPlace(page, requestPlace)).toBe('opened')
+  await expect(messages.locator('details:focus')).toBeInViewport()
+
+  expect(await openPlace(page, { ...message, messageId: crypto.randomUUID() })).toBe('missing')
+  await expect(page.getByRole('status').getByText('This place no longer exists.')).toBeVisible()
+  await expect(messages).toBeVisible()
 })

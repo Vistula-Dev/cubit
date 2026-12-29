@@ -27,3 +27,22 @@ test('attachments of open, inner and closed tabs in every session count as refer
     new Set(['open', 'second', 'inner', 'closed', 'floating'])
   )
 })
+
+test('attachments named by durable drafts stay referenced even when no tab holds them', () => {
+  assert.deepEqual(
+    referencedAttachments(
+      [emptyWorkbench],
+      [
+        {
+          key: 'message:draft-1',
+          kind: 'message',
+          title: 'Draft message',
+          attachmentIds: ['draft-att-1', 'draft-att-2'],
+          baseRevision: null,
+          updatedAt: '2026-06-01T10:00:00.000Z'
+        }
+      ]
+    ),
+    new Set(['draft-att-1', 'draft-att-2'])
+  )
+})
