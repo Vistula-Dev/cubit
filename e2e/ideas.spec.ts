@@ -304,7 +304,7 @@ test('Idea results follow the planning pattern with a readable proposal and expl
     'Readable discovery: Use indigo for primary actions'
   )
   await evidence.click()
-  await expect(page.locator('[data-source-message]')).toContainText(
+  await expect(page.locator('[data-place-highlight]')).toContainText(
     'Use indigo for primary actions'
   )
   await expect(page.getByRole('region', { name: 'Source message', exact: true })).toHaveCount(0)

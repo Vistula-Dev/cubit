@@ -21,7 +21,7 @@ import { recoverRecord, withoutProviderSession } from './conversationRecords.ts'
 import { ConversationSessions } from './ConversationSessions.ts'
 import { ConversationTurns } from './ConversationTurns.ts'
 import { ModelTargets } from './ModelTargets.ts'
-import type { RuntimeConversation } from './RuntimeConversation.ts'
+import type { PendingPermission, RuntimeConversation } from './RuntimeConversation.ts'
 import { publicSkills, SkillCatalog } from './skills/SkillCatalog.ts'
 import { SkillMethodError } from './skills/SkillMethodError.ts'
 import { SkillPresets, type PresetRequest } from './skills/SkillPresets.ts'
@@ -57,6 +57,7 @@ const failureMessages: Partial<Record<Action, string>> = {
   gitContext: 'Git branches are unavailable.',
   rename: 'Conversation could not be renamed.',
   delete: 'Conversation could not be deleted.',
+  respondToPermission: 'Permission response could not be sent.',
   stop: 'Conversation could not be stopped.',
   send: 'Conversation Turn could not start. Check its provider and the Project repository.'
 }
@@ -204,6 +205,10 @@ export class ConversationService {
       const idea = ideas.find(({ conversationIds }) => conversationIds.includes(session.id))
       return [{ ...work, ideaId: work.ideaId ?? idea?.id ?? null }]
     })
+  }
+
+  pendingPermissions(): PendingPermission[] {
+    return this.context.sessions.all().flatMap((session) => session.pendingPermissions())
   }
 
   projectDeleted(projectId: string): void {

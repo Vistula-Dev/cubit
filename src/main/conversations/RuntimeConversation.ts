@@ -111,6 +111,20 @@ interface BackgroundCompactionWatcher {
   unsubscribe: () => void
 }
 
+/** One permission request currently awaiting an answer in an active Turn of this process. */
+export interface PendingPermission {
+  conversationId: string
+  conversationTitle: string
+  turnId: string
+  activityId: string
+  projectId: string | null
+  workItemId: string | null
+  ideaId: string | undefined
+  title: string
+  detail: string
+  createdAt: string
+}
+
 /** Owns one Conversation record and the agent Turns that extend it. */
 export class RuntimeConversation {
   readonly id: string
@@ -237,6 +251,34 @@ export class RuntimeConversation {
 
   summary(): ConversationSummary {
     return summarizeConversation(this.record)
+  }
+
+  /** Permission requests currently waiting for a decision in this process's active Turn. */
+  pendingPermissions(): PendingPermission[] {
+    const turn = this.turn
+    if (!this.active || !turn || !this.process?.running || !turn.pendingPermissions.size) return []
+    const pending: PendingPermission[] = []
+    for (const activity of turn.record.activities) {
+      if (
+        activity.type !== 'permission' ||
+        activity.status !== 'pending' ||
+        !turn.pendingPermissions.has(activity.id)
+      )
+        continue
+      pending.push({
+        conversationId: this.record.id,
+        conversationTitle: this.record.title,
+        turnId: turn.record.id,
+        activityId: activity.id,
+        projectId: this.record.projectId,
+        workItemId: this.record.workItemId,
+        ideaId: this.record.sourceIdeaId,
+        title: activity.title,
+        detail: activity.detail,
+        createdAt: activity.createdAt
+      })
+    }
+    return pending
   }
   search(query: string, fuzzy: boolean): ReturnType<typeof matchSearchContent> {
     return matchSearchContent(
@@ -366,6 +408,10 @@ export class RuntimeConversation {
       throw new UserFacingError('Permission request is no longer active.')
     if (decision === 'allowForRun' && !this.permissionRunId)
       throw new UserFacingError('Permission request is no longer active.')
+    if (!this.process.running)
+      throw new UserFacingError(
+        'Permission response could not be sent because the agent is no longer running.'
+      )
     if (decision === 'deny') this.process.decline(pending.requestId)
     else this.process.approve(pending.requestId)
     if (decision === 'allowForRun') this.runPermissions.add(pending.key)

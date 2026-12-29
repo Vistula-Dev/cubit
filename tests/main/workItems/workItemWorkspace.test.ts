@@ -2,12 +2,14 @@ import { readWorkItems } from '../../support/readWorkItems.ts'
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
+import type { Project } from '../../../src/shared/projects.ts'
 import { PersistenceService } from '../../../src/main/persistence/PersistenceService.ts'
 import { ProjectService } from '../../../src/main/projects/ProjectService.ts'
+import { createWorkspaceBranch } from '../../../src/main/workItems/branchName.ts'
 import { headCommit } from '../../../src/main/repository/git.ts'
 import { WorkspaceToolsService } from '../../../src/main/repository/WorkspaceToolsService.ts'
 import { gitCommands } from '../../support/gitCommands.ts'
@@ -424,4 +426,177 @@ test('a Work Item that is removed during the fetch leaves no branch or worktree'
   await preparing
   assert.equal(await headCommit(local.cwd), latest)
   assert.equal(await local.git('branch', '--list', 'cubit/*'), '')
+})
+
+interface NamingFixture {
+  persistence: PersistenceService
+  projects: ProjectService
+  project: Project
+  addItem: (name: string) => Promise<string>
+}
+
+async function createNamingFixture(
+  t: TestContext,
+  prefix: string,
+  files: Record<string, string> = {}
+): Promise<NamingFixture> {
+  const repository = await temporaryRepository(t)
+  for (const [path, content] of Object.entries(files)) {
+    await mkdir(dirname(join(repository.cwd, path)), { recursive: true })
+    await repository.write(path, content)
+  }
+  await repository.commit('base')
+  const directory = await mkdtemp(join(tmpdir(), prefix))
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 3 }))
+  const persistence = new PersistenceService(directory)
+  const projects = new ProjectService(persistence)
+  const created = await projects.request({
+    action: 'create',
+    name: 'Project',
+    description: '',
+    color: 'var(--color-project-1)',
+    repositoryLocation: repository.cwd
+  })
+  assert.ok(created.ok)
+  const project = created.project
+  const addItem = async (name: string): Promise<string> => {
+    assert.ok(
+      (
+        await projects.request({
+          action: 'createWorkItem',
+          projectId: project.id,
+          name,
+          description: '',
+          assistanceMode: true
+        })
+      ).ok
+    )
+    return (await readWorkItems(projects)).find((item) => item.name === name)!.id
+  }
+  return { persistence, projects, project, addItem }
+}
+
+test('generated Workspace names respect instruction precedence and keep collision suffixes', async (t) => {
+  const repositoryRule = 'Branch names must include the ticket number.'
+  const customRule = 'Use feat/<id>-<slug> format.'
+  const { persistence, projects, project, addItem } = await createNamingFixture(
+    t,
+    'cubit-naming-',
+    {
+      'CONTRIBUTING.md': repositoryRule,
+      'docs/branching.md': customRule
+    }
+  )
+  const generator = async ({ prompt }: { prompt: string }): Promise<string> => {
+    assert.match(prompt, /Project override takes priority/)
+    return JSON.stringify({
+      branch: 'cubit/Improve-123-Names',
+      digitRequirement: { quote: repositoryRule, file: 'CONTRIBUTING.md' }
+    })
+  }
+  const first = await addItem('Improve branch name generation')
+  await projects.workspaces.prepare(first, generator)
+  const second = await addItem('Improve branch naming again')
+  await projects.workspaces.prepare(second, generator)
+  let items = await readWorkItems(projects)
+  assert.equal(items.find(({ id }) => id === first)!.workspace!.branch, 'cubit/improve-123-names')
+  assert.equal(
+    items.find(({ id }) => id === second)!.workspace!.branch,
+    'cubit/improve-123-names-2'
+  )
+
+  assert.ok(
+    (
+      await projects.request({
+        action: 'edit',
+        projectId: project.id,
+        name: project.name,
+        description: project.description,
+        color: project.color,
+        checks: project.checks,
+        standardsFiles: ['docs/branching.md'],
+        commitInstructions: project.commitInstructions,
+        branchInstructions: ''
+      })
+    ).ok
+  )
+  const custom = await addItem('Custom standards file')
+  await projects.workspaces.prepare(custom, async () =>
+    JSON.stringify({
+      branch: 'feat/77-custom-rule',
+      digitRequirement: { quote: customRule, file: 'docs/branching.md' }
+    })
+  )
+  items = await readWorkItems(projects)
+  assert.equal(items.find(({ id }) => id === custom)!.workspace!.branch, 'feat/77-custom-rule')
+
+  assert.ok(
+    (
+      await projects.request({
+        action: 'edit',
+        projectId: project.id,
+        name: project.name,
+        description: project.description,
+        color: project.color,
+        checks: project.checks,
+        commitInstructions: project.commitInstructions,
+        branchInstructions: 'Use short branch names.'
+      })
+    ).ok
+  )
+  const third = await addItem('Project override')
+  await projects.workspaces.prepare(third, generator)
+  items = await readWorkItems(projects)
+  assert.equal(items.find(({ id }) => id === third)!.workspace!.branch, 'cubit/improve-names')
+  const state = await persistence.load()
+  assert.ok(state.ok)
+  assert.deepEqual(state.value.conversations, [])
+  assert.ok(state.value.workItems.every((item) => item.implementationRuns.length === 0))
+})
+
+test('failed and invalid naming responses use the deterministic title fallback', async (t) => {
+  const { projects, addItem } = await createNamingFixture(t, 'cubit-naming-fallback-')
+  for (const [title, generate, expected] of [
+    [
+      'Failed 123',
+      async () => {
+        throw new Error('unavailable')
+      },
+      'cubit/failed'
+    ],
+    ['Invalid 456', async () => 'not JSON', 'cubit/invalid']
+  ] as const) {
+    const id = await addItem(title)
+    await projects.workspaces.prepare(id, generate)
+    assert.equal(
+      (await readWorkItems(projects)).find((item) => item.id === id)!.workspace!.branch,
+      expected
+    )
+  }
+})
+
+test('Workspace creation shortens only whole words after a Git length error', async () => {
+  const attempts: string[] = []
+  const created = await createWorkspaceBranch(
+    'cubit/alpha-beta-gamma',
+    ['cubit/alpha-beta'],
+    (branch) => branch,
+    async (branch) => {
+      attempts.push(branch)
+      if (attempts.length === 1) throw new Error('ENAMETOOLONG: path too long')
+    }
+  )
+  assert.deepEqual(attempts, ['cubit/alpha-beta-gamma', 'cubit/alpha-beta-2'])
+  assert.equal(created.branch, 'cubit/alpha-beta-2')
+  await assert.rejects(
+    createWorkspaceBranch(
+      'cubit/alpha-beta',
+      [],
+      (branch) => branch,
+      async () => {
+        throw new Error('permission denied')
+      }
+    ),
+    /Could not create the Workspace/
+  )
 })
