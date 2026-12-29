@@ -3,6 +3,10 @@ import { useState } from 'react'
 import type { Conversation } from '../../../../shared/conversations'
 import type { Idea, IdeaSource, SpecificationRevision } from '../../../../shared/ideas/ideas'
 import { ChangedText, ComparisonLegend, type ComparisonSide } from './ChangedText'
+import {
+  formatCriterionNumber,
+  formatRequirementNumber
+} from '../../../../shared/ideas/specificationIds'
 import { SourceLinks } from './IdeaSources'
 import { inputClasses } from '../controlClasses'
 
@@ -52,13 +56,39 @@ function ComparedRequirements({
       {revision.content.requirements.map((requirement) => {
         const previous = other.content.requirements.find(({ id }) => id === requirement.id)
         return (
-          <Stack key={requirement.id} gap={2}>
-            <ComparedText text={requirement.text} other={previous?.text ?? ''} side={side} bold />
-            <ComparedText
-              text={requirement.acceptanceCriteria.map((item) => `• ${item}`).join('\n')}
-              other={previous?.acceptanceCriteria.map((item) => `• ${item}`).join('\n') ?? ''}
-              side={side}
-            />
+          <Stack key={requirement.id} gap={4}>
+            <Group gap="xs" align="baseline" wrap="nowrap">
+              <Text size="xs" fw={600} className="shrink-0 !text-foreground-secondary">
+                {formatRequirementNumber(requirement.number)}
+              </Text>
+              <ComparedText text={requirement.text} other={previous?.text ?? ''} side={side} bold />
+            </Group>
+            {requirement.acceptanceCriteria.map((criterion) => {
+              const previousCriterion = previous?.acceptanceCriteria.find(
+                ({ id }) => id === criterion.id
+              )
+              return (
+                <Stack key={criterion.id} gap={2} pl="sm">
+                  <Group gap="xs" align="baseline" wrap="nowrap">
+                    <Text size="xs" fw={600} className="shrink-0 !text-foreground-secondary">
+                      {formatCriterionNumber(criterion.number)}
+                    </Text>
+                    <ComparedText
+                      text={criterion.text}
+                      other={previousCriterion?.text ?? ''}
+                      side={side}
+                    />
+                  </Group>
+                  {criterion.sources.length > 0 && (
+                    <SourceLinks
+                      sources={criterion.sources}
+                      conversations={conversations}
+                      onSource={onSource}
+                    />
+                  )}
+                </Stack>
+              )
+            })}
             <SourceLinks
               sources={requirement.sources}
               conversations={conversations}

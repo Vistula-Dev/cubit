@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { convertHtmlToMarkdown } from '../../src/renderer/src/utils/convertHtmlToMarkdown.ts'
+import { hasText } from '../../src/renderer/src/utils/hasText.ts'
 
 test('converts HTML to Markdown', async () => {
   const markdown = await convertHtmlToMarkdown(
@@ -12,6 +13,11 @@ test('converts HTML to Markdown', async () => {
   )
 
   assert.equal(markdown, '# Heading\n\n**Bold** text\n\n- One\n- Two\n')
+})
+
+test('hasText treats a draft containing only a context chip as non-empty', () => {
+  assert.equal(hasText('<p></p>'), false)
+  assert.equal(hasText('<p><span data-context-chip="{}"></span></p>'), true)
 })
 
 test('preserves blocks and inline formatting after a paragraph for message rendering', async () => {

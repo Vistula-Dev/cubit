@@ -89,9 +89,13 @@ test('runtime performance telemetry and core user interactions stay within budge
     .getByRole('region', { name: 'Projects', exact: true })
     .getByRole('button', { name: 'E2E project', exact: true })
     .click()
+  const restoreStart = performance.now()
   await restoreProjectConversation(page)
+  const conversationRestoreMs = Math.round(performance.now() - restoreStart)
+  const ideasStart = performance.now()
   await openIdeas()
   await expect(page.getByRole('textbox', { name: 'Idea title', exact: true })).toBeVisible()
+  const ideasFirstOpenMs = Math.round(performance.now() - ideasStart)
   const fontResults = await page.evaluate(async () => {
     const families = ['Atkinson Hyperlegible', 'Inter', 'JetBrains Mono', 'Joan']
     const loaded = await Promise.all(
@@ -185,6 +189,8 @@ test('runtime performance telemetry and core user interactions stay within budge
     measuredAt: new Date().toISOString(),
     metrics: {
       coldStartupMs: startupMs,
+      conversationRestoreMs,
+      ideasFirstOpenMs,
       tabSwitchP95Ms,
       typingP95Ms,
       streamingFirstTokenMs,
@@ -200,6 +206,18 @@ test('runtime performance telemetry and core user interactions stay within budge
       maxMs: finalSnapshot.renderer.maxLongTaskMs
     },
     memoryMB: finalSnapshot.main.memoryMB
+  }
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    await writeFile(
+      process.env.GITHUB_STEP_SUMMARY,
+      [
+        '## Runtime performance',
+        '',
+        ...Object.entries(report.metrics).map(([name, value]) => '- ' + name + ' ' + value + ' ms'),
+        ''
+      ].join('\n'),
+      { flag: 'a' }
+    )
   }
   const outputDir = join(process.cwd(), 'output', 'playwright')
   await mkdir(outputDir, { recursive: true })

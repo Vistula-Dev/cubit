@@ -1,3 +1,4 @@
+import { formatRequirementNumber } from '../../../../shared/ideas/specificationIds.ts'
 import type {
   Idea,
   IdeaSource,
@@ -20,28 +21,45 @@ export function readSources(data: FormData, name: string): IdeaSource[] {
     })
 }
 
+function readIds(data: FormData, name: string): string[] {
+  return [
+    ...new Set(
+      String(data.get(name) ?? '')
+        .split(',')
+        .filter(Boolean)
+    )
+  ]
+}
+
+function readText(data: FormData, name: string): string {
+  return String(data.get(name) ?? '').replace(/\r\n?/g, '\n')
+}
+
 export function readSpecification(form: HTMLFormElement, idea: Idea): SpecificationContent {
   const data = new FormData(form)
   return {
-    problem: String(data.get('problem')),
-    intendedBehavior: String(data.get('intendedBehavior')),
-    constraints: String(data.get('constraints')),
-    nonGoals: String(data.get('nonGoals')),
+    problem: readText(data, 'problem'),
+    intendedBehavior: readText(data, 'intendedBehavior'),
+    constraints: readText(data, 'constraints'),
+    nonGoals: readText(data, 'nonGoals'),
     sources: readSources(data, 'sources'),
     decisionIds: idea.findings
       .filter((finding) => finding.status === 'adopted')
       .map((finding) => finding.id),
-    requirements: String(data.get('requirementIds'))
-      .split(',')
-      .map((id) => ({
-        id,
-        text: String(data.get(`${id}:text`)),
-        acceptanceCriteria: String(data.get(`${id}:criteria`))
-          .split('\n')
-          .map((text) => text.trim())
-          .filter(Boolean),
-        sources: readSources(data, `${id}:sources`)
-      }))
+    requirements: readIds(data, 'requirementIds').map((id) => ({
+      id,
+      number: Number(data.get(`${id}:number`)),
+      text: readText(data, `${id}:text`),
+      acceptanceCriteria: readIds(data, `${id}:criterionIds`).map((criterionId) => ({
+        id: criterionId,
+        number: Number(data.get(`${criterionId}:number`)),
+        text: readText(data, `${criterionId}:text`),
+        sources: readSources(data, `${criterionId}:sources`)
+      })),
+      sources: readSources(data, `${id}:sources`),
+      decisionIds: readIds(data, `${id}:decisionIds`),
+      questionIds: readIds(data, `${id}:questionIds`)
+    }))
   }
 }
 
@@ -52,27 +70,31 @@ function requirementChanges(saved: Requirement[], edited: Requirement[]): DraftC
     requirement
       ? [
           requirement.text.trim(),
-          ...requirement.acceptanceCriteria.map((item) => `• ${item}`)
+          ...requirement.acceptanceCriteria.map((item) => `• ${item.text.trim()}`)
         ].join('\n')
       : ''
-  const changes = edited.flatMap((requirement, index): DraftChange[] => {
+  const changes = edited.flatMap((requirement): DraftChange[] => {
     const previous = saved.find(({ id }) => id === requirement.id)
-    const label = `Requirement ${index + 1}`
+    const label = `Requirement ${formatRequirementNumber(requirement.number)}`
     const versions = { saved: text(previous), edited: text(requirement) }
     if (!previous) return [{ label: `${label} (added)`, text: versions }]
     return [
       ...(versions.saved !== versions.edited ? [{ label, text: versions }] : []),
+      ...(versions.saved === versions.edited &&
+      JSON.stringify(previous.acceptanceCriteria) !== JSON.stringify(requirement.acceptanceCriteria)
+        ? [{ label: `${label} acceptance criteria` }]
+        : []),
       ...(JSON.stringify(previous.sources) !== JSON.stringify(requirement.sources)
         ? [{ label: `${label} evidence` }]
         : [])
     ]
   })
-  const removed = saved.flatMap((requirement, index): DraftChange[] =>
+  const removed = saved.flatMap((requirement): DraftChange[] =>
     edited.some(({ id }) => id === requirement.id)
       ? []
       : [
           {
-            label: `Saved requirement ${index + 1} (removed)`,
+            label: `Saved requirement ${formatRequirementNumber(requirement.number)} (removed)`,
             text: { saved: text(requirement), edited: '' }
           }
         ]

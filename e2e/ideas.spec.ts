@@ -166,7 +166,9 @@ test('reviewed Idea delivery generates editable slices, creates one local batch,
   await expect(tickets.getByText('2 of 2', { exact: true })).toBeVisible()
   await page.getByRole('textbox', { name: 'Ticket title', exact: true }).fill('New temporary slice')
   await page.getByRole('combobox', { name: 'Requirement references', exact: true }).click()
-  await page.getByRole('option', { name: 'Use indigo for action indicators', exact: true }).click()
+  await page
+    .getByRole('option', { name: 'R-001 · Use indigo for action indicators', exact: true })
+    .click()
   await tickets.getByRole('button', { name: 'Previous ticket', exact: true }).click()
   await tickets.getByRole('button', { name: 'Next ticket', exact: true }).click()
   await expect(page.getByRole('textbox', { name: 'Ticket title', exact: true })).toHaveValue(
@@ -176,7 +178,7 @@ test('reviewed Idea delivery generates editable slices, creates one local batch,
     page
       .getByRole('region', { name: 'Ticket: New temporary slice', exact: true })
       .locator('.mantine-Pill-label')
-      .getByText('Use indigo for action indicators', { exact: true })
+      .getByText('R-001 · Use indigo for action indicators', { exact: true })
   ).toBeVisible()
   await page.getByRole('button', { name: 'Remove ticket', exact: true }).click()
   await expect(tickets.getByText('1 of 1', { exact: true })).toBeVisible()

@@ -10,6 +10,10 @@ function listen<Event>(channel: string, listener: (event: Event) => void): () =>
 }
 
 const api: AppApi = {
+  activeWork: {
+    request: (request) => ipcRenderer.invoke('active-work:request', request),
+    onChanged: (listener) => listen('active-work:changed', listener)
+  },
   appUpdates: {
     request: (request) => ipcRenderer.invoke('app-updates:request', request),
     onState: (listener) => listen('app-updates:state', listener)
@@ -48,6 +52,10 @@ const api: AppApi = {
       request: (request) => ipcRenderer.invoke('integrations:github', request),
       onChanged: (listener) => listen('integrations:github-changed', () => listener())
     }
+  },
+  operations: {
+    request: (request) => ipcRenderer.invoke('operations:request', request),
+    onChanged: (listener) => listen('operations:changed', listener)
   },
   settings: {
     request: (request) => ipcRenderer.invoke('settings:request', request),
