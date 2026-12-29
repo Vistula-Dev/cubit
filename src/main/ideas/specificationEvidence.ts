@@ -1,5 +1,6 @@
 import { UserFacingError } from '../UserFacingError.ts'
 import { z } from 'zod'
+import { isContextOverflowError } from '../conversations/CompactionPolicy.ts'
 import {
   discussionMessages,
   ideaPromptRetryReserveBytes,
@@ -18,7 +19,7 @@ export function evidenceLabelIndex(label: string): number {
   return Number(label.slice(1)) - 1
 }
 
-const entrySchema = z
+export const evidenceEntrySchema = z
   .object({
     text: z.string().min(1).max(2000),
     status: z.enum(['accepted', 'proposed', 'rejected', 'unresolved']),
@@ -27,21 +28,21 @@ const entrySchema = z
   .strict()
 const ledgerSchema = z
   .object({
-    entries: z.array(entrySchema).max(1000),
+    entries: z.array(evidenceEntrySchema).max(1000),
     conflicts: z
       .array(
         z
           .object({
             earlier: z.number().int().positive(),
             text: z.string().min(1).max(2000),
-            sources: entrySchema.shape.sources
+            sources: evidenceEntrySchema.shape.sources
           })
           .strict()
       )
       .max(1000)
   })
   .strict()
-export type SpecificationEvidenceEntry = z.infer<typeof entrySchema>
+export type SpecificationEvidenceEntry = z.infer<typeof evidenceEntrySchema>
 type Conflict = z.infer<typeof ledgerSchema>['conflicts'][number]
 type LedgerViewEntry = SpecificationEvidenceEntry & { id: number }
 export interface SpecificationEvidence {
@@ -50,10 +51,13 @@ export interface SpecificationEvidence {
 }
 
 const bytesPerToken = 3
-// Used when the provider does not report a context size; Codex and Claude Code targets have large contexts.
+// Used when the provider does not report a context size. A rejected request is retried at half of it.
 const unknownContextRequestBytes = 90_000
-// Upper bound for one request, in line with the earlier 90,000-character direct limit.
-const maxRequestBytes = 96_000
+// Upper bound for a model with a known, larger context. A saved message holds 1,000,000 characters
+// and Codex accepts about as many in one Turn, so this leaves room for escaping and skills.
+const maxRequestBytes = 500_000
+// Below this, the instructions and response schema leave too little room for evidence.
+const minRequestBytes = 8_000
 const fragmentChars = 1000
 const extractionInstructions =
   'Return only new concise entries from this chunk; do not repeat the existing ledger. Compare new statements with the earlier decisions shown in the ledger and report conflicts using the earlier decision id and sources from this chunk. Never change or replace an earlier decision. Preserve partial agreement and unresolved matters. Assistant proposals are not human decisions. Cite message labels exactly. Message fragments may continue across chunks. A message marked contextOnly was already processed: use it only to interpret the following messages and never extract entries from it alone. Return empty arrays when appropriate.'
@@ -77,14 +81,18 @@ export function requireBudget(prompt: string, budget: number, stage: string): vo
     )
 }
 
-/** Matches provider errors for an oversized input, not output-token or rate limits. */
-function isContextOverflow(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    /context_length_exceeded|maximum context length|exceeds? the (?:available )?context (?:window|size|length)|greater than the context length|ran out of room in the model's context window|prompt is too long/i.test(
-      error.message
-    )
-  )
+/** Runs an operation again with half the request size while the provider rejects its requests as too large. */
+export async function withinContext<T>(
+  budget: number,
+  operation: (budget: number) => Promise<T>
+): Promise<{ value: T; budget: number }> {
+  for (; ; budget = Math.floor(budget / 2)) {
+    try {
+      return { value: await operation(budget), budget }
+    } catch (error) {
+      if (!isContextOverflowError(error) || budget / 2 < minRequestBytes) throw error
+    }
+  }
 }
 
 export type DirectPromptOutcome<T> = { result: T } | { stagedBudget: number }
@@ -102,18 +110,21 @@ export async function runDirectPrompt<T extends z.ZodType>(
   try {
     return { result: await runIdeaPrompt(input, schema, { ...request, final: true }) }
   } catch (error) {
-    if (!isContextOverflow(error)) throw error
+    if (!isContextOverflowError(error)) throw error
     return { stagedBudget: Math.floor(budget / 2) }
   }
 }
 
-function fragments(messages: DiscussionMessage[]): DiscussionMessage[] {
-  return messages.flatMap((message) => {
-    const chars = Array.from(message.text)
-    if (!chars.length) return [message]
+/** Splits long texts into numbered parts that together hold all of the text. */
+export function fragments<T extends { text: string }>(
+  items: readonly T[]
+): Array<T & { part?: number; parts?: number }> {
+  return items.flatMap((item) => {
+    const chars = Array.from(item.text)
+    if (!chars.length) return [item]
     const parts = Math.ceil(chars.length / fragmentChars)
     return Array.from({ length: parts }, (_, index) => ({
-      ...message,
+      ...item,
       text: chars.slice(index * fragmentChars, (index + 1) * fragmentChars).join(''),
       part: index + 1,
       parts
@@ -121,7 +132,7 @@ function fragments(messages: DiscussionMessage[]): DiscussionMessage[] {
   })
 }
 
-function jsonBytes(value: unknown): number {
+export function jsonBytes(value: unknown): number {
   return Buffer.byteLength(JSON.stringify(value))
 }
 
@@ -183,7 +194,8 @@ function requireSources(entries: Array<{ sources: string[] }>, allowed: Set<stri
     )
 }
 
-function qualifyEntries(
+/** Only a human message can make a statement accepted. */
+export function qualifyEntries(
   entries: SpecificationEvidenceEntry[],
   messages: DiscussionMessage[]
 ): SpecificationEvidenceEntry[] {
@@ -195,6 +207,17 @@ function qualifyEntries(
   )
 }
 
+export type LabelledMessage = Omit<DiscussionMessage, 'source'> & { source: string }
+
+/** Names each message with a short label, which fragments of the message share. */
+export function messageLabeller(
+  messages: DiscussionMessage[]
+): (message: Pick<DiscussionMessage, 'source'>) => string {
+  const labels = new Map(messages.map(({ source }, index) => [source, `S${index + 1}`]))
+  return ({ source }) => labels.get(source)!
+}
+
+/** Reads the discussion in chunks, each in a request of its own. */
 export async function extractSpecificationEvidence(
   input: IdeaGenerationInput,
   budget: number
@@ -202,10 +225,11 @@ export async function extractSpecificationEvidence(
   const originals = discussionMessages(input.conversations)
   if (!originals.length)
     throw new UserFacingError('Discuss your Idea before drafting a specification.')
-  // Fragments share the source object of their message.
-  const labels = new Map(originals.map(({ source }, index) => [source, `S${index + 1}`]))
-  const label = (message: DiscussionMessage): string => labels.get(message.source)!
-  const labelled = (message: DiscussionMessage): object => ({ ...message, source: label(message) })
+  const label = messageLabeller(originals)
+  const labelled = (message: DiscussionMessage): LabelledMessage => ({
+    ...message,
+    source: label(message)
+  })
   const start = ideaPromptStart(ledgerSchema, 'Update decision evidence', extractionInstructions)
   const build = (view: LedgerViewEntry[], messages: DiscussionMessage[]): string =>
     `${start}${JSON.stringify({ ledger: view, messages: messages.map(labelled) })}`

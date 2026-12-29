@@ -30,6 +30,8 @@ export interface TurnRequest {
   evidence?: ContinuationEvidence
   executionInput?: ExecutionInput
   newAttempt?: boolean
+  /** Fails before the agent is asked unless its session is known to compact by itself. */
+  requiresAutomaticCompaction?: boolean
   /** Nothing continues this Conversation, so its provider does not have to remember it. */
   singleTurn?: boolean
   planningIsAbsurd?: boolean
