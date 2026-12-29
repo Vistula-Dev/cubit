@@ -9,6 +9,7 @@ const projectDraftSchema = z.object({
   description: z.string(),
   color: z.string(),
   commitInstructions: z.string(),
+  branchInstructions: z.string(),
   checks: z.array(z.object({ id: z.string(), name: z.string(), script: z.string() })),
   standardsFiles: z.array(z.string())
 })
@@ -47,6 +48,11 @@ function projectChanges(saved: ProjectDraft, edited: ProjectDraft): DraftChange[
       label: 'Commit message instructions',
       text: { saved: saved.commitInstructions, edited: edited.commitInstructions }
     })
+  if (saved.branchInstructions !== edited.branchInstructions)
+    changes.push({
+      label: 'Branch name instructions',
+      text: { saved: saved.branchInstructions, edited: edited.branchInstructions }
+    })
   if (
     saved.standardsFiles.length !== edited.standardsFiles.length ||
     saved.standardsFiles.some((file, index) => file !== edited.standardsFiles[index])
@@ -68,6 +74,7 @@ export function useProjectEditor(project: Project, onEdit: EditProject): Project
       color: project.color,
       checks: project.checks,
       standardsFiles: project.standardsFiles ?? [],
+      branchInstructions: project.branchInstructions,
       commitInstructions: project.commitInstructions
     }),
     [project]

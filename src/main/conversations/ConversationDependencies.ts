@@ -14,7 +14,10 @@ export interface ConversationDependencies {
   persistence: PersistenceService
   executionDirectory: (projectId: string) => Promise<string>
   workItemDirectory: (workItemId: string) => Promise<string>
-  prepareWorkItemDirectory: (workItemId: string) => Promise<string>
+  prepareWorkItemDirectory: (
+    workItemId: string,
+    target?: ConversationModelTarget
+  ) => Promise<string>
   /** Updates the linked task and checks prerequisites, which needs an existing Workspace. */
   prepareWorkItemForExecution: (workItemId: string) => Promise<void>
   connect: ConnectRuntime
