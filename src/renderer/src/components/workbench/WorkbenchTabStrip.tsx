@@ -51,6 +51,7 @@ export type TabStripControls = Pick<
 
 interface WorkbenchTabButtonProps {
   tab: WorkbenchTab
+  iconColor?: string
   title: string
   tabs: TabStripControls
   workspace?: WorkbenchTabs
@@ -153,7 +154,13 @@ function useWorkbenchTabDrag({
   }
 }
 
-function WorkbenchTabIcon({ content }: { content: TabContent }): React.JSX.Element | null {
+function WorkbenchTabIcon({
+  content,
+  color
+}: {
+  content: TabContent
+  color?: string
+}): React.JSX.Element | null {
   const Icon =
     content.kind === 'project' || content.kind === 'projectEditor'
       ? FoldersIcon
@@ -162,7 +169,14 @@ function WorkbenchTabIcon({ content }: { content: TabContent }): React.JSX.Eleme
         : content.kind === 'conversation'
           ? ChatCircleTextIcon
           : null
-  return Icon ? <Icon aria-hidden size={16} className="shrink-0 text-foreground-secondary" /> : null
+  return Icon ? (
+    <Icon
+      aria-hidden
+      size={16}
+      className="shrink-0 text-foreground-secondary"
+      style={color ? { color } : undefined}
+    />
+  ) : null
 }
 
 function WorkbenchTabLabel({
@@ -170,7 +184,8 @@ function WorkbenchTabLabel({
   title,
   tabs,
   group,
-  workspace
+  workspace,
+  iconColor
 }: Omit<WorkbenchTabButtonProps, 'onDrop'>): React.JSX.Element {
   const active = group.activeId === tab.id
   return (
@@ -191,14 +206,14 @@ function WorkbenchTabLabel({
       title={title}
       type="button"
     >
-      {workspace && <WorkbenchTabIcon content={tab.content} />}
+      {workspace && <WorkbenchTabIcon content={tab.content} color={iconColor} />}
       <span className="truncate">{title}</span>
     </button>
   )
 }
 
 function WorkbenchTabButton(props: WorkbenchTabButtonProps): React.JSX.Element {
-  const { tab, title, tabs, group, workspace } = props
+  const { tab, title, tabs, group, workspace, iconColor } = props
   const active = group.activeId === tab.id
   const transferring = workspace?.transferring.has(tab.id)
   const [menuOpened, setMenuOpened] = useState(false)
@@ -240,6 +255,7 @@ function WorkbenchTabButton(props: WorkbenchTabButtonProps): React.JSX.Element {
           tabs={tabs}
           group={group}
           workspace={workspace}
+          iconColor={iconColor}
         />
         {tab.pinned && (
           <PushPinIcon
@@ -285,6 +301,7 @@ interface WorkbenchTabStripProps {
   tabs: TabStripControls
   workspace?: WorkbenchTabs
   title: (tab: WorkbenchTab) => string
+  iconColor?: (tab: WorkbenchTab) => string | undefined
   group: WorkbenchGroup
   dragType?: string
   supporting?: boolean
@@ -412,7 +429,7 @@ function tabOverflowStyle(edges: TabScrollEdges): React.CSSProperties {
 }
 
 export function WorkbenchTabStrip(props: WorkbenchTabStripProps): React.JSX.Element {
-  const { tabs, title, group, workspace, supporting, dragType } = props
+  const { tabs, title, iconColor, group, workspace, supporting, dragType } = props
   const { strip, preview, groupTabs, handlers, drop } = useWorkbenchTabStrip(props)
   const edges = useTabStripOverflow(strip, !!supporting, groupTabs.map(({ id }) => id).join('\0'))
   return (
@@ -430,6 +447,7 @@ export function WorkbenchTabStrip(props: WorkbenchTabStripProps): React.JSX.Elem
           <WorkbenchTabButton
             key={tab.id}
             tab={tab}
+            iconColor={iconColor?.(tab)}
             tabs={tabs}
             workspace={workspace}
             dragType={dragType}

@@ -2,6 +2,10 @@ import { useCallback, useEffect, useState } from 'react'
 import type { ConversationSummary } from '../../../shared/conversations'
 import type { Project } from '../../../shared/projects'
 import { activeTabId, pruneWorkbench, type WorkbenchTab } from '../models/workbenchTabs'
+import {
+  conversationPurposeColor,
+  workItemConversationPurpose
+} from '../models/conversationPurpose'
 import type { WorkItem } from '../models/WorkItem'
 import { useIdeas, type IdeaState } from '../components/ideas/useIdeas'
 import type { SupportingPanelSection } from '../components/workbench/supportingPanelContext'
@@ -143,6 +147,15 @@ export function tabTitle({ content }: WorkbenchTab, workbench: Workbench): strin
             'Conversation')
         : `New conversation · ${projects.find(({ id }) => id === content.projectId)?.name ?? 'Project'}`
   }
+}
+
+export function tabIconColor({ content }: WorkbenchTab, workbench: Workbench): string | undefined {
+  if (content.kind !== 'conversation' || !content.entityId) return undefined
+  const conversation = workbench.conversations.conversations.find(
+    ({ id }) => id === content.entityId
+  )
+  const purpose = conversation && workItemConversationPurpose(conversation)
+  return purpose ? conversationPurposeColor(purpose) : undefined
 }
 
 export type RegisterIdeaSections = (
