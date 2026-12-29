@@ -355,7 +355,7 @@ test('review is atomic for an exact revision and cannot bypass blocking or chang
   const first = idea.revisions[0]
   expect(
     await ideas.request({ action: 'reviewSpecification', ideaId: idea.id, revisionId: first.id })
-  ).toMatchObject({ ok: false, error: expect.stringContaining('blocking') })
+  ).toMatchObject({ ok: false, error: 'Answer blocking question “Which storage?”' })
   idea = await command({
     action: 'answer',
     ideaId: idea.id,
