@@ -1,3 +1,4 @@
+import { trackWorkItemOperation } from '../../workItems/workItemCommands.ts'
 import { reportUnexpectedError, userMessage } from '../../UserFacingError.ts'
 import type {
   GitHubBinding,
@@ -82,10 +83,12 @@ export class GitHubBranchPublication {
     const key = this.key(request)
     const running = this.operations.get(key)
     if (running) return running
-    const operation = this.push(request).finally(() => {
-      this.operations.delete(key)
-      this.changed()
-    })
+    const operation = trackWorkItemOperation(request.workItemId, () => this.push(request)).finally(
+      () => {
+        this.operations.delete(key)
+        this.changed()
+      }
+    )
     this.operations.set(key, operation)
     return operation
   }

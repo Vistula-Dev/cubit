@@ -37,7 +37,6 @@ test('PR descriptions preserve a Markdown Work Item verbatim and nest generated 
     notice: null,
     keptAssignment: null,
     touched: true,
-    archived: false,
     lastEvent: null,
     postedPRs: [],
     writeError: null

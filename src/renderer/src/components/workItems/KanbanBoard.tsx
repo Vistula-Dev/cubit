@@ -1,3 +1,4 @@
+import { ArchiveControl } from './ArchivedWorkItems'
 import { kanbanColumnIds } from '../../models/kanban'
 import { z } from 'zod'
 import {
@@ -85,7 +86,10 @@ function WorkItemDetails({ workItem }: WorkItemDetailsProps): React.JSX.Element 
 
   return (
     <Stack gap="xs">
-      <Text fw={700}>{workItem.name}</Text>
+      <Group wrap="nowrap" justify="space-between">
+        <Text fw={700}>{workItem.name}</Text>
+        <ArchiveControl item={workItem} menu />
+      </Group>
       <Group gap="xs">
         <Badge style={{ backgroundColor: badgeColor, color: 'var(--color-foreground)' }}>
           {workItem.lifecycleState}

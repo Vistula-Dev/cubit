@@ -352,3 +352,24 @@ test('project Kanban counts and collapses columns without widening their neighbo
   await page.waitForEvent('load')
   await expect(planning.getByRole('button', { name: 'Expand Planning column' })).toBeVisible()
 })
+
+test('archive, undo and restore a Work Item from the board', async () => {
+  await createWorkItem('Keep history')
+  const details = page.getByRole('region', { name: 'Work item details', exact: true })
+  await details.getByRole('button', { name: 'Archive', exact: true }).click()
+  await expect(details.getByRole('button', { name: 'Restore', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(details.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
+    'Keep history'
+  )
+  await details.getByRole('button', { name: 'E2E project', exact: true }).click()
+  const backlog = page.getByRole('region', { name: 'Backlog column' })
+  await backlog.getByRole('button', { name: 'Work Item actions', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Archive' }).click()
+  await expect(backlog).not.toContainText('Keep history')
+  await page.getByRole('button', { name: 'Archived (1)' }).click()
+  const list = page.getByRole('dialog', { name: 'Archived Work Items' })
+  await expect(list).toContainText('Backlog')
+  await list.getByRole('button', { name: 'Restore' }).click()
+  await expect(backlog).toContainText('Keep history')
+})

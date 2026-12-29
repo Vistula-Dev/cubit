@@ -49,7 +49,7 @@ function AssignmentDecision({ item, run, busy }: NoticeProps): React.JSX.Element
         disabled={busy || item.task.availability === 'unavailable'}
         onClick={() => void run({ action: 'resolve', workItemId: item.id, resolution: 'keep' })}
       >
-        {item.task.archived ? 'Restore locally' : 'Keep working'}
+        {item.archivedAt ? 'Restore locally' : 'Keep working'}
       </Button>
       <Button
         className={secondaryClass}
@@ -60,7 +60,7 @@ function AssignmentDecision({ item, run, busy }: NoticeProps): React.JSX.Element
       </Button>
       <Button
         className={secondaryClass}
-        disabled={busy || item.task.archived}
+        disabled={busy || !!item.archivedAt}
         onClick={() => void run({ action: 'resolve', workItemId: item.id, resolution: 'archive' })}
       >
         Stop and archive locally
@@ -70,7 +70,7 @@ function AssignmentDecision({ item, run, busy }: NoticeProps): React.JSX.Element
 }
 
 export function TaskNotice({ item, snapshot, run, busy }: NoticeProps): React.JSX.Element | null {
-  if (!item.task.notice && !item.task.writeError && !item.task.archived) return null
+  if (!item.task.notice && !item.task.writeError && !item.archivedAt) return null
   return (
     <Stack gap="xs" className="border border-foreground-secondary/30 rounded p-3">
       <Text fw={600}>{item.name}</Text>
@@ -92,7 +92,9 @@ export function TaskSourceNotices(): React.JSX.Element | null {
   const { vendor, label } = useTaskSource()
   const { snapshot, busy, error, run } = useTaskSourceControls()
   const items =
-    snapshot?.items.filter(({ task }) => task.notice || task.writeError || task.archived) ?? []
+    snapshot?.items.filter(
+      ({ task, archivedAt }) => task.notice || task.writeError || archivedAt
+    ) ?? []
   const message = error || snapshot?.refreshError
   if (!snapshot || (!items.length && !message)) return null
   return (

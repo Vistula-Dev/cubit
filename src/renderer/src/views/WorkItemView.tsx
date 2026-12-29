@@ -1,3 +1,10 @@
+import {
+  ArchiveControl,
+  ArchiveConversationContext,
+  RestoreButton
+} from '../components/workItems/ArchivedWorkItems'
+import { AssistantMarkdown } from '../components/AssistantMarkdown'
+import { Group } from '@mantine/core'
 import { TaskSourceContext } from '../integrations/taskSources/taskSourceContext'
 import { IssueBrowser } from '../integrations/github/IssueBrowser'
 import { WorkItemSource } from '../components/workItems/WorkItemSource'
@@ -146,9 +153,11 @@ function WorkItemDetailsFields({
 function WorkItemActions({
   workItem,
   onDelete,
+  save,
   error,
   controls
 }: Pick<WorkItemViewProps, 'workItem' | 'onDelete'> & {
+  save: WorkItemEditor['save']
   error: string | null
   controls: PlanningConversationControls
 }): React.JSX.Element {
@@ -166,12 +175,19 @@ function WorkItemActions({
       {(error || controls.conversationError) && (
         <Text role="alert">{error || controls.conversationError}</Text>
       )}
-      <DeleteConfirmationControl
-        modal
-        confirmationText="Delete this work item permanently? This will also discard all associated automation runs."
-        label="Delete Work Item"
-        onDelete={onDelete}
-      />
+      <Text size="sm" className="!text-foreground-secondary">
+        Archive hides the Work Item and keeps everything. Delete removes its Runs and Conversations
+        from Cubit.
+      </Text>
+      <Group>
+        <ArchiveControl item={workItem} save={save} />
+        <DeleteConfirmationControl
+          modal
+          confirmationText="Delete this work item permanently? This will also discard all associated automation runs."
+          label="Delete Work Item"
+          onDelete={onDelete}
+        />
+      </Group>
       <DiagnosticExport workItemId={workItem.id} />
     </>
   )
@@ -247,22 +263,52 @@ function WorkItemDetails({
         conversationIds={conversationIds}
         onOpenConversation={(id) => void controls.openConversation(id)}
       />
-      <WorkItemActions
-        workItem={workItem}
-        onDelete={onDelete}
-        error={editor.error}
-        controls={controls}
-      />
+      <ArchiveConversationContext.Provider value={onOpenConversation}>
+        <WorkItemActions
+          save={editor.save}
+          workItem={workItem}
+          onDelete={onDelete}
+          error={editor.error}
+          controls={controls}
+        />
+      </ArchiveConversationContext.Provider>
     </Stack>
   )
 }
 
+function ArchivedDetails({
+  workItem,
+  projectName,
+  onClose,
+  conversationIds,
+  onOpenConversation
+}: WorkItemViewProps): React.JSX.Element {
+  return (
+    <Stack component="section" aria-label="Work item details" className="min-w-0">
+      <WorkItemProjectLink projectName={projectName} onClose={onClose} />
+      <Text fw={700}>{workItem.name}</Text>
+      <RestoreButton item={workItem} />
+      <AssistantMarkdown content={workItem.description} />
+      <WorkItemSource workItem={workItem} />
+      <GitHubWorkItemSummary projectId={workItem.projectId} workItemId={workItem.id} />
+      <WorkItemConversations
+        assistanceMode
+        conversationIds={conversationIds}
+        onOpenConversation={onOpenConversation}
+      />
+    </Stack>
+  )
+}
 export default function WorkItemView(props: WorkItemViewProps): React.JSX.Element {
   const editor = useWorkItemEditor(props.workItem, props.onEdit)
   return (
     <main className="work-item-layout mx-auto w-full max-w-7xl p-4">
       <div className="work-item-sections">
-        <WorkItemDetails {...props} editor={editor} />
+        {props.workItem.archivedAt ? (
+          <ArchivedDetails {...props} />
+        ) : (
+          <WorkItemDetails {...props} editor={editor} />
+        )}
         <WorkItemTimeline entries={props.workItem.timeline} />
       </div>
     </main>

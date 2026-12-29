@@ -1,3 +1,4 @@
+import { ArchiveConversationContext } from '../components/workItems/ArchivedWorkItems'
 import { Stack, Text, Title } from '@mantine/core'
 import { lazy, memo, Suspense, useCallback } from 'react'
 import type { ConversationSummary } from '../../../shared/conversations'
@@ -122,17 +123,25 @@ function ProjectTab(props: EntityTabProps): React.JSX.Element | null {
   const active = useTabActive()
   const project = useEntity(projectStore, props.entityId, active)
   return project ? (
-    <KanbanView
-      project={project}
-      projects={projects}
-      workItems={workItems.filter(({ projectId }) => projectId === project.id)}
-      onCreateWorkItem={createWorkItem}
-      onMoveWorkItem={moveWorkItem}
-      onEditProject={() => openFrom(props, { kind: 'projectEditor', entityId: project.id }, false)}
-      onOpenWorkItem={({ id }: WorkItem, permanent) =>
-        openFrom(props, { kind: 'workItem', entityId: id }, permanent)
+    <ArchiveConversationContext.Provider
+      value={(entityId) =>
+        openFrom(props, { kind: 'conversation', entityId, projectId: project.id }, true)
       }
-    />
+    >
+      <KanbanView
+        project={project}
+        projects={projects}
+        workItems={workItems.filter(({ projectId }) => projectId === project.id)}
+        onCreateWorkItem={createWorkItem}
+        onMoveWorkItem={moveWorkItem}
+        onEditProject={() =>
+          openFrom(props, { kind: 'projectEditor', entityId: project.id }, false)
+        }
+        onOpenWorkItem={({ id }: WorkItem, permanent) =>
+          openFrom(props, { kind: 'workItem', entityId: id }, permanent)
+        }
+      />
+    </ArchiveConversationContext.Provider>
   ) : null
 }
 

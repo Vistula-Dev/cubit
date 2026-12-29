@@ -1,3 +1,4 @@
+import { ProjectService } from '../../../../src/main/projects/ProjectService.ts'
 import assert from 'node:assert/strict'
 import { afterEach, mock, test } from 'node:test'
 const cleanup: (() => void | Promise<void>)[] = []
@@ -434,6 +435,21 @@ test('status mappings write externally without advancing the local lifecycle', a
   assert.equal(f.remote.updates.length, 1)
 })
 
+test('archiving a linked Work Item on the board leaves ClickUp unchanged', async () => {
+  const f = await fixture()
+  await refreshTasks(f.service)
+  const [before] = (await savedState(f.persistence)).workItems
+  const projects = new ProjectService(f.persistence)
+  assert.ok((await projects.request({ action: 'archiveWorkItem', workItemId: before.id })).ok)
+  await refreshTasks(f.service)
+  const [after] = (await savedState(f.persistence)).workItems
+  assert.ok(after.archivedAt)
+  assert.deepEqual(after.externalTask, before.externalTask)
+  assert.deepEqual(f.remote.updates, [])
+  assert.ok((await projects.request({ action: 'restoreWorkItem', workItemId: before.id })).ok)
+  assert.deepEqual((await savedState(f.persistence)).workItems, [before])
+})
+
 test('archiving preserves history and does not reimport the assigned task', async () => {
   const f = await fixture()
   await refreshTasks(f.service)
@@ -444,7 +460,7 @@ test('archiving preserves history and does not reimport the assigned task', asyn
   )
   await refreshTasks(f.service)
   assert.equal((await savedState(f.persistence)).workItems.length, 1)
-  assert.equal((await savedState(f.persistence)).workItems[0].externalTask?.archived, true)
+  assert.ok((await savedState(f.persistence)).workItems[0].archivedAt)
   await assert.rejects(f.service.prepareTaskForExecution(id), /Resolve/)
 })
 
@@ -781,7 +797,7 @@ test('an active planning estimate cannot be hidden by archiving', async () => {
     (await f.service.request({ action: 'resolve', workItemId: id, resolution: 'archive' })).ok,
     false
   )
-  assert.equal((await savedState(f.persistence)).workItems[0].externalTask?.archived, false)
+  assert.equal((await savedState(f.persistence)).workItems[0].archivedAt, undefined)
 })
 
 test('unchanged board refresh reconciles all tasks with one state write', async () => {
