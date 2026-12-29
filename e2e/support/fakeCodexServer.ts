@@ -121,6 +121,15 @@ let workspace = ''
 let reviewing = false
 const running = new Map<string, { turn: FakeTurn; timers: NodeJS.Timeout[] }>()
 
+function reviewChangesEvidence(
+  prompt: string
+): { review: Array<{ messages: Array<{ content: string }> }> } | null {
+  if (!prompt.startsWith(promptTasks.reviewChanges)) return null
+  const match = prompt.match(/full review context at (".*?")/)
+  if (!match) return null
+  return JSON.parse(readFileSync(JSON.parse(match[1]) as string, 'utf8'))
+}
+
 function reply(prompt: string): string {
   if (prompt === 'WEB_CITATIONS') return citationAnswer
   // The fence stays open, as it does while a code block is still streaming.
@@ -130,6 +139,8 @@ function reply(prompt: string): string {
   if (prompt.startsWith(promptTasks.commitMessage)) return 'Implement the scoped change'
   const generated = ideaReply(prompt)
   if (generated) return generated
+  if (prompt.startsWith(promptTasks.reviewChanges))
+    return 'Drafted from review findings: fix the timezone conversion.'
   if (prompt.startsWith('Generate concise pull-request summaries'))
     return JSON.stringify({ implementation: 'Adds the example.', review: 'No Review ran.' })
   if (!reviewing) return 'Retained response'
@@ -142,6 +153,13 @@ function timing(prompt: string): { answer: number; end: number } {
   if (prompt.startsWith(promptTasks.commitMessage) && existsSync(join(home, 'slow-commit-message')))
     return { answer: 2000, end: 2500 }
   if (prompt.includes('MENU_WAIT')) return { answer: 500, end: 60_000 }
+  const reviewDraft = reviewChangesEvidence(prompt)
+  if (
+    reviewDraft?.review.some(({ messages }) =>
+      messages.some((message) => message.content.includes('SLOW_CHANGE_DRAFT'))
+    )
+  )
+    return { answer: 15_000, end: 60_000 }
   if (prompt.startsWith(promptTasks.implementation)) return { answer: 1000, end: 2000 }
   const slowDraft = evidenceFor(promptTasks.specification, prompt)?.title === 'Discussed color'
   return slowDraft ? { answer: 2500, end: 2700 } : { answer: 500, end: 700 }

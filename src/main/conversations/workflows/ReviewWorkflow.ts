@@ -17,7 +17,8 @@ import { getCurrentAcceptedPlan } from '../../../shared/workItems/planning.ts'
 import type { Project, WorkItemData, WorkItemWorkspace } from '../../../shared/projects.ts'
 import {
   getReviewChecks,
-  reviewNeedsImplementationChanges
+  reviewChangeRequestReasons,
+  type ReviewChangeRequestReason
 } from '../../../shared/workItems/review.ts'
 import { getWorkItemLifecycle } from '../../../shared/workItems/workItemLifecycle.ts'
 import type { WorkItemTimelineEntryInput } from '../../../shared/workItems/workItemTimeline.ts'
@@ -61,6 +62,8 @@ interface FinishedReview {
 export class ReviewWorkflow {
   private readonly controllers = new Map<string, AbortController>()
   private readonly tasks = new Map<string, Promise<void>>()
+  private readonly draftControllers = new Map<string, AbortController>()
+  private readonly draftTasks = new Map<string, Promise<unknown>>()
   private readonly checkRunner = new CheckRunner()
   private readonly context: WorkflowContext
 
@@ -70,11 +73,18 @@ export class ReviewWorkflow {
 
   cancel(conversationId: string): void {
     this.controllers.get(conversationId)?.abort()
+    this.cancelChanges(conversationId)
+  }
+
+  /** Stops only an in-flight change-request draft for this Review Conversation. */
+  cancelChanges(conversationId: string): void {
+    this.draftControllers.get(conversationId)?.abort()
   }
 
   async flush(): Promise<void> {
     for (const controller of this.controllers.values()) controller.abort()
-    await Promise.all(this.tasks.values())
+    for (const controller of this.draftControllers.values()) controller.abort()
+    await Promise.allSettled([...this.tasks.values(), ...this.draftTasks.values()])
   }
 
   /** Runs the Project checks and then the first Turn of a new Review Run in the background. */
@@ -172,15 +182,23 @@ export class ReviewWorkflow {
   }
 
   /** A finished Review that still asks for changes, with the implementation that must make them. */
-  async requireUnresolvedReview(
-    conversationId: string
-  ): Promise<{ review: FinishedReview; implementation: RuntimeConversation }> {
-    const { sessions } = this.context
+  async requireUnresolvedReview(conversationId: string): Promise<{
+    review: FinishedReview
+    implementation: RuntimeConversation
+    reasons: ReviewChangeRequestReason[]
+  }> {
+    const { sessions, dependencies } = this.context
     const review = await this.requireFinishedReview(
       conversationId,
       'Finish the Review report before generating implementation changes.'
     )
-    if (!reviewNeedsImplementationChanges(review.conversation))
+    const pullRequestConflict = (await dependencies.hasPullRequestConflict?.(review.item)) ?? false
+    const reasons = reviewChangeRequestReasons(
+      review.conversation,
+      review.item.timeline,
+      pullRequestConflict
+    )
+    if (reasons.length === 0)
       throw new UserFacingError('Review has no unresolved implementation changes.')
     const implementation = sessions.forWorkItem(review.item.id, 'implementation')
     if (!implementation || review.item.implementationRuns.at(-1)?.status !== 'completed')
@@ -192,7 +210,7 @@ export class ReviewWorkflow {
       sessions.isChanging(implementation.id)
     )
       throw new UserFacingError('Wait for the active workflow to finish.')
-    return { review, implementation }
+    return { review, implementation, reasons }
   }
 
   /** Writes a prompt that asks the implementation for the unresolved changes. */
@@ -200,11 +218,11 @@ export class ReviewWorkflow {
     conversationId: string
   ): Promise<ConversationReply<'generateReviewChanges'>> {
     const { models, runs, dependencies } = this.context
-    const { review, implementation } = await this.requireUnresolvedReview(conversationId)
+    const { review, implementation, reasons } = await this.requireUnresolvedReview(conversationId)
     const { conversation, run, item, project } = review
     const { target } = run.profile
     models.require(target)
-    const implementationChangePrompt = await this.exclusively(
+    const task = this.exclusively(
       [conversationId, implementation.id],
       run.id,
       async (signal) => {
@@ -222,13 +240,21 @@ export class ReviewWorkflow {
             plan: getCurrentAcceptedPlan(item),
             review: conversation,
             checks: getReviewChecks(item.timeline),
+            pullRequestConflict: reasons.includes('pullRequestConflict'),
             standardsFiles:
               project.standardsFiles ?? (await discoverProjectStandards(project.repositoryLocation))
           }
         )
-      }
+      },
+      this.draftControllers
     )
-    return { ok: true, implementationChangePrompt }
+    this.draftTasks.set(conversationId, task)
+    try {
+      const implementationChangePrompt = await task
+      return { ok: true, implementationChangePrompt }
+    } finally {
+      if (this.draftTasks.get(conversationId) === task) this.draftTasks.delete(conversationId)
+    }
   }
 
   /**
@@ -319,18 +345,19 @@ export class ReviewWorkflow {
   private async exclusively<T>(
     conversationIds: [string, ...string[]],
     runId: string,
-    operation: (signal: AbortSignal) => Promise<T>
+    operation: (signal: AbortSignal) => Promise<T>,
+    controllers: Map<string, AbortController> = this.controllers
   ): Promise<T> {
     const { sessions, runs } = this.context
     runs.claim(runId)
     const controller = new AbortController()
-    this.controllers.set(conversationIds[0], controller)
+    controllers.set(conversationIds[0], controller)
     for (const id of conversationIds) sessions.beginChange(id)
     try {
       return await operation(controller.signal)
     } finally {
       for (const id of conversationIds) sessions.endChange(id)
-      this.controllers.delete(conversationIds[0])
+      controllers.delete(conversationIds[0])
       runs.release(runId)
     }
   }
