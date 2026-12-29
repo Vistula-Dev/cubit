@@ -264,7 +264,7 @@ export class ImplementationWorkflow {
     const { projectId, title } = planning.projection()
     const runId = randomUUID()
     return runs.claimFor(runId, async () => {
-      const cwd = await dependencies.prepareWorkItemDirectory(workItemId)
+      const cwd = await dependencies.prepareWorkItemDirectory(workItemId, target)
       const { executionInput } = await store.item(workItemId)
       const method = await methods.prepare(planning, {
         cwd,
@@ -426,7 +426,8 @@ export class ImplementationWorkflow {
     run: Run,
     prompt: string
   ): Promise<void> {
-    const { models, methods, diffs, dependencies } = this.context
+    const { models, methods, runs, diffs, dependencies } = this.context
+    runs.describe(run.id, () => session.work('implementing', run.profile.target.providerId))
     const capabilities = models.find(run.profile.target)?.capabilities
     const readSkills = methods.skillsReader(session, cwd, run.profile.target)
     const method = await methods.prepare(session, {
@@ -491,12 +492,14 @@ export class ImplementationWorkflow {
       let commit: string
       let message: string
       if (uncommittedFiles.length) {
+        const target = models.commitMessages ?? run.profile.target
         runs.claim(run.id)
+        runs.describe(run.id, () => session.work('committing', target.providerId))
         try {
           const committed = await commitWorkspace({
             cwd,
             project,
-            target: models.commitMessages ?? run.profile.target,
+            target,
             dependencies,
             subject: 'implementation changes',
             retry: 'Review the changes and accept again.',

@@ -175,6 +175,16 @@ function runTurn(turn: FakeTurn): void {
     running.set(turn.id, { turn, timers })
     return
   }
+  if (prompt === 'PERMISSION_STREAM') {
+    const approval = 'item/commandExecution/requestApproval'
+    const timers = [
+      setTimeout(() => turn.ask('permission', approval, { itemId: 'command', cwd: '.' }), 300),
+      setTimeout(() => turn.delta('Opening line.\n\n'.repeat(80)), 300),
+      setInterval(() => turn.delta('Another line.\n\n'), 100)
+    ]
+    running.set(turn.id, { turn, timers })
+    return
+  }
   const { answer, end } = timing(prompt)
   const text = reply(prompt)
   const timers = [

@@ -163,6 +163,7 @@ export class PlanningWorkflow {
       estimatesOn: request.estimateTarget.providerId
     }
     this.tasks.set(session.id, task)
+    runs.describe(runId, () => session.work('estimating', request.estimateTarget.providerId))
     try {
       await sessions.announce(session)
       const reply = await sessions.reply(session)
@@ -306,7 +307,7 @@ export class PlanningWorkflow {
     runId: string,
     signal: AbortSignal
   ): Promise<void> {
-    const { store, directories, models, methods, dependencies } = this.context
+    const { store, directories, models, methods, runs, dependencies } = this.context
     const capabilities = models.find(request.planningTarget)?.capabilities
     const item = await store.item(request.workItemId)
     const cwd = await directories.forConversation(session.projection())
@@ -329,6 +330,7 @@ export class PlanningWorkflow {
     signal.throwIfAborted()
     const task = this.tasks.get(session.id)
     if (task) task.estimatesOn = undefined
+    runs.describe(runId, () => session.work('planning'))
     await this.record(item.id, {
       type: 'planning_started',
       description: 'Difficulty estimate ready; planning conversation started.',

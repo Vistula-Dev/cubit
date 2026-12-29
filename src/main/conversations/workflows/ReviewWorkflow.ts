@@ -107,6 +107,7 @@ export class ReviewWorkflow {
           { type: 'review_requested', agentRunId: run.id, description: 'Review requested.' }
         )
       )
+      runs.describe(run.id, () => session.work('checking', null))
       sessions.beginChange(session.id)
       const controller = new AbortController()
       this.controllers.set(session.id, controller)
@@ -193,7 +194,7 @@ export class ReviewWorkflow {
   async generateChanges(
     conversationId: string
   ): Promise<ConversationReply<'generateReviewChanges'>> {
-    const { models, dependencies } = this.context
+    const { models, runs, dependencies } = this.context
     const { review, implementation } = await this.requireUnresolvedReview(conversationId)
     const { conversation, run, item, project } = review
     const { target } = run.profile
@@ -201,8 +202,9 @@ export class ReviewWorkflow {
     const implementationChangePrompt = await this.exclusively(
       [conversationId, implementation.id],
       run.id,
-      async (signal) =>
-        generateReviewChanges(
+      async (signal) => {
+        runs.describe(run.id, () => review.session.work('generating', target.providerId))
+        return generateReviewChanges(
           {
             projectId: item.projectId,
             cwd: await dependencies.workItemDirectory(item.id),
@@ -219,6 +221,7 @@ export class ReviewWorkflow {
               project.standardsFiles ?? (await discoverProjectStandards(project.repositoryLocation))
           }
         )
+      }
     )
     return { ok: true, implementationChangePrompt }
   }
@@ -354,24 +357,27 @@ export class ReviewWorkflow {
   }
 
   private async commitAndVerify(
-    { item, workspace, project, run }: FinishedReview,
+    { session, item, workspace, project, run }: FinishedReview,
     cwd: string,
     signal: AbortSignal
   ): Promise<string> {
-    const { models, dependencies } = this.context
+    const { models, runs, dependencies } = this.context
+    const target = models.commitMessages ?? run.profile.target
+    runs.describe(run.id, () => session.work('committing', target.providerId))
     if ((await currentBranch(cwd)) !== workspace.branch)
       throw new UserFacingError('Return to the Work Item branch before completing Review.')
     if (await hasUncommittedChanges(cwd))
       await commitWorkspace({
         cwd,
         project,
-        target: models.commitMessages ?? run.profile.target,
+        target,
         dependencies,
         subject: 'Review changes',
         retry: 'Retry Review completion.',
         beforeSave: dependencies.beforeSave
       })
     const tree = await snapshotTree(cwd)
+    runs.describe(run.id, () => session.work('checking', null))
     await this.runChecks(item.id, run.id, project.checks, cwd, signal)
     if (signal.aborted) throw new UserFacingError('Review verification interrupted.')
     if (tree !== (await snapshotTree(cwd)) || (await hasUncommittedChanges(cwd)))
@@ -382,7 +388,8 @@ export class ReviewWorkflow {
   }
 
   private async send(session: RuntimeConversation, run: Run, request?: SendRequest): Promise<void> {
-    const { store, models, dependencies } = this.context
+    const { store, models, runs, dependencies } = this.context
+    runs.describe(run.id, () => session.work('reviewing', run.profile.target.providerId))
     const conversation = session.projection()
     const { conversations } = await store.state()
     const item = await store.item(conversation.workItemId)

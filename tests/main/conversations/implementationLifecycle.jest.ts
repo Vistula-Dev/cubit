@@ -22,6 +22,7 @@ test('accepting the implementation commits all work and reviews it with check re
     reviewRun: { profile: { target } }
   })
   expect(fixture.latest(reviewId).turns[0].assistantText).toContain('## Fulfillment')
+  expect(fixture.activities).toEqual(['implementing', 'committing', 'checking', 'reviewing'])
   const stages = ['review_requested', 'checks_started', 'checks_complete', 'review_started']
   const { timeline } = await fixture.workItem()
   expect(timeline.map(({ type }) => type).filter((type) => stages.includes(type))).toEqual(stages)
