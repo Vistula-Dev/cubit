@@ -1,6 +1,7 @@
 import { useCallback, useState, useSyncExternalStore } from 'react'
 import type { WorkItem } from '../../models/WorkItem'
-import { workItemStore } from '../workbench/entityStores'
+import { projectStore, workItemStore } from '../workbench/entityStores'
+import type { DraftDescription } from '../workbench/tabContext'
 import type { SharedDraft } from '../workbench/SharedDraft'
 import { sharedDraft } from '../workbench/useSharedDraft'
 
@@ -31,6 +32,32 @@ function unsavedChanges(draft: SharedDraft, workItem: WorkItem): Partial<WorkIte
       return stored === undefined || stored === workItem[field] ? [] : [[field, stored]]
     })
   )
+}
+
+/** What any view of the Work Item has changed, for asking whether to keep it. */
+export function describeWorkItemDraft(draft: SharedDraft, workItem: WorkItem): DraftDescription {
+  const current = workItemStore.get(workItem.id) ?? workItem
+  const changes = unsavedChanges(draft, current)
+  const name = changes.name ?? draft.refusedValue('name')
+  const description = changes.description ?? draft.refusedValue('description')
+  return {
+    id: `work-item:${current.id}`,
+    name: current.name,
+    type: 'Work Item',
+    project: projectStore.get(current.projectId)?.name,
+    changes: [
+      ...(name === undefined ? [] : [{ label: 'Title' }]),
+      ...(description === undefined
+        ? []
+        : [
+            {
+              label: 'Description',
+              text: { saved: current.description, edited: description, html: true }
+            }
+          ]),
+      ...(changes.assistanceMode === undefined ? [] : [{ label: 'Assistance mode' }])
+    ]
+  }
 }
 
 /** Whether any view of the Work Item holds edits. Redraws only when the answer changes. */

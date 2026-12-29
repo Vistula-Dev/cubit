@@ -3,10 +3,11 @@ import { useSyncExternalStore } from 'react'
 import type { WorkItem } from '../../models/WorkItem'
 import { savedFlag, savedText } from '../../utils/savedValues'
 import { secondaryClass } from '../controlClasses'
+import { saveOnBlur } from '../workbench/autosave'
 import type { SharedDraft } from '../workbench/SharedDraft'
 import { useTabGuard } from '../workbench/tabContext'
 import { useSharedDraft } from '../workbench/useSharedDraft'
-import { useWorkItemUnsaved, type WorkItemEditor } from './useWorkItemEditor'
+import { describeWorkItemDraft, useWorkItemUnsaved, type WorkItemEditor } from './useWorkItemEditor'
 import { WorkItemAssistanceToggle } from './WorkItemAssistanceToggle'
 import { WorkItemDescriptionField } from './WorkItemContentFields'
 import { WorkItemNameInput } from './WorkItemNameInput'
@@ -18,7 +19,13 @@ interface DraftFieldProps {
 
 export function WorkItemDraftName({ workItem, editor }: DraftFieldProps): React.JSX.Element {
   const [name, setName] = useSharedDraft(editor.draft, 'name', savedText, workItem.name)
-  return <WorkItemNameInput value={name} onChange={setName} onBlur={() => void editor.save()} />
+  return (
+    <WorkItemNameInput
+      value={name}
+      onChange={setName}
+      onBlur={saveOnBlur(() => void editor.save())}
+    />
+  )
 }
 
 export function WorkItemDraftDescription({ workItem, editor }: DraftFieldProps): React.JSX.Element {
@@ -62,7 +69,12 @@ export function WorkItemUnsavedLabel({
   editor
 }: DraftFieldProps): React.JSX.Element | null {
   const dirty = useWorkItemUnsaved(editor.draft, workItem)
-  useTabGuard('work-item-edit', { dirty, save: editor.save, discard: editor.discard })
+  useTabGuard('work-item-edit', {
+    dirty,
+    describe: () => describeWorkItemDraft(editor.draft, workItem),
+    save: editor.save,
+    discard: editor.discard
+  })
   // One truncated line, so that the label never moves the text below it.
   return dirty ? (
     <Text size="sm" truncate title="Unsaved changes" className="!text-foreground-secondary">

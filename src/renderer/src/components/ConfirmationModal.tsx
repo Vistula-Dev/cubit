@@ -1,5 +1,45 @@
 import { Button, Group, Modal, Stack, Text } from '@mantine/core'
+import type { ReactNode } from 'react'
 import { buttonClass } from './controlClasses'
+
+export interface DialogFrameProps {
+  title: string
+  onClose: () => void
+  locked?: boolean
+  returnFocus?: boolean
+  children: ReactNode
+}
+
+/** Shared modal frame for confirmation dialogs. */
+export function DialogFrame({
+  title,
+  onClose,
+  locked = false,
+  returnFocus = true,
+  children
+}: DialogFrameProps): React.JSX.Element {
+  return (
+    <Modal
+      opened
+      onClose={() => {
+        if (!locked) onClose()
+      }}
+      title={title}
+      centered
+      closeOnEscape={!locked}
+      closeOnClickOutside={!locked}
+      withCloseButton={!locked}
+      returnFocus={returnFocus}
+      styles={{
+        content: { backgroundColor: 'var(--color-background)' },
+        header: { backgroundColor: 'var(--color-background)', color: 'var(--color-foreground)' },
+        close: { color: 'var(--color-foreground)' }
+      }}
+    >
+      {children}
+    </Modal>
+  )
+}
 
 interface ConfirmationContentProps {
   text: string
@@ -46,18 +86,8 @@ export function ConfirmationModal({
   ...content
 }: ConfirmationContentProps & { title: string }): React.JSX.Element {
   return (
-    <Modal
-      opened
-      onClose={content.onCancel}
-      title={title}
-      centered
-      styles={{
-        content: { backgroundColor: 'var(--color-background)' },
-        header: { backgroundColor: 'var(--color-background)', color: 'var(--color-foreground)' },
-        close: { color: 'var(--color-foreground)' }
-      }}
-    >
+    <DialogFrame title={title} onClose={content.onCancel}>
       <ConfirmationContent {...content} />
-    </Modal>
+    </DialogFrame>
   )
 }

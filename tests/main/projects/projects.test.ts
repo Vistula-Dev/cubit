@@ -136,6 +136,7 @@ test('public Project commands reject unusable repositories and retain the canoni
       description: 'Updated',
       color: 'var(--color-project-2)',
       commitInstructions: '',
+      branchInstructions: '',
       checks: []
     })
     assert.equal(edited.ok, true)

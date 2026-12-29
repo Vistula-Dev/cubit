@@ -177,7 +177,7 @@ test('polling a pull request reuses the account and repository, but publishing c
   expect(await f.service.request({ action: 'syncWorkItem', ...context })).toMatchObject({
     ok: true
   })
-  expect(paths()).toEqual(['/repos/octocat/repo/pulls/42'])
+  expect(paths()).toEqual(['/repos/octocat/repo/pulls/42', 'graphql'])
 
   const preview = await f.service.request({ action: 'preview', ...context })
   if (!preview.ok || !preview.preview) throw new Error('Missing preview')

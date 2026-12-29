@@ -3,6 +3,7 @@ import { Badge, Group, Text } from '@mantine/core'
 import type { ReactNode } from 'react'
 import type { WorkItem } from '../../models/WorkItem'
 import { getKanbanColumn } from '../../models/kanban'
+import { saveOnBlur } from '../workbench/autosave'
 import { useSettings } from '../workbench/useSettings'
 import { RichTextEditor } from '../richTextEditor/RichTextEditor'
 
@@ -62,11 +63,7 @@ export function WorkItemDescriptionField({
 }): React.JSX.Element {
   const { reply } = useSettings()
   return (
-    <div
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) onSave?.()
-      }}
-    >
+    <div onBlur={onSave && saveOnBlur(onSave)}>
       <RichTextEditor
         description={value}
         onDescriptionChange={onChange}

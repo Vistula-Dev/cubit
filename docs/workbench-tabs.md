@@ -22,13 +22,16 @@ The main process owns the draft in [LiveDrafts](../src/main/drafts/LiveDrafts.ts
 
 To share a field of another record, add its kind to `liveDraftDocumentSchema` and read the field with [useSharedDraft](../src/renderer/src/components/workbench/useSharedDraft.ts).
 
+Closing or replacing a view with unsaved edits to one Work Item, Project, Specification, or task breakdown opens a dialog that names the record and its changed fields. **View changes** compares the saved and edited text.
+
 ## Open an exact place
 
 `useOpenPlace` opens a [place](../src/shared/place.ts), such as a message, a permission request or a setting, in the current window. It resolves with `opened` once the element is in view, or with `missing` after opening the closest existing parent. To let a place open at an exact element, attach the ref from `usePlaceTarget` to it and list the kind in `kindsWithTarget`. Until then, the place opens only its tab.
 
 ## Floating windows
 
-Drag a tab or group outside the app to detach it, or use the window commands in its menu. Floating windows save their own tabs and drafts, restore their positions after restarting, and receive live Conversation and Project updates. A move saves the destination view before removing the original.
+Drag a tab or group outside the app to detach it, or use the window commands in its menu. Floating windows save their own tabs and drafts, restore their positions after restarting, and receive live Conversation and Project updates.
+The new window stays hidden until it has restored the views. The original window then sends any edits typed since, and removes moved views only once the new window shows the latest version. A notice names the views and offers **Cancel**. Meanwhile, those views cannot be closed, moved or split, but you can keep typing in them. If the new window fails, crashes or takes longer than 30 seconds, it is removed, the originals stay open and the notice offers **Retry**. [ViewTransfers](../src/main/windows/ViewTransfers.ts) tracks each transfer.
 
 ## Keyboard shortcuts
 

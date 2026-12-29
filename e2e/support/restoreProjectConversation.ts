@@ -42,6 +42,11 @@ export async function restoreProjectConversation(page: Page): Promise<void> {
   await expect(async () => {
     next = await openConversation(page)
   }).toPass({ timeout: 5_000 })
+  await restoreSession(page, next!)
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible()
+}
+
+export async function restoreSession(page: Page, next: WorkbenchSession): Promise<void> {
   await page.evaluate(async (session) => {
     const database = await new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open('workspace')
@@ -61,5 +66,4 @@ export async function restoreProjectConversation(page: Page): Promise<void> {
     }
   }, next)
   await page.reload()
-  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible()
 }
