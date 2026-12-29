@@ -30,6 +30,7 @@ type OpenConversationRequest = Extract<
       | 'resumeQueue'
       | 'selectTarget'
       | 'respondToPermission'
+      | 'retryPlanning'
       | 'restartMethod'
   }
 >
@@ -78,7 +79,8 @@ export interface ConversationController {
   stop: () => Promise<void>
   removeQueuedMessage: (messageId: string) => Promise<void>
   resumeQueue: (confirmReopenImplementation?: boolean) => Promise<void>
-  restartMethod: () => Promise<void>
+  retryPlanning: (expectedTurnId?: string | null) => Promise<void>
+  restartMethod: (expectedTurnId?: string | null) => Promise<void>
 }
 
 function startingTurn(
@@ -246,8 +248,21 @@ export function useConversation(
         if (!active) setStarting(null)
       })
     },
-    restartMethod: async () => {
-      if (conversation) await request({ action: 'restartMethod', conversationId: conversation.id })
+    retryPlanning: async (expectedTurnId) => {
+      if (conversation)
+        await request({
+          action: 'retryPlanning',
+          conversationId: conversation.id,
+          ...(expectedTurnId === undefined ? {} : { expectedTurnId })
+        })
+    },
+    restartMethod: async (expectedTurnId) => {
+      if (conversation)
+        await request({
+          action: 'restartMethod',
+          conversationId: conversation.id,
+          ...(expectedTurnId === undefined ? {} : { expectedTurnId })
+        })
     },
     stop: async () => {
       if (conversation) await request({ action: 'stop', conversationId: conversation.id })

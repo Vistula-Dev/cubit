@@ -62,7 +62,6 @@ export function externalTask(
     keptRoute: null,
     keptAssignment: assignment(task),
     touched: true,
-    archived: false,
     lastEvent: null,
     postedPRs: [],
     writeError: null,

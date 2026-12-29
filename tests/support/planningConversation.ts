@@ -13,6 +13,7 @@ export function planningConversation(workItem: {
     title: workItem.name,
     titleIsCustom: true,
     turns: [],
+    earlierAttempts: [],
     selectedTurnId: null,
     status: 'idle',
     error: null,

@@ -1,4 +1,4 @@
-export const menuNames = ['File', 'Edit', 'View', 'Go', 'Run', 'Terminal'] as const
+export const menuNames = ['File', 'Edit', 'View', 'Go', 'Run', 'Terminal', 'Window'] as const
 export type WorkbenchMenuName = (typeof menuNames)[number]
 
 interface CommandDefinition {

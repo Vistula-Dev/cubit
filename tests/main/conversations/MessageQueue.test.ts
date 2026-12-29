@@ -12,6 +12,7 @@ import type {
   AgentRuntimeProcess,
   RuntimeInput,
   StartedTurn,
+  OpenThreadRequest,
   StartTurnRequest
 } from '../../../src/main/providers/AgentRuntimeProcess.ts'
 import { unknownThreadContext } from '../../../src/main/conversations/CompactionPolicy.ts'
@@ -59,8 +60,8 @@ class FakeRuntimeProcess implements AgentRuntimeProcess {
     return () => this.listeners.delete(listener)
   }
 
-  async openThread(): Promise<{ id: string }> {
-    return { id: `thread-${++this.threadSeq}` }
+  async openThread({ threadId }: OpenThreadRequest): Promise<{ id: string }> {
+    return { id: threadId ?? `thread-${++this.threadSeq}` }
   }
 
   async startTurn(params: StartTurnRequest): Promise<StartedTurn> {
@@ -256,7 +257,9 @@ async function createHarness(options?: { maxConcurrentRuns?: number }): Promise<
 }
 
 function readPrompt(turn: RecordedTurn): string {
-  return turn.input.find((item) => item.type === 'text')?.text ?? ''
+  const text = turn.input.find((item) => item.type === 'text')?.text ?? ''
+  // Continuation recovery can prepend retained history when a new provider thread is needed.
+  return text.replace(/^This is a new session[\s\S]*?\n\nCurrent request:\n/, '')
 }
 
 test('queues two messages while active, holds both on Stop, and runs them once in order on Resume', async () => {
@@ -472,7 +475,7 @@ test('removing a queued message removes it before it can start', async () => {
       conversationId,
       messageId: q1Id
     })
-    assert.equal(removed.ok, true)
+    assert.ok(removed.ok, removed.ok ? undefined : removed.error)
     if (!removed.ok) return
     assert.deepEqual(
       removed.conversation.queuedMessages.map((m) => m.prompt),
@@ -1031,9 +1034,12 @@ test('removing a held head message unblocks and starts the next unheld queued me
       conversationId,
       messageId: q1Id
     })
-    assert.equal(removed.ok, true)
+    assert.ok(removed.ok, removed.ok ? undefined : removed.error)
     await waitFor(() => harness.runtime.startedTurns.length === 2)
-    assert.equal(readPrompt(harness.runtime.startedTurns[1]), 'Valid on other')
+    assert.match(
+      readPrompt(harness.runtime.startedTurns[1]),
+      /(?:^|\nCurrent request:\n)Valid on other$/
+    )
   } finally {
     await harness.cleanup()
   }

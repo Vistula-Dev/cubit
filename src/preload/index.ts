@@ -68,9 +68,15 @@ const api: AppApi = {
     request: (request) => ipcRenderer.invoke('workspace-tools:request', request)
   },
   workspace: {
-    open: (request) => ipcRenderer.invoke('workspace:open-window', request),
+    transfer: (request) => ipcRenderer.invoke('workspace:transfer', request),
+    confirmViews: (shown) => ipcRenderer.invoke('workspace:views-shown', shown),
+    onViewsUpdated: (listener) => listen('workspace:views-updated', listener),
     close: () => ipcRenderer.invoke('workspace:close-window'),
-    onCloseRequested: (listener) => listen('workspace:close-requested', () => listener())
+    list: () => ipcRenderer.invoke('workspace:list-windows'),
+    focus: (id) => ipcRenderer.invoke('workspace:focus-window', id),
+    reportViews: (report) => ipcRenderer.invoke('workspace:report-views', report),
+    onCloseRequested: (listener) => listen('workspace:close-requested', () => listener()),
+    onWindowsChanged: (listener) => listen('workspace:windows-changed', listener)
   },
   projects: {
     request: (request) => ipcRenderer.invoke('projects:request', request),

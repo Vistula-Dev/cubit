@@ -4,6 +4,7 @@ import {
   conversationRequestSchema,
   isConversationTurnActive,
   queueHoldMessages,
+  type ConversationEarlierAttemptRecord,
   type ConversationRecord,
   type ConversationReply,
   type ConversationRequest,
@@ -20,16 +21,27 @@ import { IdeaAgents } from './IdeaAgents.ts'
 import type { ConversationDependencies } from './ConversationDependencies.ts'
 import { ConversationDirectories } from './ConversationDirectories.ts'
 import { ConversationMethods } from './ConversationMethods.ts'
-import { recoverRecord, withoutProviderSession } from './conversationRecords.ts'
+import {
+  findConversationTurn,
+  recoverRecord,
+  withoutProviderSession
+} from './conversationRecords.ts'
 import { ConversationSessions } from './ConversationSessions.ts'
 import { ConversationTurns } from './ConversationTurns.ts'
 import { MessageQueue } from './MessageQueue.ts'
+import { removeContextFile } from './continuationRecords.ts'
 import { ModelTargets } from './ModelTargets.ts'
-import type { PendingPermission, RuntimeConversation } from './RuntimeConversation.ts'
+import type {
+  ConversationRewindCheck,
+  ConversationRewindOptions,
+  PendingPermission,
+  RuntimeConversation
+} from './RuntimeConversation.ts'
 import { publicSkills, SkillCatalog } from './skills/SkillCatalog.ts'
 import { SkillMethodError } from './skills/SkillMethodError.ts'
 import { SkillPresets, type PresetRequest } from './skills/SkillPresets.ts'
 import { describeBranches } from './turnBranch.ts'
+import { buildRetrySummary } from './retrySummary.ts'
 import { TurnDiffs } from './TurnDiffs.ts'
 import { ImplementationWorkflow } from './workflows/ImplementationWorkflow.ts'
 import { PlanningWorkflow } from './workflows/PlanningWorkflow.ts'
@@ -43,6 +55,7 @@ type RequestFor<A extends Action> = Extract<ConversationRequest, { action: A }>
 const executionActions: ReadonlySet<Action> = new Set([
   'startPlanning',
   'acceptPlan',
+  'retryPlanning',
   'retryImplementation',
   'restartMethod',
   'send',
@@ -60,6 +73,7 @@ const failureMessages: Partial<Record<Action, string>> = {
   listSkills: 'Skills could not be loaded.',
   readAttachment: 'Attachment is unavailable.',
   gitContext: 'Git branches are unavailable.',
+  retrySummary: 'Retry summary could not be loaded.',
   rename: 'Conversation could not be renamed.',
   delete: 'Conversation could not be deleted.',
   respondToPermission: 'Permission response could not be sent.',
@@ -316,6 +330,64 @@ export class ConversationService {
     return this.context.sessions.whileIdle(ids, busyMessage, operation)
   }
 
+  canRewind(
+    conversationId: string,
+    turnId: string,
+    options: Omit<ConversationRewindOptions, 'changing'> = {}
+  ): ConversationRewindCheck {
+    if (this.planning.isStarting(conversationId))
+      return { ok: false, reason: 'Cannot rewind while Planning is starting.' }
+    return this.context.sessions.canRewind(conversationId, turnId, options)
+  }
+
+  async rewind(
+    conversationId: string,
+    turnId: string,
+    options: Omit<ConversationRewindOptions, 'changing'> = {}
+  ): Promise<ConversationEarlierAttemptRecord | null> {
+    const check = this.canRewind(conversationId, turnId, options)
+    if (!check.ok) throw new UserFacingError(check.reason)
+    const { sessions, diffs } = this.context
+    const session = sessions.require(conversationId)
+    return sessions.change(
+      conversationId,
+      'Cannot rewind while the Conversation is changing.',
+      async () => {
+        await diffs.settled(conversationId)
+        return session.rewind(turnId, options)
+      }
+    )
+  }
+
+  canRestoreAttempt(
+    conversationId: string,
+    attemptId: string,
+    options: Omit<ConversationRewindOptions, 'changing'> = {}
+  ): ConversationRewindCheck {
+    if (this.planning.isStarting(conversationId))
+      return { ok: false, reason: 'Cannot restore an earlier attempt while Planning is starting.' }
+    return this.context.sessions.canRestoreAttempt(conversationId, attemptId, options)
+  }
+
+  async restoreAttempt(
+    conversationId: string,
+    attemptId: string,
+    options: Omit<ConversationRewindOptions, 'changing'> = {}
+  ): Promise<ConversationEarlierAttemptRecord[]> {
+    const check = this.canRestoreAttempt(conversationId, attemptId, options)
+    if (!check.ok) throw new UserFacingError(check.reason)
+    const { sessions, diffs } = this.context
+    const session = sessions.require(conversationId)
+    return sessions.change(
+      conversationId,
+      'Cannot restore an earlier attempt while the Conversation is changing.',
+      async () => {
+        await diffs.settled(conversationId)
+        return session.restoreAttempt(attemptId, options)
+      }
+    )
+  }
+
   /**
    * Saves a change of what idle Conversations work on. They are opened again without the provider
    * sessions that belong to their previous context.
@@ -323,15 +395,17 @@ export class ConversationService {
   async changeContext(
     ids: string[],
     busyMessage: string,
-    change: (state: PersistedAppState) => PersistedAppState
+    change: (state: PersistedAppState) => PersistedAppState,
+    retainHistory?: (state: PersistedAppState) => boolean
   ): Promise<void> {
     const { sessions, store } = this.context
     await sessions.whileIdle(ids, busyMessage, async () => {
       let reopened: ConversationRecord[] = []
       await store.update((state) => {
+        const keepHistory = retainHistory?.(state) ?? false
         const next = change(state)
         const conversations = next.conversations.map((record) =>
-          ids.includes(record.id) ? withoutProviderSession(record) : record
+          ids.includes(record.id) ? withoutProviderSession(record, keepHistory) : record
         )
         reopened = conversations.filter(({ id }) => ids.includes(id))
         return { ...next, conversations }
@@ -372,6 +446,8 @@ export class ConversationService {
         return this.readAttachment(request)
       case 'gitContext':
         return this.gitContext(request)
+      case 'retrySummary':
+        return this.retrySummary(request)
       case 'startPlanning':
         return this.planning.start(request)
       case 'promote':
@@ -382,8 +458,10 @@ export class ConversationService {
           request.proposalId,
           request.target
         )
+      case 'retryPlanning':
+        return this.planning.retry(request.conversationId, request.expectedTurnId)
       case 'retryImplementation':
-        return this.implementation.retry(request.conversationId)
+        return this.implementation.retry(request.conversationId, request.expectedTurnId)
       case 'implementationChanges':
         return this.implementation.changes(request.conversationId)
       case 'implementationStatus':
@@ -402,14 +480,17 @@ export class ConversationService {
         return this.implementation.applyReviewChanges(request.conversationId, request.prompt)
       case 'generateReviewChanges':
         return this.review.generateChanges(request.conversationId)
+      case 'cancelReviewChanges':
+        this.review.cancelChanges(request.conversationId)
+        return { ok: true }
       case 'finalizeReview':
         return this.review.finalize(request.conversationId, 'pullRequest')
       case 'completeReview':
         return this.review.finalize(request.conversationId, 'merge')
       case 'retryReview':
-        return this.review.retry(request.conversationId)
+        return this.review.retry(request.conversationId, request.expectedTurnId)
       case 'restartMethod':
-        return this.restartMethod(request.conversationId)
+        return this.restartMethod(request.conversationId, request.expectedTurnId)
       case 'send':
         return this.turns.send(request, (session, sendRequest) =>
           this.queue.enqueue(session, sendRequest)
@@ -474,6 +555,8 @@ export class ConversationService {
     >([])
 
     for (const record of state.conversations) {
+      if (isConversationTurnActive(record.turns.at(-1)))
+        await removeContextFile(record.id).catch(reportUnexpectedError)
       if (isOrphan(record)) {
         orphanIds.add(record.id)
         continue
@@ -614,10 +697,8 @@ export class ConversationService {
     index
   }: RequestFor<'readAttachment'>): Promise<ConversationReply<'readAttachment'>> {
     const { sessions, dependencies } = this.context
-    const turn = sessions
-      .get(conversationId)
-      ?.projection()
-      .turns.find(({ id }) => id === turnId)
+    const conversation = sessions.get(conversationId)?.projection()
+    const turn = conversation ? findConversationTurn(conversation, turnId) : undefined
     const name = turn?.attachmentNames[index]
     if (!name) throw new UserFacingError('Attachment is unavailable.')
     const data = await dependencies.persistence.readAttachment(conversationId, turnId, index)
@@ -640,13 +721,29 @@ export class ConversationService {
     return { ok: true, gitContext: await describeBranches(cwd, item) }
   }
 
-  private async restartMethod(conversationId: string): Promise<OpenConversationReply> {
+  private async retrySummary(
+    request: RequestFor<'retrySummary'>
+  ): Promise<ConversationReply<'retrySummary'>> {
+    const session = this.context.sessions.require(request.conversationId)
+    return {
+      ok: true,
+      summary: await buildRetrySummary(this.context, session, request.mode, this.isBusy(session))
+    }
+  }
+
+  private async restartMethod(
+    conversationId: string,
+    expectedTurnId?: string | null
+  ): Promise<OpenConversationReply> {
     const { sessions, diffs } = this.context
     const busyMessage = 'Wait for the current Turn before restarting its method.'
     const session = sessions.get(conversationId)
     if (!session || this.isBusy(session)) throw new SkillMethodError(busyMessage)
     return sessions.change(conversationId, busyMessage, async () => {
       await diffs.settled(conversationId)
+      const currentTurnId = session.projection().turns.at(-1)?.id ?? null
+      if (expectedTurnId !== undefined && currentTurnId !== expectedTurnId)
+        throw new SkillMethodError('This step already changed in another window.')
       const { workItemId, purpose } = session.projection()
       if (!workItemId) throw new SkillMethodError('Only Work Item methods can be restarted here.')
       await this.savedVersions.settled(workItemId)

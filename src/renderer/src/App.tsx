@@ -23,6 +23,7 @@ import {
   type Workbench
 } from './app/useWorkbench'
 import { useEntityCommands } from './app/useEntityCommands'
+import { useReportWindowViews } from './app/useWindowList'
 import { useTabCommands } from './components/workbench/useTabCommands'
 import { useWorkbenchTabKeyboard } from './components/workbench/useWorkbenchTabKeyboard'
 import { WorkbenchLayout } from './app/WorkbenchLayout'
@@ -30,6 +31,7 @@ import { WorkbenchEditors } from './components/workbench/WorkbenchEditors'
 import { WorkbenchNavigation } from './app/WorkbenchNavigation'
 import { workbenchSupportingSections } from './app/workbenchSupportingSections'
 import { WorkbenchTabContent } from './app/WorkbenchTabContent'
+import { TransferNotices } from './components/workbench/TransferNotice'
 import { UnsavedTabModal } from './components/workbench/UnsavedTabModal'
 import { GitHubProjectSync } from './integrations/github/GitHubProjectSync'
 import { TaskSourceNotices } from './integrations/taskSources/TaskSourceNotices'
@@ -159,6 +161,7 @@ function TabLayout({
     >
       {ready && (
         <WorkbenchEditors
+          key={workbench.viewsRevision}
           tabs={tabs}
           title={(entry) => tabTitle(entry, workbench)}
           iconColor={(entry) => tabIconColor(entry, workbench)}
@@ -185,6 +188,7 @@ function WorkbenchNotices({ workbench }: { workbench: Workbench }): React.JSX.El
         message={workbench.projects.error ?? workbench.conversations.error ?? workbench.tabs.error}
         dismissLabel="Dismiss workbench error"
       />
+      <TransferNotices tabs={workbench.tabs} title={(tab) => tabTitle(tab, workbench)} />
       <TaskSourceContext.Provider value="clickup">
         <TaskSourceNotices />
       </TaskSourceContext.Provider>
@@ -203,6 +207,7 @@ export default function App(): React.JSX.Element {
   useWorkbenchTabKeyboard(tabs)
   useTabCommands(tabs)
   useEntityCommands(workbench, openNewProject)
+  useReportWindowViews(workbench)
   const latest = useRef({ conversations, tabs })
   useLayoutEffect(() => {
     latest.current = { conversations, tabs }

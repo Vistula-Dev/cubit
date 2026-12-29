@@ -1,9 +1,9 @@
 import { ActionIcon, Tooltip } from '@mantine/core'
 import { PaperPlaneTiltIcon, StopIcon } from '@phosphor-icons/react'
-import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { isMac } from '../../../utils/platform'
 import { stopShortcutLabel } from '../../workbench/workbenchCommandDefinitions'
-import { isWithinSwapGuard, type DraftPresence } from './sendButtonGuard'
+import { BUTTON_SWAP_GUARD_MS, type DraftPresence } from './sendButtonGuard'
 
 function sendButtonLabels(
   showStop: boolean,
@@ -39,15 +39,14 @@ export function SendButton({
   const hasText = useSyncExternalStore(draftPresence.subscribe, draftPresence.getSnapshot)
   const hasContent = hasText || hasFiles
   const showStop = active && !hasContent
-  const previousShowStop = useRef(showStop)
-  const swappedAt = useRef(-Infinity)
+  const [guard, setGuard] = useState({ showStop, active: false })
+  if (guard.showStop !== showStop) setGuard({ showStop, active: true })
 
-  useLayoutEffect(() => {
-    if (previousShowStop.current !== showStop) {
-      previousShowStop.current = showStop
-      swappedAt.current = performance.now()
-    }
-  }, [showStop])
+  useEffect(() => {
+    if (!guard.active) return
+    const timeout = setTimeout(() => setGuard({ showStop, active: false }), BUTTON_SWAP_GUARD_MS)
+    return () => clearTimeout(timeout)
+  }, [guard, showStop])
 
   const { ariaLabel, tooltip } = sendButtonLabels(showStop, active, sending)
 
@@ -56,11 +55,8 @@ export function SendButton({
       <ActionIcon
         aria-label={ariaLabel}
         className="!rounded-full !bg-foreground !text-background disabled:!opacity-50"
-        disabled={!showStop && (disabled || !hasContent)}
-        onClick={() => {
-          if (isWithinSwapGuard(swappedAt.current, performance.now())) return
-          void (showStop ? onStop() : onSend())
-        }}
+        disabled={guard.active || (!showStop && (disabled || !hasContent))}
+        onClick={() => void (showStop ? onStop() : onSend())}
         radius="xl"
         size="lg"
       >

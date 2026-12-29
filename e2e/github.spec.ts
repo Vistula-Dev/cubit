@@ -4,6 +4,7 @@ import { expect, type Locator } from '@playwright/test'
 import type {
   GitHubBranchPublicationStatus,
   GitHubPullRequest,
+  GitHubPullRequestRequirements,
   GitHubRequest
 } from '../src/shared/integrations/github/contracts'
 import type { TerminalRequest } from '../src/shared/terminal'
@@ -1408,4 +1409,219 @@ test('GitHub settings explain missing and signed-out CLI setup without applicati
   await signIn.locator('textarea').press('Enter')
   await expect(settings.getByText('@octocat', { exact: true })).toBeVisible()
   await expect(signIn).toHaveCount(0)
+})
+
+test('open pull requests list GitHub requirements and optional checks separately without blocking manual merge', async () => {
+  await app!.evaluate(({ ipcMain }) => {
+    const pr: GitHubPullRequest = {
+      number: 42,
+      title: 'Requirements display',
+      body: 'Pull request description follows the GitHub checks.',
+      url: 'https://github.com/octocat/repo/pull/42',
+      state: 'open',
+      draft: false,
+      headBranch: 'cubit/requirements',
+      baseBranch: 'dev',
+      headCommit: 'a'.repeat(40),
+      mergeState: 'blocked',
+      autoMerge: false,
+      syncedAt: new Date().toISOString()
+    }
+    const fixture: { pr: GitHubPullRequest; requirements: GitHubPullRequestRequirements } = {
+      pr,
+      requirements: {
+        status: 'available',
+        required: [
+          { name: 'ci/types', result: 'passed', url: null },
+          {
+            name: 'ci/build',
+            result: 'running',
+            url: 'https://github.com/octocat/repo/runs/1'
+          }
+        ],
+        optional: [
+          { name: 'ci/format', result: 'passed', url: null },
+          {
+            name: 'ci/lint',
+            result: 'failed',
+            url: 'https://github.com/octocat/repo/runs/2'
+          }
+        ],
+        approvals: { missing: 1, changesRequested: false },
+        conflicts: false,
+        checksUrl: 'https://github.com/octocat/repo/pull/42/checks'
+      }
+    }
+    ;(globalThis as unknown as { requirementsFixture: typeof fixture }).requirementsFixture =
+      fixture
+    ipcMain.removeHandler('integrations:github')
+    ipcMain.handle('integrations:github', (_event, request: GitHubRequest) => {
+      switch (request.action) {
+        case 'syncWorkItem':
+          return {
+            ok: true,
+            connected: true,
+            branch: pr.headBranch,
+            pullRequest: pr,
+            ...(pr.state === 'open'
+              ? {
+                  merge: {
+                    methods: ['squash'],
+                    autoMergeAllowed: true,
+                    defaultMethod: 'squash',
+                    reviewedCommit: pr.headCommit
+                  },
+                  requirements: fixture.requirements
+                }
+              : {})
+          }
+        case 'mergePullRequest':
+          pr.state = 'merged'
+          return { ok: true, pullRequest: pr, message: 'Pull request merged.' }
+        default:
+          return { ok: false, error: 'Not part of this test.' }
+      }
+    })
+  })
+  await createWorkItem('GitHub requirements')
+  const workItemSummary = page
+    .getByRole('main')
+    .getByRole('region', { name: 'Work Item GitHub', exact: true })
+  await expect(
+    workItemSummary.getByRole('group', { name: 'Required checks', exact: true })
+  ).toHaveCount(0)
+  await workItemSummary.getByRole('button', { name: 'Open details', exact: true }).click()
+  const panel = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
+  const summary = panel.getByRole('region', { name: 'Work Item GitHub', exact: true })
+  const required = summary.getByRole('group', { name: 'Required checks', exact: true })
+  const optional = summary.getByRole('group', { name: 'Optional checks', exact: true })
+  await expect(summary).toContainText('1 approval missing')
+  await expect(required.locator('summary')).toContainText('1 running')
+  await expect(optional.locator('summary')).toContainText('1 failed')
+  await expect(required).toHaveJSProperty('open', false)
+  await expect(optional).toHaveJSProperty('open', false)
+  await expect(required.getByRole('link', { name: 'ci/build', exact: true })).not.toBeVisible()
+  await expect(
+    required.getByRole('img', { name: '1 passed, 1 running, 0 failed', exact: true })
+  ).toBeVisible()
+  await expect(
+    optional.getByRole('img', { name: '1 passed, 0 running, 1 failed', exact: true })
+  ).toBeVisible()
+  const header = await summary
+    .getByRole('heading', { name: 'Requirements display (#42)', exact: true })
+    .boundingBox()
+  const requirements = await summary
+    .getByRole('region', { name: 'GitHub requirements', exact: true })
+    .boundingBox()
+  const description = await summary
+    .getByText('Pull request description follows the GitHub checks.', { exact: true })
+    .boundingBox()
+  expect(header!.y + header!.height).toBeLessThan(requirements!.y)
+  expect(requirements!.y + requirements!.height).toBeLessThan(description!.y)
+  await panel.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'github-checks-collapsed.png')
+  })
+  await required.locator('summary').click()
+  await optional.locator('summary').click()
+  await expect(required.getByRole('link', { name: 'ci/build', exact: true })).toBeVisible()
+  await required.getByRole('img', { name: 'Running', exact: true }).hover()
+  await expect(page.getByRole('tooltip')).toHaveText('Running')
+  await page.mouse.move(0, 0)
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
+  await required.locator('summary').focus()
+  await page.keyboard.press('Tab')
+  await expect(required.getByRole('img', { name: 'Passed', exact: true })).toBeFocused()
+  await expect(page.getByRole('tooltip')).toHaveText('Passed')
+  await required.getByRole('img', { name: 'Passed', exact: true }).blur()
+  await page.mouse.move(0, 0)
+  await expect(required).not.toContainText('ci/lint')
+  await expect(optional).toContainText('ci/lint')
+  await expect(optional).not.toContainText('ci/build')
+  const allChecks = summary.getByRole('link', { name: 'View all checks', exact: true })
+  await expect(allChecks).toHaveAttribute('href', 'https://github.com/octocat/repo/pull/42/checks')
+  const optionalBox = await optional.boundingBox()
+  const allChecksBox = await allChecks.boundingBox()
+  expect(allChecksBox!.y).toBeGreaterThanOrEqual(optionalBox!.y + optionalBox!.height)
+  const checkLink = required.getByRole('link', { name: 'ci/build', exact: true })
+  const checkNameBox = await checkLink.locator('span').boundingBox()
+  const externalIconBox = await checkLink.locator('svg').boundingBox()
+  const statusBox = await required.getByRole('img', { name: 'Running', exact: true }).boundingBox()
+  const textCenter = checkNameBox!.y + checkNameBox!.height / 2
+  expect(
+    Math.abs(externalIconBox!.y + externalIconBox!.height / 2 - textCenter)
+  ).toBeLessThanOrEqual(1)
+  expect(Math.abs(statusBox!.y + statusBox!.height / 2 - textCenter)).toBeLessThanOrEqual(1)
+  await panel.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'github-checks-expanded.png')
+  })
+
+  await app!.evaluate(() => {
+    const fixture = (
+      globalThis as unknown as {
+        requirementsFixture: {
+          pr: GitHubPullRequest
+          requirements: GitHubPullRequestRequirements
+        }
+      }
+    ).requirementsFixture
+    fixture.requirements = { status: 'unavailable' }
+  })
+  await summary.getByRole('button', { name: 'Refresh PR status', exact: true }).click()
+  await expect(summary).toContainText('GitHub has not said what is missing')
+  await expect(summary.getByRole('link', { name: 'View on GitHub', exact: true })).toHaveAttribute(
+    'href',
+    'https://github.com/octocat/repo/pull/42'
+  )
+
+  await app!.evaluate(() => {
+    const fixture = (
+      globalThis as unknown as {
+        requirementsFixture: {
+          pr: GitHubPullRequest
+          requirements: GitHubPullRequestRequirements
+        }
+      }
+    ).requirementsFixture
+    fixture.pr.mergeState = 'unstable'
+    fixture.requirements = {
+      status: 'available',
+      required: [],
+      optional: [
+        { name: 'ci/lint', result: 'failed', url: 'https://github.com/octocat/repo/runs/2' },
+        { name: 'ci/perf', result: 'running', url: 'https://github.com/octocat/repo/runs/3' }
+      ],
+      approvals: { missing: 0, changesRequested: false },
+      conflicts: false,
+      checksUrl: 'https://github.com/octocat/repo/pull/42/checks'
+    }
+  })
+  await summary.getByRole('button', { name: 'Refresh PR status', exact: true }).click()
+  await expect(required).toHaveCount(0)
+  await expect(optional.locator('summary')).toContainText('1 running, 1 failed')
+  await expect(summary.getByRole('button', { name: 'Squash and merge', exact: true })).toBeEnabled()
+
+  await app!.evaluate(() => {
+    const fixture = (
+      globalThis as unknown as {
+        requirementsFixture: {
+          pr: GitHubPullRequest
+          requirements: GitHubPullRequestRequirements
+        }
+      }
+    ).requirementsFixture
+    fixture.pr.mergeState = 'clean'
+    fixture.requirements = {
+      status: 'available',
+      required: [{ name: 'ci/build', result: 'passed', url: null }],
+      optional: [{ name: 'ci/lint', result: 'passed', url: null }],
+      approvals: { missing: 0, changesRequested: false },
+      conflicts: false,
+      checksUrl: null
+    }
+  })
+  await summary.getByRole('button', { name: 'Refresh PR status', exact: true }).click()
+  await expect(required.locator('summary')).toContainText('All passed')
+  await expect(optional.locator('summary')).toContainText('All passed')
+  await expect(summary).toContainText('All GitHub requirements satisfied')
+  await expect(summary.getByRole('button', { name: 'Squash and merge', exact: true })).toBeEnabled()
 })

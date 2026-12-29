@@ -226,6 +226,8 @@ export class MessageQueue {
     try {
       const check = await this.host.validateBeforeStart(session, head, options ?? {})
       if (!check.ok) {
+        // Once the hold is visible, the user must be able to remove the message.
+        this.startingIds.delete(head.id)
         await session.holdQueuedMessages(check.reason, check.detail, {
           messageId: head.id,
           overwrite: true

@@ -1,3 +1,4 @@
+import { trackWorkItemOperation } from '../../workItems/workItemCommands.ts'
 import { z } from 'zod'
 import { isConversationTurnActive } from '../../../shared/conversations.ts'
 import type {
@@ -32,6 +33,7 @@ import {
   type PullRequestSummaryInput
 } from './pullRequestDescription.ts'
 import type { ItemRequest, PullRequestLinks, WorkItemContext } from './PullRequestLinks.ts'
+import type { PullRequestRequirements } from './PullRequestRequirements.ts'
 
 export interface PullRequestOptions {
   workspace: GitHubWorkspace
@@ -58,6 +60,7 @@ export class GitHubPullRequests {
   private readonly connection: GitHubConnection
   private readonly links: PullRequestLinks
   private readonly merging: GitHubMerging
+  private readonly requirements: PullRequestRequirements
   private readonly projects: ProjectService
   private readonly options: PullRequestOptions
   private readonly summaryCache = new Map<
@@ -71,6 +74,7 @@ export class GitHubPullRequests {
     connection: GitHubConnection,
     links: PullRequestLinks,
     merging: GitHubMerging,
+    requirements: PullRequestRequirements,
     projects: ProjectService,
     options: PullRequestOptions
   ) {
@@ -79,6 +83,7 @@ export class GitHubPullRequests {
     this.connection = connection
     this.links = links
     this.merging = merging
+    this.requirements = requirements
     this.projects = projects
     this.options = options
   }
@@ -150,20 +155,22 @@ export class GitHubPullRequests {
       if (!number) return { ok: true, connected: true, branch, pullRequest: null }
       const pr = await this.links.read(binding, branch, number)
       const pullRequest = await this.links.save(request, binding, pr)
+      if (pullRequest.state !== 'open') return { ok: true, connected: true, branch, pullRequest }
+      const [mergeOptions, requirements] = await Promise.all([
+        this.connection.mergeOptions(binding),
+        this.requirements.read(binding, pullRequest.number)
+      ])
       return {
         ok: true,
         connected: true,
         branch,
         pullRequest,
-        ...(pullRequest.state === 'open'
-          ? {
-              merge: {
-                ...(await this.connection.mergeOptions(binding)),
-                defaultMethod: binding.mergeMethod,
-                reviewedCommit: reviewEvidence(item, state.conversations).reviewedCommit
-              }
-            }
-          : {})
+        merge: {
+          ...mergeOptions,
+          defaultMethod: binding.mergeMethod,
+          reviewedCommit: reviewEvidence(item, state.conversations).reviewedCommit
+        },
+        requirements
       }
     } catch (error) {
       return {
@@ -349,7 +356,9 @@ export class GitHubPullRequests {
   async publish(
     request: Extract<GitHubPullRequestRequest, { action: 'publish' }>
   ): Promise<GitHubReply<'publish'>> {
-    return this.pushBranch(request, await this.approvedBinding(request))
+    return trackWorkItemOperation(request.workItemId, async () =>
+      this.pushBranch(request, await this.approvedBinding(request))
+    )
   }
 
   async create(

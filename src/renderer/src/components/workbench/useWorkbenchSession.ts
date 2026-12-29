@@ -10,12 +10,12 @@ export function workbenchSessionId(): string {
   return match?.[1] ?? 'current'
 }
 
-export async function saveWorkbenchSession(id: string, session: WorkbenchSession): Promise<void> {
+async function changeSessions(change: (sessions: IDBObjectStore) => void): Promise<void> {
   const database = await openWorkbenchDatabase()
   try {
     await new Promise<void>((resolve, reject) => {
       const transaction = database.transaction('session', 'readwrite')
-      transaction.objectStore('session').put(session, id)
+      change(transaction.objectStore('session'))
       transaction.oncomplete = () => resolve()
       transaction.onerror = () =>
         reject(new Error('Could not save the workspace. Keep the original view open and retry.'))
@@ -24,6 +24,14 @@ export async function saveWorkbenchSession(id: string, session: WorkbenchSession
   } finally {
     database.close()
   }
+}
+
+export function saveWorkbenchSession(id: string, session: WorkbenchSession): Promise<void> {
+  return changeSessions((sessions) => sessions.put(session, id))
+}
+
+export function deleteWorkbenchSession(id: string): Promise<void> {
+  return changeSessions((sessions) => sessions.delete(id))
 }
 
 export function useWorkbenchSession(): {

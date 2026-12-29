@@ -17,11 +17,11 @@ const threadDirectories = new Map<string, string>()
 const waiting = new Map<string | number, FakeTurn>()
 let started = 0
 /** What an ordinary Turn answers with, so tests can check the thread it ran in. */
-let threadContext = ''
+let threadContext = {}
 
 function rememberThread(id: string, { cwd, developerInstructions }: FakeThreadParams): void {
   threadDirectories.set(id, cwd)
-  threadContext = JSON.stringify({ cwd, instructions: developerInstructions })
+  threadContext = { cwd, instructions: developerInstructions }
 }
 
 function projectDefaultsReply(evidence: IdeaEvidence, prompt: string): string {
@@ -90,7 +90,7 @@ function reply(turn: FakeTurn): string | null {
       })
     )
   const discoveries = evidenceFor(promptTasks.discoveries, prompt)
-  return discoveries ? discoveriesReply(discoveries) : threadContext
+  return discoveries ? discoveriesReply(discoveries) : JSON.stringify({ ...threadContext, prompt })
 }
 
 serveFakeCodex({

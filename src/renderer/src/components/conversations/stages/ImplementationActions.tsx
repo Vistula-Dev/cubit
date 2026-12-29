@@ -18,7 +18,7 @@ import {
   type ConversationSummary
 } from '../../../../../shared/conversations'
 import { ConversationActionGroup } from './ConversationActionGroup'
-import { RetryConversationButton } from './ImplementationPlans'
+import { RetrySummary } from './RetrySummary'
 import { buttonClass } from '../../controlClasses'
 
 interface ImplementationActionsProps {
@@ -66,7 +66,7 @@ function useImplementationActions(
   changes: ImplementationChanges | null
   finish: (target?: ConversationModelTarget) => Promise<boolean>
   saveVersion: () => Promise<void>
-  resume: () => Promise<void>
+  resume: (expectedTurnId?: string | null) => Promise<void>
   review: ConversationSummary | undefined
 } {
   const openConversation = useOpenConversation()
@@ -113,8 +113,15 @@ function useImplementationActions(
       if (reply.notSaved)
         onError(reply.output ? `${reply.notSaved}\n${reply.output}` : reply.notSaved)
     },
-    resume: async () => {
-      if (await action.run({ action: 'retryImplementation', conversationId })) clear()
+    resume: async (expectedTurnId) => {
+      if (
+        await action.run({
+          action: 'retryImplementation',
+          conversationId,
+          ...(expectedTurnId === undefined ? {} : { expectedTurnId })
+        })
+      )
+        clear()
     },
     review
   }
@@ -240,8 +247,16 @@ export function ImplementationActions(props: ImplementationActionsProps): React.
   return (
     <Stack align="center" gap="xs" className="py-2">
       <ImplementationButtons {...props} controls={controls} canSaveVersion={canSaveVersion} />
-      {!controls.active && !props.modelBlocked && controls.changes && interruptedOrFailed && (
-        <RetryConversationButton label="Retry" disabled={controls.busy} retry={controls.resume} />
+      {!controls.active && interruptedOrFailed && (
+        <RetrySummary
+          conversation={props.conversation}
+          mode="resume"
+          actionLabel="Resume"
+          disabled={controls.busy}
+          modelBlocked={props.modelBlocked}
+          registerRetryCommand
+          onRun={controls.resume}
+        />
       )}
       {controls.changesError && (
         <Text role="alert" className="text-danger">

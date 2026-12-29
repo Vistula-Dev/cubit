@@ -20,8 +20,8 @@ import {
   getWorkItemLifecycle,
   type WorkItemLifecycle
 } from '../../../shared/workItems/workItemLifecycle.ts'
-import { isConversationTurnActive } from '../../../shared/conversations.ts'
-import { isPlanningEstimatePending } from '../../../shared/workItems/planning.ts'
+import { assertCanArchive, restoreItem } from '../../workItems/workItemCommands.ts'
+
 import type { PersistenceService, PersistedAppState } from '../../persistence/PersistenceService.ts'
 import { SavedState } from '../../persistence/SavedState.ts'
 import { assignment, bindingCovers, isLinkedTo, type LinkedItem } from './externalTask.ts'
@@ -66,10 +66,13 @@ interface StageUpdate {
   newPR: string | null
 }
 
-function acceptsUpdates({ externalTask: task }: LinkedItem, accountId: number): boolean {
+function acceptsUpdates(
+  { externalTask: task, archivedAt }: LinkedItem,
+  accountId: number
+): boolean {
   return (
     task.accountId === accountId &&
-    !task.archived &&
+    !archivedAt &&
     !task.pendingEdit &&
     !task.notice &&
     !['unavailable', 'conflict'].includes(task.availability)
@@ -190,6 +193,7 @@ export class TaskSourceService {
         projectId: item.projectId,
         name: item.name,
         description: item.externalTask.confirmedDescription ?? item.description,
+        archivedAt: item.archivedAt,
         task: item.externalTask
       })),
       publications: state.workItems.flatMap((item) =>
@@ -398,12 +402,11 @@ export class TaskSourceService {
           `Reconnect this task’s original ${this.source.label} account, Project, and List first.`
         )
       const task = await this.client.task(item.externalTask.id)
-      await this.updateItem(item.id, (current) => ({
-        ...current,
+      await this.updateItem(item.id, (current, state) => ({
+        ...restoreItem(current, state),
         externalTask: {
           ...current.externalTask,
           notice: null,
-          archived: false,
           availability: task.assignees.some(({ id }) => id === account.id)
             ? 'assigned'
             : 'unassigned',
@@ -412,21 +415,11 @@ export class TaskSourceService {
       }))
     } else {
       await this.updateItem(item.id, (current, state) => {
-        if (
-          isPlanningEstimatePending(current) ||
-          [...current.implementationRuns, ...current.reviewRuns].some(
-            ({ status }) => status === 'active' || status === 'starting'
-          ) ||
-          state.conversations.some(
-            (conversation) =>
-              conversation.workItemId === current.id &&
-              isConversationTurnActive(conversation.turns.at(-1))
-          )
-        )
-          throw new TaskSourceError('Stop the active agent before archiving this Work Item.')
+        assertCanArchive(current, state)
         return {
           ...current,
-          externalTask: { ...current.externalTask, archived: true, notice: null }
+          archivedAt: new Date().toISOString(),
+          externalTask: { ...current.externalTask, notice: null }
         }
       })
     }
@@ -587,7 +580,7 @@ export class TaskSourceService {
         'Reconnect the original account and List before changing this task.'
       )
     if (
-      item.externalTask.archived ||
+      item.archivedAt ||
       item.externalTask.notice ||
       ['unavailable', 'conflict'].includes(item.externalTask.availability)
     )
@@ -624,7 +617,7 @@ export class TaskSourceService {
   }
   private async markUnavailable(id: string): Promise<void> {
     await this.updateItem(id, (item) =>
-      unavailable(item, item.externalTask.archived ? null : this.unavailableNotice)
+      unavailable(item, item.archivedAt ? null : this.unavailableNotice)
     )
   }
   refresh(scope: RefreshScope = {}): Promise<void> {
@@ -709,9 +702,9 @@ export class TaskSourceService {
     const items = state.workItems
       .filter(this.linked)
       .filter(
-        ({ externalTask, projectId: owner }) =>
+        ({ externalTask, projectId: owner, archivedAt }) =>
           externalTask.accountId === accountId &&
-          !externalTask.archived &&
+          !archivedAt &&
           (!projectId || owner === projectId) &&
           bindingCovers(this.binding(state, owner), externalTask)
       )
