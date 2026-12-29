@@ -113,10 +113,13 @@ export class FakeTurn {
     this.completeItem({ type: 'agentMessage', id: 'answer', text, ...fields })
   }
 
-  finish(status: 'completed' | 'failed' | 'interrupted' = 'completed'): void {
+  finish(status: 'completed' | 'failed' | 'interrupted' = 'completed', message?: string): void {
     send({
       method: 'turn/completed',
-      params: { threadId: this.params.threadId, turn: { id: this.id, status } }
+      params: {
+        threadId: this.params.threadId,
+        turn: { id: this.id, status, error: message ? { message } : null }
+      }
     })
   }
 }
