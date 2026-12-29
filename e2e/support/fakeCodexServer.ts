@@ -135,7 +135,11 @@ function reply(prompt: string): string {
   // The fence stays open, as it does while a code block is still streaming.
   if (prompt === 'CODE_BLOCK MENU_WAIT')
     return `Run \`npm test\`:\n\n\`\`\`ts\n${codeBlockSource}\n`
-  if (prompt.startsWith('PLAN_RESPONSE:')) return prompt.slice('PLAN_RESPONSE:'.length)
+  // A new session receives the retained records ahead of the request.
+  const request = prompt.startsWith('This is a new session for an existing Conversation.')
+    ? prompt.replace(/^[\s\S]*?\n\nCurrent request:\n/, '')
+    : prompt
+  if (request.startsWith('PLAN_RESPONSE:')) return request.slice('PLAN_RESPONSE:'.length)
   if (prompt.startsWith(promptTasks.commitMessage)) return 'Implement the scoped change'
   const generated = ideaReply(prompt)
   if (generated) return generated

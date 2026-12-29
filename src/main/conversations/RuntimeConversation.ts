@@ -42,6 +42,7 @@ import { ActiveTurn, type PreparedAttachments, type PreparedTurnDispatch } from 
 import {
   buildCapacitySnapshot,
   classifyTurnError,
+  isLostSessionError,
   continuationDecision,
   ContinuationRequiredError,
   createContinuationRequirement,
@@ -55,7 +56,12 @@ import {
   type PreDispatchDecision,
   type TurnFailureKind
 } from './CompactionPolicy.ts'
-import { handoffPrompt, removeContextFile, writeContextFile } from './continuationRecords.ts'
+import {
+  continuationTurns,
+  handoffPrompt,
+  removeContextFile,
+  writeContextFile
+} from './continuationRecords.ts'
 import { mergeCitations } from './mergeCitations.ts'
 import { stringifyDetail } from './describeActivityItem.ts'
 import { SessionCompactionCoordinator } from './SessionCompactionCoordinator.ts'
@@ -357,7 +363,7 @@ export class RuntimeConversation {
       typeof options.process.rewindThread === 'function' &&
       this.record.provider.threadId &&
       // A session that works from a handoff does not hold the Turns one to one.
-      !this.record.provider.handoff
+      this.record.provider.replayHistory === undefined
     )
     return {
       ok: true,
@@ -651,7 +657,7 @@ export class RuntimeConversation {
       turn.record.startsContext = true
       this.record.provider = { threadId: null, turnId: null }
       this.clearWatcher(true)
-    } else if (!this.record.provider.threadId || this.record.provider.handoff === 'pending')
+    } else if (!this.record.provider.threadId || this.record.provider.replayHistory === true)
       // A session that never confirmed its handoff may know nothing, so another one starts.
       this.replaceSession()
     if (this.permissionRunId !== run?.id) this.runPermissions.clear()
@@ -694,14 +700,15 @@ export class RuntimeConversation {
   /** The earlier Turns that the current session may know. */
   private retainedTurns(): ConversationTurnRecord[] {
     const { turns } = this.record
-    const start = turns.findLastIndex(({ startsContext }) => startsContext)
-    return turns.slice(Math.max(start, 0), -1)
+    const run = turns.at(-1)?.runId
+    const retained = continuationTurns(turns).slice(0, -1)
+    return run ? retained.filter(({ runId }) => run === runId) : retained
   }
 
   /** Leaves the provider session. The next one receives the retained records, also after a restart. */
   private replaceSession(): void {
     this.record.provider.threadId = null
-    this.record.provider.handoff = this.retainedTurns().length ? 'pending' : undefined
+    this.record.provider.replayHistory = this.retainedTurns().length ? true : undefined
     this.coordinator.resetSession()
   }
 
@@ -788,15 +795,7 @@ export class RuntimeConversation {
           error instanceof DispatchValidationError
         )
           throw error
-        // A session is only lost if a working runtime cannot resume it.
-        const kind = classifyTurnError(error)
-        if (
-          resuming &&
-          (resuming.running || attempt > 0) &&
-          kind !== 'authentication' &&
-          kind !== 'quota'
-        )
-          this.replaceSession()
+        if (resuming?.running && isLostSessionError(error)) this.replaceSession()
         else if (attempt > 0) throw error
       }
     }
@@ -860,10 +859,10 @@ export class RuntimeConversation {
         attachments: request.attachments ?? [],
         attachmentPathListing: listing
       })
-    const { handoff: handoffStatus } = this.record.provider
+    const { replayHistory } = this.record.provider
     let prompt = current
     let handoff: PreparedTurnDispatch['handoff']
-    if (handoffStatus === 'pending') {
+    if (replayHistory === true) {
       const { effectiveTokens, reservedOutputTokens, usedTokens, pendingTokens } =
         buildCapacitySnapshot(
           context,
@@ -885,9 +884,13 @@ export class RuntimeConversation {
         revision: handoff.revision
       })
     }
-    if (handoffStatus || request.evidence) {
+    if (replayHistory !== undefined || request.evidence) {
       turn.hasContextFile = true
-      await writeContextFile(this.id, handoffStatus ? this.retainedTurns() : [], request.evidence)
+      await writeContextFile(
+        this.id,
+        replayHistory === undefined ? [] : this.retainedTurns(),
+        request.evidence
+      )
     }
     const input: RuntimeInput[] = [
       ...skills.map(({ name, path }) => ({ type: 'skill' as const, name, path })),
@@ -936,7 +939,8 @@ export class RuntimeConversation {
       throw new ContinuationRequiredError(
         this.setContinuation(turn, state, decision.reason, decision.capacity, decision.detail)
       )
-    if (waited) await revalidate(request)
+    if (waited) await request.validateMethod?.()
+    await request.validateContext?.()
     if (state.handoff && state.handoff.revision !== (await repositoryRevision(request.cwd)))
       throw new DispatchValidationError('The repository changed before the Turn could start.')
     this.assertValid(
@@ -965,11 +969,20 @@ export class RuntimeConversation {
     operation: () => Promise<StartedTurn>
   ): Promise<StartedTurn> {
     try {
-      return await operation()
+      const started = await operation()
+      if (
+        started.status === 'failed' &&
+        state.existing &&
+        isLostSessionError(turnFailure(started.error))
+      )
+        throw new UserFacingError(turnFailure(started.error))
+      return started
     } catch (error) {
       if (
-        !isContinuationRequiredError(error) ||
-        !error.requirement.freshSessionEligible ||
+        !(
+          isLostSessionError(error) ||
+          (isContinuationRequiredError(error) && error.requirement.freshSessionEligible)
+        ) ||
         !state.existing ||
         turn.hasExecutionEvidence ||
         turn.stop ||
@@ -1136,7 +1149,11 @@ export class RuntimeConversation {
     return null
   }
 
-  private async recoverAsyncOverflow(turn: ActiveTurn): Promise<void> {
+  private async recoverAsyncFailure(
+    turn: ActiveTurn,
+    failure: string,
+    lostSession: boolean
+  ): Promise<void> {
     const controller = new AbortController()
     turn.recoveryController = controller
     const recovery = (async (): Promise<void> => {
@@ -1146,9 +1163,10 @@ export class RuntimeConversation {
         const state = turn.dispatchState
         if (!state) return await this.finish('failed', 'Conversation Turn failed.')
         this.record.provider.turnId = null
-        const retried = await this.orFreshSession(turn, state, controller.signal, () =>
-          this.retryOverflow(turn, state, controller.signal)
-        )
+        const retried = await this.orFreshSession(turn, state, controller.signal, () => {
+          if (lostSession) throw new UserFacingError(failure)
+          return this.retryOverflow(turn, state, controller.signal)
+        })
         this.record.provider.turnId = retried.id
         await this.changed()
         if (retried.status !== 'inProgress')
@@ -1368,8 +1386,9 @@ export class RuntimeConversation {
       const failure = turnFailure(error)
       const kind = classifyTurnError(failure)
       turn.lastFailureKind = kind
-      if (kind === 'context_overflow' && !turn.stop && turn.dispatchState) {
-        void this.recoverAsyncOverflow(turn).catch(reportUnexpectedError)
+      const lostSession = turn.dispatchState?.existing === true && isLostSessionError(failure)
+      if ((kind === 'context_overflow' || lostSession) && !turn.stop && turn.dispatchState) {
+        void this.recoverAsyncFailure(turn, failure, lostSession).catch(reportUnexpectedError)
         return
       }
       void this.finish('failed', failure).catch(reportUnexpectedError)
@@ -1514,10 +1533,10 @@ export class RuntimeConversation {
         await rm(turn.attachmentDirectory, { recursive: true, force: true })
       if (turn.hasContextFile) await removeContextFile(this.id).catch(reportUnexpectedError)
       if (
-        this.record.provider.handoff === 'pending' &&
+        this.record.provider.replayHistory === true &&
         (status === 'completed' || turn.hasExecutionEvidence)
       )
-        this.record.provider.handoff = 'delivered'
+        this.record.provider.replayHistory = false
       this.touch()
       await this.changed()
     } finally {

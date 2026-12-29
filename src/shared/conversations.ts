@@ -132,7 +132,8 @@ export const conversationTurnRecordSchema = z
     updatedAt: timestamp,
     runId: id.nullable().default(null),
     /** Set on a Turn that began a new context. A new session must not learn of earlier Turns. */
-    startsContext: z.boolean().optional()
+    startsContext: z.boolean().optional(),
+    excludedFromContinuation: z.boolean().optional()
   })
   .strict()
 export type ConversationTurnRecord = z.infer<typeof conversationTurnRecordSchema>
@@ -178,7 +179,8 @@ export const conversationProviderStateSchema = z
     threadId: z.string().max(200).nullable(),
     turnId: z.string().max(200).nullable(),
     /** Whether a replacement session still needs the retained records, or works from them. */
-    handoff: z.enum(['pending', 'delivered']).optional()
+    // True means the next Turn owes a handoff. False marks a session that received one.
+    replayHistory: z.boolean().optional()
   })
   .strict()
 export type ConversationProviderState = z.infer<typeof conversationProviderStateSchema>

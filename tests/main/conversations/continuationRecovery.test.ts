@@ -188,6 +188,45 @@ test('a handoff fits the capacity of its model', async () => {
   assert.ok(included[0] < included[1])
 })
 
+test('optional records cannot crowd out the opening brief', async () => {
+  const brief = 'req '.repeat(2050)
+  const reply = 'opt '.repeat(1150)
+  const runtime = createFakeRuntime({ openThread: loseThread, context: capacity(5_000) })
+  const conversation = new RuntimeConversation(
+    null,
+    () => {},
+    recordWith(turnOf(brief, reply, { promptOrigin: 'injected' }))
+  )
+  await conversation.send(makeTurnRequest(runtime))
+  const prompt = promptOf(runtime.startCalls[0])
+  assert.ok(prompt.includes(brief))
+  assert.ok(!prompt.includes(reply))
+  completeCurrentTurn(runtime, 'thread-new', 'turn-1')
+  await conversation.whenFinished()
+  conversation.dispose()
+})
+
+test('recovery only hands off history from the current saved Run', async () => {
+  const runId = randomUUID()
+  const runtime = createFakeRuntime({ openThread: loseThread })
+  const conversation = new RuntimeConversation(
+    null,
+    () => {},
+    recordWith(
+      turnOf('Previous Run', 'Old output', { runId: randomUUID() }),
+      turnOf('Current Run', 'Current output', { runId })
+    )
+  )
+  const target = { providerId: 'codex', modelId: 'test-model', effort: null } as const
+  await conversation.send(makeTurnRequest(runtime, { run: { id: runId, target } }))
+  const prompt = promptOf(runtime.startCalls[0])
+  assert.ok(prompt.includes('Current Run'))
+  assert.ok(!prompt.includes('Previous Run'))
+  completeCurrentTurn(runtime, 'thread-new', 'turn-1')
+  await conversation.whenFinished()
+  conversation.dispose()
+})
+
 test('reports a recoverable reason and sends nothing if the accepted plan cannot fit', async () => {
   let tokens = 6_000
   const runtime = createFakeRuntime({ openThread: loseThread, context: () => capacity(tokens) })
@@ -273,6 +312,37 @@ test('an overflow that native compaction cannot relieve continues in a new sessi
   conversation.dispose()
 })
 
+test('recovers a lost session reported after the resume Turn starts', async () => {
+  const runtime = createFakeRuntime({
+    openThread: ({ threadId }) => ({ id: threadId ?? 'thread-new' }),
+    startTurn: ({ threadId }, { emit, startCalls }) => {
+      const id = `turn-${startCalls.length}`
+      if (threadId === 'thread-1')
+        queueMicrotask(() =>
+          emit({
+            method: 'turn/completed',
+            params: {
+              threadId,
+              turn: { id, status: 'failed', error: { message: 'Claude Code session not found.' } }
+            }
+          })
+        )
+      else setImmediate(() => completeCurrentTurn(runtime, threadId, id, 'Recovered'))
+      return { id, status: 'inProgress' }
+    }
+  })
+  const conversation = new RuntimeConversation(null, () => {}, existingRecord())
+  await conversation.send(makeTurnRequest(runtime))
+  await conversation.whenFinished()
+  assert.deepEqual(
+    runtime.startCalls.map(({ threadId }) => threadId),
+    ['thread-1', 'thread-new']
+  )
+  assert.ok(promptOf(runtime.startCalls[1]).includes('Current request:'))
+  assert.equal(conversation.projection().turns.at(-1)?.assistantText, 'Recovered')
+  conversation.dispose()
+})
+
 test('an ambiguous send is not repeated, and its handoff survives a restart', async () => {
   let failing = true
   const runtime = createFakeRuntime({
@@ -310,11 +380,12 @@ test('an ambiguous send is not repeated, and its handoff survives a restart', as
   restored.dispose()
 })
 
-test('a failed connection or sign-in keeps the native session', async () => {
-  let failure: 'connect' | 'open' | undefined = 'connect'
+test('connection, authentication, and transient resume failures keep the native session', async () => {
+  let failure: 'connect' | 'open' | 'timeout' | undefined = 'connect'
   const runtime = createFakeRuntime({
     openThread: ({ threadId }) => {
       if (failure === 'open') throw new Error('401 Unauthorized')
+      if (failure === 'timeout') throw new Error('Provider request timed out')
       return { id: threadId ?? 'unexpected' }
     }
   })
@@ -328,6 +399,8 @@ test('a failed connection or sign-in keeps the native session', async () => {
   await assert.rejects(conversation.send(request), /offline/)
   failure = 'open'
   await assert.rejects(conversation.send(request), /401/)
+  failure = 'timeout'
+  await assert.rejects(conversation.send(request), /timed out/)
   failure = undefined
   await conversation.send(request)
   assert.equal(runtime.startCalls[0].threadId, 'thread-1')

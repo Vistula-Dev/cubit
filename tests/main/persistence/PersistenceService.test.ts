@@ -349,7 +349,7 @@ test('persists and reloads Conversation earlier attempts without losing Turns or
       error: null,
       createdAt: now,
       updatedAt: now,
-      provider: { threadId: null, turnId: null, handoff: 'pending' }
+      provider: { threadId: null, turnId: null, replayHistory: true }
     })
 
     const saved = await persistence.update((state) => ({
@@ -364,7 +364,7 @@ test('persists and reloads Conversation earlier attempts without losing Turns or
     assert.equal(reloaded.value.conversations.length, 1)
     const loadedConversation = reloaded.value.conversations[0]
     assert.deepEqual(loadedConversation.earlierAttempts, conversation.earlierAttempts)
-    assert.equal(loadedConversation.provider.handoff, 'pending')
+    assert.equal(loadedConversation.provider.replayHistory, true)
   } finally {
     await rm(directory, { recursive: true, force: true, maxRetries: 5 })
   }

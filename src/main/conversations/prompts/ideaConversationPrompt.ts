@@ -1,6 +1,7 @@
 import type { Conversation } from '../../../shared/conversations.ts'
 import type { Idea } from '../../../shared/ideas/ideas.ts'
 import {
+  continuationTurns,
   omissionNotice,
   recordRank,
   selectRecords,
@@ -24,7 +25,10 @@ export function ideaConversationContext(
 ): Pick<TurnRequest, 'developerInstructions' | 'evidence'> {
   const conversations = related
     .filter(({ id }) => id !== conversation.id)
-    .map(({ id, turns }) => ({ id, turns: turns.filter(({ status }) => status === 'completed') }))
+    .map(({ id, turns }) => ({
+      id,
+      turns: continuationTurns(turns).filter(({ status }) => status === 'completed')
+    }))
   const agreements = [
     ...idea.findings
       .filter(({ status }) => status === 'adopted')

@@ -12,6 +12,7 @@ import { canContinuePlanning } from '../../shared/workItems/planning.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
 import { emptySkillMethod, type SkillMethod } from '../../shared/skillMethods.ts'
 import { ideaConversationContext } from './prompts/ideaConversationPrompt.ts'
+import { continuationTurns } from './continuationRecords.ts'
 import { implementationConversationInstructions } from './prompts/implementationConversationPrompt.ts'
 import { planningConversationInstructions } from './prompts/planningConversationPrompt.ts'
 import { snapshotTree } from '../repository/workspaceChanges.ts'
@@ -212,8 +213,8 @@ export class ConversationTurns {
       return { developerInstructions: implementationConversationInstructions }
     if (subject.kind !== 'idea') return {}
     const { idea } = subject
-    const related = idea.conversationIds.flatMap(
-      (id) => this.context.sessions.get(id)?.projection() ?? []
+    const related = idea.conversationIds.flatMap((id) =>
+      id === conversation.id ? [] : (this.context.sessions.get(id)?.projection() ?? [])
     )
     return {
       ...ideaConversationContext(idea, conversation, related, contextTokens),
@@ -231,12 +232,25 @@ export class ConversationTurns {
     if (
       !current ||
       agreedContext(current) !== agreedContext(idea) ||
-      related.some(
-        ({ id }) => !current.conversationIds.includes(id) || !this.context.sessions.get(id)
-      )
+      related.some(({ id, turns }) => {
+        const source = this.context.sessions.get(id)?.projection()
+        return (
+          !current.conversationIds.includes(id) ||
+          !source ||
+          retainedDiscussionVersion(source.turns) !== retainedDiscussionVersion(turns)
+        )
+      })
     )
       throw new UserFacingError('The Idea changed before the Turn could start. Send it again.')
   }
+}
+
+function retainedDiscussionVersion(turns: Conversation['turns']): string {
+  return JSON.stringify(
+    continuationTurns(turns).flatMap(({ id, status, updatedAt }) =>
+      status === 'completed' ? [[id, updatedAt]] : []
+    )
+  )
 }
 
 function agreedContext({
