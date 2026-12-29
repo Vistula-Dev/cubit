@@ -74,7 +74,7 @@ function DeliveryReview({
   }
   return (
     <Stack gap="xs">
-      <div className="max-h-48 overflow-auto rounded bg-background-secondary p-3 text-sm break-words">
+      <div className="max-h-48 overflow-auto rounded surface-secondary p-3 text-sm break-words">
         <AssistantMarkdown content={preview.text} />
       </div>
       <Group gap="xs">

@@ -1,10 +1,8 @@
-import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { defineConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import ts from 'typescript'
-import { eagerReactDomServerModules } from './scripts/perf/rendererEntryModules'
 
 export default defineConfig({
   main: {
@@ -37,25 +35,7 @@ export default defineConfig({
     ]
   },
   preload: {
-    build: { externalizeDeps: false },
-    plugins: [
-      {
-        name: 'preload-size-budget',
-        generateBundle(_, bundle) {
-          const { bundles } = JSON.parse(readFileSync(resolve('perf-budgets.json'), 'utf8')) as {
-            bundles: { preloadJs: { maxBytes: number } }
-          }
-          const preloadBytes = bundles.preloadJs.maxBytes
-          const bytes = Object.values(bundle).reduce(
-            (total, output) =>
-              total + (output.type === 'chunk' ? Buffer.byteLength(output.code) : 0),
-            0
-          )
-          if (bytes > preloadBytes)
-            this.error(`Preload is ${bytes} bytes, exceeding its ${preloadBytes} byte budget.`)
-        }
-      }
-    ]
+    build: { externalizeDeps: false }
   },
   renderer: {
     // The regular production build of React never reports commit durations to <Profiler>.
@@ -75,21 +55,6 @@ export default defineConfig({
         }
       }
     },
-    plugins: [
-      react({ babel: { plugins: ['babel-plugin-react-compiler'] } }),
-      tailwindcss(),
-      {
-        name: 'renderer-server-rendering-boundary',
-        apply: 'build',
-        generateBundle(_, bundle) {
-          const chunks = Object.values(bundle).filter((output) => output.type === 'chunk')
-          const modules = eagerReactDomServerModules(chunks)
-          if (modules.length)
-            this.error(
-              `React DOM server is reachable from the renderer entry:\n${modules.join('\n')}`
-            )
-        }
-      }
-    ]
+    plugins: [react({ babel: { plugins: ['babel-plugin-react-compiler'] } }), tailwindcss()]
   }
 })

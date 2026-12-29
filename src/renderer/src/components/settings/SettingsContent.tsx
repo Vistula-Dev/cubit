@@ -1,73 +1,26 @@
 import { DiagnosticsContent } from '../diagnostics/DiagnosticsContent'
 import type { ProviderStatus } from '../../../../shared/providers'
-import { replyError } from '../../../../shared/actionReply'
 import { IntegrationSettings } from '../../integrations/IntegrationSettings'
-import { Box, Button, Divider, Group, Modal, Stack, Tabs, Text, TextInput } from '@mantine/core'
-import { ArrowSquareOutIcon, MagnifyingGlassIcon } from '@phosphor-icons/react'
+import { Box, Button, Anchor, Group, Modal, Stack, Tabs, Text, TextInput } from '@mantine/core'
+import { MagnifyingGlassIcon } from '@phosphor-icons/react'
 import { useEffect, useState, type ReactNode } from 'react'
-import { usePlaceRequest } from '../navigation/placeContext'
+import { useOpenPlace, usePlaceRequest } from '../navigation/placeContext'
 import { useSettings } from '../workbench/useSettings'
-import { FileTypeIcon } from '../FileViewerRow'
-import { DeleteConfirmationControl } from '../DeleteConfirmationControl'
 import { usePreferenceDraft, type PreferenceDraft } from './usePreferenceDraft'
 import { PreferenceControl } from './PreferenceControl'
 import { preferenceFields, type PreferenceField } from './preferenceFields'
 import { RecommendedModelsAction } from './RecommendedModelsAction'
-import { SettingsJson, type JsonDraft, settingsButtonClass as buttonClass } from './SettingsJson'
+import { type JsonDraft, settingsButtonClass as buttonClass } from './SettingsJson'
 
-type PreferenceCategory = 'general' | 'appearance' | 'agents' | 'terminal'
-type SettingsTab =
-  PreferenceCategory | 'providers' | 'updates' | 'integrations' | 'json' | 'diagnostics'
-
-/** Sidebar categories, each listing its preference sections keyed by field prefix. */
-const preferenceCategories: {
-  value: PreferenceCategory
-  label: string
-  sections: Record<string, string>
-}[] = [
-  {
-    value: 'general',
-    label: 'General',
-    sections: { projects: 'Projects', github: 'GitHub', workItem: 'Work Items', search: 'Search' }
-  },
-  {
-    value: 'appearance',
-    label: 'Appearance',
-    sections: { appearance: 'Interface', fonts: 'Fonts', sidebar: 'Sidebar' }
-  },
-  {
-    value: 'agents',
-    label: 'Agents',
-    sections: {
-      agents: 'Runs',
-      conversation: 'Conversations',
-      planning: 'Planning',
-      implementation: 'Implementation',
-      review: 'Review',
-      git: 'Git',
-      ideas: 'Ideas'
-    }
-  },
-  { value: 'terminal', label: 'Terminal', sections: { terminal: 'Terminal' } }
-]
-
-/** The section with the field, which is the prefix of its key unless the field names another. */
-function sectionOf({ key, section }: PreferenceField): string {
-  return section ?? key.split('.')[0]
-}
-
-function categoryOf(key: PreferenceField['key']): PreferenceCategory | undefined {
-  const field = preferenceFields.find((field) => field.key === key)
-  return field && preferenceCategories.find(({ sections }) => sectionOf(field) in sections)?.value
-}
-
-const otherTabs: { value: SettingsTab; label: string }[] = [
-  { value: 'providers', label: 'Providers' },
-  { value: 'updates', label: 'Updates' },
-  { value: 'integrations', label: 'Integrations' },
-  { value: 'json', label: 'JSON' },
-  { value: 'diagnostics', label: 'Diagnostics' }
-]
+import {
+  categoryOf,
+  preferenceCategories,
+  sectionOf,
+  type PreferenceCategory,
+  type SettingsTab
+} from './settingsSections'
+import { SettingsSectionList } from './SettingsSectionList'
+import { AdvancedSection } from './AdvancedSection'
 
 interface SettingsContentProps {
   initialTab?: 'general' | 'diagnostics'
@@ -143,6 +96,22 @@ function PreferenceList({
   )
 }
 
+function GitModelLink(): React.JSX.Element {
+  const openPlace = useOpenPlace()
+  return (
+    <Anchor
+      component="button"
+      type="button"
+      size="sm"
+      underline="always"
+      className="self-start !text-foreground"
+      onClick={() => void openPlace({ kind: 'setting', key: 'git.commitMessageTarget' })}
+    >
+      Commit message and pull request summary models in Agents
+    </Anchor>
+  )
+}
+
 function PreferencePanel({
   category,
   search,
@@ -160,6 +129,7 @@ function PreferencePanel({
         <RecommendedModelsAction statuses={statuses} draft={draft} />
       )}
       <PreferenceList category={category} search={search} draft={draft} />
+      {category === 'github' && <GitModelLink />}
       <Group justify="flex-end">
         <Button
           className={buttonClass}
@@ -171,24 +141,6 @@ function PreferencePanel({
         </Button>
       </Group>
     </Stack>
-  )
-}
-
-function SettingsTabList(): React.JSX.Element {
-  return (
-    <Tabs.List>
-      {preferenceCategories.map(({ value, label }) => (
-        <Tabs.Tab key={value} value={value}>
-          {label}
-        </Tabs.Tab>
-      ))}
-      <Divider my="xs" className="!border-foreground-secondary/30" />
-      {otherTabs.map(({ value, label }) => (
-        <Tabs.Tab key={value} value={value}>
-          {label}
-        </Tabs.Tab>
-      ))}
-    </Tabs.List>
   )
 }
 
@@ -245,7 +197,7 @@ function SettingsPanels({
         panel: 'min-w-0 pl-4'
       }}
     >
-      <SettingsTabList />
+      <SettingsSectionList />
       {search && (
         <Box role="region" aria-label="Search results" className="min-w-0 grow pl-4">
           <PreferencePanel search={search} draft={draft} statuses={statuses} />
@@ -262,8 +214,8 @@ function SettingsPanels({
       <Tabs.Panel value="integrations">
         <IntegrationSettings clickUpToken={clickUpToken} setClickUpToken={setClickUpToken} />
       </Tabs.Panel>
-      <Tabs.Panel value="json">
-        <SettingsJson edit={edit} setEdit={setEdit} />
+      <Tabs.Panel value="advanced">
+        <AdvancedSection edit={edit} setEdit={setEdit} />
       </Tabs.Panel>
       <Tabs.Panel value="diagnostics">
         <DiagnosticsContent />
@@ -273,26 +225,9 @@ function SettingsPanels({
 }
 
 function SettingsHeader(props: SettingsContentProps): React.JSX.Element {
-  const { reply, request } = useSettings()
+  const { reply } = useSettings()
   return (
     <Stack>
-      <Group justify="space-between">
-        <Group gap="xs" wrap="nowrap" className="min-w-0 text-foreground-secondary">
-          <FileTypeIcon name={reply.path} />
-          <Text size="xs" className="break-all text-foreground-secondary">
-            {reply.path}
-          </Text>
-        </Group>
-        <Button
-          variant="subtle"
-          size="xs"
-          className="!bg-transparent !text-foreground-secondary hover:!bg-background-secondary hover:!text-foreground"
-          rightSection={<ArrowSquareOutIcon size={14} aria-hidden />}
-          onClick={() => void request({ action: 'openFile' })}
-        >
-          Open Settings JSON
-        </Button>
-      </Group>
       {!reply.ok && <Text role="alert">{reply.error}</Text>}
       <TextInput
         aria-label="Search settings"
@@ -310,39 +245,11 @@ function SettingsHeader(props: SettingsContentProps): React.JSX.Element {
   )
 }
 
-function ResetSavedData(): React.JSX.Element {
-  const { request } = useSettings()
-  const [resetting, setResetting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const reset = async (): Promise<void> => {
-    setResetting(true)
-    setError(null)
-    return await (async () => {
-      const reply = await request({ action: 'resetAll' })
-      setError(replyError(reply))
-    })().finally(() => {
-      setResetting(false)
-    })
-  }
-  return (
-    <Box component="fieldset" disabled={resetting} className="m-0 border-0 p-0">
-      <DeleteConfirmationControl
-        label="Reset all saved data"
-        confirmLabel="Delete data and restart"
-        confirmationText="Are you sure? This permanently deletes all projects, Work Items, conversations, attachments, settings, saved credentials, and window layouts. Active conversations and terminals will stop, and Cubit will restart. Repository files and worktrees are preserved."
-        onDelete={() => void reset()}
-      />
-      {error && <Text role="alert">{error}</Text>}
-    </Box>
-  )
-}
-
 function SettingsBody(props: SettingsContentProps & { draft: PreferenceDraft }): React.JSX.Element {
   return (
     <Stack>
       <SettingsHeader {...props} />
       <SettingsPanels {...props} />
-      <ResetSavedData />
     </Stack>
   )
 }

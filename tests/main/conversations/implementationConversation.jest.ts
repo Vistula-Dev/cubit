@@ -31,13 +31,13 @@ test('a plan is accepted only with a model, a free Run slot and a usable method'
   expect(fixture.slot).toBeNull()
 })
 
-test('an accepted plan starts a separate implementation without committing', async () => {
+test('an accepted plan starts a separate implementation and saves its finished Turn', async () => {
   const id = await fixture.implement()
   expect(id).not.toBe(fixture.planningId)
   expect(fixture.latest(id).turns[0].promptOrigin).toBe('injected')
   const workspace = await fixture.workspace()
   expect(await fixture.git(['branch', '--show-current'], workspace)).toBe('cubit/yellow-interface')
-  expect(await fixture.git(['rev-list', '--count', 'HEAD'], workspace)).toBe('1')
+  expect(await fixture.git(['rev-list', '--count', 'HEAD'], workspace)).toBe('2')
   expect(await fixture.git(['status', '--short'])).toBe('')
   expect(
     await fixture.refusal({
@@ -93,7 +93,7 @@ test('a Run keeps the method it started with until the method is restarted', asy
     status: 'cancelled'
   })
   expect(await readFile(join(workspace, 'retained-human-work.txt'), 'utf8')).toBe('Keep this work')
-  expect(await fixture.git(['rev-list', '--count', 'HEAD'], workspace)).toBe('1')
+  expect(await fixture.git(['rev-list', '--count', 'HEAD'], workspace)).toBe('3')
 })
 
 test('implementation changes that are too large to show are reported', async () => {
@@ -114,7 +114,8 @@ test('implementation changes that are too large to show are reported', async () 
   expect(await fixture.run({ action: 'implementationStatus', conversationId: id })).toEqual({
     ok: true,
     hasChanges: true,
-    hasDiff: true
+    hasDiff: true,
+    hasUnsavedChanges: false
   })
   expect(await fixture.run({ action: 'implementationChanges', conversationId: id })).toMatchObject({
     hasChanges: true

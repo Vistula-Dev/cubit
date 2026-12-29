@@ -8,6 +8,7 @@ import {
   type ConversationTurn,
   type PermissionDecision
 } from '../../../../shared/conversations'
+import type { ContextChip as ContextChipData } from '../../../../shared/contextChips'
 import { getPlanningMessage } from '../../../../shared/workItems/planning'
 import { getReviewMessage } from '../../../../shared/workItems/review'
 import { splitGitDiffSections, summarizeGitDiff } from '../../utils/diffExpansion'
@@ -19,8 +20,38 @@ import { buttonClass } from '../controlClasses'
 import { DiffCounts } from '../DiffCounts'
 import { usePlaceRequest } from '../navigation/placeContext'
 import { usePlaceTarget } from '../navigation/usePlaceTarget'
+import {
+  ContextChipIcon,
+  ContextChipModal,
+  ContextChipSourceLink
+} from '../richTextEditor/ContextChip'
+import { hasContextSourceLink } from './contextSourceNavigation'
 import { ConversationActivityTimeline, type ActivityOwner } from './ConversationActivityTimeline'
 import { ConversationMethod } from './ConversationMethod'
+import { TurnEnding, TurnEndingLabel } from './TurnEnding'
+
+function SentContextChip({ chip }: { chip: ContextChipData }): React.JSX.Element {
+  const [opened, setOpened] = useState(false)
+  const navigable = hasContextSourceLink(chip)
+  return (
+    <span
+      data-sent-context-chip={chip.id}
+      className="inline-flex max-w-full items-center gap-1 rounded border border-foreground-secondary/30 bg-background-secondary px-2 py-0.5 text-xs text-foreground"
+    >
+      <button
+        type="button"
+        title={chip.source.title}
+        className="inline-flex min-w-0 cursor-pointer items-center gap-1 bg-transparent p-0 text-xs text-foreground hover:underline"
+        onClick={() => setOpened(true)}
+      >
+        <ContextChipIcon kind={chip.kind} />
+        <span className="truncate">{chip.label}</span>
+      </button>
+      {navigable && <ContextChipSourceLink chip={chip} compact />}
+      <ContextChipModal chip={chip} opened={opened} onClose={() => setOpened(false)} />
+    </span>
+  )
+}
 
 function TurnPrompt({ turn }: { turn: ConversationTurn }): React.JSX.Element {
   if (turn.promptOrigin === 'user')
@@ -180,12 +211,14 @@ function useRequestedActivity({ conversationId, turnId }: ActivityOwner): string
 }
 
 function CompletedTurnActivity({
+  turn,
   activities,
   owner,
   requestedId,
   elapsedLabel,
   onPermission
 }: {
+  turn: ConversationTurn
   owner: ActivityOwner
   requestedId?: string
   activities: ConversationTurn['activities']
@@ -205,7 +238,9 @@ function CompletedTurnActivity({
       className="my-2 text-sm text-foreground-secondary"
       onToggle={(event) => setExpanded(event.currentTarget.open)}
     >
-      <summary className="cursor-pointer">Worked for {elapsedLabel}</summary>
+      <summary className="cursor-pointer">
+        <TurnEndingLabel turn={turn} elapsedLabel={elapsedLabel} />
+      </summary>
       {expanded &&
         (activities.length > 0 ? (
           <ConversationActivityTimeline
@@ -256,6 +291,7 @@ function TurnActivity({
     return (
       <div ref={section}>
         <CompletedTurnActivity
+          turn={turn}
           activities={shown}
           owner={owner}
           requestedId={requestedId}
@@ -294,8 +330,10 @@ function TurnAssistantContent({
   active: boolean
   turn: ConversationTurn
 }): React.JSX.Element | null {
-  if (!assistantText)
-    return active ? null : <Text>{turn.status === 'failed' ? 'Turn failed.' : 'No response.'}</Text>
+  if (!assistantText) {
+    if (turn.status === 'failed') return <Text>Turn failed.</Text>
+    return turn.status === 'completed' ? <Text>No response.</Text> : null
+  }
   return active ? (
     <StreamingMarkdown content={assistantText} citations={turn.citations} />
   ) : (
@@ -335,6 +373,7 @@ function TurnResponse({
   return (
     <>
       <TurnAssistantContent active={active} assistantText={assistantText} turn={turn} />
+      {!active && <TurnEnding turn={turn} />}
       {!active && turn.diff && <TurnDiff diff={turn.diff} onOpen={onOpenDiff} />}
       {turn.error && <Text role="alert">{turn.error}</Text>}
       {!active && assistantText && (
@@ -401,13 +440,22 @@ export const TurnView = memo(function TurnView({
   const active = isConversationTurnActive(turn)
   const prompt = useMessageTarget(conversationId, turn, 'user')
   const response = useMessageTarget(conversationId, turn, 'assistant')
+  const userMessage = turn.messages.find(({ role }) => role === 'user')
+  const contextChips = userMessage?.context ?? []
   const startedAt = (turn.status === 'starting' && sentAt) || turn.createdAt
   return (
     <Stack gap="md">
       <div className="group ml-auto max-w-[85%]">
-        <div ref={prompt} className="rounded-xl bg-background-secondary px-4 py-3 text-left">
+        <div ref={prompt} className="rounded-xl surface-secondary px-4 py-3 text-left">
           <TurnPrompt turn={turn} />
         </div>
+        {contextChips.length > 0 && (
+          <Group gap="xs" justify="flex-end" mt="xs">
+            {contextChips.map((chip) => (
+              <SentContextChip key={chip.id} chip={chip} />
+            ))}
+          </Group>
+        )}
         {turn.attachmentNames.length > 0 && (
           <Group gap="xs" justify="flex-end" mt="xs">
             {turn.attachmentNames.map((name, index) => (

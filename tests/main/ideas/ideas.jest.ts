@@ -316,9 +316,14 @@ function specification(): SpecificationContent {
     requirements: [
       {
         id: randomUUID(),
+        number: 1,
         text: 'Persist Ideas',
-        acceptanceCriteria: ['An Idea reopens after restart'],
-        sources: []
+        acceptanceCriteria: [
+          { id: randomUUID(), number: 1, text: 'An Idea reopens after restart', sources: [] }
+        ],
+        sources: [],
+        decisionIds: [],
+        questionIds: []
       }
     ],
     constraints: 'Local storage',
@@ -350,7 +355,7 @@ test('review is atomic for an exact revision and cannot bypass blocking or chang
   const first = idea.revisions[0]
   expect(
     await ideas.request({ action: 'reviewSpecification', ideaId: idea.id, revisionId: first.id })
-  ).toMatchObject({ ok: false, error: expect.stringContaining('blocking') })
+  ).toMatchObject({ ok: false, error: 'Answer blocking question “Which storage?”' })
   idea = await command({
     action: 'answer',
     ideaId: idea.id,
@@ -837,6 +842,7 @@ test('generating from discussion returns an editable sourced draft without savin
       record.id === idea.id
         ? {
             ...record,
+            specificationCounters: { requirement: 1, criterion: 1 },
             generatedSpecification: {
               content: reply.generatedContent,
               method: expect.objectContaining({ slot: 'specification' })
@@ -860,9 +866,16 @@ test('generating from discussion returns an editable sourced draft without savin
     conversationId,
     baseRevisionId: idea.revisions[0].id
   })
-  expect(regenerated.ok && regenerated.generatedContent?.requirements[0].id).toBe(
-    reply.generatedContent.requirements[0].id
-  )
+  expect(regenerated.ok && regenerated.generatedContent?.requirements[0]).toMatchObject({
+    id: reply.generatedContent.requirements[0].id,
+    number: 1,
+    acceptanceCriteria: [
+      expect.objectContaining({
+        id: reply.generatedContent.requirements[0].acceptanceCriteria[0].id,
+        number: 1
+      })
+    ]
+  })
   expect(
     await ideas.request({
       action: 'generateSpecification',
@@ -873,7 +886,7 @@ test('generating from discussion returns an editable sourced draft without savin
   ).toMatchObject({ ok: false, error: expect.stringContaining('changed') })
 })
 
-test.each(['Bad JSON', 'Bad source', 'Bad requirement', 'Missing evidence'])(
+test.each(['Bad JSON', 'Bad source', 'Bad requirement', 'Bad criterion', 'Missing evidence'])(
   'invalid generated output is rejected without changing the Idea: %s',
   async (title) => {
     const idea = await prepareDraft(title)
@@ -1199,3 +1212,304 @@ test('creating an Idea for an unavailable Project reports projectUnavailable wit
   expect(reply).toMatchObject({ ok: false, projectUnavailable: true })
   expect(await savedIdeas()).toHaveLength(0)
 })
+
+test('requirement and criterion numbers are monotonic per Idea, unique under concurrency, and never reused after removal', async () => {
+  const firstIdea = await command({
+    action: 'create',
+    title: 'First numbered Idea',
+    objective: 'Track stable numbers'
+  })
+  const secondCreated = await ideas.request({
+    action: 'create',
+    title: 'Second numbered Idea',
+    objective: 'Independent counters'
+  })
+  if (!secondCreated.ok) throw new Error(secondCreated.error)
+
+  const [a, b, c] = await Promise.all([
+    ideas.request({
+      action: 'allocateSpecificationIds',
+      ideaId: firstIdea.id,
+      requirements: 1,
+      criteria: 1
+    }),
+    ideas.request({
+      action: 'allocateSpecificationIds',
+      ideaId: firstIdea.id,
+      requirements: 1,
+      criteria: 1
+    }),
+    ideas.request({
+      action: 'allocateSpecificationIds',
+      ideaId: firstIdea.id,
+      requirements: 1,
+      criteria: 1
+    })
+  ])
+  if (!a.ok || !b.ok || !c.ok) throw new Error('Allocation failed')
+  const reqs = [a.requirements[0], b.requirements[0], c.requirements[0]]
+  const crits = [a.criteria[0], b.criteria[0], c.criteria[0]]
+  expect(reqs.map((r) => r.number)).toEqual([1, 2, 3])
+  expect(new Set(reqs.map((r) => r.id)).size).toBe(3)
+  expect(crits.map((item) => item.number)).toEqual([1, 2, 3])
+
+  const otherAllocated = await ideas.request({
+    action: 'allocateSpecificationIds',
+    ideaId: secondCreated.ideaId,
+    requirements: 1,
+    criteria: 1
+  })
+  expect(otherAllocated).toMatchObject({
+    ok: true,
+    requirements: [{ number: 1 }],
+    criteria: [{ number: 1 }]
+  })
+
+  const baseContent: SpecificationContent = {
+    problem: 'Numbering problem',
+    intendedBehavior: 'Stable numbering',
+    constraints: '',
+    nonGoals: '',
+    decisionIds: [],
+    sources: [],
+    requirements: reqs.map((req, index) => ({
+      ...req,
+      text: `Requirement ${req.number}`,
+      acceptanceCriteria: [
+        { ...crits[index], text: `Given ${req.number}\nWhen checked\nThen kept`, sources: [] }
+      ],
+      sources: [],
+      decisionIds: [],
+      questionIds: []
+    }))
+  }
+  let idea = await command({
+    action: 'saveSpecification',
+    ideaId: firstIdea.id,
+    baseRevisionId: null,
+    content: baseContent
+  })
+
+  const fourth = await ideas.request({
+    action: 'allocateSpecificationIds',
+    ideaId: firstIdea.id,
+    requirements: 1,
+    criteria: 1
+  })
+  if (!fourth.ok) throw new Error(fourth.error)
+  expect(fourth.requirements[0].number).toBe(4)
+  expect(fourth.criteria[0].number).toBe(4)
+
+  // Remove R-002 and add R-004 -> list has R-001, R-003, R-004
+  idea = await command({
+    action: 'saveSpecification',
+    ideaId: firstIdea.id,
+    baseRevisionId: idea.revisions[0].id,
+    content: {
+      ...baseContent,
+      requirements: [
+        baseContent.requirements[0],
+        baseContent.requirements[2],
+        {
+          ...fourth.requirements[0],
+          text: 'Requirement 4',
+          acceptanceCriteria: [{ ...fourth.criteria[0], text: 'Criterion 4', sources: [] }],
+          sources: [],
+          decisionIds: [],
+          questionIds: []
+        }
+      ]
+    }
+  })
+  expect(idea.revisions[1].content.requirements.map((r) => r.number)).toEqual([1, 3, 4])
+
+  // Cannot reuse removed R-002 with a new ID or renumber R-003
+  expect(
+    await ideas.request({
+      action: 'saveSpecification',
+      ideaId: firstIdea.id,
+      baseRevisionId: idea.revisions[1].id,
+      content: {
+        ...idea.revisions[1].content,
+        requirements: [
+          ...idea.revisions[1].content.requirements,
+          {
+            id: randomUUID(),
+            number: 2,
+            text: 'Reused number',
+            acceptanceCriteria: [{ id: randomUUID(), number: 5, text: 'New AC', sources: [] }],
+            sources: [],
+            decisionIds: [],
+            questionIds: []
+          }
+        ]
+      }
+    })
+  ).toMatchObject({ ok: false, error: expect.stringContaining('cannot be reused') })
+
+  expect(
+    await ideas.request({
+      action: 'saveSpecification',
+      ideaId: firstIdea.id,
+      baseRevisionId: idea.revisions[1].id,
+      content: {
+        ...idea.revisions[1].content,
+        requirements: idea.revisions[1].content.requirements.map((req, index) =>
+          index === 1 ? { ...req, number: 5 } : req
+        )
+      }
+    })
+  ).toMatchObject({ ok: false, error: expect.stringContaining('cannot change') })
+})
+
+test('requirement decision and question links and multiline criteria survive revision save and restart', async () => {
+  runtime = startFakeCodex('ideas', directory)
+  const projects = new ProjectService(persistence)
+  conversations = createConversationService({
+    executionDirectory: (id) => projects.executionDirectory(id),
+    connect: async () => ({ process: runtime! }),
+    persistence
+  })
+  ideas = new IdeaService(persistence, projects, conversations)
+  let idea = await command({
+    action: 'create',
+    title: 'Linked requirements',
+    objective: 'Persist links and multiline criteria'
+  })
+  const conversationId = idea.conversationIds[0]
+  await conversations.request({ action: 'send', conversationId, prompt: 'Keep links' })
+  await waitForTurn(conversationId)
+  const read = await conversations.request({ action: 'read', conversationId })
+  if (!read.ok || !read.conversation) throw new Error('Missing discussion')
+  const turn = read.conversation.turns[0]
+  const source = { conversationId, turnId: turn.id, messageId: turn.messages[0].id }
+  idea = await command({
+    action: 'propose',
+    ideaId: idea.id,
+    text: 'Use strict validation',
+    sources: [source]
+  })
+  const findingId = idea.findings[0].id
+  idea = await command({
+    action: 'addQuestion',
+    ideaId: idea.id,
+    text: 'Which schema?',
+    blocking: false
+  })
+  const questionId = idea.questions[0].id
+  const multiline =
+    'Given a saved specification\nWhen the application restarts\nThen all 3 lines stay'
+
+  const draft = (decisionIds: string[], questionIds: string[]): SpecificationContent => ({
+    problem: 'Need traceability',
+    intendedBehavior: 'Link decisions and questions',
+    constraints: '',
+    nonGoals: '',
+    decisionIds,
+    sources: [],
+    requirements: [
+      {
+        id: randomUUID(),
+        number: 1,
+        text: 'Trace links',
+        acceptanceCriteria: [{ id: randomUUID(), number: 1, text: multiline, sources: [source] }],
+        sources: [],
+        decisionIds,
+        questionIds
+      }
+    ]
+  })
+
+  // Unadopted finding is rejected
+  expect(
+    await ideas.request({
+      action: 'saveSpecification',
+      ideaId: idea.id,
+      baseRevisionId: null,
+      content: draft([findingId], [questionId])
+    })
+  ).toMatchObject({ ok: false, error: expect.stringContaining('human-adopted') })
+
+  // Unknown question is rejected
+  expect(
+    await ideas.request({
+      action: 'saveSpecification',
+      ideaId: idea.id,
+      baseRevisionId: null,
+      content: draft([], [randomUUID()])
+    })
+  ).toMatchObject({ ok: false, error: expect.stringContaining('questions of this Idea') })
+
+  idea = await command({
+    action: 'decide',
+    ideaId: idea.id,
+    findingId,
+    status: 'adopted'
+  })
+  const content = draft([findingId], [questionId])
+  idea = await command({
+    action: 'saveSpecification',
+    ideaId: idea.id,
+    baseRevisionId: null,
+    content
+  })
+
+  const restored = new IdeaService(
+    new PersistenceService(directory),
+    new ProjectService(persistence),
+    conversations
+  )
+  const state = await restored.request({ action: 'state' })
+  expect(state).toMatchObject({
+    ok: true,
+    ideas: [
+      {
+        revisions: [
+          {
+            content: {
+              requirements: [
+                {
+                  id: content.requirements[0].id,
+                  number: 1,
+                  decisionIds: [findingId],
+                  questionIds: [questionId],
+                  acceptanceCriteria: [
+                    {
+                      id: content.requirements[0].acceptanceCriteria[0].id,
+                      number: 1,
+                      text: multiline,
+                      sources: [source]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  })
+})
+
+test.each(['Duplicate requirement', 'Duplicate criterion'])(
+  'regeneration rejects reusing an existing ID more than once: %s',
+  async (title) => {
+    let idea = await prepareDraft(title)
+    const initial = await ideas.request({
+      action: 'saveSpecification',
+      ideaId: idea.id,
+      baseRevisionId: null,
+      content: specification()
+    })
+    if (!initial.ok) throw new Error(initial.error)
+    idea = (await savedIdeas())[0]
+    expect(
+      await ideas.request({
+        action: 'generateSpecification',
+        ideaId: idea.id,
+        conversationId: idea.conversationIds[0],
+        baseRevisionId: idea.revisions[0].id
+      })
+    ).toMatchObject({ ok: false, error: expect.stringContaining('invalid') })
+  }
+)

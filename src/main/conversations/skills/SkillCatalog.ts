@@ -24,6 +24,7 @@ export class SkillCatalog {
   private readonly watched = new WeakSet<Runtime>()
   /** Whether skills changed since the last reload of every entry began. */
   private outdated = false
+  private changeVersion = 0
   private reloading = false
   private readonly dependencies: ConversationDependencies
   private readonly directories: ConversationDirectories
@@ -60,8 +61,13 @@ export class SkillCatalog {
     ])
     const known = this.entries.get(key)
     if (known && !options.reload) return known.skills
+    const version = this.changeVersion
     const skills = await this.read(target, directory, options.reload ?? false)
-    this.entries.set(key, { scopeId, directory, skills, target })
+    const entry = { scopeId, directory, skills, target }
+    this.entries.set(key, entry)
+    // An invalidation during the read could only refresh previously registered entries.
+    if (version !== this.changeVersion)
+      void this.reloadShared([[key, entry]]).catch(() => undefined)
     return skills
   }
 
@@ -89,6 +95,7 @@ export class SkillCatalog {
         message.method !== 'skills/changed'
       )
         return false
+      this.changeVersion++
       void this.reloadAll()
       return true
     })

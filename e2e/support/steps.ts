@@ -74,8 +74,8 @@ export async function createProject(repository = process.cwd()): Promise<void> {
   await dialog.getByRole('button', { name: 'Create' }).click()
 }
 
-export async function createAndOpenProject(): Promise<void> {
-  await createProject()
+export async function createAndOpenProject(repository?: string): Promise<void> {
+  await createProject(repository)
   await page
     .getByRole('region', { name: 'Projects', exact: true })
     .getByRole('button', { name: 'E2E project', exact: true })
