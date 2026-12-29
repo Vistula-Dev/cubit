@@ -9,6 +9,7 @@ import type {
 import { buttonClass, secondaryClass } from '../../controlClasses'
 import { useTabActive } from '../../workbench/tabContext'
 import { useWorkbenchCommands } from '../../workbench/useWorkbenchCommands'
+import { RetrySummaryDetails } from './RetrySummaryDetails'
 
 export interface RetrySummaryProps {
   conversation: Conversation
@@ -73,118 +74,54 @@ function useRetrySummary(
   }
 }
 
-function SummaryItem({
-  label,
-  value,
-  invalid = false,
-  fullWidth = false
-}: {
-  label: string
-  value: string
-  invalid?: boolean
-  fullWidth?: boolean
-}): React.JSX.Element {
-  return (
-    <div className={fullWidth ? 'sm:col-span-2' : undefined}>
-      <dt className="inline text-foreground-secondary">{label}: </dt>
-      <dd className={`inline ${invalid ? 'text-danger' : 'text-foreground'}`}>{value}</dd>
-    </div>
-  )
-}
-
-function SummaryDetails({ summary }: { summary: RetrySummaryData }): React.JSX.Element {
-  const attachmentText = summary.attachments.files.length
-    ? `Not sent again: ${summary.attachments.files.join(', ')}`
-    : 'None'
-  const changesText = summary.method.changes.map(({ name, kind }) => `${name} (${kind})`).join(', ')
-  return (
-    <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 text-xs sm:grid-cols-2">
-      <SummaryItem label="History" value={summary.history.description} />
-      <SummaryItem label="Workspace" value={summary.workspaceChangesNote} />
-      <SummaryItem
-        label="Model"
-        value={summary.model.label ?? 'Unavailable'}
-        invalid={!summary.model.available}
-      />
-      <SummaryItem
-        label="Method"
-        value={summary.method.label}
-        invalid={!summary.method.available}
-      />
-      <SummaryItem
-        label="Branch"
-        value={summary.branch.name ?? 'Unavailable'}
-        invalid={!summary.branch.available}
-      />
-      <SummaryItem label="Access" value={summary.accessLevel.label} />
-      <SummaryItem label="Time" value={summary.timeLimit.label} fullWidth />
-      <SummaryItem label="Attached files" value={attachmentText} fullWidth />
-      {changesText && <SummaryItem label="Skill changes" value={changesText} fullWidth />}
-      <SummaryItem label="Approvals" value={summary.approvals.message} fullWidth />
-    </dl>
-  )
-}
-
-function SummaryHeader({
+function SummaryActions({
   actionLabel,
-  actionSummary,
+  explanation,
   disabled,
   loading,
-  blockerReason,
   onRun,
   onCancel
 }: {
   actionLabel: string
-  actionSummary: string
+  explanation: string
   disabled: boolean
   loading: boolean
-  blockerReason: string | null
   onRun: () => void
   onCancel?: () => void
 }): React.JSX.Element {
-  const button = (
-    <Button
-      size="xs"
-      radius="xl"
-      className={buttonClass}
-      leftSection={<ArrowClockwiseIcon aria-hidden size={14} />}
-      disabled={disabled}
-      loading={loading}
-      onClick={onRun}
-    >
-      {actionLabel}
-    </Button>
-  )
   return (
-    <Group justify="space-between" align="center" gap="xs" wrap="wrap">
-      <div className="min-w-0">
-        <Text size="xs" fw={600} className="!text-foreground">
-          {actionLabel}
-        </Text>
-        <Text size="xs" className="!text-foreground-secondary">
-          {actionSummary}
-        </Text>
-      </div>
-      <Group gap="xs" wrap="nowrap">
-        {onCancel && (
+    <Group gap="xs" wrap="nowrap" className={onCancel ? 'self-end' : undefined}>
+      {onCancel && (
+        <Button
+          size="xs"
+          radius="xl"
+          className={secondaryClass}
+          disabled={loading}
+          onClick={onCancel}
+        >
+          Cancel
+        </Button>
+      )}
+      <Tooltip
+        label={explanation}
+        multiline
+        maw={320}
+        events={{ hover: true, focus: true, touch: false }}
+      >
+        <span>
           <Button
             size="xs"
             radius="xl"
-            className={secondaryClass}
-            disabled={loading}
-            onClick={onCancel}
+            className={buttonClass}
+            leftSection={<ArrowClockwiseIcon aria-hidden size={14} />}
+            disabled={disabled}
+            loading={loading}
+            onClick={onRun}
           >
-            Cancel
+            {actionLabel}
           </Button>
-        )}
-        {blockerReason ? (
-          <Tooltip label={blockerReason} multiline maw={320}>
-            <span>{button}</span>
-          </Tooltip>
-        ) : (
-          button
-        )}
-      </Group>
+        </span>
+      </Tooltip>
     </Group>
   )
 }
@@ -221,16 +158,28 @@ export function RetrySummary({
       aria-label={mode === 'restartMethod' ? 'Restart summary' : 'Resume summary'}
       className="my-1 w-full rounded-lg border border-foreground-secondary/20 bg-background-secondary px-3 py-2"
     >
-      <SummaryHeader
-        actionLabel={actionLabel}
-        actionSummary={summary?.actionSummary ?? 'Loading summary…'}
-        disabled={actionDisabled}
-        loading={running}
-        blockerReason={blockerReason}
-        onRun={() => void execute()}
-        onCancel={onCancel}
-      />
-      {summary && <SummaryDetails summary={summary} />}
+      {/* Only the confirmation dialog can cancel; it puts its buttons below the details. */}
+      <div className={onCancel ? 'flex flex-col gap-3' : 'flex items-center gap-3'}>
+        <div className={onCancel ? undefined : 'min-w-0 flex-1'}>
+          {summary ? (
+            <RetrySummaryDetails summary={summary} />
+          ) : (
+            !error && (
+              <Text size="xs" className="!text-foreground-secondary">
+                Loading summary…
+              </Text>
+            )
+          )}
+        </div>
+        <SummaryActions
+          actionLabel={actionLabel}
+          explanation={blockerReason ?? summary?.actionSummary ?? 'Loading summary…'}
+          disabled={actionDisabled}
+          loading={running}
+          onRun={() => void execute()}
+          onCancel={onCancel}
+        />
+      </div>
       {blockerReason && (
         <Text role="alert" size="xs" className="mt-2 !text-danger">
           {blockerReason}

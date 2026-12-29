@@ -202,7 +202,7 @@ export default function ConversationView({
       </ConversationScrollArea>
       <section
         aria-label="Message composer"
-        className={`mt-4 flex min-h-0 flex-col [&_[role=textbox]]:max-h-40 [&_[role=textbox]]:overflow-y-auto ${workItem ? 'max-h-[50%] shrink-0 overflow-y-auto' : ''}`}
+        className={`mt-4 flex min-h-0 flex-col [&_[role=textbox]]:max-h-40 [&_[role=textbox]]:overflow-y-auto ${workItem ? 'overflow-y-auto' : ''}`}
       >
         {conversation && (
           <ConversationStageActions

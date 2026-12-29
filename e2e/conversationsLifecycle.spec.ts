@@ -189,11 +189,11 @@ test('planning proposals, estimate details and saved versions share the conversa
   await expect(retry).toHaveCount(0)
   await expect(page.getByText('Retained response', { exact: true })).toBeVisible()
   const estimateWidget = page.getByRole('region', { name: 'Difficulty estimate', exact: true })
-  const messageViewport = page.getByRole('region', { name: 'Conversation messages', exact: true })
-  const main = page.getByRole('main')
-  const messagesHeight = await messageViewport.evaluate((element) => element.clientHeight)
-  const mainHeight = await main.evaluate((element) => element.clientHeight)
-  expect(messagesHeight).toBeGreaterThan(mainHeight * 0.4)
+  // Messages give up height so the controls never need to scroll.
+  const composer = page.getByRole('region', { name: 'Message composer', exact: true })
+  expect(
+    await composer.evaluate((element) => element.scrollHeight - element.clientHeight)
+  ).toBeLessThanOrEqual(0)
   await expect(estimateWidget.getByText('Difficulty', { exact: true })).toBeVisible()
   await expect(estimateWidget.getByText('Scoped repository change.', { exact: true })).toBeHidden()
   await estimateWidget.locator('summary').click()
@@ -848,12 +848,18 @@ test('Resume after Stop shows what carries over and continues the same Implement
   await expect(summary).toContainText('Fake Model')
   await expect(summary).toContainText('Default (no skills)')
   await expect(summary).toContainText('cubit/planning-sidebar')
-  await expect(summary).toContainText('Keeps 2 prior turns in this Run.')
-  await expect(summary).toContainText('Files changed so far are kept.')
-  await expect(summary).toContainText('Not sent again: spec.txt')
+  await expect(summary).toContainText('spec.txt')
   await expect(summary).toContainText('Allow all')
   await expect(summary).toContainText('90 minutes')
-  await expect(summary).toContainText('Allow for Run')
+  for (const [text, explanation] of [
+    ['2 prior turns', 'Keeps 2 prior turns in this Run.'],
+    ['Changes kept', 'Files changed so far are kept.'],
+    ['spec.txt', 'Attached files are not sent again.'],
+    ['No active approvals', 'Allow for Run']
+  ]) {
+    await summary.getByText(text, { exact: true }).hover()
+    await expect(page.getByRole('tooltip').filter({ hasText: explanation })).toBeVisible()
+  }
 
   // Showing the summary starts nothing and changes nothing.
   const beforeResume = await readConversation('implementation')

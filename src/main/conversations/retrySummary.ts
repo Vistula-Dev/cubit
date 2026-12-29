@@ -52,22 +52,24 @@ function inspectModel(
   target: ConversationModelTarget | null
 ): RetrySummary['model'] {
   if (!target) {
-    return { label: null, available: false, reason: 'No model is selected.' }
+    return { providerId: null, label: null, available: false, reason: 'No model is selected.' }
   }
+  const { providerId } = target
   const available = models.find(target)
   const baseLabel = available?.name ?? `${target.modelId} · ${providerNames[target.providerId]}`
   const label = target.effort ? `${baseLabel} (${target.effort})` : baseLabel
   if (!available) {
-    return { label, available: false, reason: `Model ${label} is no longer available.` }
+    return { providerId, label, available: false, reason: `Model ${label} is no longer available.` }
   }
   if (target.effort && !available.efforts?.includes(target.effort)) {
     return {
+      providerId,
       label,
       available: false,
       reason: `Reasoning effort ${target.effort} is no longer available for ${baseLabel}.`
     }
   }
-  return { label, available: true, reason: null }
+  return { providerId, label, available: true, reason: null }
 }
 
 function formatMinutes(minutes: number): string {
@@ -512,7 +514,7 @@ export async function buildRetrySummary(
       : {
           wallClockMinutes,
           restartsPerTurn: true,
-          label: `${formatMinutes(wallClockMinutes)} · Each continued Turn starts its time again.`
+          label: formatMinutes(wallClockMinutes)
         }
 
   const accessLevel: RetrySummary['accessLevel'] =

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { providerIdSchema } from './providers.ts'
 
 export const retryActionModeSchema = z.enum(['resume', 'restartMethod'])
 export type RetryActionMode = z.infer<typeof retryActionModeSchema>
@@ -44,6 +45,7 @@ export const retrySummarySchema = z
       .strict(),
     model: z
       .object({
+        providerId: providerIdSchema.nullable(),
         label: z.string().min(1).max(300).nullable(),
         available: z.boolean(),
         reason: z.string().max(500).nullable()

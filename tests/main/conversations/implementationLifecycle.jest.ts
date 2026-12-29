@@ -163,7 +163,6 @@ test('summary of a stopped Run describes kept work, attachments, skill changes, 
     timeLimit: { wallClockMinutes: 90, restartsPerTurn: true }
   })
   expect(summary.timeLimit.label).toContain('90 minutes')
-  expect(summary.timeLimit.label).toContain('starts its time again')
   expect(summary.approvals.message).toContain('Allow for Run')
   expect(summary.approvals.status).not.toBe('lostAfterRestart')
   expect(fixture.slot).toBeNull()
