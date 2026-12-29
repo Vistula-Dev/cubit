@@ -83,7 +83,11 @@ export function useSpecificationDraft({
   useEffect(() => {
     cancelAnimationFrame(changeFrame.current)
     if (pending || idea.archived || !content || !form.current) return
-    setDirty(specificationHasChanges(readSpecification(form.current, idea), idea, revision))
+    // Wait for child controls (such as RequirementEditor) to commit their hidden fields.
+    changeFrame.current = requestAnimationFrame(() => {
+      if (!form.current) return
+      setDirty(specificationHasChanges(readSpecification(form.current, idea), idea, revision))
+    })
   }, [content, idea, revision, pending])
   const reset = (saved: SpecificationRevision | undefined): void => {
     setRevision(saved)
