@@ -1,5 +1,4 @@
 import { attentionReasonMax, type AttentionEntry } from '../../shared/attention.ts'
-import { permissionOperationSummary } from '../../shared/permissionOperation.ts'
 import type { PendingPermission } from '../conversations/RuntimeConversation.ts'
 import type { AttentionSourceReader } from './AttentionRegistry.ts'
 
@@ -9,7 +8,10 @@ function permissionReason({
   title
 }: Pick<PendingPermission, 'operation' | 'detail' | 'title'>): string {
   const text =
-    (operation ? permissionOperationSummary(operation) : undefined) ||
+    operation?.command?.trim() ||
+    (operation?.paths?.length ? operation.paths.map(({ path }) => path).join(', ') : undefined) ||
+    operation?.toolName?.trim() ||
+    operation?.explanation?.trim() ||
     detail.trim() ||
     title.trim() ||
     'Permission requested'

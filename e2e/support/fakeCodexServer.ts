@@ -346,18 +346,18 @@ serveFakeCodex({
         item: {
           type: 'commandExecution',
           id: 'perm-cmd-2',
-          command: 'pnpm lint',
+          command: 'pnpm test -- first-launch',
           cwd: workspace,
           status: 'inProgress',
-          commandActions: [{ type: 'unknown', command: 'pnpm lint' }]
+          commandActions: [{ type: 'unknown', command: 'pnpm test -- first-launch' }]
         }
       })
       awaitingPermission.set('perm-cmd-2', { turn, step: 'second-command' })
       turn.ask('perm-cmd-2', 'item/commandExecution/requestApproval', {
         itemId: 'perm-cmd-2',
         cwd: workspace,
-        reason: 'Verify formatting and lint',
-        commandActions: [{ type: 'unknown', command: 'pnpm lint' }]
+        reason: 'Re-run the unit tests',
+        commandActions: [{ type: 'unknown', command: 'pnpm test -- first-launch' }]
       })
       return
     }
@@ -365,10 +365,10 @@ serveFakeCodex({
       turn.completeItem({
         type: 'commandExecution',
         id: 'perm-cmd-2',
-        command: 'pnpm lint',
+        command: 'pnpm test -- first-launch',
         cwd: workspace,
         status: accepted ? 'completed' : 'declined',
-        commandActions: [{ type: 'unknown', command: 'pnpm lint' }],
+        commandActions: [{ type: 'unknown', command: 'pnpm test -- first-launch' }],
         exitCode: accepted ? 0 : null
       })
       running.delete(turn.id)

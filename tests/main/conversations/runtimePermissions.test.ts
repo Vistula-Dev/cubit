@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
@@ -13,21 +13,9 @@ import type {
   AgentRuntimeProcess,
   RuntimeMessageListener
 } from '../../../src/main/providers/AgentRuntimeProcess.ts'
-import {
-  acpToolItem,
-  extractCommandActions as antigravityCommandActions,
-  extractToolCwd as antigravityToolCwd,
-  permissionToolCall as antigravityPermissionToolCall
-} from '../../../src/main/providers/antigravity/antigravityItems.ts'
-import {
-  commandActions as claudeCommandActions,
-  toolItem as claudeToolItem
-} from '../../../src/main/providers/claudeCode/claudeCodeItems.ts'
-import {
-  commandActions as openCodeCommandActions,
-  mergeTool as mergeOpenCodeTool,
-  toolItem as openCodeToolItem
-} from '../../../src/main/providers/openCode/openCodeItems.ts'
+import { AntigravityProcess } from '../../../src/main/providers/antigravity/AntigravityProcess.ts'
+import { ClaudeCodeTurn } from '../../../src/main/providers/claudeCode/ClaudeCodeTurn.ts'
+import { OpenCodeProcess } from '../../../src/main/providers/openCode/OpenCodeProcess.ts'
 import { RuntimeConversation } from '../../../src/main/conversations/RuntimeConversation.ts'
 import { isInsideWorkspace } from '../../../src/main/repository/isInsideWorkspace.ts'
 
@@ -406,9 +394,6 @@ test('file change approval records relative paths, outside markers, and proposed
     })
     await harness.conversation.flush()
 
-    const fileActivity = harness
-      .latest()
-      .turns[0].activities.find(({ type }) => type === 'fileChange')!
     const perm = harness.latest().turns[0].activities.find(({ type }) => type === 'permission')!
     assert.equal(perm.title, 'Change files')
     assert.equal(perm.permissionOperation?.kind, 'fileChange')
@@ -418,7 +403,6 @@ test('file change approval records relative paths, outside markers, and proposed
       { path: '../outside.txt', outsideWorkspace: true }
     ])
     assert.equal(perm.permissionOperation?.explanation, 'Update files')
-    assert.equal(perm.permissionOperation?.proposedChange?.activityId, fileActivity.id)
     assert.equal(
       perm.permissionOperation?.proposedChange?.diff,
       'diff --git a/src/first.ts b/src/first.ts\n@@ -1 +1 @@\n-old\n+new\ndiff --git a/../outside.txt b/../outside.txt\n+secret'
@@ -504,6 +488,19 @@ test('read outside workspace, named tool, and missing-details requests record ac
       }
     })
 
+    // Read outside working directory via null-path action in outside cwd
+    harness.emit({
+      id: 5,
+      method: 'item/commandExecution/requestApproval',
+      params: {
+        threadId: 'thread',
+        turnId: 'turn',
+        itemId: 'list-outside',
+        cwd: '../outside-dir',
+        commandActions: [{ type: 'listFiles', command: 'ls', path: null }]
+      }
+    })
+
     // Request with no details — only agent explanation
     harness.emit({
       id: 4,
@@ -518,7 +515,7 @@ test('read outside workspace, named tool, and missing-details requests record ac
 
     await harness.conversation.flush()
     const perms = harness.latest().turns[0].activities.filter(({ type }) => type === 'permission')
-    assert.equal(perms.length, 4)
+    assert.equal(perms.length, 5)
 
     // 1. Read outside workspace
     assert.equal(perms[0].title, 'Read outside the working directory')
@@ -542,25 +539,47 @@ test('read outside workspace, named tool, and missing-details requests record ac
     assert.equal(perms[2].permissionOperation?.kind, 'tool')
     assert.equal(perms[2].permissionOperation?.toolName, 'WebFetch')
 
-    // 4. Request without details never promotes explanation into command
-    assert.equal(perms[3].title, 'Run command')
-    assert.deepEqual(perms[3].permissionOperation, {
+    // 4. Null-path listFiles with outside cwd is classified as Read outside the working directory
+    assert.equal(perms[3].title, 'Read outside the working directory')
+    assert.equal(perms[3].permissionOperation?.kind, 'readOutsideWorkspace')
+    assert.deepEqual(perms[3].permissionOperation?.paths, [
+      { path: '../outside-dir', outsideWorkspace: true }
+    ])
+
+    // 5. Request without details never promotes explanation into command
+    assert.equal(perms[4].title, 'Run command')
+    assert.deepEqual(perms[4].permissionOperation, {
       kind: 'command',
       explanation: 'Run the unit tests'
     })
-    assert.equal(hasPermissionOperationDetails(perms[3].permissionOperation!), false)
+    assert.equal(hasPermissionOperationDetails(perms[4].permissionOperation!), false)
   } finally {
     await rm(harness.workspace, { recursive: true, force: true })
   }
 })
 
-test('permission operations work with test data from all four runtimes', async () => {
-  const harness = await createHarness('alwaysAsk')
-  try {
-    const cwd = harness.workspace
+async function waitForPendingPermission(
+  read: () => Conversation | undefined,
+  seen: ReadonlySet<string>
+): Promise<Conversation['turns'][number]['activities'][number]> {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const match = read()
+      ?.turns.at(-1)
+      ?.activities.find(
+        ({ id, type, status }) => type === 'permission' && status === 'pending' && !seen.has(id)
+      )
+    if (match) return match
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, 20))
+  }
+  throw new Error('Timed out waiting for pending permission request')
+}
 
-    // 1. Codex: command + file change
-    harness.emit({
+test('permission operations work end-to-end across all four runtime adapters', async () => {
+  const workspace = await mkdtemp(join(tmpdir(), 'cubit-four-runtimes-'))
+  try {
+    // 1. Codex protocol
+    const codex = await createHarness('alwaysAsk', { cwd: workspace })
+    codex.emit({
       method: 'item/started',
       params: {
         threadId: 'thread',
@@ -569,258 +588,259 @@ test('permission operations work with test data from all four runtimes', async (
           type: 'commandExecution',
           id: 'codex-cmd',
           command: 'pnpm test -- first-launch',
-          cwd,
+          cwd: workspace,
           status: 'inProgress',
           commandActions: [{ type: 'unknown', command: 'pnpm test -- first-launch' }]
         }
       }
     })
-    harness.emit({
+    codex.emit({
       id: 'codex-1',
       method: 'item/commandExecution/requestApproval',
       params: {
         threadId: 'thread',
         turnId: 'turn',
         itemId: 'codex-cmd',
-        cwd,
+        cwd: workspace,
         reason: 'Codex test run',
         commandActions: [{ type: 'unknown', command: 'pnpm test -- first-launch' }]
       }
     })
+    await codex.conversation.flush()
+    const codexPerm = codex.latest().turns[0].activities.find(({ type }) => type === 'permission')!
+    assert.equal(codexPerm.title, 'Run command')
+    assert.equal(codexPerm.permissionOperation?.command, 'pnpm test -- first-launch')
+    assert.equal(codexPerm.permissionOperation?.directory, resolve(workspace))
+    assert.equal(codexPerm.permissionOperation?.explanation, 'Codex test run')
 
-    // 2. Claude Code: Bash + Write + MCP tool from claudeCodeItems
-    const claudeBash = {
-      type: 'tool_use' as const,
-      id: 'claude-bash',
-      name: 'Bash',
-      input: { command: 'pnpm typecheck', description: 'Check types' }
-    }
-    harness.emit({
-      method: 'item/started',
-      params: {
-        threadId: 'thread',
-        turnId: 'turn',
-        item: claudeToolItem(claudeBash, cwd, 'inProgress')
-      }
-    })
-    harness.emit({
-      id: 'claude-1',
-      method: 'item/commandExecution/requestApproval',
-      params: {
-        threadId: 'thread',
-        turnId: 'turn',
-        itemId: claudeBash.id,
-        cwd,
-        reason: 'Check types',
-        commandActions: claudeCommandActions(claudeBash)
-      }
-    })
-
-    const claudeWrite = {
-      type: 'tool_use' as const,
-      id: 'claude-write',
-      name: 'Write',
-      input: { file_path: 'inside.txt', content: 'x' }
-    }
-    harness.emit({
-      method: 'item/started',
-      params: {
-        threadId: 'thread',
-        turnId: 'turn',
-        item: claudeToolItem(claudeWrite, cwd, 'inProgress')
-      }
-    })
-    harness.emit({
-      id: 'claude-2',
-      method: 'item/fileChange/requestApproval',
-      params: {
-        threadId: 'thread',
-        turnId: 'turn',
-        itemId: claudeWrite.id
-      }
-    })
-
-    const claudeMcp = {
-      type: 'tool_use' as const,
-      id: 'claude-mcp',
-      name: 'mcp__docs__search',
-      input: { q: 'x' }
-    }
-    harness.emit({
-      method: 'item/started',
-      params: {
-        threadId: 'thread',
-        turnId: 'turn',
-        item: claudeToolItem(claudeMcp, cwd, 'inProgress')
-      }
-    })
-    harness.emit({
-      id: 'claude-3',
-      method: 'item/permissions/requestApproval',
-      params: {
-        threadId: 'thread',
-        turnId: 'turn',
-        itemId: claudeMcp.id
-      }
-    })
-
-    // 3. OpenCode: write + bash from openCodeItems
-    const ocWrite = mergeOpenCodeTool(
-      mergeOpenCodeTool(undefined, {
-        sessionUpdate: 'tool_call',
-        toolCallId: 'oc-write',
-        title: 'write',
-        kind: 'edit',
-        status: 'pending',
-        rawInput: {}
-      }),
-      {
-        sessionUpdate: 'tool_call_update',
-        toolCallId: 'oc-write',
-        title: 'write',
-        kind: 'edit',
-        status: 'in_progress',
-        rawInput: { filePath: 'inside.txt', content: 'x' }
-      }
+    // 2. Claude Code adapter (ClaudeCodeTurn)
+    const claudeScript = join(workspace, 'fake-claude.cjs')
+    await writeFile(
+      claudeScript,
+      `const readline = require('node:readline')
+const write = (v) => process.stdout.write(JSON.stringify(v) + '\\n')
+const lines = readline.createInterface({ input: process.stdin })
+let step = 0
+lines.on('line', (line) => {
+  const msg = JSON.parse(line)
+  if (step++ === 0) {
+    write({ type: 'system', subtype: 'init', session_id: 's1' })
+    write({ type: 'assistant', parent_tool_use_id: null, message: { id: 'm1', content: [{ type: 'tool_use', id: 't1', name: 'Write', input: { file_path: 'inside.txt', content: 'x' } }] } })
+    write({ type: 'control_request', request_id: 'r1', request: { subtype: 'can_use_tool', tool_name: 'Write', input: { file_path: 'inside.txt', content: 'x' }, tool_use_id: 't1', description: 'Create file' } })
+    return
+  }
+  if (msg.type === 'control_response' && msg.response.request_id === 'r1') {
+    write({ type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] } })
+    write({ type: 'assistant', parent_tool_use_id: null, message: { id: 'm2', content: [{ type: 'tool_use', id: 't2', name: 'Bash', input: { command: 'pnpm typecheck', description: 'Check types' } }] } })
+    write({ type: 'control_request', request_id: 'r2', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'pnpm typecheck', description: 'Check types' }, tool_use_id: 't2' } })
+    return
+  }
+  if (msg.type === 'control_response' && msg.response.request_id === 'r2') {
+    write({ type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: 't2', content: 'ok' }] } })
+    write({ type: 'result', subtype: 'success', is_error: false, result: 'Done' })
+  }
+})
+`
     )
-    harness.emit({
-      method: 'item/started',
-      params: {
-        threadId: 'thread',
-        turnId: 'turn',
-        item: openCodeToolItem(ocWrite, cwd, 'inProgress')
-      }
-    })
-    harness.emit({
-      id: 'oc-1',
-      method: 'item/fileChange/requestApproval',
-      params: { threadId: 'thread', turnId: 'turn', itemId: ocWrite.id }
-    })
-
-    const ocRead = mergeOpenCodeTool(undefined, {
-      sessionUpdate: 'tool_call_update',
-      toolCallId: 'oc-read',
-      title: 'read',
-      kind: 'read',
-      status: 'in_progress',
-      rawInput: { filePath: '../secret.txt' }
-    })
-    harness.emit({
-      method: 'item/started',
-      params: {
-        threadId: 'thread',
-        turnId: 'turn',
-        item: openCodeToolItem(ocRead, cwd, 'inProgress')
-      }
-    })
-    harness.emit({
-      id: 'oc-2',
-      method: 'item/commandExecution/requestApproval',
-      params: {
-        threadId: 'thread',
-        turnId: 'turn',
-        itemId: ocRead.id,
-        cwd,
-        commandActions: openCodeCommandActions(ocRead)
-      }
-    })
-
-    // 4. Antigravity: execute + edit from antigravityItems
-    const agyExec = antigravityPermissionToolCall(undefined, {
-      sessionId: 's1',
-      toolCall: {
-        toolCallId: 'agy-exec',
-        title: 'Run command',
-        kind: 'execute',
-        rawInput: { CommandLine: 'git ls-files' }
+    let claudeListener: RuntimeMessageListener = () => false
+    let claudeTurn: ClaudeCodeTurn | undefined
+    const claudeProcess: AgentRuntimeProcess = {
+      running: true,
+      onMessage: (next) => {
+        claudeListener = next
+        return () => {}
       },
-      options: []
-    })
-    harness.emit({
-      method: 'item/started',
-      params: {
-        threadId: 'thread',
-        turnId: 'turn',
-        item: acpToolItem(agyExec, cwd)
+      openThread: async () => ({ id: 'claude-thread' }),
+      startTurn: async ({ threadId, cwd }) => {
+        claudeTurn = new ClaudeCodeTurn({
+          executable: process.execPath,
+          args: [claudeScript],
+          env: process.env,
+          cwd,
+          threadId,
+          turnId: 'claude-turn',
+          sandbox: 'workspace-write',
+          content: [{ type: 'text', text: 'Go' }],
+          structuredOutput: false,
+          emit: (message) => Boolean(claudeListener(message)),
+          onSessionStarted: () => {},
+          onCompaction: () => {},
+          onExit: () => {}
+        })
+        return { id: 'claude-turn', status: 'inProgress' }
+      },
+      interruptTurn: async () => claudeTurn?.interrupt(),
+      closeThread: async () => {},
+      readContext: async () => {
+        throw new Error('Not needed')
+      },
+      compactThread: async () => ({ status: 'unsupported' }),
+      listSkills: async () => [],
+      supportsDelegation: async () => false,
+      approve: (id) => {
+        claudeTurn?.respond(String(id), true)
+      },
+      decline: (id) => {
+        claudeTurn?.respond(String(id), false)
+      },
+      declineElicitation: () => {},
+      stop: async () => {
+        await claudeTurn?.stop()
       }
-    })
-    harness.emit({
-      id: 'agy-1',
-      method: 'item/commandExecution/requestApproval',
-      params: {
-        threadId: 'thread',
-        turnId: 'turn',
-        itemId: agyExec.toolCallId,
-        cwd: antigravityToolCwd(agyExec, cwd),
-        commandActions: antigravityCommandActions(agyExec)
-      }
-    })
-
-    const agyEdit = {
-      ...antigravityPermissionToolCall(undefined, {
-        sessionId: 's1',
-        toolCall: {
-          toolCallId: 'agy-edit',
-          title: 'Edit file',
-          kind: 'edit',
-          locations: [{ path: 'inside.txt' }]
-        },
-        options: []
-      }),
-      content: [{ type: 'diff', path: 'inside.txt', oldText: 'a', newText: 'b' }]
     }
-    harness.emit({
-      method: 'item/started',
-      params: {
-        threadId: 'thread',
-        turnId: 'turn',
-        item: acpToolItem(agyEdit, cwd)
-      }
+    let claudeSnapshot: Conversation | undefined
+    const claudeConv = new RuntimeConversation(null, (next) => {
+      claudeSnapshot = next
     })
-    harness.emit({
-      id: 'agy-2',
-      method: 'item/fileChange/requestApproval',
-      params: {
-        threadId: 'thread',
-        turnId: 'turn',
-        itemId: agyEdit.toolCallId
-      }
+    await claudeConv.send({
+      prompt: 'Work',
+      cwd: workspace,
+      connect: async () => ({ process: claudeProcess }),
+      permission: 'alwaysAsk'
     })
+    const claudeSeen = new Set<string>()
+    const claudeFilePerm = await waitForPendingPermission(() => claudeSnapshot, claudeSeen)
+    claudeSeen.add(claudeFilePerm.id)
+    assert.equal(claudeFilePerm.title, 'Change files')
+    assert.deepEqual(claudeFilePerm.permissionOperation?.paths, [
+      { path: 'inside.txt', outsideWorkspace: false }
+    ])
+    assert.match(claudeFilePerm.permissionOperation?.proposedChange?.diff ?? '', /\+x/)
+    assert.equal(claudeFilePerm.permissionOperation?.explanation, 'Create file')
+    await claudeConv.respondToPermission(claudeFilePerm.id, 'allowOnce')
 
-    await harness.conversation.flush()
-    const byId = new Map(
-      harness
-        .latest()
-        .turns[0].activities.filter(({ type }) => type === 'permission')
-        .map((activity) => [activity.providerItemId, activity])
+    const claudeCmdPerm = await waitForPendingPermission(() => claudeSnapshot, claudeSeen)
+    assert.equal(claudeCmdPerm.title, 'Run command')
+    assert.equal(claudeCmdPerm.permissionOperation?.command, 'pnpm typecheck')
+    assert.equal(claudeCmdPerm.permissionOperation?.directory, resolve(workspace))
+    assert.equal(claudeCmdPerm.permissionOperation?.explanation, 'Check types')
+    await claudeConv.respondToPermission(claudeCmdPerm.id, 'allowOnce')
+    await claudeConv.whenFinished()
+    await claudeProcess.stop()
+
+    // 3. OpenCode adapter (OpenCodeProcess)
+    const openCodeScript = join(workspace, 'fake-opencode.cjs')
+    await writeFile(
+      openCodeScript,
+      `const readline = require('node:readline')
+const write = (v) => process.stdout.write(JSON.stringify(v) + '\\n')
+const update = (u) => write({ method: 'session/update', params: { sessionId: 's1', update: u } })
+let prompt = null
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  const msg = JSON.parse(line)
+  if (msg.method === 'initialize') write({ id: msg.id, result: { agentInfo: { version: '1.19.6' } } })
+  if (msg.method === 'session/new') write({ id: msg.id, result: { sessionId: 's1' } })
+  if (msg.method === 'session/prompt') {
+    prompt = msg.id
+    update({ sessionUpdate: 'tool_call', toolCallId: 't2', title: 'write', kind: 'edit', status: 'pending', rawInput: {} })
+    update({ sessionUpdate: 'tool_call_update', toolCallId: 't2', title: 'write', kind: 'edit', status: 'in_progress', rawInput: { filePath: 'inside.txt', content: 'x', description: 'Write helper' } })
+    write({ id: 0, method: 'session/request_permission', params: { sessionId: 's1', toolCall: { toolCallId: 't2', kind: 'edit', rawInput: { filepath: 'inside.txt' } }, options: [{ optionId: 'once', kind: 'allow_once' }, { optionId: 'reject', kind: 'reject_once' }] } })
+    return
+  }
+  if (msg.id === 0 && msg.result) {
+    update({ sessionUpdate: 'tool_call_update', toolCallId: 't2', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'written' } }] })
+    write({ id: prompt, result: { stopReason: 'end_turn' } })
+  }
+})
+`
     )
+    const openCodeRuntime = new OpenCodeProcess({
+      executable: process.execPath,
+      args: [openCodeScript],
+      env: process.env
+    })
+    let openCodeSnapshot: Conversation | undefined
+    const openCodeConv = new RuntimeConversation(null, (next) => {
+      openCodeSnapshot = next
+    })
+    try {
+      await openCodeConv.send({
+        prompt: 'Work',
+        cwd: workspace,
+        connect: async () => ({ process: openCodeRuntime }),
+        permission: 'alwaysAsk'
+      })
+      const ocPerm = await waitForPendingPermission(() => openCodeSnapshot, new Set())
+      assert.equal(ocPerm.title, 'Change files')
+      assert.deepEqual(ocPerm.permissionOperation?.paths, [
+        { path: 'inside.txt', outsideWorkspace: false }
+      ])
+      assert.match(ocPerm.permissionOperation?.proposedChange?.diff ?? '', /\+x/)
+      assert.equal(ocPerm.permissionOperation?.explanation, 'Write helper')
+      await openCodeConv.respondToPermission(ocPerm.id, 'allowOnce')
+      await openCodeConv.whenFinished()
+    } finally {
+      await openCodeRuntime.stop()
+    }
 
-    assert.equal(byId.get('codex-1')?.permissionOperation?.command, 'pnpm test -- first-launch')
-    assert.equal(byId.get('codex-1')?.permissionOperation?.explanation, 'Codex test run')
+    // 4. Antigravity adapter (AntigravityProcess) — matches antigravity.test.ts (no pre-approval diff)
+    const agyScript = join(workspace, 'fake-agy.cjs')
+    await writeFile(
+      agyScript,
+      `const readline = require('node:readline')
+const write = (v) => process.stdout.write(JSON.stringify(v) + '\\n')
+let promptId = null
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  const msg = JSON.parse(line)
+  if (msg.method === 'initialize') write({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 2, agentInfo: { name: 'antigravity', version: '1.5.1' }, agentCapabilities: {} } })
+  if (msg.method === 'authenticate') write({ jsonrpc: '2.0', id: msg.id, result: {} })
+  if (msg.method === 'session/new') write({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'agy-s1', configOptions: [] } })
+  if (msg.method === 'session/prompt') {
+    promptId = msg.id
+    write({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'agy-s1', update: { sessionUpdate: 'tool_call', toolCallId: 'exec-1', title: 'Run command', kind: 'execute', status: 'in_progress', rawInput: { CommandLine: 'git ls-files' } } } })
+    write({ jsonrpc: '2.0', id: 'perm-1', method: 'session/request_permission', params: { sessionId: 'agy-s1', toolCall: { toolCallId: 'exec-1', title: 'Run command', kind: 'execute', rawInput: { CommandLine: 'git ls-files' } }, options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] } })
+    return
+  }
+  if (msg.id === 'perm-1' && msg.result) {
+    write({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'agy-s1', update: { sessionUpdate: 'tool_call_update', toolCallId: 'exec-1', status: 'completed' } } })
+    write({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'agy-s1', update: { sessionUpdate: 'tool_call', toolCallId: 'tool-1', title: 'Edit file', kind: 'edit', status: 'in_progress', locations: [{ path: 'inside.txt' }] } } })
+    write({ jsonrpc: '2.0', id: 'perm-2', method: 'session/request_permission', params: { sessionId: 'agy-s1', toolCall: { toolCallId: 'tool-1', title: 'Edit file', kind: 'edit', locations: [{ path: 'inside.txt' }] }, options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] } })
+    return
+  }
+  if (msg.id === 'perm-2' && msg.result) {
+    write({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'agy-s1', update: { sessionUpdate: 'tool_call_update', toolCallId: 'tool-1', status: 'completed', content: [{ type: 'diff', path: 'inside.txt', oldText: 'a', newText: 'b' }] } } })
+    write({ jsonrpc: '2.0', id: promptId, result: { stopReason: 'end_turn' } })
+  }
+})
+`
+    )
+    const agyRuntime = new AntigravityProcess({
+      executable: process.execPath,
+      args: [agyScript],
+      env: process.env,
+      homeDirectory: null
+    })
+    let agySnapshot: Conversation | undefined
+    const agyConv = new RuntimeConversation(null, (next) => {
+      agySnapshot = next
+    })
+    try {
+      await agyConv.send({
+        prompt: 'Work',
+        cwd: workspace,
+        connect: async () => ({ process: agyRuntime }),
+        permission: 'alwaysAsk'
+      })
+      const agySeen = new Set<string>()
+      const agyCmdPerm = await waitForPendingPermission(() => agySnapshot, agySeen)
+      agySeen.add(agyCmdPerm.id)
+      assert.equal(agyCmdPerm.title, 'Run command')
+      assert.equal(agyCmdPerm.permissionOperation?.command, 'git ls-files')
+      assert.equal(agyCmdPerm.permissionOperation?.directory, resolve(workspace))
+      await agyConv.respondToPermission(agyCmdPerm.id, 'allowOnce')
 
-    assert.equal(byId.get('claude-1')?.permissionOperation?.command, 'pnpm typecheck')
-    assert.equal(byId.get('claude-1')?.permissionOperation?.explanation, 'Check types')
-    assert.deepEqual(byId.get('claude-2')?.permissionOperation?.paths, [
-      { path: 'inside.txt', outsideWorkspace: false }
-    ])
-    assert.match(byId.get('claude-2')?.permissionOperation?.proposedChange?.diff ?? '', /\+x/)
-    assert.equal(byId.get('claude-3')?.title, 'docs: search')
-
-    assert.deepEqual(byId.get('oc-1')?.permissionOperation?.paths, [
-      { path: 'inside.txt', outsideWorkspace: false }
-    ])
-    assert.match(byId.get('oc-1')?.permissionOperation?.proposedChange?.diff ?? '', /\+x/)
-    assert.equal(byId.get('oc-2')?.title, 'Read outside the working directory')
-    assert.deepEqual(byId.get('oc-2')?.permissionOperation?.paths, [
-      { path: '../secret.txt', outsideWorkspace: true }
-    ])
-
-    assert.equal(byId.get('agy-1')?.permissionOperation?.command, 'git ls-files')
-    assert.deepEqual(byId.get('agy-2')?.permissionOperation?.paths, [
-      { path: 'inside.txt', outsideWorkspace: false }
-    ])
-    assert.match(byId.get('agy-2')?.permissionOperation?.proposedChange?.diff ?? '', /-a\n\+b/)
+      const agyEditPerm = await waitForPendingPermission(() => agySnapshot, agySeen)
+      assert.equal(agyEditPerm.title, 'Change files')
+      assert.deepEqual(agyEditPerm.permissionOperation?.paths, [
+        { path: 'inside.txt', outsideWorkspace: false }
+      ])
+      assert.equal(agyEditPerm.permissionOperation?.proposedChange, undefined)
+      await agyConv.respondToPermission(agyEditPerm.id, 'allowOnce')
+      await agyConv.whenFinished()
+    } finally {
+      await agyRuntime.stop()
+    }
   } finally {
-    await rm(harness.workspace, { recursive: true, force: true })
+    await rm(workspace, { recursive: true, force: true })
   }
 })

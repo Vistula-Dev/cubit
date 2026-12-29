@@ -1,9 +1,16 @@
 import { isAbsolute, relative, resolve } from 'node:path'
 import type { z } from 'zod'
 import { conversationTextMax, type ConversationActivity } from '../../shared/conversations.ts'
-import type {
-  PermissionOperation,
-  PermissionOperationPath
+import {
+  permissionCommandMax,
+  permissionDiffMax,
+  permissionDirectoryMax,
+  permissionExplanationMax,
+  permissionPathMax,
+  permissionPathsMax,
+  permissionToolNameMax,
+  type PermissionOperation,
+  type PermissionOperationPath
 } from '../../shared/permissionOperation.ts'
 import type { RuntimeActivityItem, runtimeMessageSchema } from '../providers/runtimeMessages.ts'
 import { isInsideWorkspace } from '../repository/isInsideWorkspace.ts'
@@ -13,15 +20,10 @@ export type ActivityDescription = Pick<
   'type' | 'status' | 'title' | 'detail' | 'exitCode' | 'permissionOperation' | 'permissionDecision'
 >
 
-export type PermissionApprovalRequest = Extract<
+export type ApprovalRequest = Extract<
   z.infer<typeof runtimeMessageSchema>,
   { id: string | number; params: { turnId: string } }
 >
-
-export interface AnnouncedActivityItem {
-  item: RuntimeActivityItem
-  activityId: string | null
-}
 
 /** Words a runtime item for the user. `progress` is what a running tool reported so far. */
 export function describeActivityItem(
@@ -77,6 +79,14 @@ export function stringifyDetail(value: unknown): string {
   return value === undefined ? '' : JSON.stringify(value, null, 2).slice(0, conversationTextMax)
 }
 
+/** Extracts every target path (including move destinations) from a fileChange item. */
+export function fileChangePaths(item: RuntimeActivityItem | undefined): string[] {
+  if (item?.type !== 'fileChange') return []
+  return item.changes.flatMap(({ path, kind }) =>
+    [path.trim(), kind.move_path?.trim() ?? ''].filter(Boolean)
+  )
+}
+
 function toOperationPath(
   workspace: string,
   baseDirectory: string,
@@ -87,7 +97,7 @@ function toOperationPath(
   const rel = relative(resolvedWorkspace, resolvedTarget)
   const path = !rel ? '.' : isAbsolute(rel) ? rel : rel.replaceAll('\\', '/')
   return {
-    path: path.slice(0, 10_000),
+    path: path.slice(0, permissionPathMax),
     outsideWorkspace: !isInsideWorkspace(workspace, resolvedTarget)
   }
 }
@@ -119,21 +129,20 @@ function buildProposedChangeDiff(
     }
   }
   if (!sections.length) return undefined
-  return sections.join('\n').slice(0, conversationTextMax)
+  return sections.join('\n').slice(0, permissionDiffMax)
 }
 
 /** Builds a structured permission operation from the request and its announced item. */
 export function describePermissionOperation(
   workspace: string,
-  request: PermissionApprovalRequest,
-  announced?: AnnouncedActivityItem
+  request: ApprovalRequest,
+  announced?: RuntimeActivityItem
 ): PermissionOperation {
   const { method, params } = request
-  const explanation = params.reason?.trim().slice(0, 10_000) || undefined
+  const explanation = params.reason?.trim().slice(0, permissionExplanationMax) || undefined
 
   if (method === 'item/commandExecution/requestApproval') {
-    const announcedCommand =
-      announced?.item.type === 'commandExecution' ? announced.item : undefined
+    const announcedCommand = announced?.type === 'commandExecution' ? announced : undefined
     const actions = params.commandActions?.length
       ? params.commandActions
       : (announcedCommand?.commandActions ?? [])
@@ -151,37 +160,33 @@ export function describePermissionOperation(
       actions.length > 0 && actions.every((action) => action.type !== 'unknown')
     const readPaths = readOnlyActions
       ? dedupePaths(
-          actions.flatMap((action) =>
-            action.path?.trim() ? [toOperationPath(workspace, baseDir, action.path.trim())] : []
-          )
+          actions.map((action) => toOperationPath(workspace, baseDir, action.path?.trim() || '.'))
         )
       : []
     if (readOnlyActions && readPaths.some((entry) => entry.outsideWorkspace)) {
       return {
         kind: 'readOutsideWorkspace',
-        ...(command ? { command: command.slice(0, 100_000) } : {}),
-        directory: baseDir.slice(0, 4096),
-        paths: readPaths.slice(0, 1000),
+        ...(command ? { command: command.slice(0, permissionCommandMax) } : {}),
+        directory: baseDir.slice(0, permissionDirectoryMax),
+        paths: readPaths.slice(0, permissionPathsMax),
         ...(explanation ? { explanation } : {})
       }
     }
     const directory = command ? baseDir : resolvedCwd
     return {
       kind: 'command',
-      ...(command ? { command: command.slice(0, 100_000) } : {}),
-      ...(directory ? { directory: directory.slice(0, 4096) } : {}),
+      ...(command ? { command: command.slice(0, permissionCommandMax) } : {}),
+      ...(directory ? { directory: directory.slice(0, permissionDirectoryMax) } : {}),
       ...(explanation ? { explanation } : {})
     }
   }
 
   if (method === 'item/fileChange/requestApproval') {
-    const announcedFileChange = announced?.item.type === 'fileChange' ? announced.item : undefined
-    const rawPaths =
-      announcedFileChange?.changes.flatMap(({ path, kind }) =>
-        [path.trim(), kind.move_path?.trim() ?? ''].filter(Boolean)
-      ) ?? []
+    const announcedFileChange = announced?.type === 'fileChange' ? announced : undefined
     const paths = dedupePaths(
-      rawPaths.map((targetPath) => toOperationPath(workspace, workspace, targetPath))
+      fileChangePaths(announcedFileChange).map((targetPath) =>
+        toOperationPath(workspace, workspace, targetPath)
+      )
     )
     const grantRoot = params.grantRoot?.trim()
     if (grantRoot) {
@@ -192,18 +197,11 @@ export function describePermissionOperation(
     const diff = announcedFileChange
       ? buildProposedChangeDiff(workspace, announcedFileChange.changes)
       : undefined
-    const proposedChange =
-      paths.length && (diff || announced?.activityId)
-        ? {
-            ...(announced?.activityId ? { activityId: announced.activityId } : {}),
-            ...(diff ? { diff } : {})
-          }
-        : undefined
     return {
       kind: 'fileChange',
-      ...(paths.length ? { directory: resolve(workspace).slice(0, 4096) } : {}),
-      ...(paths.length ? { paths: paths.slice(0, 1000) } : {}),
-      ...(proposedChange ? { proposedChange } : {}),
+      ...(paths.length ? { directory: resolve(workspace).slice(0, permissionDirectoryMax) } : {}),
+      ...(paths.length ? { paths: paths.slice(0, permissionPathsMax) } : {}),
+      ...(paths.length && diff ? { proposedChange: { diff } } : {}),
       ...(explanation ? { explanation } : {})
     }
   }
@@ -215,32 +213,32 @@ export function describePermissionOperation(
     const paths = dedupePaths(writeList.map((p) => toOperationPath(workspace, workspace, p)))
     return {
       kind: 'fileChange',
-      directory: resolve(workspace).slice(0, 4096),
-      paths: paths.slice(0, 1000),
+      directory: resolve(workspace).slice(0, permissionDirectoryMax),
+      paths: paths.slice(0, permissionPathsMax),
       ...(explanation ? { explanation } : {})
     }
   }
   if (readList.length) {
     const paths = dedupePaths(readList.map((p) => toOperationPath(workspace, workspace, p)))
-    if (paths.some((p) => p.outsideWorkspace)) {
-      return {
-        kind: 'readOutsideWorkspace',
-        directory: resolve(workspace).slice(0, 4096),
-        paths: paths.slice(0, 1000),
-        ...(explanation ? { explanation } : {})
-      }
+    const outside = paths.some((p) => p.outsideWorkspace)
+    return {
+      kind: outside ? 'readOutsideWorkspace' : 'tool',
+      ...(!outside ? { toolName: 'Read files' } : {}),
+      directory: resolve(workspace).slice(0, permissionDirectoryMax),
+      paths: paths.slice(0, permissionPathsMax),
+      ...(explanation ? { explanation } : {})
     }
   }
   const toolName =
-    announced?.item.type === 'mcpToolCall'
-      ? `${announced.item.server}: ${announced.item.tool}`.trim()
-      : announced?.item.type === 'dynamicToolCall'
-        ? announced.item.tool.trim()
+    announced?.type === 'mcpToolCall'
+      ? `${announced.server}: ${announced.tool}`.trim()
+      : announced?.type === 'dynamicToolCall'
+        ? announced.tool.trim()
         : undefined
   return {
     kind: 'tool',
-    ...(toolName ? { toolName: toolName.slice(0, 500) } : {}),
-    ...(toolName ? { directory: resolve(workspace).slice(0, 4096) } : {}),
+    ...(toolName ? { toolName: toolName.slice(0, permissionToolNameMax) } : {}),
+    ...(toolName ? { directory: resolve(workspace).slice(0, permissionDirectoryMax) } : {}),
     ...(explanation ? { explanation } : {})
   }
 }

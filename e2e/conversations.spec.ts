@@ -668,9 +668,9 @@ test('permission requests show the real command, files with proposed change, and
 
   await firstCard.getByRole('button', { name: 'Allow once', exact: true }).click()
 
-  const secondCard = messages.locator('details[open]', { hasText: 'pnpm lint' })
+  const secondCard = messages.locator('details[open]', { hasText: 'Re-run the unit tests' })
   await expect(secondCard).toBeVisible()
-  await expect(secondCard.getByText('Verify formatting and lint', { exact: true })).toBeVisible()
+  await expect(secondCard.getByText('pnpm test -- first-launch', { exact: true })).toBeVisible()
   await secondCard.getByRole('button', { name: 'Deny', exact: true }).click()
 
   await expect(messages.getByText('Commands finished', { exact: true })).toBeVisible()

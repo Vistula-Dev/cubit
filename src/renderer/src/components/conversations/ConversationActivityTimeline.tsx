@@ -37,7 +37,10 @@ function Activity({
   return (
     <details ref={ref} className="rounded-sm bg-background-secondary px-3 py-2">
       <summary className="cursor-pointer">
-        <Badge className="!bg-background !text-foreground" mr="xs">
+        <Badge
+          mr="xs"
+          style={{ backgroundColor: 'var(--color-background)', color: 'var(--color-foreground)' }}
+        >
           {activity.status}
         </Badge>
         {activity.title}

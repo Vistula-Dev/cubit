@@ -21,32 +21,45 @@ export interface PermissionRequestProps {
   ref?: React.Ref<HTMLDetailsElement>
 }
 
-function PermissionDirectory({ directory }: { directory: string }): React.JSX.Element {
+function PermissionField({
+  label,
+  boldLabel = false,
+  children
+}: {
+  label: string
+  boldLabel?: boolean
+  children: React.ReactNode
+}): React.JSX.Element {
   return (
     <Stack className="min-w-0" gap={2}>
-      <Text className="!text-foreground-secondary" size="xs">
-        Directory
+      <Text className="!text-foreground-secondary" fw={boldLabel ? 600 : undefined} size="xs">
+        {label}
       </Text>
+      {children}
+    </Stack>
+  )
+}
+
+function PermissionDirectory({ directory }: { directory: string }): React.JSX.Element {
+  return (
+    <PermissionField label="Directory">
       <Code className="block max-w-full overflow-x-auto whitespace-pre !bg-background !text-foreground">
         {directory}
       </Code>
-    </Stack>
+    </PermissionField>
   )
 }
 
 function PermissionCommand({ command }: { command: string }): React.JSX.Element {
   return (
-    <Stack className="min-w-0" gap={2}>
-      <Text className="!text-foreground-secondary" size="xs">
-        Command
-      </Text>
+    <PermissionField label="Command">
       <Code
         block
         className="max-h-48 max-w-full overflow-auto whitespace-pre !bg-background !text-foreground"
       >
         {command}
       </Code>
-    </Stack>
+    </PermissionField>
   )
 }
 
@@ -143,14 +156,11 @@ function PermissionOperationDetails({
 
 function PermissionExplanation({ explanation }: { explanation: string }): React.JSX.Element {
   return (
-    <Stack gap={2}>
-      <Text className="!text-foreground-secondary" fw={600} size="xs">
-        Agent&apos;s explanation
-      </Text>
+    <PermissionField boldLabel label="Agent's explanation">
       <Text className="whitespace-pre-wrap !text-foreground" size="sm">
         {explanation}
       </Text>
-    </Stack>
+    </PermissionField>
   )
 }
 

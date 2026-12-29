@@ -50,7 +50,11 @@ import {
   type TurnFailureKind
 } from './CompactionPolicy.ts'
 import { mergeCitations } from './mergeCitations.ts'
-import { describePermissionOperation, stringifyDetail } from './describeActivityItem.ts'
+import {
+  describePermissionOperation,
+  stringifyDetail,
+  type ApprovalRequest
+} from './describeActivityItem.ts'
 import { SessionCompactionCoordinator } from './SessionCompactionCoordinator.ts'
 import type { TurnRequest } from './TurnRequest.ts'
 import { cubitMethodInstructions, requestedSkills } from '../../shared/skillMethods.ts'
@@ -58,10 +62,6 @@ import { cubitMethodInstructions, requestedSkills } from '../../shared/skillMeth
 type Change = 'activity' | 'checkpoint' | 'both'
 type ChangeListener = (conversation: Conversation, change: Change) => Promise<void> | void
 
-type ApprovalRequest = Extract<
-  z.infer<typeof runtimeMessageSchema>,
-  { id: string | number; params: { turnId: string } }
->
 type ElicitationRequest = Extract<
   z.infer<typeof runtimeMessageSchema>,
   { method: 'mcpServer/elicitation/request' }
@@ -1320,13 +1320,8 @@ function approvalPolicy(permission: ConversationPermission): RuntimeApprovalPoli
 
 /** What `allowForRun` remembers about a request. */
 function permissionKey(turn: ActiveTurn, { method, params }: ApprovalRequest): string {
-  if (method !== 'item/fileChange/requestApproval') {
-    const announced = turn.announcedItem(params.itemId)?.item
-    const command =
-      params.command?.trim() ||
-      (announced?.type === 'commandExecution' ? announced.command.trim() : undefined)
-    return JSON.stringify([params.cwd, params.commandActions, command])
-  }
+  if (method !== 'item/fileChange/requestApproval')
+    return JSON.stringify([params.cwd, params.commandActions])
   // Allowing a change in the workspace covers every later one there, but never one outside it.
   return turn.changesWorkspaceOnly(params) ? 'fileChange' : `fileChange:${params.itemId}`
 }

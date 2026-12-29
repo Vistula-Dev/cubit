@@ -1,5 +1,13 @@
 import { z } from 'zod'
 
+export const permissionCommandMax = 100_000
+export const permissionDirectoryMax = 4096
+export const permissionPathMax = 10_000
+export const permissionPathsMax = 1000
+export const permissionToolNameMax = 500
+export const permissionDiffMax = 1_000_000
+export const permissionExplanationMax = 10_000
+
 export const permissionDecisionSchema = z.enum(['allowOnce', 'allowForRun', 'deny'])
 export type PermissionDecision = z.infer<typeof permissionDecisionSchema>
 
@@ -13,7 +21,7 @@ export type PermissionOperationKind = z.infer<typeof permissionOperationKindSche
 
 export const permissionOperationPathSchema = z
   .object({
-    path: z.string().min(1).max(10_000),
+    path: z.string().min(1).max(permissionPathMax),
     outsideWorkspace: z.boolean()
   })
   .strict()
@@ -21,8 +29,7 @@ export type PermissionOperationPath = z.infer<typeof permissionOperationPathSche
 
 export const permissionProposedChangeSchema = z
   .object({
-    activityId: z.uuid().nullable().optional(),
-    diff: z.string().max(1_000_000).optional()
+    diff: z.string().min(1).max(permissionDiffMax)
   })
   .strict()
 export type PermissionProposedChange = z.infer<typeof permissionProposedChangeSchema>
@@ -30,12 +37,12 @@ export type PermissionProposedChange = z.infer<typeof permissionProposedChangeSc
 export const permissionOperationSchema = z
   .object({
     kind: permissionOperationKindSchema,
-    command: z.string().min(1).max(100_000).optional(),
-    directory: z.string().min(1).max(4096).optional(),
-    paths: z.array(permissionOperationPathSchema).max(1000).optional(),
-    toolName: z.string().min(1).max(500).optional(),
+    command: z.string().min(1).max(permissionCommandMax).optional(),
+    directory: z.string().min(1).max(permissionDirectoryMax).optional(),
+    paths: z.array(permissionOperationPathSchema).max(permissionPathsMax).optional(),
+    toolName: z.string().min(1).max(permissionToolNameMax).optional(),
     proposedChange: permissionProposedChangeSchema.optional(),
-    explanation: z.string().min(1).max(10_000).optional()
+    explanation: z.string().min(1).max(permissionExplanationMax).optional()
   })
   .strict()
 export type PermissionOperation = z.infer<typeof permissionOperationSchema>
@@ -81,15 +88,4 @@ export function hasPermissionOperationDetails(operation: PermissionOperation): b
         operation.toolName?.trim() || operation.paths?.length || operation.command?.trim()
       )
   }
-}
-
-/** Single-line summary of the operation for compact surfaces such as Attention entries. */
-export function permissionOperationSummary(operation: PermissionOperation): string | undefined {
-  return (
-    operation.command?.trim() ||
-    (operation.paths?.length ? operation.paths.map(({ path }) => path).join(', ') : undefined) ||
-    operation.toolName?.trim() ||
-    operation.explanation?.trim() ||
-    undefined
-  )
 }

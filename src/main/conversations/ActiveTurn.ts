@@ -21,8 +21,8 @@ import type {
 import { isInsideWorkspace } from '../repository/isInsideWorkspace.ts'
 import {
   describeActivityItem,
-  type ActivityDescription,
-  type AnnouncedActivityItem
+  fileChangePaths,
+  type ActivityDescription
 } from './describeActivityItem.ts'
 import type {
   ContextBudgetEstimate,
@@ -230,11 +230,9 @@ export class ActiveTurn {
     else this.addActivity({ providerItemId: item.id, ...description })
   }
 
-  /** Returns the announced item and its recorded activity ID for a provider item ID. */
-  announcedItem(itemId: string): AnnouncedActivityItem | undefined {
-    const item = this.announcedItems.get(itemId)
-    if (!item) return undefined
-    return { item, activityId: this.findActivity(itemId)?.id ?? null }
+  /** Returns the latest announced runtime item for a provider item ID. */
+  announcedItem(itemId: string): RuntimeActivityItem | undefined {
+    return this.announcedItems.get(itemId)
   }
 
   /** Whether a file change is known to write inside the workspace only. */
@@ -245,15 +243,9 @@ export class ActiveTurn {
     itemId: string
     grantRoot?: string | null
   }): boolean {
-    const item = this.announcedItems.get(itemId)
-    const paths =
-      item?.type === 'fileChange'
-        ? item.changes.flatMap(({ path, kind }) =>
-            kind.move_path ? [path, kind.move_path] : [path]
-          )
-        : undefined
+    const paths = fileChangePaths(this.announcedItems.get(itemId))
     return (
-      !!paths?.length &&
+      paths.length > 0 &&
       [...paths, ...(grantRoot ? [grantRoot] : [])].every((path) =>
         isInsideWorkspace(this.directory, path)
       )
