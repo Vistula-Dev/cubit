@@ -3,8 +3,13 @@ import { once } from 'node:events'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { app, page, test, userData } from './support/app'
-import { createAndOpenProject, openProjectCreation, topMenuAction } from './support/steps'
+import { app, launchApp, page, test, userData } from './support/app'
+import {
+  createAndOpenProject,
+  createWorkItem,
+  openProjectCreation,
+  topMenuAction
+} from './support/steps'
 
 async function compactMenuAction(menu: string, action: string): Promise<void> {
   await page.getByRole('button', { name: 'Application menu', exact: true }).click()
@@ -545,4 +550,149 @@ test('search fuzzy toggle resets to the saved preference on every opening', asyn
     await expect(result).toHaveCount(preferred ? 1 : 0)
     await page.keyboard.press('Escape')
   }
+})
+
+async function openWindowMenu(target: Page): Promise<void> {
+  const desktopButton = target.getByRole('button', { name: 'Window', exact: true })
+  if (await desktopButton.isVisible()) {
+    await desktopButton.click()
+    return
+  }
+  await target.getByRole('button', { name: 'Application menu', exact: true }).click()
+  await target.getByRole('menuitem', { name: 'Window', exact: true }).hover()
+}
+
+test('Window menu lists all windows, focuses and restores them, tracks renames and closes, and rescues off-edge windows on restart', async () => {
+  test.setTimeout(60_000)
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 800))
+  await createWorkItem('Review')
+  await page.getByRole('tab', { name: 'Review', exact: true }).dblclick()
+  await topMenuAction('File', 'New Work Item…')
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Logs')
+  await dialog.getByRole('button', { name: 'Create Work Item', exact: true }).click()
+  await page.getByRole('tab', { name: 'E2E project', exact: true }).click()
+  await page.getByRole('main').getByText('Logs', { exact: true }).click()
+  await expect(page.getByRole('tab', { name: 'Logs', exact: true })).toBeVisible()
+
+  const reviewOpened = app!.waitForEvent('window')
+  await page.getByRole('tab', { name: 'Review', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Move into New Window', exact: true }).click()
+  const reviewPage = await reviewOpened
+  await reviewPage.waitForLoadState('domcontentloaded')
+
+  const logsOpened = app!.waitForEvent('window')
+  await page.getByRole('tab', { name: 'Logs', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Move into New Window', exact: true }).click()
+  const logsPage = await logsOpened
+  await logsPage.waitForLoadState('domcontentloaded')
+
+  // System window titles match the Window menu names.
+  await expect
+    .poll(() =>
+      app!.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows().map((window) => window.getTitle())
+      )
+    )
+    .toEqual(expect.arrayContaining(['Main Window', 'Review', 'Logs']))
+
+  // Main Window menu lists all three windows and marks Main Window as current.
+  await openWindowMenu(page)
+  await expect(page.getByRole('menuitem', { name: 'Main Window', exact: true })).toHaveAttribute(
+    'aria-current',
+    'true'
+  )
+  await expect(page.getByRole('menuitem', { name: 'Review', exact: true })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Logs', exact: true })).toBeVisible()
+  await page.getByRole('menuitem', { name: 'Logs', exact: true }).click()
+
+  // Choosing Logs brings it to the front.
+  await expect
+    .poll(() =>
+      app!.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.getTitle() ?? null)
+    )
+    .toBe('Logs')
+
+  // Floating window menu marks Logs as current and can focus Main Window.
+  await openWindowMenu(logsPage)
+  await expect(logsPage.getByRole('menuitem', { name: 'Logs', exact: true })).toHaveAttribute(
+    'aria-current',
+    'true'
+  )
+  await expect(logsPage.getByRole('menuitem', { name: 'Main Window', exact: true })).toBeVisible()
+  await expect(logsPage.getByRole('menuitem', { name: 'Review', exact: true })).toBeVisible()
+  await logsPage.getByRole('menuitem', { name: 'Main Window', exact: true }).click()
+  await expect
+    .poll(() =>
+      app!.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.getTitle() ?? null)
+    )
+    .toBe('Main Window')
+
+  // Renaming Review updates its name in all windows and its system window title.
+  const reviewName = reviewPage.getByRole('textbox', { name: 'Name', exact: true })
+  await reviewName.fill('Review renamed')
+  await reviewName.blur()
+  await expect
+    .poll(() =>
+      app!.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows().map((window) => window.getTitle())
+      )
+    )
+    .toContain('Review renamed')
+  await openWindowMenu(page)
+  await expect(page.getByRole('menuitem', { name: 'Review renamed', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  // Closing Logs removes it from the Window menu in remaining windows.
+  await app!.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()
+      .find((window) => window.getTitle() === 'Logs')!
+      .close()
+  )
+  await expect.poll(() => app!.windows().length).toBe(2)
+  await openWindowMenu(page)
+  await expect(page.getByRole('menuitem', { name: 'Logs', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('menuitem', { name: 'Review renamed', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  // Save Review 20 px inside the right edge of the rightmost screen, quit and restart:
+  // Review returns with reachable controls while Logs stays closed.
+  const workArea = await app!.evaluate(({ screen }) =>
+    screen
+      .getAllDisplays()
+      .map((display) => display.workArea)
+      .reduce((rightmost, candidate) =>
+        candidate.x + candidate.width > rightmost.x + rightmost.width ? candidate : rightmost
+      )
+  )
+  await app!.evaluate(
+    ({ BrowserWindow }, rect) => {
+      const review = BrowserWindow.getAllWindows().find(
+        (window) => window.getTitle() === 'Review renamed'
+      )!
+      review.setBounds(rect)
+    },
+    { x: workArea.x + workArea.width - 20, y: workArea.y + 100, width: 900, height: 670 }
+  )
+  await app!.close()
+  await launchApp()
+
+  await expect.poll(() => app!.windows().length).toBe(2)
+  await expect
+    .poll(() =>
+      app!.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows().map((window) => window.getTitle())
+      )
+    )
+    .toEqual(expect.arrayContaining(['Main Window', 'Review renamed']))
+  const restoredBounds = await app!.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()
+      .find((window) => window.getTitle() === 'Review renamed')!
+      .getBounds()
+  )
+  expect(restoredBounds.x + restoredBounds.width).toBeLessThanOrEqual(
+    workArea.x + workArea.width + 8
+  )
+  expect(restoredBounds.x).toBeGreaterThanOrEqual(workArea.x)
+  expect(restoredBounds.y).toBeGreaterThanOrEqual(workArea.y)
 })
