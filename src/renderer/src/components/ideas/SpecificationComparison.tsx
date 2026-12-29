@@ -1,6 +1,7 @@
 import { Group, Select, Stack, Text, Title } from '@mantine/core'
 import { useRef, useState } from 'react'
 import type { Conversation } from '../../../../shared/conversations'
+import type { IdeaCriterion } from '../../../../shared/ideas/ideaEvidence'
 import type { Idea, IdeaSource, SpecificationRevision } from '../../../../shared/ideas/ideas'
 import { ChangedText, ComparisonLegend, type ComparisonSide } from './ChangedText'
 import {
@@ -53,6 +54,36 @@ function ComparedText({
   )
 }
 
+function ComparedCriterion({
+  criterion,
+  otherText,
+  side,
+  changes,
+  conversations,
+  onSource
+}: Omit<RevisionProps, 'revision' | 'other'> & {
+  criterion: IdeaCriterion
+  otherText: string
+}): React.JSX.Element {
+  return (
+    <ComparedRecord recordId={criterion.id} side={side} changes={changes} pl="sm">
+      <Group gap="xs" align="baseline" wrap="nowrap">
+        <Text size="xs" fw={600} className="shrink-0 !text-foreground-secondary">
+          {formatCriterionNumber(criterion.number)}
+        </Text>
+        <ComparedText text={criterion.text} other={otherText} side={side} />
+      </Group>
+      {criterion.sources.length > 0 && (
+        <SourceLinks
+          sources={criterion.sources}
+          conversations={conversations}
+          onSource={onSource}
+        />
+      )}
+    </ComparedRecord>
+  )
+}
+
 function ComparedRequirements({
   revision,
   other,
@@ -87,31 +118,15 @@ function ComparedRequirements({
               <ComparedText text={requirement.text} other={previous?.text ?? ''} side={side} bold />
             </Group>
             {requirement.acceptanceCriteria.map((criterion) => (
-              <ComparedRecord
+              <ComparedCriterion
                 key={criterion.id}
-                recordId={criterion.id}
+                criterion={criterion}
+                otherText={otherCriteria.get(criterion.id) ?? ''}
                 side={side}
                 changes={changes}
-                pl="sm"
-              >
-                <Group gap="xs" align="baseline" wrap="nowrap">
-                  <Text size="xs" fw={600} className="shrink-0 !text-foreground-secondary">
-                    {formatCriterionNumber(criterion.number)}
-                  </Text>
-                  <ComparedText
-                    text={criterion.text}
-                    other={otherCriteria.get(criterion.id) ?? ''}
-                    side={side}
-                  />
-                </Group>
-                {criterion.sources.length > 0 && (
-                  <SourceLinks
-                    sources={criterion.sources}
-                    conversations={conversations}
-                    onSource={onSource}
-                  />
-                )}
-              </ComparedRecord>
+                conversations={conversations}
+                onSource={onSource}
+              />
             ))}
             <SourceLinks
               sources={requirement.sources}
@@ -212,6 +227,46 @@ function RevisionContent(props: RevisionProps): React.JSX.Element {
   )
 }
 
+function ComparedRevisions({
+  before,
+  after,
+  ...links
+}: Pick<ComparisonProps, 'conversations' | 'onSource'> & {
+  before: SpecificationRevision
+  after: SpecificationRevision
+}): React.JSX.Element {
+  const columns = useRef<HTMLDivElement>(null)
+  const changes = specificationChangeList(before, after)
+  return (
+    <>
+      <ChangeCounts
+        changes={changes}
+        onOpen={(change) => {
+          const record = columns.current && findChangedRecord(columns.current, change)
+          if (record) reveal(record)
+        }}
+      />
+      <ComparisonLegend />
+      <div ref={columns} className="grid min-w-0 grid-cols-1 gap-4 @md:grid-cols-2">
+        <RevisionContent
+          revision={before}
+          other={after}
+          side="before"
+          changes={changes}
+          {...links}
+        />
+        <RevisionContent
+          revision={after}
+          other={before}
+          side="after"
+          changes={changes}
+          {...links}
+        />
+      </div>
+    </>
+  )
+}
+
 export function SpecificationComparison({
   idea,
   conversations,
@@ -219,14 +274,12 @@ export function SpecificationComparison({
 }: ComparisonProps): React.JSX.Element | null {
   const [beforeId, setBeforeId] = useState<string | null>(null)
   const [afterId, setAfterId] = useState<string | null>(null)
-  const columns = useRef<HTMLDivElement>(null)
   if (!idea.revisions.length) return null
   const before =
     idea.revisions.find((revision) => revision.id === beforeId) ??
     idea.revisions.at(-2) ??
     idea.revisions[0]
   const after = idea.revisions.find((revision) => revision.id === afterId) ?? idea.revisions.at(-1)!
-  const changes = specificationChangeList(before, after)
   const data = idea.revisions.map((revision) => ({
     value: revision.id,
     label: `Revision ${revision.number}${revision.reviewedAt ? ' · Reviewed' : ' · Draft'}`
@@ -250,32 +303,12 @@ export function SpecificationComparison({
           onChange={setAfterId}
         />
       </Group>
-      <ChangeCounts
-        changes={changes}
-        onOpen={(change) => {
-          const record = columns.current && findChangedRecord(columns.current, change)
-          if (record) reveal(record)
-        }}
+      <ComparedRevisions
+        before={before}
+        after={after}
+        conversations={conversations}
+        onSource={onSource}
       />
-      <ComparisonLegend />
-      <div ref={columns} className="grid min-w-0 grid-cols-1 gap-4 @md:grid-cols-2">
-        <RevisionContent
-          revision={before}
-          other={after}
-          side="before"
-          changes={changes}
-          conversations={conversations}
-          onSource={onSource}
-        />
-        <RevisionContent
-          revision={after}
-          other={before}
-          side="after"
-          changes={changes}
-          conversations={conversations}
-          onSource={onSource}
-        />
-      </div>
     </Stack>
   )
 }

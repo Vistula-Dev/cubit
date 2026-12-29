@@ -25,7 +25,7 @@ export function changeNote(change: SpecificationRecordChange): string | null {
         .map(({ number }) => formatRequirementNumber(number))
         .join(' and ')}`
     case 'position':
-      return `Moved from position ${before} to ${after}`
+      return `Moved from position ${before}`
     case 'requirement':
       return before && typeof before === 'object' && 'number' in before
         ? `Moved from ${formatRequirementNumber(before.number)}`

@@ -784,7 +784,7 @@ test('a comparison counts changes by record and a count opens its first change',
   await expect(highlighted).toBeInViewport()
   await expect(highlighted).toBeFocused()
   await counts.getByRole('button', { name: '1 moved', exact: true }).click()
-  await expect(highlighted).toContainText('Moved from position 4 to 1')
+  await expect(highlighted).toContainText('Moved from position 4')
   await counts.getByRole('button', { name: '2 removed', exact: true }).click()
   await expect(highlighted).toContainText('Logs of area 2 are kept')
   await expect(page.getByText('Withdrawn', { exact: true })).toHaveCount(1)

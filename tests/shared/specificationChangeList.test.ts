@@ -98,6 +98,13 @@ test('adding or removing a record moves no other record', () => {
   ])
 })
 
+test('a requirement moved past its neighbor is the one that moved', () => {
+  const [one, two, three, four] = [1, 2, 3, 4].map((number) => requirement(number))
+  const before = specification([one, two, three, four])
+  assert.deepEqual(summary(before, specification([one, two, four, three])), ['moved r4 position'])
+  assert.deepEqual(summary(before, specification([two, one, three, four])), ['moved r2 position'])
+})
+
 test('a requirement that moved and changed is listed as both', () => {
   assert.deepEqual(
     summary(

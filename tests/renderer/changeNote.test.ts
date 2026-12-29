@@ -23,6 +23,10 @@ test('notes name what marked text does not show', () => {
     [{ ...removed, record: { type: 'decision', id: 'd' } }, 'Withdrawn'],
     [removed, null],
     [
+      { kind: 'moved', record: requirement, field: 'position', before: 4, after: 1 },
+      'Moved from position 4'
+    ],
+    [
       {
         ...removed,
         relation: {

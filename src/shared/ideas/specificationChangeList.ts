@@ -40,6 +40,11 @@ export type SpecificationChangeField =
 export type SpecificationChangeValue =
   string | number | boolean | IdeaSource | SpecificationRecordId | null
 
+export interface RequirementSuccession {
+  kind: RequirementRelation['kind']
+  successors: SpecificationRecordId[]
+}
+
 export interface SpecificationRecordChange {
   kind: SpecificationChangeKind
   record: SpecificationRecord
@@ -47,7 +52,7 @@ export interface SpecificationRecordChange {
   before: SpecificationChangeValue
   after: SpecificationChangeValue
   /** What replaced a removed requirement, if the later version stores it. */
-  relation?: { kind: RequirementRelation['kind']; successors: SpecificationRecordId[] }
+  relation?: RequirementSuccession
 }
 
 interface TextRecord {
@@ -72,7 +77,8 @@ const byId = <Item extends { id: string }>(items: Item[]): Map<string, Item> =>
 function movedIds(before: TextRecord[], after: TextRecord[]): Set<string> {
   const positions = new Map(before.map(({ id }, index) => [id, index]))
   const kept = after.filter(({ id }) => positions.has(id)).map(({ id }) => id)
-  // Longest run of records that kept their order, ending at each record.
+  // Longest run of records that kept their order, ending at each record. Of equally long runs the
+  // later one wins, so that a record moved up past its neighbor counts as the moved one.
   const lengths: number[] = []
   const previous: number[] = []
   let end = -1
@@ -82,12 +88,12 @@ function movedIds(before: TextRecord[], after: TextRecord[]): Set<string> {
     for (let earlier = 0; earlier < index; earlier++)
       if (
         positions.get(kept[earlier])! < positions.get(id)! &&
-        lengths[earlier] + 1 > lengths[index]
+        lengths[earlier] + 1 >= lengths[index]
       ) {
         lengths[index] = lengths[earlier] + 1
         previous[index] = earlier
       }
-    if (end < 0 || lengths[index] > lengths[end]) end = index
+    if (end < 0 || lengths[index] >= lengths[end]) end = index
   })
   const moved = new Set(kept)
   for (; end >= 0; end = previous[end]) moved.delete(kept[end])
@@ -168,10 +174,13 @@ function linkChanges<Link extends string | IdeaSource>(
   ]
 }
 
+interface OwnedCriterion {
+  criterion: IdeaCriterion
+  owner: IdeaRequirement
+}
+
 /** Each criterion of a Specification with the requirement that holds it. */
-function criterionOwners(
-  requirements: IdeaRequirement[]
-): Map<string, { criterion: IdeaCriterion; owner: IdeaRequirement }> {
+function criterionOwners(requirements: IdeaRequirement[]): Map<string, OwnedCriterion> {
   return new Map(
     requirements.flatMap((owner) =>
       owner.acceptanceCriteria.map((criterion) => [criterion.id, { criterion, owner }] as const)
@@ -245,11 +254,11 @@ function requirementChanges(
     })
     return { ...change, relation: { kind: relation.kind, successors } }
   })
-  const of = (id: string): SpecificationRecordChange[] =>
+  const changesOf = (id: string): SpecificationRecordChange[] =>
     changes.filter(({ record }) => record.id === id)
   return [
     ...after.content.requirements.flatMap((requirement) => [
-      ...of(requirement.id),
+      ...changesOf(requirement.id),
       ...criteria(requirement)
     ]),
     ...changes.filter(({ record }) => !current.has(record.id))
