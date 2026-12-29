@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { findMissingParts, findUnknownDemos } from '../../scripts/check-visual-pr.ts'
+import { findDemoProblems, findMissingParts } from '../../scripts/check-visual-pr.ts'
 
 const renderer = ['src/renderer/src/App.tsx']
 const before = '![panel before](https://example.com/1.png)'
@@ -33,15 +33,36 @@ test('other changes and labelled pull requests are exempt', () => {
   assert.equal(missingCount(null, renderer, ['bug']), 3)
 })
 
-test('demo commands must name an existing scenario', () => {
-  const unknown = (body: string | null): string[] => findUnknownDemos(body, ['planning-error'])
-  assert.deepEqual(unknown(null), [])
-  assert.deepEqual(unknown('1. Run `pnpm demo planning-error`.\r\n'), [])
-  assert.deepEqual(unknown('Run `pnpm demo plan` or pnpm run demo planning-error-2.'), [
-    'plan',
-    'planning-error-2'
+const demoProblems = (body: string | null, files: string[] = [], own: string[] = []): string[] =>
+  findDemoProblems(body, files, { own, all: ['old', 'usage-limit'] })
+
+test('a change to the app needs a demo command or a reason for having none', () => {
+  const app = ['src/main/index.ts']
+  assert.equal(demoProblems(null, app).length, 1)
+  assert.equal(demoProblems('## How to test\n\n1. Open Settings.', app).length, 1)
+  assert.equal(demoProblems('<!-- No demo: hidden -->', app).length, 1)
+  assert.equal(demoProblems('No demo: <reason>', app).length, 1)
+  assert.equal(demoProblems('No demo:\r\n\r\nOther text', app).length, 1)
+  assert.deepEqual(demoProblems(null, ['docs/development.md', 'e2e/ideas.spec.ts']), [])
+  for (const body of [
+    '1. Run `pnpm demo usage-limit`.\r\n',
+    'No demo: refactor',
+    '- **No demo:** open Settings to see it'
   ])
-  assert.deepEqual(unknown('`pnpm demo gone`, then `pnpm demo gone` again'), ['gone'])
-  assert.deepEqual(unknown('`pnpm demo <name>` and `pnpm demo` open Cubit'), [])
-  assert.deepEqual(unknown('<!-- pnpm demo gone -->'), [])
+    assert.deepEqual(demoProblems(body, app), [])
+})
+
+test('demo commands must name an existing demo', () => {
+  assert.equal(demoProblems('Run `pnpm demo limit` or pnpm run demo usage-limit-2.').length, 2)
+  assert.equal(demoProblems('`pnpm demo gone`, then `pnpm demo gone` again').length, 1)
+  assert.deepEqual(demoProblems('`pnpm demo <name>` and `pnpm demo` open Cubit'), [])
+  assert.deepEqual(demoProblems('<!-- pnpm demo gone -->'), [])
+})
+
+test('a pull request with its own demo must delete the demos of merged ones', () => {
+  const [problem, ...others] = demoProblems(null, [], ['usage-limit'])
+  assert.match(problem, /e2e\/demos\/old\.ts/)
+  assert.deepEqual(others, [])
+  assert.deepEqual(demoProblems(null, [], ['old', 'usage-limit']), [])
+  assert.deepEqual(demoProblems(null, [], []), [])
 })

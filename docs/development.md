@@ -42,7 +42,7 @@ The [main source workflow](../.github/workflows/main-source.yml) fails every pul
 
 Their description needs a **Screenshots** section and a **How to test** section.
 
-The [visual changes workflow](../.github/workflows/visual-changes.yml) fails a pull request that changes `src/renderer` without a before image, an after image, and steps directly under a "How to test" heading. It runs again when the description or labels change. If nothing looks different, such as after a refactor, add the `no-visual-change` label. It also fails any pull request whose description names a `pnpm demo` scenario that does not exist. The check cannot tell whether an image shows the right thing or whether a demo is needed, and it does not notice visible changes made outside `src/renderer`.
+The [visual changes workflow](../.github/workflows/visual-changes.yml) fails a pull request that changes `src/renderer` without a before image, an after image, and steps directly under a "How to test" heading. It runs again when the description or labels change. If nothing looks different, such as after a refactor, add the `no-visual-change` label. It also checks [demos](#demos). The check cannot tell whether an image shows the right thing, and it does not notice visible changes made outside `src/renderer`.
 
 ### How to test
 
@@ -52,23 +52,27 @@ Write numbered steps that someone can follow without reading code:
 2. Say what to open and click, and what should appear after each action.
 3. Include a case that should be refused or stay unchanged, if there is one.
 
-If the state is hard to reach by hand, replace `pnpm dev` with a demo.
-
 ### Demos
 
-`pnpm demo <name>` builds the app and opens it already in a given state, for example `pnpm demo planning-error`. It uses the fake Codex, a temporary data directory and a throwaway repository, so it needs no accounts and leaves your own Cubit data alone. The window stays open and usable. Closing it deletes the temporary data. Run the command without a name to list the scenarios.
+A demo opens Cubit already in the state that a pull request changes, so the reviewer does not have to cause an error or fill in tasks first. `pnpm demo <name>` builds the app and opens it with the fake Codex, a temporary data directory and a throwaway repository, so it needs no accounts and leaves your own Cubit data alone. The window stays open and usable. Closing it deletes the temporary data. Run the command without a name to list the demos.
 
-Add a demo only for states that are hard to reach by hand, such as errors, limits and interrupted operations:
+Every pull request that changes `src` must have one of these in its description, or the visual changes workflow fails:
 
-1. Create `e2e/demos/<name>.ts` and export `openDemo`. The file name is the scenario name.
-2. Reach the state through the interface, with the steps in `e2e/support/`. Do not load saved state: it can show something users cannot reach, and it breaks when the data format changes.
+- `pnpm demo <name>`, in place of `pnpm dev` in How to test, when the state is hard to reach by hand, such as an error, a limit or an interrupted operation.
+- `No demo: <reason>` when the change is easy to reach by hand or has no visible effect.
+
+To write a demo:
+
+1. Create `e2e/demos/<name>.ts` and export `openDemo`. The file name is the name of the demo.
+2. Reach the state through the interface, with the steps in `e2e/support/`. Do not load saved state, because it can show something users cannot reach.
 3. Pass a repository from `createRepository()`. The steps otherwise use this checkout, which the reviewer could then change.
 4. End by waiting for the state to appear, so that a broken demo fails instead of opening the wrong view.
 5. If the fake Codex needs a new behavior, add it to `e2e/support/fakeCodexServer.ts`.
+6. Delete the other files in `e2e/demos/`, and anything in the fake Codex that only they used.
 
-A spec can call the same `openDemo` before it takes a screenshot, so that the images and the demo show the same state.
+A demo is only for reviewing its pull request, so specs must not import it. `dev` accepts only reviewed pull requests, so nothing can delete a demo at the moment it is merged. Instead, the workflow fails a pull request that adds or changes a demo while older ones remain.
 
-A demo shows how the interface presents a state. It does not prove that the real Codex reports the error in that form.
+A demo shows how the interface presents a state. It does not prove that the real Codex reports an error in that form. The workflow cannot tell whether the reason for having no demo is a good one.
 
 ### Screenshots
 
