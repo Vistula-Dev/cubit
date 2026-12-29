@@ -3,7 +3,6 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { promptTasks } from '../../src/main/conversations/prompts/promptTasks.ts'
 import { reviewConversationInstructions } from '../../src/main/conversations/prompts/reviewConversationPrompt.ts'
-import type { DifficultyEstimate } from '../../src/shared/workItems/difficultyEstimate.ts'
 import { FakeRefusal, serveFakeCodex, type FakeTurn } from '../../tests/support/fakeCodex.ts'
 import {
   draftBreakdown,
@@ -118,36 +117,8 @@ function ideaReply(prompt: string): string | null {
 
 const codeBlockSource = `if (ready) {\n    start()\n\n\tlog('${'long '.repeat(80)}')\n}`
 
-/** The estimate of this Work Item succeeds and its first planning Turn fails. */
-const failingWorkItem = 'Planning fails'
-const failsTurn = (prompt: string): boolean =>
-  prompt === 'FAIL_TURN' ||
-  (prompt.startsWith('Plan this Work Item') && prompt.includes(`Work Item: ${failingWorkItem}\n`))
-
-const estimate: DifficultyEstimate = {
-  difficulty: 'easy',
-  modelCategory: 'balanced',
-  reasoningEffort: 'low',
-  rationale: 'One coherent change that follows existing patterns.',
-  uncertainty: 'low',
-  missingContext: '',
-  executionLimits: { wallClockMinutes: 30 }
-}
-
-/** Cubit accepts an estimate only after the files of the repository were listed. */
-function answerEstimate(turn: FakeTurn): void {
-  turn.completeItem({
-    type: 'commandExecution',
-    id: `list-${turn.number}`,
-    command: 'git ls-files',
-    cwd: workspace,
-    status: 'completed',
-    commandActions: [],
-    exitCode: 0
-  })
-  turn.answer(JSON.stringify(estimate))
-  turn.finish()
-}
+/** A prompt that ends like this asks to run a command and waits for the answer. */
+const commandRequest = ' and run the tests'
 
 let workspace = ''
 let reviewing = false
@@ -222,7 +193,6 @@ function implement(turn: FakeTurn): NodeJS.Timeout {
 
 function runTurn(turn: FakeTurn): void {
   const { prompt } = turn
-  if (prompt.includes(`"name": "${failingWorkItem}"`)) return answerEstimate(turn)
   if (prompt.startsWith(promptTasks.commitMessage) && existsSync(join(home, 'slow-commit-message')))
     writeFileSync(join(home, 'commit-message-started'), '')
   if (prompt === 'STREAM_PROBE') {
@@ -252,15 +222,20 @@ function runTurn(turn: FakeTurn): void {
     running.set(turn.id, { turn, timers })
     return
   }
+  if (prompt.endsWith(commandRequest)) {
+    const approval = 'item/commandExecution/requestApproval'
+    const request = { itemId: 'command', cwd: '.', reason: 'Run pnpm test to check the change' }
+    const timers = [setTimeout(() => turn.ask('permission', approval, request), 300)]
+    running.set(turn.id, { turn, timers })
+    return
+  }
   const { answer, end } = timing(prompt)
   const text = reply(prompt)
   const timers = [
     setTimeout(() => turn.delta(text), answer),
     setTimeout(() => {
       running.delete(turn.id)
-      if (failsTurn(prompt))
-        turn.finish('failed', 'stream disconnected before completion: Connection reset by peer')
-      else turn.finish()
+      turn.finish(prompt === 'FAIL_TURN' ? 'failed' : 'completed')
     }, end)
   ]
   if (prompt === 'WEB_CITATIONS')
