@@ -137,7 +137,7 @@ function DesktopMenuTrigger({
   move
 }: DesktopMenuProps): React.JSX.Element {
   const switched = useRef(false)
-  // Use the positioning target without Menu.Target's second click toggle after hover switching.
+  // Use the positioning target without Menu.Target's second click toggle after switching on hover.
   return (
     <Popover.Target popupType="menu">
       <UnstyledButton
