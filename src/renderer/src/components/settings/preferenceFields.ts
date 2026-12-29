@@ -101,7 +101,7 @@ export const preferenceFields: PreferenceField[] = [
     key: 'search.fuzzy',
     label: 'Fuzzy search by default',
     description:
-      'Enable fuzzy matching whenever search opens. The search toggle can override this for the current search.'
+      'Match typed characters in order even when letters are skipped. Toggling fuzzy search in Search updates this setting.'
   },
   {
     key: 'workItem.richTextControls',

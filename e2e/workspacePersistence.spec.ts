@@ -334,7 +334,7 @@ test('workspace keyboard controls reorder, split, focus groups, maximize, pin an
     'aria-selected',
     'true'
   )
-  await page.keyboard.press('Control+k')
+  await page.keyboard.press('Control+p')
   await expect(page.getByRole('dialog', { name: 'Search' }).getByRole('textbox')).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toHaveCount(0)

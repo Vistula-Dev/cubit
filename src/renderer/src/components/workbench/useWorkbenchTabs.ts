@@ -19,6 +19,7 @@ import { useTabDetach, type TabDetach } from './useTabDetach'
 import { useTabGuards, type TabGuards } from './useTabGuards'
 import { useWindowClose } from './useWindowClose'
 import { useWorkbenchSession } from './useWorkbenchSession'
+import { recordRecentTabContent } from '../sidebar/search/useRecentItems'
 import {
   applyPreset,
   adjacentGroup,
@@ -98,14 +99,16 @@ export function useWorkbenchTabs(): WorkbenchTabs {
         : undefined
     protect(
       replaced ? [replaced] : [],
-      () =>
+      () => {
+        recordRecentTabContent(content)
         setSession((current) =>
           openTab(current, content, crypto.randomUUID(), {
             permanent,
             sourceId,
             keep: transferring
           })
-        ),
+        )
+      },
       { preview: true }
     )
   }
@@ -178,6 +181,7 @@ export function useWorkbenchTabs(): WorkbenchTabs {
     }))
   const adoptConversation = useCallback(
     (id: string, entityId: string, projectId: string | null): void => {
+      recordRecentTabContent({ kind: 'conversation', entityId, projectId })
       setSession((current) => {
         return {
           ...current,

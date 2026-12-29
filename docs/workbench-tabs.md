@@ -39,7 +39,7 @@ Ctrl also accepts Cmd where applicable. With a tab active, press Ctrl+Shift+K to
 
 | Shortcut                                | Action                                        |
 | --------------------------------------- | --------------------------------------------- |
-| Ctrl+P or Ctrl+K                        | Open search                                   |
+| Ctrl+P                                  | Open search                                   |
 | Ctrl+Shift+Y                            | Open Inbox                                    |
 | Ctrl+W or Ctrl+F4                       | Close the current tab                         |
 | Ctrl+Shift+T                            | Reopen the last closed tab                    |

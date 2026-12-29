@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { app, launchApp, page, test, userData } from './support/app'
+import { app, closeApp, launchApp, page, test, userData } from './support/app'
 import {
   createAndOpenProject,
   createWorkItem,
@@ -489,22 +489,29 @@ test('left sidebar keeps its controls visible at its minimum width', async () =>
 })
 
 test('search shortcut and sidebar control focus the search input', async () => {
-  const shortcut = process.platform === 'darwin' ? 'Meta+k' : 'Control+k'
+  const openShortcut = process.platform === 'darwin' ? 'Meta+p' : 'Control+p'
+  const unusedShortcut = process.platform === 'darwin' ? 'Meta+k' : 'Control+k'
   const sidebarSearch = page.getByRole('textbox', { name: 'Search', exact: true })
   await expect(sidebarSearch).toHaveAttribute(
     'aria-keyshortcuts',
     process.platform === 'darwin' ? 'Meta+P' : 'Control+P'
   )
 
+  await page.keyboard.press(unusedShortcut)
+  await expect(page.getByRole('dialog', { name: 'Search' })).toHaveCount(0)
+
+  await sidebarSearch.focus()
   await page.evaluate(() => {
     document.addEventListener('keydown', (event) => event.stopPropagation(), { once: true })
   })
-  await page.keyboard.press(shortcut)
-  const searchInput = page.getByRole('dialog', { name: 'Search' }).getByRole('textbox')
-  await expect(searchInput).toBeFocused()
+  await page.keyboard.press(openShortcut)
   const searchDialog = page.getByRole('dialog', { name: 'Search' })
+  const searchInput = searchDialog.getByRole('textbox')
+  await expect(searchInput).toBeFocused()
   await expect(searchDialog.getByRole('heading')).toHaveCount(0)
   await expect(searchDialog.getByRole('button', { name: 'Close' })).toHaveCount(0)
+  await expect(searchDialog).toContainText('Select')
+  await expect(searchDialog).toContainText('Preview focused result')
   await expect(searchDialog.getByRole('button', { name: 'Search all types' })).toHaveAttribute(
     'aria-pressed',
     'true'
@@ -518,59 +525,433 @@ test('search shortcut and sidebar control focus the search input', async () => {
   }
   await searchDialog.getByRole('button', { name: 'Search all types' }).click()
   await page.keyboard.press('Escape')
+  await expect(searchDialog).toHaveCount(0)
+  await expect(sidebarSearch).toBeFocused()
+
+  await sidebarSearch.press('Enter')
+  await expect(searchInput).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(sidebarSearch).toBeFocused()
+
+  await sidebarSearch.press('Space')
+  await expect(searchInput).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(sidebarSearch).toBeFocused()
 
   await sidebarSearch.click()
   await expect(searchInput).toBeFocused()
 })
 
-test('search fuzzy toggle resets to the saved preference on every opening', async () => {
+test('search fuzzy toggle updates search.fuzzy across reopens, Settings and restart', async () => {
   await page.evaluate(async (repositoryLocation) => {
-    const reply = await window.api.projects.request({
+    const projectReply = await window.api.projects.request({
       action: 'create',
-      name: 'Hello world',
+      name: 'Theme project',
       description: '',
       color: 'var(--color-foreground)',
       repositoryLocation
     })
-    if (!reply.ok) throw new Error(reply.error)
+    if (!projectReply.ok) throw new Error(projectReply.error)
+    const itemReply = await window.api.projects.request({
+      action: 'createWorkItem',
+      projectId: projectReply.project.id,
+      name: 'Add dark mode',
+      description: '',
+      assistanceMode: false,
+      lifecycleState: 'draft'
+    })
+    if (!itemReply.ok) throw new Error(itemReply.error)
   }, process.cwd())
   await page.reload()
+  await expect(page.getByRole('textbox', { name: 'Search', exact: true })).toBeVisible()
+
+  const shortcut = process.platform === 'darwin' ? 'Meta+p' : 'Control+p'
+  const dialog = page.getByRole('dialog', { name: 'Search', exact: true })
+  const fuzzy = dialog.getByRole('button', { name: 'Fuzzy search', exact: true })
+  const input = dialog.getByRole('textbox')
+  const match = dialog.getByRole('option', { name: /Add dark mode/ })
+
+  await page.keyboard.press(shortcut)
+  await expect(fuzzy).toHaveAttribute('aria-pressed', 'true')
+  await input.fill('drk md')
+  await expect(match).toHaveCount(1)
+
+  await fuzzy.click()
+  await expect(fuzzy).toHaveAttribute('aria-pressed', 'false')
+  await expect(match).toHaveCount(0)
+  await input.fill('DARK MODE')
+  await expect(match).toHaveCount(1)
+
+  // Reopen Search: toggle stays off
+  await page.keyboard.press('Escape')
+  await page.keyboard.press(shortcut)
+  await expect(fuzzy).toHaveAttribute('aria-pressed', 'false')
+
+  // Settings change updates an open Search immediately
+  await page.evaluate(async () => {
+    await window.api.settings.request({ action: 'patch', patch: { 'search.fuzzy': true } })
+  })
+  await expect(fuzzy).toHaveAttribute('aria-pressed', 'true')
+  await input.fill('drk md')
+  await expect(match).toHaveCount(1)
+
+  // Turn fuzzy off again and restart Cubit: stays off in Search and Settings
+  await fuzzy.click()
+  await expect(fuzzy).toHaveAttribute('aria-pressed', 'false')
+  await page.keyboard.press('Escape')
+
+  await closeApp()
+  await launchApp()
+  await expect(page.getByRole('textbox', { name: 'Search', exact: true })).toBeVisible()
+
+  await page.keyboard.press(shortcut)
+  const reopenedDialog = page.getByRole('dialog', { name: 'Search', exact: true })
+  await expect(
+    reopenedDialog.getByRole('button', { name: 'Fuzzy search', exact: true })
+  ).toHaveAttribute('aria-pressed', 'false')
+  await page.keyboard.press('Escape')
+
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
   const section = settings.getByRole('region', { name: 'Search', exact: true })
-  const preference = section.getByRole('switch', { name: 'Fuzzy search by default' })
-  await expect(preference).toBeChecked()
-  await preference.uncheck()
-  await settings.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(settings.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
-  await expect(settings.getByRole('button', { name: 'Save', exact: true })).not.toHaveAttribute(
-    'data-loading'
-  )
+  await expect(section.getByRole('switch', { name: 'Fuzzy search by default' })).not.toBeChecked()
+})
+
+test('search handles keyboard selection, steady delayed replies, errors, recent items and opening modes', async () => {
+  test.setTimeout(60_000)
+  const seeded = await page.evaluate(async (repositoryLocation) => {
+    const projectReply = await window.api.projects.request({
+      action: 'create',
+      name: 'Alpha workspace',
+      description: 'Notes about dark mode',
+      color: 'var(--color-foreground)',
+      repositoryLocation
+    })
+    if (!projectReply.ok) throw new Error(projectReply.error)
+    const projectId = projectReply.project.id
+    const darkItem = await window.api.projects.request({
+      action: 'createWorkItem',
+      projectId,
+      name: 'Add dark mode',
+      description: '',
+      assistanceMode: false,
+      lifecycleState: 'draft'
+    })
+    if (!darkItem.ok) throw new Error(darkItem.error)
+    const loginItem = await window.api.projects.request({
+      action: 'createWorkItem',
+      projectId,
+      name: 'Fix login',
+      description: '',
+      assistanceMode: false,
+      lifecycleState: 'draft'
+    })
+    if (!loginItem.ok) throw new Error(loginItem.error)
+    const ideaReply = await window.api.ideas.request({
+      action: 'create',
+      title: 'Dark mode palette',
+      objective: 'Explore palette options'
+    })
+    if (!ideaReply.ok) throw new Error(ideaReply.error)
+    const convTitleReply = await window.api.conversations.request({
+      action: 'send',
+      projectId,
+      prompt: 'dark mode planning thread'
+    })
+    if (!convTitleReply.ok) throw new Error(convTitleReply.error)
+    const convBodyReply = await window.api.conversations.request({
+      action: 'send',
+      projectId,
+      prompt: 'Discuss dark mode tokens'
+    })
+    if (!convBodyReply.ok) throw new Error(convBodyReply.error)
+    await window.api.conversations.request({
+      action: 'rename',
+      conversationId: convBodyReply.conversation.id,
+      title: 'Release notes'
+    })
+    return {
+      projectId,
+      ideaId: ideaReply.ideaId,
+      convTitleId: convTitleReply.conversation.id,
+      convBodyId: convBodyReply.conversation.id
+    }
+  }, process.cwd())
+  await page.reload()
+  await expect(page.getByRole('textbox', { name: 'Search', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Recent conversations', exact: true }).click()
+
+  // Open a Project, Work Item, Idea, and two Conversations to populate recent items
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'Alpha workspace', exact: true })
+    .click()
+  await page.getByRole('main').getByText('Fix login', { exact: true }).click()
+  await page
+    .getByRole('region', { name: 'Ideas', exact: true })
+    .getByRole('button', { name: /Dark mode palette/ })
+    .click()
+  await page
+    .getByRole('region', { name: 'Conversations', exact: true })
+    .locator('[data-sidebar-row]', { hasText: 'Release notes' })
+    .click()
+  await page
+    .getByRole('region', { name: 'Conversations', exact: true })
+    .locator('[data-sidebar-row]', { hasText: 'dark mode planning thread' })
+    .click()
+
+  const shortcut = process.platform === 'darwin' ? 'Meta+p' : 'Control+p'
+  const dialog = page.getByRole('dialog', { name: 'Search', exact: true })
+  const input = dialog.getByRole('textbox')
+
+  // Empty query shows recent items newest first and respects the filter
+  await page.keyboard.press(shortcut)
+  const options = dialog.getByRole('option')
+  await expect(options).toHaveCount(5)
+  await expect(options.nth(0)).toContainText('dark mode planning thread')
+  await expect(options.nth(0)).toHaveAttribute('aria-selected', 'true')
+  await expect(options.nth(1)).toContainText('Release notes')
+  await expect(options.nth(2)).toContainText('Dark mode palette')
+  await expect(options.nth(3)).toContainText('Fix login')
+  await expect(options.nth(4)).toContainText('Alpha workspace')
+
+  await dialog.getByRole('button', { name: 'Search work items', exact: true }).click()
+  await expect(options).toHaveCount(1)
+  await expect(options.first()).toContainText('Fix login')
+  await dialog.getByRole('button', { name: 'Search all types', exact: true }).click()
+  await expect(options).toHaveCount(5)
+
+  // Space in query types a space; clearing returns recent items
+  await input.type('Fix')
+  await input.press('Space')
+  await input.type('login')
+  await expect(input).toHaveValue('Fix login')
+  await input.fill('')
+  await expect(options).toHaveCount(5)
+
+  // Delete a recent Conversation: deleted record is omitted from recent items
+  await page.keyboard.press('Escape')
+  await expect
+    .poll(() =>
+      page.evaluate(async (conversationId) => {
+        const reply = await window.api.conversations.request({ action: 'read', conversationId })
+        return (
+          reply.ok &&
+          reply.conversation?.status !== 'active' &&
+          reply.conversation?.status !== 'starting'
+        )
+      }, seeded.convTitleId)
+    )
+    .toBe(true)
+  await page
+    .getByRole('region', { name: 'Conversations', exact: true })
+    .getByRole('button', { name: 'Manage dark mode planning thread', exact: true })
+    .click()
+  await page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
+  await page
+    .getByRole('dialog', { name: 'Delete Conversation', exact: true })
+    .getByRole('button', { name: 'Delete', exact: true })
+    .click()
+  await expect(
+    page
+      .getByRole('region', { name: 'Conversations', exact: true })
+      .locator('[data-sidebar-row]', { hasText: 'dark mode planning thread' })
+  ).toHaveCount(0)
+  await page.keyboard.press(shortcut)
+  await expect(options).toHaveCount(4)
+  await expect(options.first()).toContainText('Release notes')
   await page.keyboard.press('Escape')
 
-  const shortcut = process.platform === 'darwin' ? 'Meta+k' : 'Control+k'
-  const fuzzy = page
-    .getByRole('dialog', { name: 'Search', exact: true })
-    .getByRole('button', { name: 'Fuzzy search', exact: true })
-  const dialog = page.getByRole('dialog', { name: 'Search', exact: true })
-  const result = dialog.getByRole('button', { name: 'Hello world' })
-  for (const preferred of [false, true]) {
-    await page.evaluate(async (value) => {
-      await window.api.settings.request({ action: 'patch', patch: { 'search.fuzzy': value } })
-    }, preferred)
-    await page.keyboard.press(shortcut)
-    await expect(fuzzy).toHaveAttribute('aria-pressed', String(preferred))
-    await dialog.getByRole('textbox').fill('hell wld')
-    await expect(result).toHaveCount(preferred ? 1 : 0)
-    await fuzzy.click()
-    await expect(fuzzy).toHaveAttribute('aria-pressed', String(!preferred))
-    await expect(result).toHaveCount(preferred ? 0 : 1)
-    await page.keyboard.press('Escape')
-    await page.keyboard.press(shortcut)
-    await expect(fuzzy).toHaveAttribute('aria-pressed', String(preferred))
-    await expect(result).toHaveCount(preferred ? 1 : 0)
-    await page.keyboard.press('Escape')
-  }
+  // Restart Cubit: recent items survive restart
+  await closeApp()
+  await launchApp()
+  await expect(page.getByRole('textbox', { name: 'Search', exact: true })).toBeVisible()
+
+  await page.keyboard.press(shortcut)
+  const afterRestartDialog = page.getByRole('dialog', { name: 'Search', exact: true })
+  const afterRestartInput = afterRestartDialog.getByRole('textbox')
+  await expect(afterRestartDialog.getByRole('option')).toHaveCount(4)
+  await expect(afterRestartDialog.getByRole('option').first()).toContainText('Release notes')
+
+  // Delay conversation search replies in main process to test steady selection, late replies, and errors
+  await app!.evaluate(({ ipcMain }, convBodyId) => {
+    const pending: Array<{
+      query: string
+      resolve: (reply: unknown) => void
+    }> = []
+    ;(globalThis as Record<string, unknown>).__searchControl = {
+      pending,
+      failNext: false,
+      convBodyId
+    }
+    ipcMain.removeHandler('conversations:request')
+    ipcMain.handle(
+      'conversations:request',
+      (_event, request: { action: string; query?: string }) => {
+        const control = (globalThis as Record<string, unknown>).__searchControl as {
+          pending: Array<{ query: string; resolve: (reply: unknown) => void }>
+          failNext: boolean
+          convBodyId: string
+        }
+        if (request.action === 'search') {
+          if (control.failNext) {
+            control.failNext = false
+            return { ok: false, error: 'Conversation search failed.' }
+          }
+          return new Promise((resolve) => {
+            control.pending.push({ query: request.query ?? '', resolve })
+          })
+        }
+        return { ok: false, error: 'Unexpected action in search test' }
+      }
+    )
+  }, seeded.convBodyId)
+
+  // Search "dark mode": local matches appear immediately, "Searching conversations…" shows,
+  // Work Item selected with ArrowDown stays selected when delayed message match arrives
+  await afterRestartInput.fill('dark mode')
+  await expect(afterRestartDialog.getByRole('status')).toHaveText('Searching conversations…')
+  await expect(afterRestartDialog.getByText('No results')).toHaveCount(0)
+  await expect(afterRestartDialog.getByRole('option', { name: /Alpha workspace/ })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
+  await page.keyboard.press('ArrowDown')
+  const darkOption = afterRestartDialog.getByRole('option', { name: /Add dark mode/ })
+  await expect(darkOption).toHaveAttribute('aria-selected', 'true')
+  await expect(afterRestartInput).toBeFocused()
+
+  await expect
+    .poll(() =>
+      app!.evaluate(
+        () =>
+          (
+            (globalThis as Record<string, unknown>).__searchControl as {
+              pending: Array<{ query: string }>
+            }
+          ).pending.length
+      )
+    )
+    .toBe(1)
+
+  // Resolve the "dark mode" message search -> Release notes arrives, selection stays on Add dark mode
+  await app!.evaluate(() => {
+    const control = (globalThis as Record<string, unknown>).__searchControl as {
+      pending: Array<{ query: string; resolve: (reply: unknown) => void }>
+      convBodyId: string
+    }
+    const next = control.pending.shift()!
+    next.resolve({
+      ok: true,
+      matches: [
+        {
+          id: control.convBodyId,
+          snippet: [{ text: 'Discuss dark mode tokens', highlighted: true }]
+        }
+      ]
+    })
+  })
+  await expect(afterRestartDialog.getByRole('option', { name: /Release notes/ })).toBeVisible()
+  await expect(darkOption).toHaveAttribute('aria-selected', 'true')
+
+  // Trigger another delayed search ("dark"), then switch to "Fix login" before delayed reply returns
+  await afterRestartInput.fill('dark')
+  await expect(afterRestartDialog.getByRole('option', { name: /Release notes/ })).toHaveCount(0)
+  await expect
+    .poll(() =>
+      app!.evaluate(
+        () =>
+          (
+            (globalThis as Record<string, unknown>).__searchControl as {
+              pending: Array<{ query: string }>
+            }
+          ).pending.length
+      )
+    )
+    .toBe(1)
+
+  await afterRestartInput.fill('Fix login')
+  await expect
+    .poll(() =>
+      app!.evaluate(
+        () =>
+          (
+            (globalThis as Record<string, unknown>).__searchControl as {
+              pending: Array<{ query: string }>
+            }
+          ).pending.length
+      )
+    )
+    .toBe(2)
+
+  // Release the stale "dark" reply first -> must be ignored!
+  await app!.evaluate(() => {
+    const control = (globalThis as Record<string, unknown>).__searchControl as {
+      pending: Array<{ query: string; resolve: (reply: unknown) => void }>
+      convBodyId: string
+    }
+    const stale = control.pending.shift()!
+    stale.resolve({
+      ok: true,
+      matches: [
+        {
+          id: control.convBodyId,
+          snippet: [{ text: 'stale dark snippet', highlighted: true }]
+        }
+      ]
+    })
+    const current = control.pending.shift()!
+    current.resolve({ ok: true, matches: [] })
+  })
+  await expect(afterRestartDialog.getByRole('status')).toHaveCount(0)
+  await expect(afterRestartDialog.getByRole('option')).toHaveCount(1)
+  await expect(afterRestartDialog.getByRole('option', { name: /Fix login/ })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
+
+  // Message search failure shows error and does NOT show "No results"
+  await app!.evaluate(() => {
+    const control = (globalThis as Record<string, unknown>).__searchControl as {
+      failNext: boolean
+    }
+    control.failNext = true
+  })
+  await afterRestartInput.fill('zzzz-missing')
+  await expect(afterRestartDialog.getByRole('alert')).toContainText('Conversation search failed.')
+  await expect(afterRestartDialog.getByText('No results')).toHaveCount(0)
+
+  // Double-click makes a permanent tab before the dialog closes
+  await afterRestartInput.fill('Fix login')
+  await afterRestartDialog.getByRole('option', { name: /Fix login/ }).dblclick()
+  await expect(afterRestartDialog).toHaveCount(0)
+  const fixLoginTab = page.getByRole('tab', { name: 'Fix login', exact: true })
+  await expect(fixLoginTab).toBeVisible()
+  await expect(fixLoginTab).not.toHaveClass(/italic/)
+
+  // Enter keeps selected result open permanently
+  await page.keyboard.press(shortcut)
+  const enterDialog = page.getByRole('dialog', { name: 'Search', exact: true })
+  await enterDialog.getByRole('textbox').fill('Add dark mode')
+  await page.keyboard.press('Enter')
+  await expect(enterDialog).toHaveCount(0)
+  const darkTab = page.getByRole('tab', { name: 'Add dark mode', exact: true })
+  await expect(darkTab).toBeVisible()
+  await expect(darkTab).not.toHaveClass(/italic/)
+
+  // Space on a focused result row previews it (temporary tab) and closes after the delay
+  await page.getByRole('button', { name: 'Close Alpha workspace', exact: true }).click()
+  await expect(page.getByRole('tab', { name: 'Alpha workspace', exact: true })).toHaveCount(0)
+  await page.keyboard.press(shortcut)
+  const spaceDialog = page.getByRole('dialog', { name: 'Search', exact: true })
+  await spaceDialog.getByRole('textbox').fill('Alpha workspace')
+  const projectOption = spaceDialog.getByRole('option', { name: /Alpha workspace/ })
+  await projectOption.focus()
+  await page.keyboard.press('Space')
+  await expect(spaceDialog).toHaveCount(0)
+  const alphaTab = page.getByRole('tab', { name: 'Alpha workspace', exact: true })
+  await expect(alphaTab).toBeVisible()
+  await expect(alphaTab).toHaveClass(/italic/)
 })
 
 test('File New Idea opens capture above the current view while Go Ideas returns to the library scroll position', async () => {
