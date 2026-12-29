@@ -12,7 +12,7 @@ import {
 import { PanelResizeHandles } from './PanelResizeHandles'
 import { TitleBar } from './TitleBar'
 import { useSupportingTabs } from './useSupportingTabs'
-import { useWorkbenchPanels, type WorkbenchPanels } from './useWorkbenchPanels'
+import { fitPanels, useWorkbenchPanels, type WorkbenchPanels } from './useWorkbenchPanels'
 
 const TerminalPanel = lazy(() =>
   import('../components/terminal/TerminalPanel').then(({ TerminalPanel }) => ({
@@ -69,7 +69,7 @@ function SupportingPanel({
   return (
     <aside
       aria-label="Supporting panel"
-      className="flex min-h-0 flex-col overflow-hidden rounded-sm border border-foreground-secondary/20 bg-background-secondary p-4"
+      className="flex min-h-0 flex-col overflow-hidden rounded-sm border border-foreground-secondary/20 surface-secondary p-4"
       style={{ gridColumn: column, gridRow: '1 / -1', display: hidden ? 'none' : undefined }}
     >
       {children}
@@ -139,7 +139,18 @@ export function WorkbenchLayout({
   supportingSections = []
 }: WorkbenchLayoutProps): React.JSX.Element {
   const layout = useRef<HTMLDivElement>(null)
-  const savedPanels = useWorkbenchPanels(!!terminalScope)
+  const preferences = useWorkbenchPanels(!!terminalScope)
+  const [bounds, setBounds] = useState({ width: window.innerWidth, height: window.innerHeight })
+  useEffect(() => {
+    const element = layout.current
+    if (!element) return
+    const observer = new ResizeObserver(() =>
+      setBounds({ width: element.clientWidth, height: element.clientHeight })
+    )
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+  const savedPanels = fitPanels(preferences, bounds.width, bounds.height)
   const [preview, setPreview] = useState<{
     side: 'left' | 'right' | 'bottom'
     open: boolean
@@ -167,7 +178,7 @@ export function WorkbenchLayout({
 
   return (
     <SupportingPanelContext.Provider value={controls}>
-      <div className="flex h-screen flex-col overflow-hidden bg-background">
+      <div className="flex h-screen flex-col overflow-hidden surface-primary">
         <TitleBar context={context} panels={panels} />
         <div
           className="relative grid min-h-0 flex-1 gap-1 overflow-hidden p-1"
@@ -181,7 +192,7 @@ export function WorkbenchLayout({
             {navigation}
           </div>
           <section
-            className={`row-start-1 flex min-h-0 flex-col overflow-hidden rounded-sm border ${hasContent ? 'border-foreground-secondary/20 bg-background' : 'border-transparent'}`}
+            className={`row-start-1 flex min-h-0 flex-col overflow-hidden rounded-sm border ${hasContent ? 'border-foreground-secondary/20 surface-primary' : 'border-transparent'}`}
             style={{ gridColumn: editorColumn }}
           >
             {children}

@@ -1,6 +1,5 @@
 import { IconButton } from '../IconButton'
-import { z } from 'zod'
-import { ActionIcon, Group, Menu, Text, Tooltip } from '@mantine/core'
+import { ActionIcon, Button, Group, Menu, Text, Tooltip } from '@mantine/core'
 import {
   CaretDownIcon,
   CaretRightIcon,
@@ -8,26 +7,34 @@ import {
   ClockIcon,
   DotsThreeIcon,
   FoldersIcon,
-  GearSixIcon,
-  WarningCircleIcon
+  GearSixIcon
 } from '@phosphor-icons/react'
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ConversationSummary } from '../../../../shared/conversations'
 import type { Project } from '../../../../shared/projects'
-import type { WorkItem } from '../../models/WorkItem'
-import { useSavedState } from '../../utils/useSavedState'
 import { useSettings } from '../workbench/useSettings'
+import { ConversationStateIcon, SidebarConversationFilter } from './SidebarConversationFilter'
 import { NavigationRow } from './SidebarNavigationRow'
 import {
   avatarTextColor,
+  conversationFilterOrder,
+  conversationStateLabels,
+  countConversationStates,
+  filterConversations,
   getConversationState,
-  latestMessage,
+  hasProjectConversationCounts,
+  sortConversations,
+  type ConversationFilter,
+  type ProjectConversationCounts,
   type SidebarConversationState
 } from './sidebarState'
-import { useExpandedRows } from './useExpandedRows'
-import { WorkItemStage } from '../workItems/WorkItemStage'
-
-const savedMessagesSchema = z.record(z.string(), z.string())
+import { useExpandedRows, type ExpandedRows } from './useExpandedRows'
+import { useSeenMessages } from './useSeenMessages'
+import { StatusDot } from '../StatusDot'
+import {
+  conversationPurposeColor,
+  workItemConversationPurpose
+} from '../../models/conversationPurpose'
 
 export interface SidebarConversationsProps {
   conversations: ConversationSummary[]
@@ -36,7 +43,6 @@ export interface SidebarConversationsProps {
   onOpenConversation: (conversation: ConversationSummary, permanent?: boolean) => void
   onRenameConversation: (conversation: ConversationSummary) => void
   projects: Project[]
-  workItems: WorkItem[]
 }
 
 function initials(name: string): string {
@@ -52,14 +58,13 @@ function initials(name: string): string {
     .toUpperCase()
 }
 
-function ConversationStatus({
-  state
+function StatusIndicator({
+  label,
+  children
 }: {
-  state: SidebarConversationState | null
-}): React.JSX.Element | null {
-  if (!state) return null
-  const label =
-    state === 'attention' ? 'Needs attention' : state === 'working' ? 'Working' : 'Unread'
+  label: string
+  children: React.ReactNode
+}): React.JSX.Element {
   return (
     <Tooltip label={label} classNames={{ tooltip: '!bg-background !text-foreground' }}>
       <span
@@ -67,19 +72,80 @@ function ConversationStatus({
         aria-label={label}
         className="flex size-4 shrink-0 items-center justify-center"
       >
-        {state === 'attention' ? (
-          <WarningCircleIcon aria-hidden className="text-danger" size={14} />
-        ) : state === 'working' ? (
+        {children}
+      </span>
+    </Tooltip>
+  )
+}
+
+function ConversationStatus({
+  state
+}: {
+  state: SidebarConversationState
+}): React.JSX.Element | null {
+  const showWorking = state.working && !state.waitingForPermission && !state.failed
+  if (!state.waitingForPermission && !state.failed && !showWorking && !state.unread) return null
+  return (
+    <>
+      {state.waitingForPermission && (
+        <StatusIndicator label={conversationStateLabels.waitingForPermission}>
+          <ConversationStateIcon kind="waitingForPermission" size={14} />
+        </StatusIndicator>
+      )}
+      {state.failed && (
+        <StatusIndicator label={conversationStateLabels.failed}>
+          <ConversationStateIcon kind="failed" size={14} />
+        </StatusIndicator>
+      )}
+      {showWorking && (
+        <StatusIndicator label="Working">
           <GearSixIcon
             aria-hidden
             className="animate-spin motion-reduce:animate-none text-foreground"
             size={14}
           />
-        ) : (
-          <span className="size-2 rounded-full bg-foreground" />
-        )}
+        </StatusIndicator>
+      )}
+      {state.unread && (
+        <StatusIndicator label={conversationStateLabels.unread}>
+          <ConversationStateIcon kind="unread" size={12} />
+        </StatusIndicator>
+      )}
+    </>
+  )
+}
+
+function ProjectCountBadge({
+  kind,
+  count
+}: {
+  kind: ConversationFilter
+  count: number
+}): React.JSX.Element {
+  const label = conversationStateLabels[kind]
+  return (
+    <Tooltip label={label} classNames={{ tooltip: '!bg-background !text-foreground' }}>
+      <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] leading-none text-foreground">
+        <ConversationStateIcon kind={kind} size={12} />
+        <span>{count}</span>
+        <span className="sr-only"> {label}</span>
       </span>
     </Tooltip>
+  )
+}
+
+function ProjectCounts({
+  counts
+}: {
+  counts: ProjectConversationCounts
+}): React.JSX.Element | null {
+  if (!hasProjectConversationCounts(counts)) return null
+  return (
+    <>
+      {conversationFilterOrder.map((kind) =>
+        counts[kind] > 0 ? <ProjectCountBadge key={kind} kind={kind} count={counts[kind]} /> : null
+      )}
+    </>
   )
 }
 
@@ -135,7 +201,6 @@ interface ConversationRowProps extends ConversationMenuProps {
   project?: Project
   selected: boolean
   seen?: string
-  workItem?: WorkItem
 }
 
 const ConversationRow = memo(function ConversationRow({
@@ -146,10 +211,11 @@ const ConversationRow = memo(function ConversationRow({
   onRename,
   project,
   selected,
-  seen,
-  workItem
+  seen
 }: ConversationRowProps): React.JSX.Element {
   const state = getConversationState(conversation, seen)
+  const hasStatus = state.waitingForPermission || state.failed || state.working || state.unread
+  const purpose = workItemConversationPurpose(conversation)
   return (
     <NavigationRow
       content={{
@@ -159,10 +225,16 @@ const ConversationRow = memo(function ConversationRow({
       }}
       depth={grouped ? 2 : 0}
       end={
-        state || workItem ? (
+        hasStatus || purpose ? (
           <>
             <ConversationStatus state={state} />
-            {workItem && <WorkItemStage workItem={workItem} />}
+            {purpose && (
+              <StatusDot
+                label={purpose}
+                ariaLabel={`Conversation purpose: ${purpose}`}
+                color={conversationPurposeColor(purpose)}
+              />
+            )}
           </>
         ) : undefined
       }
@@ -190,6 +262,7 @@ const ConversationRow = memo(function ConversationRow({
 interface ConversationGroupProps {
   project: Project
   expanded: boolean
+  counts: ProjectConversationCounts
   onExpand: (expanded: boolean) => void
   children: React.ReactNode
 }
@@ -197,19 +270,29 @@ interface ConversationGroupProps {
 function ConversationGroup({
   project,
   expanded,
+  counts,
   onExpand,
   children
 }: ConversationGroupProps): React.JSX.Element {
   return (
     <div>
       <NavigationRow
+        end={
+          !expanded && hasProjectConversationCounts(counts) ? (
+            <ProjectCounts counts={counts} />
+          ) : undefined
+        }
         expanded={expanded}
         label={project.name}
         onClick={() => onExpand(!expanded)}
         onToggle={onExpand}
       >
         <span className="shrink-0">
-          {expanded ? <CaretDownIcon size={12} /> : <CaretRightIcon size={12} />}
+          {expanded ? (
+            <CaretDownIcon aria-hidden size={12} />
+          ) : (
+            <CaretRightIcon aria-hidden size={12} />
+          )}
         </span>
       </NavigationRow>
       {expanded && children}
@@ -218,64 +301,140 @@ function ConversationGroup({
 }
 
 function ConversationsHeader({
+  filter,
   grouped,
+  onFilter,
   onGroup
 }: {
+  filter: ConversationFilter | null
   grouped: boolean
+  onFilter: (filter: ConversationFilter | null) => void
   onGroup: (grouped: boolean) => void
 }): React.JSX.Element {
   return (
-    <Group justify="space-between" pl="xs" py={4} wrap="nowrap">
-      <Text fw={600} size="sm">
+    <Group justify="space-between" pl="xs" py={4} gap={4} wrap="nowrap">
+      <Text fw={600} size="sm" className="min-w-0 truncate">
         Conversations
       </Text>
-      <Group gap={2} wrap="nowrap">
+      <Group gap={2} wrap="nowrap" className="shrink-0">
+        <SidebarConversationFilter filter={filter} onChange={onFilter} />
         <IconButton
-          icon={<ClockIcon aria-hidden size={16} />}
+          icon={<ClockIcon aria-hidden size={15} />}
           label="Recent conversations"
           onClick={() => onGroup(false)}
           aria-pressed={!grouped}
+          size="sm"
         />
         <IconButton
-          icon={<FoldersIcon aria-hidden size={16} />}
+          icon={<FoldersIcon aria-hidden size={15} />}
           label="Grouped conversations"
           onClick={() => onGroup(true)}
           aria-pressed={grouped}
+          size="sm"
         />
       </Group>
     </Group>
   )
 }
 
-/** Remembers the last message read in each Conversation; the open one is always read. */
-function useSeenMessages(
-  conversations: ConversationSummary[],
-  currentId: string | null
-): Record<string, string> {
-  const [seen, setSeen] = useSavedState('sidebar-seen-messages', savedMessagesSchema, {})
-  useEffect(() => {
-    const current = conversations.find(({ id }) => id === currentId)
-    const message = current && latestMessage(current)
-    if (current && message && seen[current.id] !== message)
-      setSeen((value) => ({ ...value, [current.id]: message }))
-  }, [conversations, currentId, seen, setSeen])
-  return seen
+function FilteredEmptyState({
+  filter,
+  onClear
+}: {
+  filter: ConversationFilter
+  onClear: () => void
+}): React.JSX.Element {
+  return (
+    <div className="px-2 py-2">
+      <Text size="xs" className="!text-foreground-secondary">
+        No conversations match {conversationStateLabels[filter]}.
+      </Text>
+      <Button className="sidebar-button mt-1" onClick={onClear} size="compact-xs" variant="subtle">
+        Clear filter
+      </Button>
+    </div>
+  )
 }
 
-export function SidebarConversations({
-  conversations,
-  currentConversationId,
+interface ConversationListProps {
+  filter: ConversationFilter | null
+  filteredCollapsed: string[]
+  grouped: boolean
+  groups: ExpandedRows
+  onClearFilter: () => void
+  onToggleFilteredGroup: (projectId: string, expanded: boolean) => void
+  projects: Project[]
+  renderRow: (conversation: ConversationSummary) => React.JSX.Element
+  seen: Record<string, string>
+  visible: ConversationSummary[]
+}
+
+function ConversationList({
+  filter,
+  filteredCollapsed,
+  grouped,
+  groups,
+  onClearFilter,
+  onToggleFilteredGroup,
+  projects,
+  renderRow,
+  seen,
+  visible
+}: ConversationListProps): React.JSX.Element {
+  if (!grouped) {
+    if (filter && !visible.length) {
+      return <FilteredEmptyState filter={filter} onClear={onClearFilter} />
+    }
+    return <>{visible.map(renderRow)}</>
+  }
+  const projectEntries = projects
+    .map((project) => ({
+      project,
+      items: visible.filter(({ projectId }) => projectId === project.id)
+    }))
+    .filter(({ items }) => !filter || items.length > 0)
+  if (filter && !projectEntries.length) {
+    return <FilteredEmptyState filter={filter} onClear={onClearFilter} />
+  }
+  return (
+    <>
+      {projectEntries.map(({ project, items }) => {
+        const expanded = filter ? !filteredCollapsed.includes(project.id) : groups.has(project.id)
+        return (
+          <ConversationGroup
+            key={project.id}
+            project={project}
+            counts={countConversationStates(items, seen)}
+            expanded={expanded}
+            onExpand={(next) =>
+              filter ? onToggleFilteredGroup(project.id, next) : groups.set(project.id, next)
+            }
+          >
+            {items.map(renderRow)}
+          </ConversationGroup>
+        )
+      })}
+    </>
+  )
+}
+
+function useConversationActions({
   onDeleteConversation,
   onOpenConversation,
-  onRenameConversation,
-  projects,
-  workItems
-}: SidebarConversationsProps): React.JSX.Element {
+  onRenameConversation
+}: Pick<
+  SidebarConversationsProps,
+  'onDeleteConversation' | 'onOpenConversation' | 'onRenameConversation'
+>): {
+  onDelete: (conversation: ConversationSummary) => void
+  onOpen: (conversation: ConversationSummary, permanent?: boolean) => void
+  onRename: (conversation: ConversationSummary) => void
+} {
   const callbacks = useRef({ onDeleteConversation, onOpenConversation, onRenameConversation })
   useLayoutEffect(() => {
     callbacks.current = { onDeleteConversation, onOpenConversation, onRenameConversation }
   }, [onDeleteConversation, onOpenConversation, onRenameConversation])
-  const actions = useMemo(
+  return useMemo(
     () => ({
       onDelete: (conversation: ConversationSummary) =>
         callbacks.current.onDeleteConversation(conversation),
@@ -286,23 +445,39 @@ export function SidebarConversations({
     }),
     []
   )
+}
+
+export function SidebarConversations({
+  conversations,
+  currentConversationId,
+  onDeleteConversation,
+  onOpenConversation,
+  onRenameConversation,
+  projects
+}: SidebarConversationsProps): React.JSX.Element {
+  const actions = useConversationActions({
+    onDeleteConversation,
+    onOpenConversation,
+    onRenameConversation
+  })
   const { reply, request } = useSettings()
   const grouped = reply.settings['sidebar.groupByProject']
   const groups = useExpandedRows('sidebar-conversation-groups')
   const seen = useSeenMessages(conversations, currentConversationId)
-  const sorted = useMemo(
-    () => [...conversations].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-    [conversations]
-  )
-  const projectsById = useMemo(
-    () => new Map(projects.map((project) => [project.id, project])),
-    [projects]
-  )
-  const workItemsById = useMemo(
-    () => new Map(workItems.map((item) => [item.id, item])),
-    [workItems]
-  )
-  const row = (conversation: ConversationSummary): React.JSX.Element => (
+  const [filter, setFilter] = useState<ConversationFilter | null>(null)
+  const [filteredCollapsed, setFilteredCollapsed] = useState<string[]>([])
+  const sorted = useMemo(() => sortConversations(conversations), [conversations])
+  const visible = useMemo(() => filterConversations(sorted, filter, seen), [sorted, filter, seen])
+  const projectsById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects])
+  const handleFilter = (next: ConversationFilter | null): void => {
+    setFilter(next)
+    setFilteredCollapsed([])
+  }
+  const toggleFilteredGroup = (projectId: string, expanded: boolean): void =>
+    setFilteredCollapsed((current) =>
+      expanded ? current.filter((id) => id !== projectId) : [...current, projectId]
+    )
+  const renderRow = (conversation: ConversationSummary): React.JSX.Element => (
     <ConversationRow
       conversation={conversation}
       grouped={grouped}
@@ -311,29 +486,30 @@ export function SidebarConversations({
       project={projectsById.get(conversation.projectId ?? '')}
       selected={currentConversationId === conversation.id}
       seen={seen[conversation.id]}
-      workItem={workItemsById.get(conversation.workItemId ?? '')}
     />
   )
   return (
     <section aria-label="Conversations" className="min-h-0 overflow-x-hidden overflow-y-auto">
       <ConversationsHeader
+        filter={filter}
         grouped={grouped}
+        onFilter={handleFilter}
         onGroup={(value) =>
           void request({ action: 'patch', patch: { 'sidebar.groupByProject': value } })
         }
       />
-      {grouped
-        ? projects.map((project) => (
-            <ConversationGroup
-              key={project.id}
-              project={project}
-              expanded={groups.has(project.id)}
-              onExpand={(expanded) => groups.set(project.id, expanded)}
-            >
-              {sorted.filter(({ projectId }) => projectId === project.id).map(row)}
-            </ConversationGroup>
-          ))
-        : sorted.map(row)}
+      <ConversationList
+        filter={filter}
+        filteredCollapsed={filteredCollapsed}
+        grouped={grouped}
+        groups={groups}
+        onClearFilter={() => handleFilter(null)}
+        onToggleFilteredGroup={toggleFilteredGroup}
+        projects={projects}
+        renderRow={renderRow}
+        seen={seen}
+        visible={visible}
+      />
     </section>
   )
 }

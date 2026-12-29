@@ -1,6 +1,31 @@
 import { type ConversationSummary } from '../../../../shared/conversations.ts'
 
-export type SidebarConversationState = 'attention' | 'working' | 'unread'
+export type ConversationFilter = 'waitingForPermission' | 'failed' | 'unread'
+
+export interface SidebarConversationState {
+  waitingForPermission: boolean
+  failed: boolean
+  working: boolean
+  unread: boolean
+}
+
+export interface ProjectConversationCounts {
+  waitingForPermission: number
+  failed: number
+  unread: number
+}
+
+export const conversationFilterOrder: readonly ConversationFilter[] = [
+  'waitingForPermission',
+  'failed',
+  'unread'
+]
+
+export const conversationStateLabels: Record<ConversationFilter, string> = {
+  waitingForPermission: 'Waiting for permission',
+  failed: 'Failed',
+  unread: 'Unread'
+}
 
 export function avatarTextColor(color: string): string {
   const hex = color.match(/^#([\da-f]{3}|[\da-f]{6})$/i)?.[1]
@@ -16,16 +41,75 @@ export function avatarTextColor(color: string): string {
 export function latestMessage(conversation: ConversationSummary): string | null {
   return conversation.latestMessageId
 }
-export function needsAttention(conversation: ConversationSummary): boolean {
-  return conversation.status === 'failed' || conversation.pendingPermission
-}
 
 export function getConversationState(
   conversation: ConversationSummary,
   seenMessageId?: string
-): SidebarConversationState | null {
-  if (needsAttention(conversation)) return 'attention'
-  if (conversation.status === 'active' || conversation.status === 'starting') return 'working'
+): SidebarConversationState {
   const messageId = latestMessage(conversation)
-  return messageId && messageId !== seenMessageId ? 'unread' : null
+  return {
+    waitingForPermission: conversation.pendingPermission,
+    failed: conversation.status === 'failed',
+    working: conversation.status === 'active' || conversation.status === 'starting',
+    unread: Boolean(messageId && messageId !== seenMessageId)
+  }
+}
+
+export function countConversationStates(
+  conversations: ConversationSummary[],
+  seen: Record<string, string>
+): ProjectConversationCounts {
+  const counts: ProjectConversationCounts = {
+    waitingForPermission: 0,
+    failed: 0,
+    unread: 0
+  }
+  for (const conversation of conversations) {
+    const state = getConversationState(conversation, seen[conversation.id])
+    if (state.waitingForPermission) counts.waitingForPermission++
+    if (state.failed) counts.failed++
+    if (state.unread) counts.unread++
+  }
+  return counts
+}
+
+export function hasProjectConversationCounts(counts: ProjectConversationCounts): boolean {
+  return counts.waitingForPermission > 0 || counts.failed > 0 || counts.unread > 0
+}
+
+export function matchesConversationFilter(
+  conversation: ConversationSummary,
+  filter: ConversationFilter | null,
+  seenMessageId?: string
+): boolean {
+  if (!filter) return true
+  return getConversationState(conversation, seenMessageId)[filter]
+}
+
+function activityTime(updatedAt: string): number {
+  const parsed = Date.parse(updatedAt)
+  return Number.isNaN(parsed) ? 0 : parsed
+}
+
+/** Orders Conversations by last activity, newest first, identically across windows. */
+export function sortConversations(conversations: ConversationSummary[]): ConversationSummary[] {
+  return [...conversations].sort(
+    (a, b) =>
+      activityTime(b.updatedAt) - activityTime(a.updatedAt) ||
+      b.updatedAt.localeCompare(a.updatedAt) ||
+      b.id.localeCompare(a.id)
+  )
+}
+
+export function filterConversations(
+  conversations: ConversationSummary[],
+  filter: ConversationFilter | null,
+  seen: Record<string, string>
+): ConversationSummary[] {
+  const matching = filter
+    ? conversations.filter((conversation) =>
+        matchesConversationFilter(conversation, filter, seen[conversation.id])
+      )
+    : conversations
+  return sortConversations(matching)
 }

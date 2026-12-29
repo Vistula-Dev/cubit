@@ -21,9 +21,36 @@ export interface SettingsHooks {
   afterChange: (previous: AppSettings, next: AppSettings) => Promise<void>
 }
 
-/** Checks a settings document. A rejection names the problem for the person who edited it. */
+/** Finds the settings this version does not know, at the top level and inside `providers`. */
+function unknownSettingPaths(document: unknown): string[][] {
+  const issues = settingsSchema.safeParse(document).error?.issues ?? []
+  return issues.flatMap(({ path, ...issue }) =>
+    issue.code === 'unrecognized_keys' && (path.length === 0 || path[0] === 'providers')
+      ? issue.keys.map((key) => [...path.map(String), key])
+      : []
+  )
+}
+
+function unknownSettingNames(text: string): string[] {
+  try {
+    return unknownSettingPaths(JSON.parse(text)).map((path) => path.join('.'))
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Checks a settings document, ignoring unknown settings. A rejection names the problem for the
+ * person who edited it.
+ */
 function parseSettings(document: unknown): AppSettings {
-  const result = settingsSchema.safeParse(document)
+  const known = structuredClone(document)
+  for (const path of unknownSettingPaths(document)) {
+    let parent = known as Record<string, unknown>
+    for (const key of path.slice(0, -1)) parent = parent[key] as Record<string, unknown>
+    delete parent[path[path.length - 1]]
+  }
+  const result = settingsSchema.safeParse(known)
   if (result.success) return result.data
   throw new UserFacingError(
     result.error.issues
@@ -78,7 +105,8 @@ export class SettingsStore {
     const state = {
       settings: structuredClone(this.settings),
       text: this.text,
-      path: this.path
+      path: this.path,
+      unknownKeys: unknownSettingNames(this.text)
     }
     return this.error ? { ok: false, error: this.error, ...state } : { ok: true, ...state }
   }
@@ -179,12 +207,13 @@ export class SettingsStore {
     await this.enqueue(async () => {
       const text = await readFile(this.path, 'utf8')
       const document = parseSettingsText(text)
-      const next = {
-        ...document,
-        ...patch,
-        ...(patch.providers && {
-          providers: { ...(document.providers as object | undefined), ...patch.providers }
-        })
+      const next = { ...document, ...patch }
+      if (patch.providers) {
+        const providers = { ...(document.providers as Record<string, object> | undefined) }
+        // Merged per provider, so a saved configuration keeps its unknown settings.
+        for (const [id, config] of Object.entries(patch.providers))
+          providers[id] = { ...providers[id], ...config }
+        next.providers = providers
       }
       await this.save(next, formatSettings(next), text)
     })

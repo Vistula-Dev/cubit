@@ -1,6 +1,7 @@
 import { savedFlag, savedText } from '../../utils/savedValues'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useTabGuard, useTabDraft } from '../workbench/tabContext'
+import { projectStore } from '../workbench/entityStores'
 import type { WorkItem } from '../../models/WorkItem'
 
 export interface WorkItemDraft {
@@ -83,11 +84,29 @@ export function useWorkItemEditor(
     queue.current = result
     return result
   }
+  const nameChanged = !workItem.externalTask && name !== workItem.name
+  const descriptionChanged = !workItem.externalTask && description !== workItem.description
+  const assistanceChanged = assistanceMode !== workItem.assistanceMode
   useTabGuard('work-item-edit', {
-    dirty:
-      (!workItem.externalTask &&
-        (name !== workItem.name || description !== workItem.description)) ||
-      assistanceMode !== workItem.assistanceMode,
+    dirty: nameChanged || descriptionChanged || assistanceChanged,
+    describe: () => ({
+      id: `work-item:${workItem.id}`,
+      name: workItem.name,
+      type: 'Work Item',
+      project: projectStore.get(workItem.projectId)?.name,
+      changes: [
+        ...(nameChanged ? [{ label: 'Title' }] : []),
+        ...(descriptionChanged
+          ? [
+              {
+                label: 'Description',
+                text: { saved: workItem.description, edited: description, html: true }
+              }
+            ]
+          : []),
+        ...(assistanceChanged ? [{ label: 'Assistance mode' }] : [])
+      ]
+    }),
     save,
     discard: () => {
       setName(workItem.name)

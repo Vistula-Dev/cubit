@@ -413,6 +413,7 @@ test('an Idea keeps every agreement and leaves whole older messages readable', (
   const project = (id: string, turns: ConversationTurnRecord[]): Conversation => ({
     ...existingRecord(),
     id,
+    earlierAttempts: [],
     turns: turns.map((turn) => ({ ...turn, prompt: '', assistantText: '' }))
   })
   const related = [

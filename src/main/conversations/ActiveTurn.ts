@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import type { z } from 'zod'
+import type { ContextChip } from '../../shared/contextChips.ts'
 import {
   conversationActivityTitleMax,
   conversationTextMax,
   type ConversationActivity,
   type ConversationMessage,
   type ConversationPermission,
-  type ConversationTurnRecord
+  type ConversationTurnRecord,
+  type TurnEnd
 } from '../../shared/conversations.ts'
 import {
   implementationPlanSchema,
@@ -87,8 +89,8 @@ export class ActiveTurn {
   recoveryController?: AbortController
   /** Tracks an in-flight asynchronous overflow recovery before `finishTurn` runs. */
   recovery?: Promise<void>
-  /** Set once a stop was asked for. An error means that Cubit, not the user, stopped the Turn. */
-  stop?: { error: unknown }
+  /** Set once the Turn has to end early. An error means that it failed. */
+  stop?: { endedBy?: TurnEnd; error?: unknown }
   finishing?: Promise<void>
   attachmentDirectory?: string
   hasContextFile = false
@@ -110,14 +112,14 @@ export class ActiveTurn {
   private planError?: string
 
   constructor(request: TurnRequest) {
-    const { prompt, run, attachments = [], executionInput, method } = request
+    const { prompt, run, attachments = [], context, executionInput, method } = request
     const now = new Date().toISOString()
     this.permission = request.permission
     this.directory = request.cwd
     this.planningIsAbsurd = request.planningIsAbsurd ?? false
     this.record = {
       id: randomUUID(),
-      messages: [newMessage('user', prompt, now)],
+      messages: [newMessage('user', prompt, now, context)],
       activities: [],
       ...(executionInput ? { executionInput: structuredClone(executionInput) } : {}),
       ...(method ? { method: { ...method, dispatched: [] } } : {}),
@@ -296,7 +298,7 @@ export class ActiveTurn {
     const now = new Date().toISOString()
     for (const activity of this.record.activities)
       if (activity.status === 'pending')
-        Object.assign(activity, { status: 'declined', updatedAt: now })
+        Object.assign(activity, { status: 'expired', updatedAt: now })
       else if (status !== 'completed' && activity.status === 'inProgress')
         Object.assign(activity, { status: 'failed', updatedAt: now })
   }
@@ -322,7 +324,14 @@ function limited(description: ActivityDescription): ActivityDescription {
 function newMessage(
   role: ConversationMessage['role'],
   content: string,
-  createdAt = new Date().toISOString()
+  createdAt = new Date().toISOString(),
+  context?: ContextChip[]
 ): ConversationMessage {
-  return { id: randomUUID(), role, content, createdAt }
+  return {
+    id: randomUUID(),
+    role,
+    content,
+    ...(context?.length ? { context: structuredClone(context) } : {}),
+    createdAt
+  }
 }

@@ -36,6 +36,16 @@ export async function changesSince(cwd: string, tree: string): Promise<string> {
   return git(cwd, ['diff', '--no-ext-diff', tree, await snapshotTree(cwd)], { maxBuffer })
 }
 
+/** Files that differ between `HEAD` and a tree snapshot, including untracked files. */
+export async function filesInTreeDiff(cwd: string, tree: string): Promise<string[]> {
+  try {
+    const output = await git(cwd, ['diff', '--name-only', '-z', 'HEAD', tree])
+    return output.split('\0').filter(Boolean)
+  } catch (error) {
+    throw new WorkspaceGitError('collect workspace changes', error)
+  }
+}
+
 export async function repositoryStatus(cwd: string): Promise<string[]> {
   try {
     return (await git(cwd, ['status', '--short']))

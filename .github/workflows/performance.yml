@@ -1,0 +1,62 @@
+name: Nightly performance
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: performance-history
+  cancel-in-progress: false
+
+jobs:
+  profile:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.7.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:bundle
+      - run: pnpm perf:bundles
+      - name: Exercise large projects, restored tabs and long conversations
+        env:
+          CUBIT_STRESS: '1'
+        run: xvfb-run --auto-servernum pnpm exec playwright test --grep '@stress|a long conversation keeps'
+      - name: Package Linux without publishing
+        run: |
+          pnpm exec electron-builder --linux AppImage --x64 --publish never
+          stat -c %s dist/*.AppImage > output/installer-bytes.txt
+      - name: Sample three fresh profiles with the packaged executable
+        run: |
+          export CUBIT_TEST_EXECUTABLE="$PWD/dist/linux-unpacked/cubit"
+          for sample in 1 2 3; do
+            xvfb-run --auto-servernum pnpm exec playwright test e2e/performance.spec.ts --grep 'runtime performance telemetry'
+            cp output/playwright/performance-metrics.json "output/sample-$sample.json"
+          done
+      - uses: actions/cache@v4
+        with:
+          path: output/history.json
+          key: performance-history-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: performance-history-v1-
+      - run: node scripts/perf/history.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: performance-history
+          path: |
+            output/*.json
+            output/installer-bytes.txt
+            output/playwright/test-results
+          retention-days: 90

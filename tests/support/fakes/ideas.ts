@@ -44,6 +44,12 @@ function specificationReply(evidence: IdeaEvidence, turn: FakeTurn): string {
   if (evidence.title === 'Bad source')
     requirement.sources[0] = { ...requirement.sources[0], messageId: randomUUID() }
   if (evidence.title === 'Bad requirement') requirement.existingId = randomUUID()
+  if (evidence.title === 'Bad criterion')
+    requirement.acceptanceCriteria[0].existingId = randomUUID()
+  if (evidence.title === 'Duplicate requirement' && requirement.existingId)
+    draft.requirements.push(structuredClone(requirement))
+  if (evidence.title === 'Duplicate criterion' && requirement.acceptanceCriteria[0].existingId)
+    requirement.acceptanceCriteria.push(structuredClone(requirement.acceptanceCriteria[0]))
   if (evidence.title === 'Missing evidence') requirement.sources = []
   return JSON.stringify(draft)
 }
