@@ -90,6 +90,7 @@ _Avoid_: Provider default, automatic model switch
 The provider's own thread behind a Conversation. If the provider loses it or cannot make room in it,
 Cubit starts another one once and hands over the retained records: accepted plans and decisions
 always, other messages whole while they fit, and the rest in a file that exists while a Turn runs.
+A rewind, a restored attempt, or a provider switch starts a new one with the same handover.
 Records from before a reset, such as a new planning attempt or Run, are never handed over.
 _Avoid_: Run, stage
 
