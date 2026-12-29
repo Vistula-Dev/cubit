@@ -30,6 +30,10 @@ const api: AppApi = {
     request: (request) => ipcRenderer.invoke('drafts:request', request),
     onChanged: (listener) => listen('drafts:changed', listener)
   },
+  liveDrafts: {
+    request: (request) => ipcRenderer.invoke('live-drafts:request', request),
+    onChanged: (listener) => listen('live-drafts:changed', listener)
+  },
   editing: {
     execute: (request) => ipcRenderer.invoke('editing:execute', request),
     onContextMenu: (listener) => listen('editing:context-menu', listener)
@@ -102,6 +106,7 @@ const api: AppApi = {
   },
   terminal: {
     request: (request) => ipcRenderer.invoke('terminal:request', request),
+    onSessions: (listener) => listen('terminal:sessions', listener),
     onEvent: (listener) => listen('terminal:event', listener)
   }
 }

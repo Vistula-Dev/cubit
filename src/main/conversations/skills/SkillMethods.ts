@@ -313,6 +313,69 @@ export class SkillMethods {
     return false
   }
 
+  /** Checks a pinned method against files on disk without saving captures or starting a runtime. */
+  async inspectPinned(
+    method: SkillMethod
+  ): Promise<{ changed: string[]; unavailable: Array<{ name: string; reason: string }> }> {
+    const changed: string[] = []
+    const unavailable: Array<{ name: string; reason: string }> = []
+    for (const pinned of method.selected) {
+      try {
+        const { captured } = await capture(pinned)
+        if (captured.digest !== pinned.digest) changed.push(pinned.name)
+      } catch (error) {
+        unavailable.push({
+          name: pinned.name,
+          reason:
+            errorCode(error) === 'ENOENT'
+              ? `Selected skill ${pinned.name} is missing.`
+              : `Selected skill ${pinned.name} is unavailable: ${userMessage(error, 'could not read skill')}`
+        })
+      }
+    }
+    return { changed, unavailable }
+  }
+
+  /** Inspects a single selected preset skill on disk without saving captures or starting a runtime. */
+  async inspectSelectedSkill(
+    skill: InstalledSkill,
+    slot: SkillSlot | null
+  ): Promise<
+    { ok: true; captured: CapturedSkill; helpers: string[] } | { ok: false; reason: string }
+  > {
+    if (skill.userInvocable === false)
+      return { ok: false, reason: `Selected skill ${skill.name} is no longer invocable.` }
+    try {
+      const { captured, declaration } = await capture(skill)
+      const slots =
+        declaration?.slots ??
+        [...presetSteps('Matt'), ...presetSteps('Superpowers')]
+          .filter(({ skill: name }) => name === skill.name)
+          .map(({ slot: presetSlot }) => presetSlot)
+      if (slot && !slots.includes(slot))
+        return { ok: false, reason: `Skill ${skill.name} has no declared ${slot} contract.` }
+      const contract = declaration ?? curated[skill.name]
+      const summary: CapturedSkill = {
+        id: captured.id,
+        name: captured.name,
+        description: captured.description,
+        path: captured.path,
+        scope: captured.scope,
+        ...(captured.userInvocable === undefined ? {} : { userInvocable: captured.userInvocable }),
+        digest: captured.digest
+      }
+      return { ok: true, captured: summary, helpers: contract?.helpers ?? [] }
+    } catch (error) {
+      return {
+        ok: false,
+        reason:
+          errorCode(error) === 'ENOENT'
+            ? `Selected skill ${skill.name} is missing. Review the Project preset.`
+            : `Selected skill ${skill.name} is unavailable: ${userMessage(error, 'could not capture content')}`
+      }
+    }
+  }
+
   async validate(
     method: SkillMethod,
     catalog: InstalledSkill[],

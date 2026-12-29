@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { promptTasks } from '../../src/main/conversations/prompts/promptTasks.ts'
 import { reviewConversationInstructions } from '../../src/main/conversations/prompts/reviewConversationPrompt.ts'
+import type { DifficultyEstimate } from '../../src/shared/workItems/difficultyEstimate.ts'
 import { FakeRefusal, serveFakeCodex, type FakeTurn } from '../../tests/support/fakeCodex.ts'
 import {
   draftBreakdown,
@@ -117,20 +118,66 @@ function ideaReply(prompt: string): string | null {
 
 const codeBlockSource = `if (ready) {\n    start()\n\n\tlog('${'long '.repeat(80)}')\n}`
 
+/** The estimate of this Work Item succeeds and its first planning Turn fails. */
+const failingWorkItem = 'Planning fails'
+const failsTurn = (prompt: string): boolean =>
+  prompt === 'FAIL_TURN' ||
+  (prompt.startsWith('Plan this Work Item') && prompt.includes(`Work Item: ${failingWorkItem}\n`))
+
+const estimate: DifficultyEstimate = {
+  difficulty: 'easy',
+  modelCategory: 'balanced',
+  reasoningEffort: 'low',
+  rationale: 'One coherent change that follows existing patterns.',
+  uncertainty: 'low',
+  missingContext: '',
+  executionLimits: { wallClockMinutes: 30 }
+}
+
+/** Cubit accepts an estimate only after the files of the repository were listed. */
+function answerEstimate(turn: FakeTurn): void {
+  turn.completeItem({
+    type: 'commandExecution',
+    id: `list-${turn.number}`,
+    command: 'git ls-files',
+    cwd: workspace,
+    status: 'completed',
+    commandActions: [],
+    exitCode: 0
+  })
+  turn.answer(JSON.stringify(estimate))
+  turn.finish()
+}
+
 let workspace = ''
 let reviewing = false
 const running = new Map<string, { turn: FakeTurn; timers: NodeJS.Timeout[] }>()
 const awaitingPermission = new Map<string, { turn: FakeTurn; step: string }>()
+
+function reviewChangesEvidence(
+  prompt: string
+): { review: Array<{ messages: Array<{ content: string }> }> } | null {
+  if (!prompt.startsWith(promptTasks.reviewChanges)) return null
+  const match = prompt.match(/full review context at (".*?")/)
+  if (!match) return null
+  return JSON.parse(readFileSync(JSON.parse(match[1]) as string, 'utf8'))
+}
 
 function reply(prompt: string): string {
   if (prompt === 'WEB_CITATIONS') return citationAnswer
   // The fence stays open, as it does while a code block is still streaming.
   if (prompt === 'CODE_BLOCK MENU_WAIT')
     return `Run \`npm test\`:\n\n\`\`\`ts\n${codeBlockSource}\n`
-  if (prompt.startsWith('PLAN_RESPONSE:')) return prompt.slice('PLAN_RESPONSE:'.length)
+  // A new session receives the retained records ahead of the request.
+  const request = prompt.startsWith('This is a new session for an existing Conversation.')
+    ? prompt.replace(/^[\s\S]*?\n\nCurrent request:\n/, '')
+    : prompt
+  if (request.startsWith('PLAN_RESPONSE:')) return request.slice('PLAN_RESPONSE:'.length)
   if (prompt.startsWith(promptTasks.commitMessage)) return 'Implement the scoped change'
   const generated = ideaReply(prompt)
   if (generated) return generated
+  if (prompt.startsWith(promptTasks.reviewChanges))
+    return 'Drafted from review findings: fix the timezone conversion.'
   if (prompt.startsWith('Generate concise pull-request summaries'))
     return JSON.stringify({ implementation: 'Adds the example.', review: 'No Review ran.' })
   if (!reviewing) return 'Retained response'
@@ -143,6 +190,13 @@ function timing(prompt: string): { answer: number; end: number } {
   if (prompt.startsWith(promptTasks.commitMessage) && existsSync(join(home, 'slow-commit-message')))
     return { answer: 2000, end: 2500 }
   if (prompt.includes('MENU_WAIT')) return { answer: 500, end: 60_000 }
+  const reviewDraft = reviewChangesEvidence(prompt)
+  if (
+    reviewDraft?.review.some(({ messages }) =>
+      messages.some((message) => message.content.includes('SLOW_CHANGE_DRAFT'))
+    )
+  )
+    return { answer: 15_000, end: 60_000 }
   if (prompt.startsWith(promptTasks.implementation)) return { answer: 1000, end: 2000 }
   const slowDraft = evidenceFor(promptTasks.specification, prompt)?.title === 'Discussed color'
   return slowDraft ? { answer: 2500, end: 2700 } : { answer: 500, end: 700 }
@@ -169,6 +223,7 @@ function implement(turn: FakeTurn): NodeJS.Timeout {
 
 function runTurn(turn: FakeTurn): void {
   const { prompt } = turn
+  if (prompt.includes(`"name": "${failingWorkItem}"`)) return answerEstimate(turn)
   if (prompt.startsWith(promptTasks.commitMessage) && existsSync(join(home, 'slow-commit-message')))
     writeFileSync(join(home, 'commit-message-started'), '')
   if (prompt === 'STREAM_PROBE') {
@@ -274,7 +329,9 @@ function runTurn(turn: FakeTurn): void {
     setTimeout(() => turn.delta(text), answer),
     setTimeout(() => {
       running.delete(turn.id)
-      turn.finish(prompt === 'FAIL_TURN' ? 'failed' : 'completed')
+      if (failsTurn(prompt))
+        turn.finish('failed', 'stream disconnected before completion: Connection reset by peer')
+      else turn.finish()
     }, end)
   ]
   if (prompt === 'WEB_CITATIONS')

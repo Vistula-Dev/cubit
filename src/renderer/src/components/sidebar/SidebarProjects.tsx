@@ -70,7 +70,7 @@ export function SidebarProjects(props: SidebarProjectsProps): React.JSX.Element 
           />
           {groups.has(project.id) &&
             props.workItems
-              .filter(({ projectId }) => projectId === project.id)
+              .filter(({ projectId, archivedAt }) => projectId === project.id && !archivedAt)
               .map((item) => (
                 <NavigationRow
                   depth={1}

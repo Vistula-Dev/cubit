@@ -1,4 +1,5 @@
 import type { ActiveWork } from '../../../shared/activeWork.ts'
+import { trackWorkItemOperation } from '../../workItems/workItemCommands.ts'
 import { reportUnexpectedError, userMessage } from '../../UserFacingError.ts'
 import type {
   GitHubBinding,
@@ -92,11 +93,13 @@ export class GitHubBranchPublication {
     const key = this.key(request)
     const running = this.operations.get(key)
     if (running) return running.outcome
-    const outcome = this.push(request).finally(() => {
-      this.operations.delete(key)
-      this.activeWorkChanged()
-      this.changed()
-    })
+    const outcome = trackWorkItemOperation(request.workItemId, () => this.push(request)).finally(
+      () => {
+        this.operations.delete(key)
+        this.activeWorkChanged()
+        this.changed()
+      }
+    )
     const { projectId, workItemId } = request
     const startedAt = new Date().toISOString()
     this.operations.set(key, { projectId, workItemId, outcome, startedAt })

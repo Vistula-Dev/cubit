@@ -16,7 +16,10 @@ export class TerminalInstance {
   readonly scope: TerminalScope
   readonly shell: TerminalShell
   directory = ''
-  private sessionId?: string
+  get sessionId(): string | undefined {
+    return this.openedId
+  }
+  private openedId?: string
   private ready = false
   private firstMeasurement?: () => void
   private measured = false
@@ -129,7 +132,7 @@ export class TerminalInstance {
       return null
     }
     this.directory = reply.workingDirectory
-    this.sessionId = reply.sessionId
+    this.openedId = reply.sessionId
     let syncedColumns = columns
     let syncedRows = rows
     const syncDimensions = async (): Promise<string | null> => {
@@ -151,7 +154,7 @@ export class TerminalInstance {
     if (resizeError || this.disposed) return resizeError
     const attached = await window.api.terminal.request({
       action: 'attach',
-      sessionId: this.sessionId
+      sessionId: reply.sessionId
     })
     if (!attached.ok) return attached.error
     if (this.disposed) return null

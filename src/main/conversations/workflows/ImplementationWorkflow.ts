@@ -58,11 +58,18 @@ export class ImplementationWorkflow {
   private readonly context: WorkflowContext
   private readonly planning: PlanningWorkflow
   private readonly review: ReviewWorkflow
+  private readonly onAccepted?: (conversationId: string) => Promise<void>
 
-  constructor(context: WorkflowContext, planning: PlanningWorkflow, review: ReviewWorkflow) {
+  constructor(
+    context: WorkflowContext,
+    planning: PlanningWorkflow,
+    review: ReviewWorkflow,
+    onAccepted?: (conversationId: string) => Promise<void>
+  ) {
     this.context = context
     this.planning = planning
     this.review = review
+    this.onAccepted = onAccepted
   }
 
   /** Accepts a plan and implements it, or asks for a target if none was chosen yet. */
@@ -115,7 +122,10 @@ export class ImplementationWorkflow {
   }
 
   /** Continues the latest Run after its Turn failed or was interrupted. */
-  async retry(conversationId: string): Promise<OpenConversationReply> {
+  async retry(
+    conversationId: string,
+    expectedTurnId?: string | null
+  ): Promise<OpenConversationReply> {
     const { sessions, diffs, savedVersions } = this.context
     return sessions.change(
       conversationId,
@@ -126,9 +136,12 @@ export class ImplementationWorkflow {
         await diffs.settled(conversationId)
         const workItemId = session?.projection().workItemId
         if (workItemId) await savedVersions.settled(workItemId)
-        const status = session?.projection().turns.at(-1)?.status
-        if (!session || (status !== 'failed' && status !== 'interrupted'))
+        const latest = session?.projection().turns.at(-1)
+        const status = latest?.status
+        if (!session || !latest || (status !== 'failed' && status !== 'interrupted'))
           throw new UserFacingError('Implementation cannot be retried now.')
+        if (expectedTurnId !== undefined && latest.id !== expectedTurnId)
+          throw new UserFacingError('Implementation already continued in another window.')
         return this.continueLatestRun(session, retryPrompt)
       }
     )
@@ -517,6 +530,7 @@ export class ImplementationWorkflow {
       }
       const changes = await acceptedChanges(cwd, item.workspace.baseCommit, commit)
       await this.recordAcceptance(workItemId, conversation, run, { commit, message }, changes)
+      await this.onAccepted?.(session.id)
     })
     await sessions.announce(session)
     return sessions.reply(await this.review.start(conversation, reviewTarget))

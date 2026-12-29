@@ -57,16 +57,16 @@ test('Codex search citations resolve, persist, and recover from retained thread 
         firstSource.locator('span').evaluate((element) => element.scrollWidth > element.clientWidth)
       )
       .toBe(true)
+    const sourceTooltip = page.getByRole('tooltip', {
+      name: 'First source with a very long title that should be truncated in the citation pill',
+      exact: true
+    })
     await firstSource.hover()
-    await expect(page.getByRole('tooltip')).toHaveText(
-      'First source with a very long title that should be truncated in the citation pill'
-    )
+    await expect(sourceTooltip).toBeVisible()
     await page.mouse.move(0, 0)
     await firstSource.focus()
     await expect(firstSource).toBeFocused()
-    await expect(page.getByRole('tooltip')).toHaveText(
-      'First source with a very long title that should be truncated in the citation pill'
-    )
+    await expect(sourceTooltip).toBeVisible()
     await page.screenshot({ path: join(process.cwd(), 'output/playwright/search-citations.png') })
     await expect(
       messages.getByRole('link', {

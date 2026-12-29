@@ -7,7 +7,11 @@ import { join } from 'node:path'
 import test from 'node:test'
 import type { IPty } from 'node-pty'
 import { TerminalService, type TerminalTarget } from '../../../src/main/terminal/TerminalService.ts'
-import type { TerminalEvent, TerminalScope } from '../../../src/shared/terminal.ts'
+import type {
+  TerminalEvent,
+  TerminalSessionInfo,
+  TerminalScope
+} from '../../../src/shared/terminal.ts'
 import { waitFor } from '../../support/waitFor.ts'
 
 interface FakeShell {
@@ -461,4 +465,56 @@ test('routes events only to attached windows and cleans up listeners when target
   } finally {
     service.closeAll()
   }
+})
+
+test('tracks unattached terminals by owner and scope and isolates renderer crashes', async () => {
+  const output: FakeShell['data'][] = []
+  const killed: number[] = []
+  const service = new TerminalService(
+    async () => process.cwd(),
+    undefined,
+    () => {
+      const index = output.length
+      return {
+        onData: (listener: FakeShell['data']) => {
+          output.push(listener)
+        },
+        onExit: () => undefined,
+        kill: () => killed.push(index)
+      } as unknown as IPty
+    },
+    async () => [{ id: 'shell', name: 'Shell', executable: '/shell', args: [] }]
+  )
+  const projectId = randomUUID()
+  const workItemId = randomUUID()
+  const states: string[][] = []
+  const first = {
+    windowId: 1,
+    send: () => undefined,
+    sendSessions: (sessions: TerminalSessionInfo[]) => states.push(sessions.map((s) => s.state))
+  }
+  const second = { windowId: 2, send: () => undefined }
+  const open = { action: 'open', scope: { projectId, workItemId }, columns: 80, rows: 24 } as const
+  assert.ok((await service.request(open, first)).ok)
+  assert.ok((await service.request({ ...open, scope: { projectId, workItemId: null } }, second)).ok)
+  assert.ok((await service.request({ action: 'githubSignIn' }, second)).ok)
+  output[0]('\x1b]133;C;cubit=pnpm dev\x07')
+  assert.equal(service.list({ workItemId })[0].command, 'pnpm dev')
+  output[0]('\x1b]133;A\x07')
+  assert.deepEqual(states, [['unknown'], ['busy'], ['idle']])
+  assert.equal(service.list({ projectId }).length, 2)
+  const reply = await service.request({ action: 'list' }, second)
+  assert.ok(reply.ok)
+  assert.deepEqual(
+    reply.sessions.map((s) => s.windowId),
+    [2]
+  )
+  const starting = service.request(open, first)
+  service.closeWindow(1)
+  assert.equal((await starting).ok, false)
+  assert.deepEqual(killed, [0])
+  output[1]('\x1b]133;C\x07')
+  assert.equal(service.list({ projectId })[0].state, 'busy')
+  service.closeWindow(2)
+  assert.deepEqual(killed, [0, 1, 2])
 })
