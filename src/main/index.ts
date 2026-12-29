@@ -17,6 +17,8 @@ import { DraftStore } from './drafts/DraftStore.ts'
 import { registerDrafts } from './drafts/registerDrafts.ts'
 import { registerIdeas } from './ideas/registerIdeas.ts'
 import { registerIntegrations } from './integrations/registerIntegrations.ts'
+import { OperationReceipts } from './operations/OperationReceipts.ts'
+import { registerOperations } from './operations/registerOperations.ts'
 import { broadcastSavedState } from './persistence/broadcastSavedState.ts'
 import { PersistenceService } from './persistence/PersistenceService.ts'
 import { resetPersistentState } from './persistence/resetPersistentState.ts'
@@ -166,6 +168,7 @@ async function start(): Promise<void> {
   performanceTracker.markStartup('conversationsRegistered')
   const ideas = registerIdeas(services, conversations)
   const integrations = registerIntegrations(services)
+  const operations = new OperationReceipts(directory)
   providers.connect({
     conversationActive: () => conversations.hasActiveTurn(),
     codexExited: () => {
@@ -203,6 +206,7 @@ async function start(): Promise<void> {
       await ideas.generation.cancelAll()
       await conversations.flush()
       await persistence.flush()
+      await operations.flush()
       await drafts.flush()
     },
     preserveWindows: () => workbenchWindows.preserveForQuit(),
@@ -222,6 +226,7 @@ async function start(): Promise<void> {
   app.on('will-quit', () => settings.close())
 
   registerDiagnostics(ipc, diagnostics)
+  registerOperations(ipc, operations)
   registerDrafts(ipc, drafts)
   registerPerformance(ipc, performanceTracker)
   registerSettings(ipc, settings, () => lifecycle!.reset())

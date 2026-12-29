@@ -49,6 +49,10 @@ const api: AppApi = {
       onChanged: (listener) => listen('integrations:github-changed', () => listener())
     }
   },
+  operations: {
+    request: (request) => ipcRenderer.invoke('operations:request', request),
+    onChanged: (listener) => listen('operations:changed', listener)
+  },
   settings: {
     request: (request) => ipcRenderer.invoke('settings:request', request),
     onChanged: (listener) => listen('settings:changed', listener)

@@ -3,6 +3,7 @@ import { conversationSchema, type ConversationAPI } from '../../src/shared/conve
 import type { DraftsAPI } from '../../src/shared/drafts.ts'
 import type { EditingAPI } from '../../src/shared/editing.ts'
 import type { GitHubAPI, GitHubRequest } from '../../src/shared/integrations/github/contracts.ts'
+import type { OperationsAPI } from '../../src/shared/operationReceipt.ts'
 
 const invoke = jest.fn()
 const exposeInMainWorld = jest.fn()
@@ -20,6 +21,7 @@ describe('Conversation preload boundary', () => {
   let drafts: DraftsAPI
   let editing: EditingAPI
   let github: GitHubAPI
+  let operations: OperationsAPI
 
   beforeAll(async () => {
     await import('../../src/preload/index.ts')
@@ -28,6 +30,7 @@ describe('Conversation preload boundary', () => {
     drafts = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].drafts
     editing = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].editing
     github = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].integrations.github
+    operations = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].operations
   })
 
   beforeEach(() => invoke.mockReset())
@@ -114,6 +117,22 @@ describe('Conversation preload boundary', () => {
     await expect(
       conversations.request({ action: 'read', conversationId: crypto.randomUUID() })
     ).resolves.toEqual({ ok: false, error: 'Choose an available Model Target.' })
+  })
+
+  test('forwards operation requests and receipt changes', async () => {
+    const request = { action: 'check', id: crypto.randomUUID() } as const
+    const reply = { ok: false, error: 'This operation is no longer recorded.' }
+    invoke.mockResolvedValue(reply)
+    expect(await operations.request(request)).toBe(reply)
+    expect(invoke).toHaveBeenCalledWith('operations:request', request)
+
+    const listener = jest.fn()
+    const unsubscribe = operations.onChanged(listener)
+    const receive = on.mock.calls.at(-1)![1]
+    receive({}, { receipts: [] })
+    expect(listener.mock.calls).toEqual([[{ receipts: [] }]])
+    unsubscribe()
+    expect(removeListener).toHaveBeenCalledWith('operations:changed', receive)
   })
 
   test('forwards attention list requests and change events', async () => {
