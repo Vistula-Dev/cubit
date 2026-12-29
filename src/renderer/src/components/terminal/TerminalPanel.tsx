@@ -11,6 +11,7 @@ import {
 } from '@phosphor-icons/react'
 import { useEffect, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react'
 import '@xterm/xterm/css/xterm.css'
+import { TerminateSessionQuestion } from './TerminateSessionQuestion'
 import type { TerminalInstance } from './TerminalInstance'
 import { useTerminals, type Terminals, type TerminalGroup } from './useTerminals'
 import { IconButton } from '../IconButton'
@@ -399,6 +400,7 @@ export function TerminalPanel(
       className="flex h-full min-h-0 flex-col overflow-hidden rounded-sm border border-foreground-secondary/20 bg-background text-foreground"
       ref={root}
     >
+      {terminals.question && <TerminateSessionQuestion {...terminals.question} />}
       <TerminalToolbar
         shellMenuOpen={shellMenuOpen}
         onShellMenuChange={setShellMenuOpen}

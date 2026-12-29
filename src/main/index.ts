@@ -135,15 +135,14 @@ async function start(): Promise<void> {
   const windows = new AppWindows({
     onMainClose: (event, window) => lifecycle?.beforeMainWindowClose(event, window),
     onMainWindowReadyToShow: () => performanceTracker.markStartup('windowReadyToShow'),
-    onRendererGone: (details, floating) => {
+    onRendererGone: (details, floating, windowId) => {
       if (!lifecycle?.closing && details.reason !== 'clean-exit')
         void diagnostics?.capture(
           'renderer-crash',
           `Renderer process exited: ${details.reason}; exit code ${details.exitCode}.`
         )
-      if (floating) return
-      void providers.stopAll()
-      terminals.closeAll()
+      terminals.closeWindow(windowId)
+      if (!floating) void providers.stopAll()
     }
   })
   const ipc = new TrustedIpc(windows.trusted, performanceTracker)
@@ -281,6 +280,8 @@ function registerWorkspaceRequests(
     let target = terminalTargets.get(window)
     if (!target) {
       target = {
+        windowId: window.id,
+        sendSessions: (sessions) => ipc.send(window, 'terminal:sessions', sessions),
         send: (event) => ipc.send(window, 'terminal:event', event),
         isDestroyed: () => window.isDestroyed() || window.webContents.isDestroyed(),
         onDestroyed: (listener) => {

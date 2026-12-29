@@ -9,7 +9,8 @@ import {
   type TerminalLayout
 } from '../../models/terminalLayout'
 import { terminalOptions } from '../../models/terminalOptions'
-import type { TerminalScope } from '../../../../shared/terminal'
+import type { TerminateSessionQuestionProps } from './TerminateSessionQuestion'
+import type { TerminalSessionInfo, TerminalScope } from '../../../../shared/terminal'
 import { TerminalInstance } from './TerminalInstance'
 import { useSettings } from '../workbench/useSettings'
 import { useTerminalShells, type TerminalShells } from './useTerminalShells'
@@ -17,6 +18,7 @@ import { useTerminalShells, type TerminalShells } from './useTerminalShells'
 export type TerminalGroup = PaneGroup<TerminalInstance>
 
 export interface Terminals extends TerminalShells {
+  question?: TerminateSessionQuestionProps
   groups: TerminalGroup[]
   projectGroups: TerminalGroup[]
   group?: TerminalGroup
@@ -35,6 +37,18 @@ export function useTerminals(
   onClose: () => void
 ): Terminals {
   const shells = useTerminalShells()
+  const sessions = useRef<TerminalSessionInfo[]>([])
+  useEffect(
+    () =>
+      window.api.terminal.onSessions((list) => {
+        sessions.current = list
+      }),
+    []
+  )
+  const [terminating, setTerminating] = useState<{
+    instance: TerminalInstance
+    session: TerminateSessionQuestionProps['session']
+  }>()
   const [layout, setLayout] = useState<TerminalLayout<TerminalInstance>>({
     groups: [],
     selected: {}
@@ -92,6 +106,7 @@ export function useTerminals(
 
   const close = useCallback(
     (instance: TerminalInstance, hideEmpty = true): void => {
+      setTerminating((current) => (current?.instance === instance ? undefined : current))
       instance.dispose()
       instances.current.delete(instance)
       if (
@@ -162,8 +177,17 @@ export function useTerminals(
       if (next) select(next.id)
     }
   }
+  const info = (instance: TerminalInstance): TerminalSessionInfo | undefined =>
+    sessions.current.find((session) => session.sessionId === instance.sessionId)
   return {
     ...shells,
+    question: terminating
+      ? {
+          session: terminating.session,
+          onConfirm: () => close(terminating.instance),
+          onCancel: () => setTerminating(undefined)
+        }
+      : undefined,
     error: error ?? shells.error,
     groups: layout.groups,
     projectGroups,
@@ -171,7 +195,15 @@ export function useTerminals(
     active,
     busy,
     create,
-    close,
+    close(instance) {
+      const session = info(instance)
+      if (session?.state === 'idle') close(instance)
+      else
+        setTerminating({
+          instance,
+          session: session ?? { state: 'unknown', shell: instance.shell, title: '' }
+        })
+    },
     select,
     focus,
     cycle
