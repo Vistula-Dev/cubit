@@ -196,7 +196,10 @@ function ChangeRequestEditor({
         minRows={8}
         maxRows={16}
         maxLength={CHANGE_REQUEST_MAX_LENGTH}
-        classNames={inputClasses}
+        classNames={{
+          ...inputClasses,
+          input: `${inputClasses.input} !py-3 placeholder:!text-foreground-secondary`
+        }}
       />
       <Text size="xs" className="!text-foreground-secondary">
         Sends to Implementation, same model, can edit this worktree. Review starts again after you
