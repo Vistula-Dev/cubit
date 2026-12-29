@@ -355,6 +355,7 @@ test('top menus run controls follow the focused pane and terminal actions use ex
 })
 
 test('workbench panels toggle with VS Code shortcuts and resize by dragging', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1100, 750))
   await createAndOpenProject()
   await expect(page.getByRole('banner', { name: 'Window title bar' })).toBeVisible()
   const left = page.getByRole('complementary', { name: 'Main navigation' })
@@ -430,6 +431,13 @@ test('workbench panels toggle with VS Code shortcuts and resize by dragging', as
     await page.getByRole('button', { name: restore }).click()
     await expect(handle).toHaveAttribute('aria-valuenow', previousSize!)
   }
+  const leftHandle = page.getByRole('separator', { name: 'Resize left side bar' })
+  const rightHandle = page.getByRole('separator', { name: 'Resize right side bar' })
+  const leftWidth = await leftHandle.getAttribute('aria-valuenow')
+  await rightHandle.dblclick()
+  await expect(rightHandle).toHaveAttribute('aria-valuenow', '288')
+  await expect(leftHandle).toHaveAttribute('aria-valuenow', leftWidth!)
+  await expect(bottomHandle).toHaveAttribute('aria-valuenow', restoredHeight!)
 })
 
 test('left sidebar keeps its controls visible at its minimum width', async () => {
