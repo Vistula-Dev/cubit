@@ -1,5 +1,5 @@
-import { Anchor, Badge, Button, Code, Group, Stack, Text } from '@mantine/core'
-import { GitDiffIcon } from '@phosphor-icons/react'
+import { Anchor, Badge, Button, Code, Group, Stack, Text, VisuallyHidden } from '@mantine/core'
+import { FolderIcon, GitDiffIcon } from '@phosphor-icons/react'
 import type { ConversationActivity, PermissionDecision } from '../../../../shared/conversations'
 import {
   hasPermissionOperationDetails,
@@ -21,45 +21,33 @@ export interface PermissionRequestProps {
   ref?: React.Ref<HTMLDetailsElement>
 }
 
-function PermissionField({
-  label,
-  boldLabel = false,
-  children
-}: {
-  label: string
-  boldLabel?: boolean
-  children: React.ReactNode
-}): React.JSX.Element {
-  return (
-    <Stack className="min-w-0" gap={2}>
-      <Text className="!text-foreground-secondary" fw={boldLabel ? 600 : undefined} size="xs">
-        {label}
-      </Text>
-      {children}
-    </Stack>
-  )
-}
-
 function PermissionDirectory({ directory }: { directory: string }): React.JSX.Element {
   return (
-    <PermissionField label="Directory">
-      <Code className="block max-w-full overflow-x-auto whitespace-pre !bg-background !text-foreground">
+    <Group className="min-w-0" gap="xs" wrap="nowrap">
+      <FolderIcon
+        aria-label="Directory"
+        className="shrink-0 text-foreground-secondary"
+        role="img"
+        size={16}
+      />
+      <Code className="min-w-0 overflow-x-auto whitespace-pre !bg-background !text-foreground">
         {directory}
       </Code>
-    </PermissionField>
+    </Group>
   )
 }
 
 function PermissionCommand({ command }: { command: string }): React.JSX.Element {
   return (
-    <PermissionField label="Command">
+    <div className="min-w-0">
+      <VisuallyHidden>Command</VisuallyHidden>
       <Code
         block
         className="max-h-48 max-w-full overflow-auto whitespace-pre !bg-background !text-foreground"
       >
         {command}
       </Code>
-    </PermissionField>
+    </div>
   )
 }
 
@@ -156,11 +144,14 @@ function PermissionOperationDetails({
 
 function PermissionExplanation({ explanation }: { explanation: string }): React.JSX.Element {
   return (
-    <PermissionField boldLabel label="Agent's explanation">
+    <Stack className="min-w-0" gap={2}>
+      <Text className="!text-foreground-secondary" fw={600} size="xs">
+        Agent&apos;s explanation
+      </Text>
       <Text className="whitespace-pre-wrap !text-foreground" size="sm">
         {explanation}
       </Text>
-    </PermissionField>
+    </Stack>
   )
 }
 
