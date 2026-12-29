@@ -7,6 +7,7 @@ import {
 } from '../../../../shared/contextChips'
 import { hasText } from '../../utils/hasText'
 import { registerRichEditor } from '../workbench/useWorkbenchEditing'
+import { applyRemoteContent } from './applyRemoteContent'
 import { ContextChip, insertContextChipEvent } from './ContextChip'
 import { handleSendKey, loadMarkdownPaste, pasteMarkdown } from './editorEvents'
 import { handleMarkdownTextInput } from './MarkdownTextInput'
@@ -17,6 +18,7 @@ export interface DescriptionEditorHandle {
   getHTML: () => string
   isEmpty: () => boolean
   clear: () => void
+  focus: () => void
   /** Puts content before what was written, without moving the cursor. */
   prepend: (html: string) => void
   /** Inserts a quoted context chip at the cursor, or returns an error text when rejected. */
@@ -159,6 +161,9 @@ export function useDescriptionEditor({
       clear: () => {
         editor?.commands.clearContent()
       },
+      focus: () => {
+        editor?.commands.focus()
+      },
       prepend: (html) => {
         if (editor?.isEmpty) editor.commands.setContent(html, { emitUpdate: true })
         else editor?.commands.insertContentAt(0, html, { updateSelection: false })
@@ -170,7 +175,7 @@ export function useDescriptionEditor({
 
   useEffect(() => {
     if (editor && description !== editorContent.current) {
-      editor.commands.setContent(description, { emitUpdate: false })
+      applyRemoteContent(editor, description)
       editorContent.current = description
     }
   }, [description, editor])

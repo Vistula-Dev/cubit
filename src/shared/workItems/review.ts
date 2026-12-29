@@ -69,6 +69,21 @@ export function reviewNeedsImplementationChanges(
     })
 }
 
+export type ReviewChangeRequestReason = 'findings' | 'failedChecks' | 'pullRequestConflict'
+
+export function reviewChangeRequestReasons(
+  conversation: Pick<Conversation, 'purpose' | 'turns'>,
+  timeline: readonly WorkItemTimelineEntry[],
+  pullRequestConflict = false
+): ReviewChangeRequestReason[] {
+  const reasons: ReviewChangeRequestReason[] = []
+  if (reviewNeedsImplementationChanges(conversation)) reasons.push('findings')
+  if (getReviewChecks(timeline).some((check) => check.status === 'failed'))
+    reasons.push('failedChecks')
+  if (pullRequestConflict) reasons.push('pullRequestConflict')
+  return reasons
+}
+
 export function getReviewMessage(text: string): string {
   return text.replace(reviewMarker, '').trimEnd()
 }

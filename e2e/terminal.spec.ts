@@ -1,10 +1,15 @@
-import { writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { expectTerminalRetained, rememberTerminal } from './support/terminalRetention'
 import { app, page, test, userData } from './support/app'
-import { createAndOpenProject, openProjectCreation, topMenuAction } from './support/steps'
+import {
+  createWorkItem,
+  createAndOpenProject,
+  openProjectCreation,
+  topMenuAction
+} from './support/steps'
 
 test('Edit Select All selects terminal output rather than the helper textarea', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 800))
@@ -150,6 +155,7 @@ test('terminal sessions support raw input, shell selection, splits, keyboard nav
       await entry.getByRole('button', { pressed: true }).focus()
       await entry.getByRole('button', { name: 'Close terminal', exact: true }).click()
     } else await panel.getByRole('button', { name: 'Close active terminal (Ctrl+Shift+W)' }).click()
+    await confirmTerminationIfNeeded()
   }
   await expect(panel).toBeHidden()
   await page.keyboard.press('Control+Backquote')
@@ -288,6 +294,7 @@ test('terminal close shortcut targets the focused pane before focus state commit
       })
     )
   })
+  await confirmTerminationIfNeeded()
   await expect(panel.locator('.xterm:visible')).toHaveCount(1)
   await expectTerminalRetained(page, retained)
 })
@@ -322,6 +329,9 @@ test('terminal close shortcut sees a new pane during its initial focus effect', 
   }, retainedId)
   await page.keyboard.press('Control+Shift+5')
   await expect(page.locator('html')).toHaveAttribute('data-close-on-pane-focus', 'dispatched')
+  const dialog = page.getByRole('dialog', { name: 'Terminate session?' })
+  await expect(dialog).toContainText('A command may still be running')
+  await dialog.getByRole('button', { name: 'Terminate session', exact: true }).click()
   await expect(ready).toBeEnabled()
   await expect(panel.locator('.xterm:visible')).toHaveCount(1)
   await expect(panel.locator(`[data-terminal-id="${retainedId}"] .xterm`)).toBeVisible()
@@ -391,6 +401,7 @@ test('Project terminals survive navigation and start other installed shell profi
         .innerText()
     )
     await panel.locator('.xterm:visible .xterm-helper-textarea').last().press('Control+Shift+W')
+    await confirmTerminationIfNeeded()
     await navigation.getByRole('button', { name: alternate.name, exact: true }).click()
     const input = panel.locator('.xterm:visible .xterm-helper-textarea')
     await input.pressSequentially('echo cubit_ALTERNATE_SHELL')
@@ -422,6 +433,7 @@ test('Project terminals survive navigation and start other installed shell profi
     await input.press('Control+Shift+End')
     await input.press('Control+Shift+K')
     await input.press('Control+Shift+W')
+    await confirmTerminationIfNeeded()
     await expectTerminalRetained(page, retained)
     await expect(page.getByRole('tab', { name: 'E2E project', exact: true })).toBeVisible()
   }
@@ -561,5 +573,128 @@ for (const shellName of ['cmd', 'pwsh', 'powershell']) {
         `BEFORE_${method}_`
       )
     }
+  })
+}
+
+async function confirmTerminationIfNeeded(): Promise<void> {
+  const confirm = page.getByRole('button', { name: 'Terminate session', exact: true })
+  if (await confirm.isVisible()) await confirm.click()
+}
+
+test('PowerShell termination names the running command and Cancel keeps it running', async () => {
+  test.skip(process.platform !== 'win32')
+  await createAndOpenProject()
+  await page.keyboard.press('Control+Backquote')
+  const panel = page.getByRole('region', { name: 'Terminal panel' })
+  await panel.getByRole('button', { name: 'Select shell for new terminal' }).click()
+  await page
+    .getByRole('menuitem', { name: /^(pwsh|powershell)$/ })
+    .first()
+    .click()
+  const activity = (): Promise<string | undefined> =>
+    page.evaluate(async () => {
+      const reply = await window.api.terminal.request({ action: 'list' })
+      return reply.ok ? reply.sessions[1]?.state : undefined
+    })
+  await expect.poll(activity).toBe('idle')
+  const input = panel.locator('.xterm:visible .xterm-helper-textarea')
+  const command = 'Start-Sleep -Seconds 5'
+  await input.pressSequentially(command)
+  await input.press('Enter')
+  await expect.poll(activity).toBe('busy')
+  const entry = panel
+    .getByRole('navigation', { name: 'Terminal sessions' })
+    .getByRole('button', { pressed: true })
+    .locator('..')
+  const close = entry.getByRole('button', { name: 'Close terminal', exact: true })
+  await entry.hover()
+  await close.click()
+  const dialog = page.getByRole('dialog', { name: 'Terminate session?' })
+  await expect(dialog).toContainText(command)
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  expect(await activity()).toBe('busy')
+  await page.keyboard.press('Control+Backquote')
+  await expect(panel).toBeHidden()
+  await expect.poll(activity, { timeout: 10000 }).toBe('idle')
+  await page.keyboard.press('Control+Backquote')
+  await entry.hover()
+  await close.click()
+  await expect.poll(activity).toBeUndefined()
+  await expect(dialog).toBeHidden()
+})
+
+for (const crash of ['main', 'floating']) {
+  test('a server in the other window survives a ' + crash + ' renderer crash', async () => {
+    await createWorkItem('Floating terminal')
+    await page
+      .getByRole('tab', { name: 'Floating terminal', exact: true })
+      .click({ button: 'right' })
+    const opened = app!.waitForEvent('window')
+    await page.getByRole('menuitem', { name: 'Move into New Window', exact: true }).click()
+    const floating = await opened
+    await expect(floating.getByRole('textbox', { name: 'Name', exact: true })).toBeVisible()
+    const survivor = crash === 'main' ? floating : page
+    const victim = crash === 'main' ? page : floating
+    const script = join(userData, 'server.cjs')
+    const portFile = join(userData, 'port')
+    await writeFile(
+      script,
+      `
+        const server = require('node:http').createServer((_, response) => response.end('alive'))
+        server.listen(0, '127.0.0.1', () => {
+          require('node:fs').writeFileSync(process.argv[2], String(server.address().port))
+        })
+      `
+    )
+    const projectId = await survivor.evaluate(async () => {
+      const state = await window.api.projects.request({ action: 'state' })
+      if (!state.ok) throw new Error(state.error)
+      return state.projects[0].id
+    })
+    const startShell = (target: Page): Promise<string> =>
+      target.evaluate(async (projectId) => {
+        const scope = { projectId, workItemId: null }
+        const result = await window.api.terminal.request({
+          action: 'open',
+          scope,
+          columns: 100,
+          rows: 24
+        })
+        if (!result.ok) throw new Error(result.error)
+        return result.sessionId
+      }, projectId)
+    await startShell(victim)
+    const sessionId = await startShell(survivor)
+    await survivor.evaluate(
+      async ({ sessionId, data }) => {
+        const result = await window.api.terminal.request({ action: 'input', sessionId, data })
+        if (!result.ok) throw new Error(result.error)
+      },
+      { sessionId, data: `node "${script}" "${portFile}"\r` }
+    )
+    const response = async (): Promise<string> => {
+      const port = await readFile(portFile, 'utf8').catch(() => '')
+      if (!port) return ''
+      return fetch('http://127.0.0.1:' + port, {
+        keepalive: false,
+        headers: { Connection: 'close' }
+      }).then((r) => r.text())
+    }
+    await expect.poll(response).toBe('alive')
+    const victimWindow = await app!.browserWindow(victim)
+    const victimPid = await victimWindow.evaluate((win) => win.webContents.getOSProcessId())
+    expect(victimPid).toBeGreaterThan(0)
+    // On Linux forcefullyCrashRenderer can block the main process. Kill the renderer externally.
+    process.kill(victimPid, 'SIGKILL')
+    await expect
+      .poll(() =>
+        survivor.evaluate(async (projectId) => {
+          const reply = await window.api.terminal.request({ action: 'list', filter: { projectId } })
+          if (!reply.ok) throw new Error(reply.error)
+          return reply.sessions.map((session) => session.sessionId)
+        }, projectId)
+      )
+      .toEqual([sessionId])
+    await expect(response()).resolves.toBe('alive')
   })
 }

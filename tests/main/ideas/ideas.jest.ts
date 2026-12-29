@@ -120,8 +120,10 @@ test('personal Turns stay read-only and Project attachment replaces sessions wit
   ).toMatchObject({ ok: true })
   const attached = JSON.parse(await waitForTurn(conversationId))
   expect(attached.cwd).toBe(directory)
-  expect(attached.instructions).toContain('Original personal evidence')
-  expect(attached.instructions).toContain(conversationId)
+  expect(attached.prompt).toContain('Original personal evidence')
+  expect(attached.prompt).toContain(conversationId)
+  expect(attached.prompt).toContain('Current request:\nUse repository evidence')
+  expect(attached.instructions).not.toContain('Original personal evidence')
   expect(await projects.request({ action: 'delete', projectId })).toMatchObject({
     ok: false,
     error: expect.stringContaining('Idea')
@@ -142,6 +144,69 @@ test('personal Turns stay read-only and Project attachment replaces sessions wit
   ).toMatchObject({ ok: false })
   const state = await persistence.load()
   expect(state).toMatchObject({ ok: true, value: { workItems: [] } })
+
+  const secondDirectory = join(directory, 'second-project')
+  await mkdir(secondDirectory)
+  await promisify(execFile)('git', ['init', secondDirectory], { windowsHide: true })
+  const second = await projects.request({
+    action: 'create',
+    name: 'Other repo',
+    description: '',
+    color: 'theme',
+    repositoryLocation: secondDirectory
+  })
+  if (!second.ok) throw new Error(second.error)
+  await command({ action: 'attach', ideaId: idea.id, projectId: second.project.id })
+  expect(
+    await conversations.request({
+      action: 'send',
+      conversationId,
+      prompt: 'Discuss the second checkout'
+    })
+  ).toMatchObject({ ok: true })
+  const reassigned = JSON.parse(await waitForTurn(conversationId))
+  expect(reassigned.cwd).toBe(secondDirectory)
+  expect(reassigned.prompt).toBe('Discuss the second checkout')
+  expect(reassigned.instructions).not.toContain('Use repository evidence')
+  expect(await conversations.request({ action: 'read', conversationId })).toMatchObject({
+    ok: true,
+    conversation: {
+      turns: expect.arrayContaining([
+        expect.objectContaining({ prompt: 'Use repository evidence' })
+      ])
+    }
+  })
+})
+
+test('a message is not sent if its Idea changes while the runtime connects', async () => {
+  runtime = startFakeCodex('ideas', directory)
+  const projects = new ProjectService(persistence)
+  let ideaId = ''
+  conversations = createConversationService({
+    executionDirectory: (id) => projects.executionDirectory(id),
+    connect: async () => {
+      const reply = await ideas.request({
+        action: 'addQuestion',
+        ideaId,
+        text: 'Which format is allowed?',
+        blocking: true
+      })
+      if (!reply.ok) throw new Error(reply.error)
+      return { process: runtime! }
+    },
+    persistence
+  })
+  ideas = new IdeaService(persistence, projects, conversations)
+  const idea = await command({ action: 'create', title: 'Formats', objective: 'Pick a format' })
+  ideaId = idea.id
+  const [conversationId] = idea.conversationIds
+  expect(
+    await conversations.request({ action: 'send', conversationId, prompt: 'Use the old answer' })
+  ).toMatchObject({ ok: false, error: expect.stringContaining('The Idea changed') })
+  expect(await conversations.request({ action: 'read', conversationId })).toMatchObject({
+    ok: true,
+    conversation: { turns: [{ prompt: 'Use the old answer', status: 'failed', assistantText: '' }] }
+  })
 })
 
 test('derived Work Items lock Project association and Project-owned Ideas start with repository context', async () => {

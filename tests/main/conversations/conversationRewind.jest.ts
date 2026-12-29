@@ -243,8 +243,7 @@ describe('Conversation rewind and earlier attempts', () => {
       expect(rewound.conversation.selectedTurnId).toBe(turn2.id)
       expect(rewound.conversation.provider).toEqual({
         threadId: null,
-        turnId: null,
-        replayHistory: true
+        turnId: null
       })
 
       // Immediate restore brings all four Turns back in their original order without creating empty attempts.
@@ -321,7 +320,7 @@ describe('Conversation rewind and earlier attempts', () => {
     }
   })
 
-  test('persists attempts and replay flag across an application restart', async () => {
+  test('persists attempts and the dropped session across an application restart', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'cubit-rewind-restart-'))
     const projectId = crypto.randomUUID()
     const runtime1 = createFakeRuntime()
@@ -357,7 +356,7 @@ describe('Conversation rewind and earlier attempts', () => {
         turn3.id,
         turn4.id
       ])
-      expect(loaded.conversation.provider.replayHistory).toBe(true)
+      expect(loaded.conversation.provider.threadId).toBeNull()
 
       // Next Turn after restart still replays only Alpha and Beta in a new provider thread.
       await sendCompletedTurn(restarted, { conversationId, prompt: 'After restart' })
@@ -465,7 +464,7 @@ describe('Conversation rewind and earlier attempts', () => {
       expect(afterFail.conversation.turns).toHaveLength(3)
       expect(afterFail.conversation.earlierAttempts).toHaveLength(0)
 
-      // When native rewind succeeds, the existing provider thread is kept without replayHistory.
+      // When native rewind succeeds, the existing provider thread is kept.
       failNative = false
       await service.rewind(conversationId, turn1.id, { process: runtime.process })
       expect(runtime.rewindCalls.at(-1)).toEqual({ threadId: originalThreadId, keepTurnCount: 1 })
@@ -560,7 +559,7 @@ describe('Conversation rewind and earlier attempts', () => {
       runtime.failNextResume()
       await sendCompletedTurn(service, { conversationId, prompt: 'After lost session' })
       const lostPrompt = promptTextOf(runtime.startCalls.at(-1)!)
-      expect(lostPrompt).toContain('The provider session was lost')
+      expect(lostPrompt).toContain('This is a new session for an existing Conversation')
       expect(lostPrompt).toContain('Active keyword pineapple')
       expect(lostPrompt).toContain('Fresh active turn')
       expect(lostPrompt).not.toContain('Archived keyword kumquat')

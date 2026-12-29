@@ -21,7 +21,18 @@ import { useTabActive, useTabValue } from '../workbench/tabContext'
 
 type OpenConversationRequest = Extract<
   ConversationRequest,
-  { action: 'read' | 'send' | 'stop' | 'selectTarget' | 'respondToPermission' | 'restartMethod' }
+  {
+    action:
+      | 'read'
+      | 'send'
+      | 'stop'
+      | 'removeQueuedMessage'
+      | 'resumeQueue'
+      | 'selectTarget'
+      | 'respondToPermission'
+      | 'retryPlanning'
+      | 'restartMethod'
+  }
 >
 
 const savedTargetSchema = conversationModelTargetSchema.nullable()
@@ -66,7 +77,10 @@ export interface ConversationController {
   selectTarget: (target: ConversationModelTarget) => Promise<void>
   send: SendMessage
   stop: () => Promise<void>
-  restartMethod: () => Promise<void>
+  removeQueuedMessage: (messageId: string) => Promise<void>
+  resumeQueue: (confirmReopenImplementation?: boolean) => Promise<void>
+  retryPlanning: (expectedTurnId?: string | null) => Promise<void>
+  restartMethod: (expectedTurnId?: string | null) => Promise<void>
 }
 
 function startingTurn(
@@ -176,9 +190,10 @@ export function useConversation(
   )
 
   const turns = conversation?.turns ?? []
+  const active = isConversationTurnActive(conversation?.turns.at(-1))
 
   return {
-    active: isConversationTurnActive(conversation?.turns.at(-1)),
+    active,
     conversation,
     turns: starting && starting.previousTurnId === latestTurnId ? [...turns, starting.turn] : turns,
     sentAt: starting?.turn.createdAt,
@@ -211,10 +226,12 @@ export function useConversation(
             setConversation((previous) => preserveUnchangedTurns(previous, reply.conversation))
             selectionChanged.current({ conversationId: id, projectId })
           })
-      setStarting({
-        turn: startingTurn(prompt, options.attachments, options.context),
-        previousTurnId: latestTurnId
-      })
+      if (!active) {
+        setStarting({
+          turn: startingTurn(prompt, options.attachments, options.context),
+          previousTurnId: latestTurnId
+        })
+      }
       return request(
         selectedId
           ? { action: 'send', conversationId: selectedId, prompt, ...options }
@@ -228,14 +245,43 @@ export function useConversation(
             }
       ).finally(() => {
         unwatch?.()
-        setStarting(null)
+        if (!active) setStarting(null)
       })
     },
-    restartMethod: async () => {
-      if (conversation) await request({ action: 'restartMethod', conversationId: conversation.id })
+    retryPlanning: async (expectedTurnId) => {
+      if (conversation)
+        await request({
+          action: 'retryPlanning',
+          conversationId: conversation.id,
+          ...(expectedTurnId === undefined ? {} : { expectedTurnId })
+        })
+    },
+    restartMethod: async (expectedTurnId) => {
+      if (conversation)
+        await request({
+          action: 'restartMethod',
+          conversationId: conversation.id,
+          ...(expectedTurnId === undefined ? {} : { expectedTurnId })
+        })
     },
     stop: async () => {
       if (conversation) await request({ action: 'stop', conversationId: conversation.id })
+    },
+    removeQueuedMessage: async (messageId) => {
+      if (conversation)
+        await request({
+          action: 'removeQueuedMessage',
+          conversationId: conversation.id,
+          messageId
+        })
+    },
+    resumeQueue: async (confirmReopenImplementation) => {
+      if (conversation)
+        await request({
+          action: 'resumeQueue',
+          conversationId: conversation.id,
+          ...(confirmReopenImplementation ? { confirmReopenImplementation: true } : {})
+        })
     }
   }
 }

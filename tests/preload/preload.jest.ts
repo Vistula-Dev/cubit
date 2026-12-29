@@ -3,6 +3,7 @@ import type { AttentionAPI } from '../../src/shared/attention.ts'
 import { conversationSchema, type ConversationAPI } from '../../src/shared/conversations.ts'
 import type { DraftsAPI } from '../../src/shared/drafts.ts'
 import type { EditingAPI } from '../../src/shared/editing.ts'
+import type { LiveDraftsAPI } from '../../src/shared/liveDrafts.ts'
 import type { GitHubAPI, GitHubRequest } from '../../src/shared/integrations/github/contracts.ts'
 import type { OperationsAPI } from '../../src/shared/operationReceipt.ts'
 
@@ -22,6 +23,7 @@ describe('Conversation preload boundary', () => {
   let conversations: ConversationAPI
   let drafts: DraftsAPI
   let editing: EditingAPI
+  let liveDrafts: LiveDraftsAPI
   let github: GitHubAPI
   let operations: OperationsAPI
 
@@ -31,6 +33,7 @@ describe('Conversation preload boundary', () => {
     attention = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].attention
     conversations = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].conversations
     drafts = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].drafts
+    liveDrafts = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].liveDrafts
     editing = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].editing
     github = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].integrations.github
     operations = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].operations
@@ -193,5 +196,22 @@ describe('Conversation preload boundary', () => {
     expect(listener.mock.calls).toEqual([[event]])
     unsubscribe()
     expect(removeListener).toHaveBeenCalledWith('drafts:changed', receive)
+  })
+
+  test('forwards live draft requests and changes', async () => {
+    const document = { kind: 'workItem' as const, id: crypto.randomUUID() }
+    const draft = { document, revision: 0, fields: {} }
+    const reply = { ok: true, draft }
+    invoke.mockResolvedValue(reply)
+    expect(await liveDrafts.request({ action: 'read', document })).toBe(reply)
+    expect(invoke).toHaveBeenCalledWith('live-drafts:request', { action: 'read', document })
+
+    const listener = jest.fn()
+    const unsubscribe = liveDrafts.onChanged(listener)
+    const receive = on.mock.calls.at(-1)![1]
+    receive({}, draft)
+    expect(listener.mock.calls).toEqual([[draft]])
+    unsubscribe()
+    expect(removeListener).toHaveBeenCalledWith('live-drafts:changed', receive)
   })
 })
