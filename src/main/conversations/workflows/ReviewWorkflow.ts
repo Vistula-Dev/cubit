@@ -1,3 +1,4 @@
+import { trackWorkItemOperation } from '../../workItems/workItemCommands.ts'
 import type { ConversationModelTarget } from '../../../shared/modelTargets.ts'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -373,7 +374,9 @@ export class ReviewWorkflow {
       await sessions.announce(session)
       const { checks } = await store.project(session.projectId)
       const cwd = await dependencies.workItemDirectory(workItemId)
-      await this.runChecks(workItemId, run.id, checks, cwd, signal)
+      await trackWorkItemOperation(workItemId, () =>
+        this.runChecks(workItemId, run.id, checks, cwd, signal)
+      )
       if (signal.aborted) throw new UserFacingError('Review interrupted during automated checks.')
       await this.record(workItemId, {
         type: 'review_started',
@@ -410,7 +413,9 @@ export class ReviewWorkflow {
       })
     const tree = await snapshotTree(cwd)
     runs.describe(run.id, () => session.work('checking', null))
-    await this.runChecks(item.id, run.id, project.checks, cwd, signal)
+    await trackWorkItemOperation(item.id, () =>
+      this.runChecks(item.id, run.id, project.checks, cwd, signal)
+    )
     if (signal.aborted) throw new UserFacingError('Review verification interrupted.')
     if (tree !== (await snapshotTree(cwd)) || (await hasUncommittedChanges(cwd)))
       throw new UserFacingError(

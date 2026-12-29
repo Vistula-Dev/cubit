@@ -547,7 +547,7 @@ test('browser marks linked Issues, including archived ones and other Projects, u
           ? {
               ...item,
               projectId: otherProjectId,
-              externalTask: { ...item.externalTask!, archived: true }
+              archivedAt: new Date().toISOString()
             }
           : item
       )

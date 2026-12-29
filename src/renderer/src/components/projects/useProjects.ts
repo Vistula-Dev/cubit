@@ -44,9 +44,7 @@ export function useProjects(): ProjectsState {
   const applyReply = (reply: ProjectReply<'state'>): void => {
     if (!reply.ok) return setError(reply.error)
     projectStore.replace(reply.projects)
-    workItemStore.replace(
-      reply.workItems.filter((item) => !item.externalTask?.archived).map(toWorkItem)
-    )
+    workItemStore.replace(reply.workItems.map(toWorkItem))
     // Archived Work Items are hidden but still own their Conversations.
     conversationStore.update((current) =>
       ownedConversations(current, reply.projects, reply.workItems)

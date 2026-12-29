@@ -519,7 +519,6 @@ test('ClickUp project settings add and remove lists in a table and save independ
             notice: null,
             keptAssignment: null,
             touched: false,
-            archived: false,
             lastEvent: null,
             postedPRs: [],
             writeError: null
