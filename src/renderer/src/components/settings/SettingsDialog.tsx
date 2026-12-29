@@ -1,5 +1,6 @@
 import { GearIcon } from '@phosphor-icons/react'
 import { lazy, Suspense, useEffect, useState } from 'react'
+import { usePlaceRequest } from '../navigation/placeContext'
 import { IconButton } from '../IconButton'
 import { useWorkbenchCommands } from '../workbench/useWorkbenchCommands'
 
@@ -16,6 +17,8 @@ function useSettingsDialog(): SettingsDialogState {
   const [opened, setOpened] = useState(false)
   const [section, setSection] = useState<'general' | 'diagnostics'>('general')
   const open = (): void => setOpened(true)
+  const requested = usePlaceRequest(({ kind }) => kind === 'setting')
+  if (requested && !opened) setOpened(true)
   useWorkbenchCommands([
     { id: 'file.settings', run: open },
     { id: 'view.appearance', run: open }

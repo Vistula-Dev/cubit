@@ -93,7 +93,7 @@ function ScopeProposal({
           Open ClickUp task
         </Anchor>
       </Text>
-      <div className="max-h-48 overflow-auto rounded bg-background-secondary p-3 text-sm break-words">
+      <div className="max-h-48 overflow-auto rounded surface-secondary p-3 text-sm break-words">
         <AssistantMarkdown content={proposal.content || 'No description.'} />
       </div>
       <Button
