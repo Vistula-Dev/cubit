@@ -571,7 +571,9 @@ test('Idea specification protects structural edits, evidence edits, stale drafts
   await page.getByRole('button', { name: 'Close Draft safety', exact: true }).click()
   const unsaved = page.getByRole('dialog', { name: 'Unsaved changes', exact: true })
   await expect(unsaved.getByText('Specification', { exact: true })).toBeVisible()
-  await expect(unsaved.getByText('Saved requirement 2 (removed)', { exact: true })).toBeVisible()
+  await expect(
+    unsaved.getByText('Saved requirement R-002 (removed)', { exact: true })
+  ).toBeVisible()
   await expect(unsaved).toContainText('Discarding restores specification revision 1.')
   await unsaved.getByRole('button', { name: 'Cancel', exact: true }).click()
   await page.getByRole('tab', { name: 'Draft safety', exact: true }).click({ button: 'right' })

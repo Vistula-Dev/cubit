@@ -129,6 +129,7 @@ _Avoid_: Run-wide access mode, sandbox setting
 **Permission Request**:
 A request by an agent for one action that its Conversation Permission does not already allow. The
 Turn pauses until the human allows it once, allows it for the rest of the Run, or denies it.
+It expires if the Turn ends first, and can then never be answered.
 _Avoid_: Stage acceptance, generic blocker
 
 **Publication Approval**:
