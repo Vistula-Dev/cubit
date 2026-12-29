@@ -38,6 +38,22 @@ export async function openIdeas(): Promise<void> {
   await page.getByRole('button', { name: 'All Ideas', exact: true }).click()
 }
 
+export async function createIdea(objective: string, title?: string): Promise<void> {
+  await expect(page.locator('[aria-label="Workspace editors"]')).toBeAttached()
+  await page
+    .getByRole('region', { name: 'Ideas', exact: true })
+    .getByRole('button', { name: 'New Idea', exact: true })
+    .click()
+  const dialog = page.getByRole('dialog', { name: 'New Idea', exact: true })
+  await dialog.getByRole('textbox', { name: 'What’s your idea?', exact: true }).fill(objective)
+  if (title) {
+    await dialog.getByRole('button', { name: 'Add a title', exact: true }).click()
+    await dialog.getByRole('textbox', { name: 'Title', exact: true }).fill(title)
+  }
+  await dialog.getByRole('button', { name: 'Save & discuss', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+}
+
 export async function openProjectCreation(): Promise<void> {
   await page.getByRole('button', { name: 'Create project', exact: true }).click()
   await page

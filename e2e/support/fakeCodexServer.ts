@@ -117,9 +117,6 @@ function ideaReply(prompt: string): string | null {
 
 const codeBlockSource = `if (ready) {\n    start()\n\n\tlog('${'long '.repeat(80)}')\n}`
 
-/** A prompt that ends like this asks to run a command and waits for the answer. */
-const commandRequest = ' and run the tests'
-
 let workspace = ''
 let reviewing = false
 const running = new Map<string, { turn: FakeTurn; timers: NodeJS.Timeout[] }>()
@@ -219,13 +216,6 @@ function runTurn(turn: FakeTurn): void {
       setTimeout(() => turn.delta('Opening line.\n\n'.repeat(80)), 300),
       setInterval(() => turn.delta('Another line.\n\n'), 100)
     ]
-    running.set(turn.id, { turn, timers })
-    return
-  }
-  if (prompt.endsWith(commandRequest)) {
-    const approval = 'item/commandExecution/requestApproval'
-    const request = { itemId: 'command', cwd: '.', reason: 'Run pnpm test to check the change' }
-    const timers = [setTimeout(() => turn.ask('permission', approval, request), 300)]
     running.set(turn.id, { turn, timers })
     return
   }

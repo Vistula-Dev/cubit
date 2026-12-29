@@ -1,10 +1,12 @@
 import { activeTabId } from '../models/workbenchTabs'
+import { useCaptureIdea } from '../components/ideas/capture/useCaptureIdea'
 import { useWorkbenchCommands } from '../components/workbench/useWorkbenchCommands'
 import { activeContext, type Workbench } from './useWorkbench'
 
 /** Menu commands that create or open the entities of the focused Project. */
 export function useEntityCommands(workbench: Workbench, onNewProject: () => void): void {
   const { tabs, ready } = workbench
+  const captureIdea = useCaptureIdea()
   const projectId = activeContext(workbench).project?.id
   const openIdeas = (): void => tabs.open({ kind: 'ideas', entityId: 'all' }, true)
   const openProject = (): void => {
@@ -12,7 +14,7 @@ export function useEntityCommands(workbench: Workbench, onNewProject: () => void
   }
   useWorkbenchCommands([
     { id: 'file.newProject', enabled: ready, run: onNewProject },
-    { id: 'file.newIdea', enabled: ready, run: openIdeas },
+    { id: 'file.newIdea', enabled: ready, run: () => captureIdea() },
     {
       id: 'file.newConversation',
       enabled: ready && !!projectId,

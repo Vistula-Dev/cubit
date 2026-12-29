@@ -37,6 +37,8 @@ const savedPermissionSchema = conversationPermissionSchema.nullable()
 
 interface ComposerProps {
   advisory?: boolean
+  autoFocus?: boolean
+  onAutoFocused?: () => void
   stage: ConversationStage
   active: boolean
   blocked: boolean
@@ -94,13 +96,18 @@ function MessageInput({
   draft: { editor, initialHtml },
   files,
   locked,
+  autoFocus,
+  onAutoFocused,
   projectId,
   conversationId,
   target,
   onChange,
   onSend,
   onPreviewAttachment
-}: Pick<ComposerProps, 'projectId' | 'conversationId' | 'target' | 'onPreviewAttachment'> & {
+}: Pick<
+  ComposerProps,
+  'autoFocus' | 'onAutoFocused' | 'projectId' | 'conversationId' | 'target' | 'onPreviewAttachment'
+> & {
   draft: MessageDraft
   files: MessageAttachments
   locked: boolean
@@ -110,6 +117,8 @@ function MessageInput({
   return (
     <>
       <RichTextEditor
+        autoFocus={autoFocus}
+        onAutoFocused={onAutoFocused}
         description={initialHtml}
         editorRef={editor}
         hideLabel
