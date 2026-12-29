@@ -175,7 +175,7 @@ serveFakeCodex({
       if (response === null) return
       turn.delta(response)
       turn.answer(response, { phase: 'final_answer' })
-      turn.finish(text === 'fail turn' ? 'failed' : 'completed')
+      turn.finish(text.startsWith('fail turn') ? 'failed' : 'completed')
     } catch (error) {
       turn.answer(error instanceof Error ? error.message : 'Turn failed.', {
         phase: 'final_answer'

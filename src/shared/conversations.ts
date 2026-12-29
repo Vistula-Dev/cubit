@@ -21,6 +21,7 @@ import {
   skillSlotSchema,
   skillCompatibilitySchema
 } from './skillMethods.ts'
+import { retryActionModeSchema, retrySummarySchema } from './retrySummary.ts'
 
 const id = z.uuid()
 const prompt = z.string().trim().min(1).max(100_000)
@@ -359,8 +360,34 @@ export const conversationRequestSchema = z.union([
     ),
   z.object({ action: z.literal('stop'), conversationId: id }).strict(),
   z.object({ action: z.literal('gitContext'), projectId: id, workItemId: id.nullable() }).strict(),
-  z.object({ action: z.literal('retryImplementation'), conversationId: id }).strict(),
-  z.object({ action: z.literal('restartMethod'), conversationId: id }).strict(),
+  z
+    .object({
+      action: z.literal('retrySummary'),
+      conversationId: id,
+      mode: retryActionModeSchema
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('retryPlanning'),
+      conversationId: id,
+      expectedTurnId: id.nullable().optional()
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('retryImplementation'),
+      conversationId: id,
+      expectedTurnId: id.nullable().optional()
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('restartMethod'),
+      conversationId: id,
+      expectedTurnId: id.nullable().optional()
+    })
+    .strict(),
   z
     .object({
       action: z.literal('finishImplementation'),
@@ -370,7 +397,13 @@ export const conversationRequestSchema = z.union([
     .strict(),
   z.object({ action: z.literal('finalizeReview'), conversationId: id }).strict(),
   z.object({ action: z.literal('completeReview'), conversationId: id }).strict(),
-  z.object({ action: z.literal('retryReview'), conversationId: id }).strict(),
+  z
+    .object({
+      action: z.literal('retryReview'),
+      conversationId: id,
+      expectedTurnId: id.nullable().optional()
+    })
+    .strict(),
   z.object({ action: z.literal('generateReviewChanges'), conversationId: id }).strict(),
   z.object({ action: z.literal('cancelReviewChanges'), conversationId: id }).strict(),
   z.object({ action: z.literal('applyReviewChanges'), conversationId: id, prompt }).strict(),
@@ -449,6 +482,7 @@ const conversationReplies = {
     selectPresetSkill: skillPresetReply,
     readAttachment: { attachment: conversationAttachmentSchema },
     gitContext: { gitContext: conversationGitContextSchema },
+    retrySummary: { summary: retrySummarySchema },
     acceptPlan: { ...openConversation, implementationTargetRequired: z.boolean() },
     implementationChanges: { diff: z.string().max(10_000_000), hasChanges: z.boolean() },
     implementationStatus: {
@@ -466,6 +500,7 @@ const conversationReplies = {
     read: { conversation: conversationSchema.nullable() },
     startPlanning: openConversation,
     promote: openConversation,
+    retryPlanning: openConversation,
     retryImplementation: openConversation,
     finishImplementation: openConversation,
     applyReviewChanges: openConversation,

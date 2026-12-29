@@ -236,6 +236,16 @@ export class RuntimeConversation {
     return this.turn?.lastFailureKind ?? null
   }
 
+  /** Whether this Conversation has run a Turn in the current process rather than only being loaded from disk. */
+  get ranInCurrentProcess(): boolean {
+    return this.turn !== undefined
+  }
+
+  /** Whether in-memory Allow for Run approvals from this process currently apply to `runId`. */
+  hasRunApprovalsFor(runId: string): boolean {
+    return this.permissionRunId === runId && this.runPermissions.size > 0
+  }
+
   /** An activity that belongs to this Conversation, as the list of active work shows it. */
   work(
     activity: ActiveWorkActivity,

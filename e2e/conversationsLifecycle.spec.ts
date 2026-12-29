@@ -189,11 +189,11 @@ test('planning proposals, estimate details and saved versions share the conversa
   await expect(retry).toHaveCount(0)
   await expect(page.getByText('Retained response', { exact: true })).toBeVisible()
   const estimateWidget = page.getByRole('region', { name: 'Difficulty estimate', exact: true })
-  const messageViewport = page.getByRole('region', { name: 'Conversation messages', exact: true })
-  const main = page.getByRole('main')
-  const messagesHeight = await messageViewport.evaluate((element) => element.clientHeight)
-  const mainHeight = await main.evaluate((element) => element.clientHeight)
-  expect(messagesHeight).toBeGreaterThan(mainHeight * 0.4)
+  // Messages give up height so the controls never need to scroll.
+  const composer = page.getByRole('region', { name: 'Message composer', exact: true })
+  expect(
+    await composer.evaluate((element) => element.scrollHeight - element.clientHeight)
+  ).toBeLessThanOrEqual(0)
   await expect(estimateWidget.getByText('Difficulty', { exact: true })).toBeVisible()
   await expect(estimateWidget.getByText('Scoped repository change.', { exact: true })).toBeHidden()
   await estimateWidget.locator('summary').click()
@@ -911,6 +911,75 @@ test('a message that could not be sent returns to the composer before newer text
     'SLOW_START 3000 THEN_FAIL',
     'Newer text continues'
   ])
+})
+
+test('Resume after Stop shows what carries over and continues the same Implementation Run', async () => {
+  test.setTimeout(60_000)
+  await restorePlanning([proposedTurn])
+  await planActions()
+    .getByRole('button', { name: 'Accept implementation plan', exact: true })
+    .click()
+  await page
+    .getByRole('dialog', { name: 'Start implementation', exact: true })
+    .getByRole('button', { name: 'Accept plan and implement', exact: true })
+    .click()
+  await expect(implementationTab()).toHaveAttribute('aria-selected', 'true')
+  await expect
+    .poll(async () => (await readConversation('implementation'))?.status)
+    .toBe('completed')
+
+  const implementationPanel = page.getByRole('tabpanel', {
+    name: 'Planning sidebar - Implementation',
+    exact: true
+  })
+  await implementationPanel.locator('input[type="file"]').setInputFiles({
+    name: 'spec.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('Attached specification notes')
+  })
+  const message = implementationPanel.getByRole('textbox', { name: 'Message', exact: true })
+  await message.fill('MENU_WAIT')
+  await implementationPanel.getByRole('button', { name: 'Send', exact: true }).click()
+  const stop = implementationPanel.getByRole('button', { name: 'Stop', exact: true })
+  await expect(stop).toBeVisible()
+  await stop.click()
+
+  const summary = implementationPanel.getByRole('region', { name: 'Resume summary', exact: true })
+  await expect(summary).toBeVisible()
+  await expect(summary).toContainText('Fake Model')
+  await expect(summary).toContainText('Default (no skills)')
+  await expect(summary).toContainText('cubit/planning-sidebar')
+  await expect(summary).toContainText('spec.txt')
+  await expect(summary).toContainText('Allow all')
+  await expect(summary).toContainText('90 minutes')
+  for (const [text, explanation] of [
+    ['2 prior turns', 'Keeps 2 prior turns in this Run.'],
+    ['Changes kept', 'Files changed so far are kept.'],
+    ['spec.txt', 'Attached files are not sent again.'],
+    ['No active approvals', 'Allow for Run']
+  ]) {
+    await summary.getByText(text, { exact: true }).hover()
+    await expect(page.getByRole('tooltip').filter({ hasText: explanation })).toBeVisible()
+  }
+
+  // Showing the summary starts nothing and changes nothing.
+  const beforeResume = await readConversation('implementation')
+  expect(beforeResume!.turns).toHaveLength(2)
+  const originalRunId = beforeResume!.implementationRun!.id
+
+  const resume = summary.getByRole('button', { name: 'Resume', exact: true })
+  await expect(resume).toBeEnabled()
+  await resume.click()
+  await expect
+    .poll(async () => {
+      const impl = await readConversation('implementation')
+      return impl?.status === 'completed' ? impl.turns.length : 0
+    })
+    .toBe(3)
+  const resumed = await readConversation('implementation')
+  expect(resumed!.turns[2].runId).toBe(originalRunId)
+  const state = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+  expect(state.ok && state.workItems[0].implementationRuns).toHaveLength(1)
 })
 
 test('an Idea discussion shows that the agent is starting', async () => {

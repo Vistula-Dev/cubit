@@ -38,6 +38,7 @@ import { publicSkills, SkillCatalog } from './skills/SkillCatalog.ts'
 import { SkillMethodError } from './skills/SkillMethodError.ts'
 import { SkillPresets, type PresetRequest } from './skills/SkillPresets.ts'
 import { describeBranches } from './turnBranch.ts'
+import { buildRetrySummary } from './retrySummary.ts'
 import { TurnDiffs } from './TurnDiffs.ts'
 import { ImplementationWorkflow } from './workflows/ImplementationWorkflow.ts'
 import { PlanningWorkflow } from './workflows/PlanningWorkflow.ts'
@@ -51,6 +52,7 @@ type RequestFor<A extends Action> = Extract<ConversationRequest, { action: A }>
 const executionActions: ReadonlySet<Action> = new Set([
   'startPlanning',
   'acceptPlan',
+  'retryPlanning',
   'retryImplementation',
   'restartMethod',
   'send',
@@ -67,6 +69,7 @@ const failureMessages: Partial<Record<Action, string>> = {
   listSkills: 'Skills could not be loaded.',
   readAttachment: 'Attachment is unavailable.',
   gitContext: 'Git branches are unavailable.',
+  retrySummary: 'Retry summary could not be loaded.',
   rename: 'Conversation could not be renamed.',
   delete: 'Conversation could not be deleted.',
   respondToPermission: 'Permission response could not be sent.',
@@ -400,6 +403,8 @@ export class ConversationService {
         return this.readAttachment(request)
       case 'gitContext':
         return this.gitContext(request)
+      case 'retrySummary':
+        return this.retrySummary(request)
       case 'startPlanning':
         return this.planning.start(request)
       case 'promote':
@@ -410,8 +415,10 @@ export class ConversationService {
           request.proposalId,
           request.target
         )
+      case 'retryPlanning':
+        return this.planning.retry(request.conversationId, request.expectedTurnId)
       case 'retryImplementation':
-        return this.implementation.retry(request.conversationId)
+        return this.implementation.retry(request.conversationId, request.expectedTurnId)
       case 'implementationChanges':
         return this.implementation.changes(request.conversationId)
       case 'implementationStatus':
@@ -438,9 +445,9 @@ export class ConversationService {
       case 'completeReview':
         return this.review.finalize(request.conversationId, 'merge')
       case 'retryReview':
-        return this.review.retry(request.conversationId)
+        return this.review.retry(request.conversationId, request.expectedTurnId)
       case 'restartMethod':
-        return this.restartMethod(request.conversationId)
+        return this.restartMethod(request.conversationId, request.expectedTurnId)
       case 'send':
         return this.turns.send(request)
       case 'delete':
@@ -659,13 +666,29 @@ export class ConversationService {
     return { ok: true, gitContext: await describeBranches(cwd, item) }
   }
 
-  private async restartMethod(conversationId: string): Promise<OpenConversationReply> {
+  private async retrySummary(
+    request: RequestFor<'retrySummary'>
+  ): Promise<ConversationReply<'retrySummary'>> {
+    const session = this.context.sessions.require(request.conversationId)
+    return {
+      ok: true,
+      summary: await buildRetrySummary(this.context, session, request.mode, this.isBusy(session))
+    }
+  }
+
+  private async restartMethod(
+    conversationId: string,
+    expectedTurnId?: string | null
+  ): Promise<OpenConversationReply> {
     const { sessions, diffs } = this.context
     const busyMessage = 'Wait for the current Turn before restarting its method.'
     const session = sessions.get(conversationId)
     if (!session || this.isBusy(session)) throw new SkillMethodError(busyMessage)
     return sessions.change(conversationId, busyMessage, async () => {
       await diffs.settled(conversationId)
+      const currentTurnId = session.projection().turns.at(-1)?.id ?? null
+      if (expectedTurnId !== undefined && currentTurnId !== expectedTurnId)
+        throw new SkillMethodError('This step already changed in another window.')
       const { workItemId, purpose } = session.projection()
       if (!workItemId) throw new SkillMethodError('Only Work Item methods can be restarted here.')
       await this.savedVersions.settled(workItemId)

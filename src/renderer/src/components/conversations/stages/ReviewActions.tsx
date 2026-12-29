@@ -12,6 +12,7 @@ import type { ReportError } from '../useConversation'
 import { useConversationAction, type ConversationActionState } from '../useConversationAction'
 import { ChangeRequestDialog } from './ChangeRequestDialog'
 import { ConversationActionGroup } from './ConversationActionGroup'
+import { RetrySummary } from './RetrySummary'
 import { ReviewOptions } from './ReviewChangesModal'
 import { useChangeRequestStatus } from './useChangeRequestDraft'
 
@@ -133,6 +134,7 @@ function ReviewActionButtons({
   busy,
   drafting,
   canRequestChanges,
+  modelBlocked,
   remote,
   onRetry,
   onFinish,
@@ -143,8 +145,9 @@ function ReviewActionButtons({
   busy: boolean
   drafting: boolean
   canRequestChanges: boolean
+  modelBlocked: boolean
   remote: boolean | null
-  onRetry: () => void
+  onRetry: (expectedTurnId: string | null) => Promise<unknown>
   onFinish: () => Promise<void>
   onRequestChanges: () => void
 }): React.JSX.Element {
@@ -152,6 +155,8 @@ function ReviewActionButtons({
   return (
     <ConversationActionGroup label="Review actions">
       <ReviewOptions
+        conversation={conversation}
+        modelBlocked={modelBlocked}
         disabled={active || busy || drafting}
         canRequestChanges={canRequestChanges}
         onRetry={onRetry}
@@ -182,11 +187,13 @@ function ReviewCompletion({
   conversation,
   workItem,
   active,
+  modelBlocked,
   action
 }: {
   conversation: Conversation
   workItem: WorkItemData
   active: boolean
+  modelBlocked: boolean
   action: ConversationActionState
 }): React.JSX.Element {
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -210,6 +217,10 @@ function ReviewCompletion({
     .map((check) => check.check.name)
   const reasons = reviewChangeRequestReasons(conversation, workItem.timeline, pullRequestConflict)
 
+  const interrupted = ['failed', 'interrupted'].includes(conversation.turns.at(-1)?.status ?? '')
+  const retry = (expectedTurnId: string | null): Promise<unknown> =>
+    action.run({ action: 'retryReview', conversationId: conversation.id, expectedTurnId })
+
   return (
     <>
       {remoteError && (
@@ -224,11 +235,23 @@ function ReviewCompletion({
         busy={action.busy}
         drafting={status.drafting}
         canRequestChanges={reasons.length > 0}
+        modelBlocked={modelBlocked}
         remote={remote}
-        onRetry={() => void action.run({ action: 'retryReview', conversationId: conversation.id })}
+        onRetry={retry}
         onFinish={finish}
         onRequestChanges={() => setDialogOpen(true)}
       />
+      {!active && interrupted && (
+        <RetrySummary
+          conversation={conversation}
+          mode="resume"
+          actionLabel="Re-run review"
+          disabled={action.busy || status.drafting}
+          modelBlocked={modelBlocked}
+          registerRetryCommand
+          onRun={retry}
+        />
+      )}
       {dialogOpen && (
         <ChangeRequestDialog
           owner={draftOwner}
@@ -246,11 +269,13 @@ export function ReviewActions({
   conversation,
   workItem,
   active,
+  modelBlocked,
   onError
 }: {
   conversation: Conversation
   workItem: WorkItemData
   active: boolean
+  modelBlocked: boolean
   onError: ReportError
 }): React.JSX.Element | null {
   const action = useConversationAction(onError)
@@ -261,6 +286,7 @@ export function ReviewActions({
         conversation={conversation}
         workItem={workItem}
         active={active}
+        modelBlocked={modelBlocked}
         action={action}
       />
     </Stack>
