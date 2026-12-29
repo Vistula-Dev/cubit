@@ -1,6 +1,5 @@
 import { expect } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { restoreProjectConversation } from './support/restoreProjectConversation'
@@ -620,9 +619,10 @@ test('sidebar counts permissions, failures and unread messages, filters groups a
   await dialog.getByRole('button', { name: 'Create', exact: true }).click()
   await expect(dialog).toHaveCount(0)
 
-  const floatingId = randomUUID()
+  await page.getByRole('button', { name: 'Inbox', exact: true }).click()
+  await page.getByRole('tab', { name: 'Inbox', exact: true }).click({ button: 'right' })
   const opened = app!.waitForEvent('window')
-  await page.evaluate((id) => window.api.workspace.open({ id }), floatingId)
+  await page.getByRole('menuitem', { name: 'Copy into New Window', exact: true }).click()
   const floating = await opened
   await floating.waitForLoadState('domcontentloaded')
 
