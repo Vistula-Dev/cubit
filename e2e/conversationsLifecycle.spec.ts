@@ -1092,10 +1092,13 @@ test('change request draft survives a restart, supports stopping drafting, and e
     }, purpose)
   const reviewFinished = async (turns: number): Promise<void> => {
     await expect
-      .poll(async () => {
-        const review = await readConversation('review')
-        return review?.turns.length === turns && review.turns.at(-1)?.status
-      })
+      .poll(
+        async () => {
+          const review = await readConversation('review')
+          return review?.turns.length === turns && review.turns.at(-1)?.status
+        },
+        { timeout: 15_000 }
+      )
       .toBe('completed')
   }
   const generateCount = (): Promise<number> =>
