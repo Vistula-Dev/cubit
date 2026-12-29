@@ -7,6 +7,8 @@ import { ideaRequirementSchema, ideaSourceSchema, ideaText as text } from './ide
 import { specificationCountersSchema, specificationRecordIdSchema } from './specificationIds.ts'
 
 const id = z.uuid()
+export const ideaTitleMaxLength = 200
+const ideaTitle = z.string().trim().min(1).max(ideaTitleMaxLength)
 export type IdeaSource = z.infer<typeof ideaSourceSchema>
 const sources = z.array(ideaSourceSchema).max(1000)
 const dismissedAnswerSchema = z.object({ questionId: id, sources: sources.min(1) }).strict()
@@ -32,7 +34,7 @@ export function isSuggestedAnswerDismissed(
 }
 export const ideaDiscussionSuggestionsSchema = z
   .object({
-    title: z.string().trim().min(1).max(200),
+    title: ideaTitle,
     objective: text,
     findings: z.array(z.object({ text, sources: sources.min(1) }).strict()).max(20),
     questions: z
@@ -82,7 +84,7 @@ export type SpecificationRevision = z.infer<typeof specificationRevisionSchema>
 export const ideaSchema = z
   .object({
     id,
-    title: z.string().trim().min(1).max(200),
+    title: ideaTitle,
     objective: text,
     projectId: id.nullable(),
     archived: z.boolean(),
@@ -199,6 +201,7 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
   z
     .object({
       action: z.literal('create'),
+      id: id.optional(),
       title: ideaSchema.shape.title.optional(),
       objective: text,
       projectId: id.optional()
@@ -299,7 +302,9 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
 export type IdeaRequest = z.infer<typeof ideaRequestSchema>
 const ideaReplies = {
   success: {},
-  failure: {},
+  failure: {
+    projectUnavailable: z.literal(true).optional()
+  },
   actions: {
     state: { ideas: z.array(ideaSchema) },
     saveSpecification: { revision: specificationRevisionSchema },

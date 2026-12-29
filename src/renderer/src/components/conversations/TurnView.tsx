@@ -216,7 +216,8 @@ function CompletedTurnActivity({
   owner,
   requestedId,
   elapsedLabel,
-  onPermission
+  onPermission,
+  onOpenDiff
 }: {
   turn: ConversationTurn
   owner?: ActivityOwner
@@ -224,6 +225,7 @@ function CompletedTurnActivity({
   activities: ConversationTurn['activities']
   elapsedLabel: string
   onPermission?: (activityId: string, decision: PermissionDecision) => Promise<void>
+  onOpenDiff: (diff: string, file?: string) => void
 }): React.JSX.Element {
   const [expanded, setExpanded] = useState(false)
   const details = useRef<HTMLDetailsElement>(null)
@@ -246,6 +248,7 @@ function CompletedTurnActivity({
           <ConversationActivityTimeline
             activities={activities}
             owner={owner}
+            onOpenDiff={onOpenDiff}
             onPermission={onPermission}
           />
         ) : (
@@ -261,6 +264,7 @@ function TurnActivity({
   active,
   startedAt,
   onPermission,
+  onOpenDiff,
   readOnly = false
 }: {
   turn: ConversationTurn
@@ -268,6 +272,7 @@ function TurnActivity({
   active: boolean
   startedAt: string
   onPermission?: (activityId: string, decision: PermissionDecision) => Promise<void>
+  onOpenDiff: (diff: string, file?: string) => void
   readOnly?: boolean
 }): React.JSX.Element {
   const activities = turn.activities
@@ -298,6 +303,7 @@ function TurnActivity({
           owner={readOnly ? undefined : owner}
           requestedId={readOnly ? undefined : requestedId}
           elapsedLabel={label}
+          onOpenDiff={onOpenDiff}
           onPermission={readOnly ? undefined : onPermission}
         />
       </div>
@@ -317,6 +323,7 @@ function TurnActivity({
         allowForRun={Boolean(turn.runId)}
         activities={shown}
         owner={owner}
+        onOpenDiff={onOpenDiff}
         onPermission={onPermission}
       />
     </div>
@@ -495,6 +502,7 @@ export const TurnView = memo(function TurnView({
         <TurnActivity
           active={active}
           startedAt={startedAt}
+          onOpenDiff={onOpenDiff}
           onPermission={readOnly ? undefined : onPermission}
           readOnly={readOnly}
           turn={turn}

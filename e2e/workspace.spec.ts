@@ -4,10 +4,10 @@ import { restoreProjectConversation } from './support/restoreProjectConversation
 import { app, launchApp, page, test } from './support/app'
 import {
   createAndOpenProject,
+  createIdea,
   createProject,
   createWorkItem,
   openIdeaSpecification,
-  openIdeas,
   openInboxMenu
 } from './support/steps'
 
@@ -522,12 +522,7 @@ test('tab context controls pin tabs, preserve them on bulk close, reopen, and pr
 
 test('Idea sidebar follows the focused inner editor and survives joining', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
-  await openIdeas()
-  await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Split discovery')
-  await page
-    .getByRole('textbox', { name: 'Objective', exact: true })
-    .fill('Keep each editor context')
-  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await createIdea('Keep each editor context', 'Split discovery')
   await page.evaluate(async () => {
     const state = await window.api.ideas.request({ action: 'state' })
     if (!state.ok) throw new Error(state.error)

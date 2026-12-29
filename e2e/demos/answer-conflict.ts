@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test'
 import { app, page } from '../support/app'
-import { openIdeas } from '../support/steps'
+import { createIdea } from '../support/steps'
 
 const questions = [
   'Which format should settings use?',
@@ -11,10 +11,7 @@ const questions = [
 /** A typed answer whose question was then answered elsewhere, next to suggested answers. */
 export async function openDemo(): Promise<void> {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
-  await openIdeas()
-  await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Answer in place')
-  await page.getByRole('textbox', { name: 'Objective', exact: true }).fill('Choose file formats')
-  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await createIdea('Choose file formats', 'Answer in place')
 
   const sidebar = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
   for (const text of questions) {
