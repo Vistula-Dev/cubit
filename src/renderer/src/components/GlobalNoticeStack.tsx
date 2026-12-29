@@ -1,4 +1,4 @@
-import { Group, Text } from '@mantine/core'
+import { Button, Group, Text } from '@mantine/core'
 import { WarningCircleIcon, XIcon } from '@phosphor-icons/react'
 import { createContext, useContext, useState, type HTMLAttributes, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -17,6 +17,27 @@ export interface NoticeToastProps extends Pick<
   onDismiss?: () => void
   dismissLabel?: string
   dismissDisabled?: boolean
+}
+
+export function NoticeAction({
+  children,
+  disabled,
+  onClick
+}: {
+  children: ReactNode
+  disabled?: boolean
+  onClick: () => void
+}): React.JSX.Element {
+  return (
+    <Button
+      size="compact-sm"
+      className="!bg-background !text-foreground hover:!bg-foreground-secondary/20 disabled:!opacity-50"
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {children}
+    </Button>
+  )
 }
 
 export function NoticeToast({

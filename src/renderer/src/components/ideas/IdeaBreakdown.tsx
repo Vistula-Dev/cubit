@@ -419,7 +419,14 @@ function useBreakdownEditor(
     discard()
     return null
   }
-  useTabGuard(`breakdown:${props.idea.id}`, { dirty, save, discard })
+  useTabGuard(`breakdown:${props.idea.id}`, {
+    dirty,
+    transferError: dirty
+      ? 'Save or discard the breakdown draft before opening a floating window.'
+      : undefined,
+    save,
+    discard
+  })
   return {
     form,
     content,

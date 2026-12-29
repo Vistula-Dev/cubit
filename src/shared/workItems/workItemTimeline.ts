@@ -5,6 +5,7 @@ import { checkResultSchema, projectCheckSchema } from './checks.ts'
 import { difficultyEstimateSchema } from './difficultyEstimate.ts'
 import { executionLimitsSchema } from './difficultyEstimate.ts'
 import { implementationPlanSchema } from './implementationPlan.ts'
+import { savedVersionSchema } from './savedVersions.ts'
 
 export const timelineEntryLevels = [
   'fate',
@@ -269,6 +270,13 @@ export const workItemTimelineEntrySchema = z.discriminatedUnion('type', [
   z
     .object({
       ...baseEntry,
+      type: z.literal('version_saved'),
+      payload: savedVersionSchema
+    })
+    .strict(),
+  z
+    .object({
+      ...baseEntry,
       type: z.literal('implementation_accepted'),
       payload: z
         .object({
@@ -349,6 +357,7 @@ export const workItemTimelineEntryCatalog = {
   implementation_plan_rejected: { label: 'Implementation Plan Rejected', level: 'decision' },
   git_worktree_created: { label: 'Git Worktree Created', level: 'info' },
   implementation_started: { label: 'Implementation Started', level: 'decision' },
+  version_saved: { label: 'Version Saved', level: 'info' },
   implementation_accepted: { label: 'Implementation Accepted', level: 'decision' },
   changes_pushed_to_github: { label: 'Changes Pushed to GitHub', level: 'decision' },
   pull_request_created: { label: 'Pull Request Created', level: 'decision' },

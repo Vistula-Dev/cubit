@@ -10,6 +10,10 @@ function listen<Event>(channel: string, listener: (event: Event) => void): () =>
 }
 
 const api: AppApi = {
+  activeWork: {
+    request: (request) => ipcRenderer.invoke('active-work:request', request),
+    onChanged: (listener) => listen('active-work:changed', listener)
+  },
   appUpdates: {
     request: (request) => ipcRenderer.invoke('app-updates:request', request),
     onState: (listener) => listen('app-updates:state', listener)
@@ -49,6 +53,10 @@ const api: AppApi = {
       onChanged: (listener) => listen('integrations:github-changed', () => listener())
     }
   },
+  operations: {
+    request: (request) => ipcRenderer.invoke('operations:request', request),
+    onChanged: (listener) => listen('operations:changed', listener)
+  },
   settings: {
     request: (request) => ipcRenderer.invoke('settings:request', request),
     onChanged: (listener) => listen('settings:changed', listener)
@@ -60,7 +68,9 @@ const api: AppApi = {
     request: (request) => ipcRenderer.invoke('workspace-tools:request', request)
   },
   workspace: {
-    open: (request) => ipcRenderer.invoke('workspace:open-window', request),
+    transfer: (request) => ipcRenderer.invoke('workspace:transfer', request),
+    confirmViews: (shown) => ipcRenderer.invoke('workspace:views-shown', shown),
+    onViewsUpdated: (listener) => listen('workspace:views-updated', listener),
     close: () => ipcRenderer.invoke('workspace:close-window'),
     onCloseRequested: (listener) => listen('workspace:close-requested', () => listener())
   },

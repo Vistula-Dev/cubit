@@ -34,7 +34,13 @@ test('ClickUp journey connects, previews publication and import, and retains off
       return reply.ok && reply.workItems[0].description
     })
     .toContain('Only the accepted local scope.')
-  await installFakeClickUp(app!)
+  await installFakeClickUp(app!, {}, [
+    {
+      id: 'board1',
+      name: 'Kanban incoming work',
+      markdown_description: 'Reviewed Kanban scope'
+    }
+  ])
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
   await settings.getByRole('tab', { name: 'Integrations', exact: true }).click()
@@ -111,9 +117,25 @@ test('ClickUp journey connects, previews publication and import, and retains off
   await expect(page.getByRole('menuitem', { name: 'From GitHub', exact: true })).toHaveCount(0)
   await page.getByRole('menuitem', { name: 'From ClickUp', exact: true }).click()
   const boardImport = page.getByRole('dialog', { name: 'Import ClickUp task', exact: true })
-  await expect(boardImport.getByLabel('ClickUp task URL or ID')).toBeVisible()
-  await page.keyboard.press('Escape')
+  await boardImport.getByLabel('ClickUp task URL or ID').fill('board1')
+  await boardImport.getByRole('button', { name: 'Preview task import', exact: true }).click()
+  const boardPreview = boardImport.getByLabel('ClickUp linking preview')
+  await expect(boardPreview).toContainText('Reviewed Kanban scope')
+  const boardImportButton = boardPreview.getByRole('button', {
+    name: 'Import reviewed task',
+    exact: true
+  })
+  await expect(boardImportButton).toBeDisabled()
+  await boardPreview.getByRole('checkbox').check()
+  await boardImportButton.click()
   await expect(boardImport).toHaveCount(0)
+  await page.getByRole('main').getByText('Kanban incoming work', { exact: true }).click()
+  const boardDetails = page.getByRole('region', { name: 'Work item details', exact: true })
+  await expect(boardDetails.getByRole('link', { name: 'Open in ClickUp' })).toHaveAttribute(
+    'href',
+    'https://app.clickup.com/t/board1'
+  )
+  await page.getByRole('tab', { name: 'E2E project', exact: true }).click()
   await refreshClickUp.click()
   await expect(refreshClickUp).toBeEnabled()
   await page.getByRole('main').getByText('Publish my local work', { exact: true }).click()
@@ -156,7 +178,7 @@ test('ClickUp journey connects, previews publication and import, and retains off
   ).toBeHidden()
   await scopeCard.locator('summary').click()
   const reply = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
-  expect(reply.ok && reply.workItems.length).toBe(2)
+  expect(reply.ok && reply.workItems.length).toBe(3)
   if (!reply.ok) throw new Error(reply.error)
   const item = reply.workItems.find((item) => item.externalTask?.id === 'created1')!
   expect(item.description).not.toContain('Do not execute')
@@ -175,7 +197,7 @@ test('ClickUp journey connects, previews publication and import, and retains off
   await expect(scopeCard.getByRole('status')).toHaveCount(0)
   const resolved = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
   if (!resolved.ok) throw new Error(resolved.error)
-  expect(resolved.workItems).toHaveLength(3)
+  expect(resolved.workItems).toHaveLength(4)
   expect(resolved.workItems.find(({ id }) => id === item.id)?.description).toBe(item.description)
   expect(
     resolved.workItems.find(({ name }) => name === 'Follow-up: Teammate title')?.description

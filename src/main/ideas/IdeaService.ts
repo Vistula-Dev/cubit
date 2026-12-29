@@ -3,7 +3,13 @@ import { randomUUID } from 'node:crypto'
 import type { ActiveGeneration } from './ActiveGeneration.ts'
 import { IdeaGeneration } from './IdeaGeneration.ts'
 import { IdeaDeliveryService, isDeliveryRequest } from './IdeaDeliveryService.ts'
-import { addDiscussion, applyIdeaEdit, type IdeaEdit } from './ideaChanges.ts'
+import {
+  addDiscussion,
+  allocateSpecificationIds,
+  applyIdeaEdit,
+  finalizeGeneratedSpecification,
+  type IdeaEdit
+} from './ideaChanges.ts'
 import {
   discussionBusyMessage,
   discussionIsUnchanged,
@@ -28,7 +34,11 @@ type GenerationRequest = Extract<
   { action: 'generateSpecification' | 'extract' | 'projectDefaults' }
 >
 type DiscoveryRequest =
-  IdeaEdit | Extract<IdeaRequest, { action: 'state' | 'create' | 'startDiscussion' }>
+  | IdeaEdit
+  | Extract<
+      IdeaRequest,
+      { action: 'state' | 'create' | 'startDiscussion' | 'allocateSpecificationIds' }
+    >
 
 const busyMessage = 'Stop active Idea Turns before changing Project context.'
 
@@ -119,16 +129,24 @@ export class IdeaService {
     }
     const generated = await this.generation.draftSpecification(active, request)
     await settled()
+    let generatedContent = generated.content
     await this.store.update((state) => {
       assertUnchanged(state)
       return {
         ...state,
-        ideas: state.ideas.map((record) =>
-          record.id === idea.id ? { ...record, generatedSpecification: generated } : record
-        )
+        ideas: state.ideas.map((record) => {
+          if (record.id !== idea.id) return record
+          const finalized = finalizeGeneratedSpecification(record, generated.content)
+          generatedContent = finalized.content
+          return {
+            ...record,
+            specificationCounters: finalized.counters,
+            generatedSpecification: { ...generated, content: finalized.content }
+          }
+        })
       }
     })
-    return { generatedContent: generated.content }
+    return { generatedContent }
   }
 
   /** The Idea and everything that was said in it, once that is saved. */
@@ -156,6 +174,16 @@ export class IdeaService {
   private async execute(command: DiscoveryRequest): Promise<IdeaReply> {
     try {
       if (command.action === 'state') return { ok: true, ideas: (await this.store.state()).ideas }
+      if (command.action === 'allocateSpecificationIds') {
+        let allocated:
+          Pick<ReturnType<typeof allocateSpecificationIds>, 'requirements' | 'criteria'> | undefined
+        await this.store.update((state) => {
+          const next = allocateSpecificationIds(command, state)
+          allocated = { requirements: next.requirements, criteria: next.criteria }
+          return next.state
+        })
+        return { ok: true, ...allocated! }
+      }
       if (command.action === 'saveSpecification') {
         let revision: Idea['revisions'][number] | undefined
         await this.store.update((state) => {

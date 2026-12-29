@@ -21,132 +21,138 @@ interface FakeClickUp {
 /** Answers the ClickUp requests of the running app from memory, starting with the task `incoming1`. */
 export async function installFakeClickUp(
   app: ElectronApplication,
-  incoming: Partial<ClickUpTask> = {}
+  incoming: Partial<ClickUpTask> = {},
+  additionalTasks: Array<Partial<ClickUpTask> & Pick<ClickUpTask, 'id'>> = []
 ): Promise<void> {
-  await app.evaluate(({ safeStorage }, incoming) => {
-    // Linux runners have no keychain, so the token is only obscured.
-    Object.assign(safeStorage, {
-      isEncryptionAvailable: () => true,
-      getSelectedStorageBackend: () => 'test',
-      encryptString: (value: string) => Buffer.from(value.split('').reverse().join('')),
-      decryptString: (value: Buffer) => value.toString().split('').reverse().join('')
-    })
-    const remote: FakeClickUp = {
-      offline: false,
-      commentFail: false,
-      commentTimeout: false,
-      tasks: new Map(),
-      comments: new Map(),
-      updates: [],
-      creates: 0
-    }
-    remote.tasks.set('incoming1', {
-      id: 'incoming1',
-      name: 'Incoming team work',
-      markdown_description: 'Reviewed incoming scope',
-      list: { id: '100' },
-      team_id: 'workspace1',
-      assignees: [{ id: 7, username: 'Alex' }],
-      status: { status: 'open' },
-      ...incoming
-    })
-    Reflect.set(globalThis, '__fakeClickUp', remote)
-    const realFetch = globalThis.fetch
-    globalThis.fetch = async (input, options) => {
-      const url = new URL(input instanceof Request ? input.url : input)
-      if (url.hostname !== 'api.clickup.com') return realFetch(input, options)
-      if (remote.offline) throw new Error('offline')
-      const path = url.pathname.replace('/api/v2/', '')
-      let body: unknown
-      if (path === 'user') body = { user: { id: 7, username: 'Alex' } }
-      else if (path === 'list/100')
-        body = {
-          id: '100',
-          name: 'Team delivery',
-          permission_level: 'create',
-          space: { id: 'space1' },
-          statuses: [{ status: 'open' }, { status: 'building' }, { status: 'done' }]
-        }
-      else if (path === 'team')
-        body = {
-          teams: [
-            {
-              id: 'workspace1',
-              members: [{ user: { id: 7, username: 'Alex' } }, { user: { id: 8, username: 'Pat' } }]
-            }
-          ]
-        }
-      else if (path === 'space/space1')
-        body = { features: { multiple_assignees: { enabled: true } } }
-      else if (path === 'list/100/task') {
-        if (options?.method === 'POST') {
-          const input = JSON.parse(String(options.body)) as {
-            name: string
-            markdown_content: string
-          }
-          const task: ClickUpTask = {
-            id: `created${++remote.creates}`,
-            name: input.name,
-            markdown_description: input.markdown_content,
-            list: { id: '100' },
-            team_id: 'workspace1',
-            assignees: [{ id: 7, username: 'Alex' }],
-            status: { status: 'open' }
-          }
-          remote.tasks.set(task.id, task)
-          body = task
-        } else body = { tasks: [...remote.tasks.values()], last_page: true }
-      } else if (/^task\/[^/]+\/comment$/.test(path)) {
-        const taskId = path.slice('task/'.length, -'/comment'.length)
-        if (!remote.tasks.has(taskId)) return new Response('{}', { status: 404 })
-        const list = remote.comments.get(taskId) ?? []
-        if (options?.method === 'POST') {
-          if (remote.commentFail) return new Response('{}', { status: 403 })
-          const input = JSON.parse(String(options.body)) as { comment_text: string }
-          list.push({
-            id: String(list.length + 1),
-            date: String(Date.now()),
-            comment_text: input.comment_text
-          })
-          remote.comments.set(taskId, list)
-          if (remote.commentTimeout) throw new Error('Timed out after server saved')
-          body = { id: list.length }
-        } else body = { comments: list }
-      } else {
-        const task = remote.tasks.get(path.replace('task/', ''))
-        if (!task) return new Response('{}', { status: 404 })
-        if (options?.method === 'PUT') {
-          const input = JSON.parse(String(options.body)) as {
-            name?: string
-            markdown_content?: string
-            status?: string
-            priority?: number | null
-            assignees?: { add: number[]; rem: number[] }
-            due_date?: number | null
-          }
-          remote.updates.push(input)
-          if (input.name !== undefined) task.name = input.name
-          if (input.markdown_content !== undefined)
-            task.markdown_description = input.markdown_content
-          if (input.status !== undefined) task.status.status = input.status
-          if (input.priority !== undefined)
-            task.priority =
-              input.priority === null
-                ? null
-                : { priority: ['urgent', 'high', 'normal', 'low'][input.priority - 1] }
-          if (input.due_date !== undefined)
-            task.due_date = input.due_date === null ? null : String(input.due_date)
-          if (input.assignees)
-            task.assignees = [
-              ...task.assignees.filter(({ id }) => !input.assignees!.rem.includes(id)),
-              ...input.assignees.add.map((id) => ({ id, username: id === 7 ? 'Alex' : 'Pat' }))
-            ]
-        }
-        body = task
+  await app.evaluate(
+    ({ safeStorage }, { incoming, additionalTasks }) => {
+      // Linux runners have no keychain, so the token is only obscured.
+      Object.assign(safeStorage, {
+        isEncryptionAvailable: () => true,
+        getSelectedStorageBackend: () => 'test',
+        encryptString: (value: string) => Buffer.from(value.split('').reverse().join('')),
+        decryptString: (value: Buffer) => value.toString().split('').reverse().join('')
+      })
+      const createTask = (
+        overrides: Partial<ClickUpTask> & Pick<ClickUpTask, 'id'>
+      ): ClickUpTask => ({
+        name: 'Incoming team work',
+        markdown_description: 'Reviewed incoming scope',
+        list: { id: '100' },
+        team_id: 'workspace1',
+        assignees: [{ id: 7, username: 'Alex' }],
+        status: { status: 'open' },
+        ...overrides
+      })
+      const remote: FakeClickUp = {
+        offline: false,
+        commentFail: false,
+        commentTimeout: false,
+        tasks: new Map(),
+        comments: new Map(),
+        updates: [],
+        creates: 0
       }
-      return new Response(JSON.stringify(body))
-    }
-  }, incoming)
+      remote.tasks.set('incoming1', createTask({ id: 'incoming1', ...incoming }))
+      for (const task of additionalTasks) remote.tasks.set(task.id, createTask(task))
+      Reflect.set(globalThis, '__fakeClickUp', remote)
+      const realFetch = globalThis.fetch
+      globalThis.fetch = async (input, options) => {
+        const url = new URL(input instanceof Request ? input.url : input)
+        if (url.hostname !== 'api.clickup.com') return realFetch(input, options)
+        if (remote.offline) throw new Error('offline')
+        const path = url.pathname.replace('/api/v2/', '')
+        let body: unknown
+        if (path === 'user') body = { user: { id: 7, username: 'Alex' } }
+        else if (path === 'list/100')
+          body = {
+            id: '100',
+            name: 'Team delivery',
+            permission_level: 'create',
+            space: { id: 'space1' },
+            statuses: [{ status: 'open' }, { status: 'building' }, { status: 'done' }]
+          }
+        else if (path === 'team')
+          body = {
+            teams: [
+              {
+                id: 'workspace1',
+                members: [
+                  { user: { id: 7, username: 'Alex' } },
+                  { user: { id: 8, username: 'Pat' } }
+                ]
+              }
+            ]
+          }
+        else if (path === 'space/space1')
+          body = { features: { multiple_assignees: { enabled: true } } }
+        else if (path === 'list/100/task') {
+          if (options?.method === 'POST') {
+            const input = JSON.parse(String(options.body)) as {
+              name: string
+              markdown_content: string
+            }
+            const task = createTask({
+              id: `created${++remote.creates}`,
+              name: input.name,
+              markdown_description: input.markdown_content
+            })
+            remote.tasks.set(task.id, task)
+            body = task
+          } else body = { tasks: [...remote.tasks.values()], last_page: true }
+        } else if (/^task\/[^/]+\/comment$/.test(path)) {
+          const taskId = path.slice('task/'.length, -'/comment'.length)
+          if (!remote.tasks.has(taskId)) return new Response('{}', { status: 404 })
+          const list = remote.comments.get(taskId) ?? []
+          if (options?.method === 'POST') {
+            if (remote.commentFail) return new Response('{}', { status: 403 })
+            const input = JSON.parse(String(options.body)) as { comment_text: string }
+            list.push({
+              id: String(list.length + 1),
+              date: String(Date.now()),
+              comment_text: input.comment_text
+            })
+            remote.comments.set(taskId, list)
+            if (remote.commentTimeout) throw new Error('Timed out after server saved')
+            body = { id: list.length }
+          } else body = { comments: list }
+        } else {
+          const task = remote.tasks.get(path.replace('task/', ''))
+          if (!task) return new Response('{}', { status: 404 })
+          if (options?.method === 'PUT') {
+            const input = JSON.parse(String(options.body)) as {
+              name?: string
+              markdown_content?: string
+              status?: string
+              priority?: number | null
+              assignees?: { add: number[]; rem: number[] }
+              due_date?: number | null
+            }
+            remote.updates.push(input)
+            if (input.name !== undefined) task.name = input.name
+            if (input.markdown_content !== undefined)
+              task.markdown_description = input.markdown_content
+            if (input.status !== undefined) task.status.status = input.status
+            if (input.priority !== undefined)
+              task.priority =
+                input.priority === null
+                  ? null
+                  : { priority: ['urgent', 'high', 'normal', 'low'][input.priority - 1] }
+            if (input.due_date !== undefined)
+              task.due_date = input.due_date === null ? null : String(input.due_date)
+            if (input.assignees)
+              task.assignees = [
+                ...task.assignees.filter(({ id }) => !input.assignees!.rem.includes(id)),
+                ...input.assignees.add.map((id) => ({ id, username: id === 7 ? 'Alex' : 'Pat' }))
+              ]
+          }
+          body = task
+        }
+        return new Response(JSON.stringify(body))
+      }
+    },
+    { incoming, additionalTasks }
+  )
 }
 
 /** What ClickUp holds for a task, whatever Cubit shows. */
