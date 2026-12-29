@@ -30,6 +30,8 @@ interface DescribedChanges {
 export interface WorkspaceChangeState extends DescribedChanges {
   /** Null while no branch is checked out. */
   branch: string | null
+  /** Files to commit or move before another branch can be checked out, including staged ones. */
+  unsavedFiles: number
 }
 
 const statConcurrency = 16
@@ -69,7 +71,11 @@ export class WorkItemChanges {
       })
       entry = next
     }
-    return { branch: status.branch, ...(await entry.value) }
+    return {
+      branch: status.branch,
+      unsavedFiles: status.paths.length,
+      ...(await entry.value)
+    }
   }
 
   private async describe(

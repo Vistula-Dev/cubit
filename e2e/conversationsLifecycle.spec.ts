@@ -499,6 +499,17 @@ test('one line says how many files are ready to accept, or why accepting is not 
   git(worktree, 'switch', 'experiment')
   await expect(status).toContainText('Changes unavailable')
   await expect(resume).toBeEnabled()
+  // Without a branch it cannot, until the worktree is back on one.
+  git(worktree, 'switch', recorded)
+  await expect(status).toHaveText('1 file ready to accept')
+  git(worktree, 'switch', '--detach')
+  await expect(status).toContainText('not on a branch')
+  await expect(resume).toBeVisible()
+  await expect(resume).toBeDisabled()
+  git(worktree, 'switch', recorded)
+  await page.getByRole('button', { name: 'Check again', exact: true }).click()
+  await expect(status).toHaveText('1 file ready to accept')
+  await expect(resume).toBeEnabled()
 })
 
 test('method restart appears when planning is blocked by a changed skill', async () => {

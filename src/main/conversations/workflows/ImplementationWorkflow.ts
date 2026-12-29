@@ -163,6 +163,7 @@ export class ImplementationWorkflow {
   async status(conversationId: string): Promise<ConversationReply<'implementationStatus'>> {
     const id = this.implementationItem(conversationId)
     const { dependencies, sessions, store } = this.context
+    // Planning only reads, so it does not stand in the way of accepting.
     const working = (['implementation', 'review'] as const).some(
       (purpose) => sessions.forWorkItem(id, purpose)?.active
     )
@@ -628,30 +629,29 @@ const noBranch = (recorded: string): string =>
 
 /** Whether an idle implementation can be accepted, or why not. */
 function changeStatus(
-  { branch, changeSet, tooLarge }: WorkspaceChangeState,
+  { branch, changeSet, tooLarge, unsavedFiles }: WorkspaceChangeState,
   recorded: string,
   agentWorks: boolean
 ): ChangeStatus {
-  const changes = newChanges(changeSet)
   if (!branch) return { state: 'unavailable', reason: noBranch(recorded) }
   if (branch !== recorded) {
-    const count = changes.filter(({ uncommitted }) => uncommitted).length
-    const files = `${count} changed ${count === 1 ? 'file' : 'files'}`
-    const dirty = count ? `Commit or move ${files} on ${branch} first.` : null
+    const files = `${unsavedFiles} changed ${unsavedFiles === 1 ? 'file' : 'files'}`
+    const dirty = unsavedFiles ? `Commit or move ${files} on ${branch} first.` : null
     return {
       state: 'unavailable',
       reason: `The worktree is on ${branch} instead of ${recorded}.`,
       otherBranch: { current: branch, recorded, blocker: agentWorks ? waitForAgent : dirty }
     }
   }
+  if (!newChanges(changeSet).length) return { state: 'none' }
   if (tooLarge) {
     const largest = changeSet.files.toSorted((a, b) => b.sizeBytes - a.sizeBytes)[0]
     return {
       state: 'unavailable',
-      reason: `Git returned more than 10 MB of changes. The largest changed file is ${largest.path}. Unstage it if it is new, or commit a smaller version, then check again.`
+      reason: `Git returned more than 10 MB of changes. The largest changed file now is ${largest.path}. Unstage a large new file, or commit a smaller version, then check again.`
     }
   }
-  return { state: changes.length ? 'ready' : 'none' }
+  return { state: 'ready' }
 }
 
 function lastAcceptedCommit(item: WorkItemData): string {

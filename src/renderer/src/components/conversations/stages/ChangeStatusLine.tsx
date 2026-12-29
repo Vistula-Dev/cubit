@@ -24,7 +24,7 @@ function describe(changes: ImplementationStatus | null, active: boolean): string
   const { status, changeSet } = changes
   if (status.state === 'unavailable') return `Changes unavailable: ${status.reason}`
   if (status.state === 'none') return 'No new changes'
-  const count = newChanges(changeSet).length
+  const count = changeSet ? newChanges(changeSet).length : 0
   return `${count} ${count === 1 ? 'file' : 'files'} ready to accept`
 }
 

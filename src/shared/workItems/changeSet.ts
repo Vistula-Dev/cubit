@@ -52,6 +52,6 @@ export const changeStatusSchema = z.discriminatedUnion('state', [
 export type ChangeStatus = z.infer<typeof changeStatusSchema>
 
 /** The files that an acceptance would add to what was accepted before. */
-export function newChanges(changeSet: ChangeSet | null): ChangedFile[] {
-  return changeSet?.files.filter(({ group }) => group === 'new') ?? []
+export function newChanges({ files }: ChangeSet): ChangedFile[] {
+  return files.filter(({ group }) => group === 'new')
 }

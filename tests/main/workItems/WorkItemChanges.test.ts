@@ -97,6 +97,22 @@ test('an uncommitted edit that undoes a saved version is still a new change', as
   assert.deepEqual(summary(changeSet.files), ['new deleted saved.txt'])
 })
 
+test('a staged edit that is undone on disk is unsaved, although acceptance would not cover it', async (t) => {
+  const repository = await temporaryRepository(t)
+  await repository.write('file.txt', 'base\n')
+  const base = await repository.commit('base')
+  await repository.write('file.txt', 'staged\n')
+  await repository.git('add', '.')
+  await repository.write('file.txt', 'base\n')
+  const { changeSet, unsavedFiles } = await new WorkItemChanges().read({
+    cwd: repository.cwd,
+    baseCommit: base,
+    acceptedCommit: base
+  })
+  assert.deepEqual(changeSet.files, [])
+  assert.equal(unsavedFiles, 1)
+})
+
 test('the ID changes with content, names and commits, but not when a file is staged', async (t) => {
   const repository = await temporaryRepository(t)
   const { cwd } = repository

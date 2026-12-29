@@ -246,14 +246,16 @@ export function ImplementationActions(props: ImplementationActionsProps): React.
   const interruptedOrFailed = ['failed', 'interrupted'].includes(
     props.conversation.turns.at(-1)?.status ?? ''
   )
+  const { changes } = controls
   const canSaveVersion =
     !controls.active &&
     interruptedOrFailed &&
-    newChanges(controls.changes?.changeSet ?? null).some(({ uncommitted }) => uncommitted)
+    !!changes?.changeSet &&
+    newChanges(changes.changeSet).some(({ uncommitted }) => uncommitted)
   return (
     <Stack align="center" gap="xs" className="py-2">
       <ChangeStatusLine
-        changes={controls.changes}
+        changes={changes}
         active={controls.active}
         busy={controls.busy}
         onCheckAgain={controls.checkAgain}
@@ -262,6 +264,8 @@ export function ImplementationActions(props: ImplementationActionsProps): React.
       <ImplementationButtons {...props} controls={controls} canSaveVersion={canSaveVersion} />
       {!controls.active && interruptedOrFailed && (
         <RetrySummary
+          // What blocks the check can also block resuming, so its recovery loads the summary again.
+          key={String(changes?.status.state === 'unavailable')}
           conversation={props.conversation}
           mode="resume"
           actionLabel="Resume"
