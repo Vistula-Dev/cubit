@@ -1,4 +1,6 @@
 import { execFile } from 'node:child_process'
+import { access } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { promisify } from 'node:util'
 import { errorCode } from '../errorCode.ts'
@@ -61,6 +63,45 @@ export async function currentBranch(cwd: string): Promise<string> {
 
 export async function headCommit(cwd: string): Promise<string> {
   return (await git(cwd, ['rev-parse', 'HEAD'])).trim()
+}
+
+export async function commitMessageOf(cwd: string, commit = 'HEAD'): Promise<string> {
+  return (await git(cwd, ['log', '-1', '--format=%B', commit])).trim()
+}
+
+/** Whether `HEAD` has commits that are not reachable from `since`. */
+export async function hasCommitsSince(cwd: string, since: string): Promise<boolean> {
+  try {
+    const count = (await git(cwd, ['rev-list', '--count', `${since}..HEAD`])).trim()
+    return Number(count) > 0
+  } catch (error) {
+    if (errorCode(error) === 128) return false
+    throw error
+  }
+}
+
+/** Whether the repository checkout has an unfinished merge or rebase. */
+export async function isMergeOrRebaseInProgress(cwd: string): Promise<boolean> {
+  const gitDir = resolve(cwd, (await git(cwd, ['rev-parse', '--git-dir'])).trim())
+  const markers = ['MERGE_HEAD', 'rebase-merge', 'rebase-apply']
+  const present = await Promise.all(
+    markers.map((marker) =>
+      access(join(gitDir, marker)).then(
+        () => true,
+        () => false
+      )
+    )
+  )
+  return present.some(Boolean)
+}
+
+/** Combined stdout and stderr produced by a failed Git command, if any. */
+export function gitErrorOutput(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null) return undefined
+  const stdout = 'stdout' in error && typeof error.stdout === 'string' ? error.stdout.trim() : ''
+  const stderr = 'stderr' in error && typeof error.stderr === 'string' ? error.stderr.trim() : ''
+  const combined = [stdout, stderr].filter(Boolean).join('\n').trim()
+  return combined || undefined
 }
 
 export async function localBranches(cwd: string, ...filter: string[]): Promise<string[]> {

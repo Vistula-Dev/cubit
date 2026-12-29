@@ -234,6 +234,8 @@ test('planning proposals, estimate details and saved versions share the conversa
   await expect(implementationModal).toBeVisible()
   await implementationModal.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(viewer.getByText('Proposal', { exact: true })).toBeVisible()
+  // Keep the automatic version save running while the test closes the app.
+  await writeFile(join(userData, 'slow-commit-message'), '')
   await accept.click()
   await implementationModal
     .getByRole('button', { name: 'Accept plan and implement', exact: true })
@@ -262,6 +264,20 @@ test('planning proposals, estimate details and saved versions share the conversa
   await expect
     .poll(async () => (await readConversation('implementation'))!.status)
     .toBe('completed')
+  await expect
+    .poll(() =>
+      readFile(join(userData, 'commit-message-started')).then(
+        () => true,
+        () => false
+      )
+    )
+    .toBe(true)
+  await closeApp()
+  await launchApp()
+  const restored = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+  expect(
+    restored.ok && restored.workItems[0].timeline.filter(({ type }) => type === 'version_saved')
+  ).toHaveLength(1)
 })
 
 test('an accepted plan is implemented, reviewed with its checks and corrected in the same Conversations', async () => {

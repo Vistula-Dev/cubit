@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { promptTasks } from '../../src/main/conversations/prompts/promptTasks.ts'
 import { reviewConversationInstructions } from '../../src/main/conversations/prompts/reviewConversationPrompt.ts'
@@ -139,6 +139,8 @@ function reply(prompt: string): string {
 
 /** When the answer and the end of a Turn arrive, in milliseconds after it starts. */
 function timing(prompt: string): { answer: number; end: number } {
+  if (prompt.startsWith(promptTasks.commitMessage) && existsSync(join(home, 'slow-commit-message')))
+    return { answer: 2000, end: 2500 }
   if (prompt.includes('MENU_WAIT')) return { answer: 500, end: 60_000 }
   if (prompt.startsWith(promptTasks.implementation)) return { answer: 1000, end: 2000 }
   const slowDraft = evidenceFor(promptTasks.specification, prompt)?.title === 'Discussed color'
@@ -166,6 +168,8 @@ function implement(turn: FakeTurn): NodeJS.Timeout {
 
 function runTurn(turn: FakeTurn): void {
   const { prompt } = turn
+  if (prompt.startsWith(promptTasks.commitMessage) && existsSync(join(home, 'slow-commit-message')))
+    writeFileSync(join(home, 'commit-message-started'), '')
   if (prompt === 'STREAM_PROBE') {
     const timers = [
       setTimeout(() => turn.delta('**First**'), 100),

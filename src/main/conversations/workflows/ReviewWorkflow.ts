@@ -373,7 +373,8 @@ export class ReviewWorkflow {
         target,
         dependencies,
         subject: 'Review changes',
-        retry: 'Retry Review completion.'
+        retry: 'Retry Review completion.',
+        beforeSave: dependencies.beforeSave
       })
     const tree = await snapshotTree(cwd)
     runs.describe(run.id, () => session.work('checking', null))
