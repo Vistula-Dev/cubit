@@ -3,6 +3,7 @@ import StarterKit from '@tiptap/starter-kit'
 import { useEffect, useImperativeHandle, useRef, type Ref } from 'react'
 import { hasText } from '../../utils/hasText'
 import { registerRichEditor } from '../workbench/useWorkbenchEditing'
+import { applyRemoteContent } from './applyRemoteContent'
 import { handleSendKey, loadMarkdownPaste, pasteMarkdown } from './editorEvents'
 import { handleMarkdownTextInput } from './MarkdownTextInput'
 import { SkillMention } from './SkillMention'
@@ -122,7 +123,7 @@ export function useDescriptionEditor({
 
   useEffect(() => {
     if (editor && description !== editorContent.current) {
-      editor.commands.setContent(description, { emitUpdate: false })
+      applyRemoteContent(editor, description)
       editorContent.current = description
     }
   }, [description, editor])

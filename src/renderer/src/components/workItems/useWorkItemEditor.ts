@@ -1,7 +1,8 @@
-import { savedFlag, savedText } from '../../utils/savedValues'
-import { useLayoutEffect, useRef, useState } from 'react'
-import { useTabGuard, useTabDraft } from '../workbench/tabContext'
+import { useCallback, useState, useSyncExternalStore } from 'react'
 import type { WorkItem } from '../../models/WorkItem'
+import { workItemStore } from '../workbench/entityStores'
+import type { SharedDraft } from '../workbench/SharedDraft'
+import { sharedDraft } from '../workbench/useSharedDraft'
 
 export interface WorkItemDraft {
   name: string
@@ -9,101 +10,70 @@ export interface WorkItemDraft {
   assistanceMode: boolean
 }
 
-export interface WorkItemEditor extends WorkItemDraft {
-  setName: (name: string) => void
-  setDescription: (description: string) => void
-  setAssistanceMode: (assistanceMode: boolean) => void
+export interface WorkItemEditor {
+  draft: SharedDraft
   error: string | null
   save: () => Promise<string | null>
+  discard: () => void
 }
 
+/** The tracker owns the name and description of a linked Work Item. */
+function draftedFields(workItem: WorkItem): (keyof WorkItemDraft)[] {
+  return workItem.externalTask ? ['assistanceMode'] : ['name', 'description', 'assistanceMode']
+}
+
+/** The drafted values that differ from the saved Work Item, as a save stores them. */
+function unsavedChanges(draft: SharedDraft, workItem: WorkItem): Partial<WorkItemDraft> {
+  return Object.fromEntries(
+    draftedFields(workItem).flatMap((field) => {
+      const value = draft.read(field)
+      const stored = field === 'name' && typeof value === 'string' ? value.trim() : value
+      return stored === undefined || stored === workItem[field] ? [] : [[field, stored]]
+    })
+  )
+}
+
+/** Whether any view of the Work Item holds edits. Redraws only when the answer changes. */
+export function useWorkItemUnsaved(draft: SharedDraft, workItem: WorkItem): boolean {
+  return useSyncExternalStore(
+    draft.subscribe,
+    () =>
+      draft.refusedFields().length > 0 || Object.keys(unsavedChanges(draft, workItem)).length > 0
+  )
+}
+
+/** Saves and discards the shared draft. It does not read the text, so typing never redraws it. */
 export function useWorkItemEditor(
   workItem: WorkItem,
-  onEdit: (draft: WorkItemDraft) => Promise<string | null>
+  onEdit: (changes: Partial<WorkItemDraft>) => Promise<string | null>
 ): WorkItemEditor {
-  const [name, setNameValue] = useTabDraft('work-item-name', savedText, workItem.name)
-  const [description, setDescriptionValue] = useTabDraft(
-    'work-item-description',
-    savedText,
-    workItem.description
-  )
-  const [assistanceMode, setAssistanceModeValue] = useTabDraft(
-    'work-item-assistance',
-    savedFlag,
-    workItem.assistanceMode
-  )
+  const draft = sharedDraft({ kind: 'workItem', id: workItem.id })
   const [error, setError] = useState<string | null>(null)
-  const draft = useRef<WorkItemDraft>({ name, description, assistanceMode })
-  useLayoutEffect(() => {
-    draft.current = { name, description, assistanceMode }
-  }, [name, description, assistanceMode])
-  const setName = (name: string): void => {
-    draft.current.name = name
-    setNameValue(name)
+  const save = async (): Promise<string | null> => {
+    const message = await draft.save(async () => {
+      await draft.flush()
+      if (draft.refusedFields().length)
+        return 'Use or discard your refused text before saving this Work Item.'
+      // A hidden view can hold an older record than the one other views saved.
+      const current = workItemStore.get(workItem.id) ?? workItem
+      const changes = unsavedChanges(draft, current)
+      if (changes.name === '') return 'Work item name is required'
+      const submitted = Object.fromEntries(
+        draftedFields(current).flatMap((field) => {
+          const value = draft.read(field)
+          return value === undefined ? [] : [[field, value]]
+        })
+      )
+      const failure = Object.keys(changes).length ? await onEdit(changes) : null
+      if (!failure && Object.keys(submitted).length) await draft.saved(submitted)
+      return failure
+    })
+    setError(message)
+    return message
   }
-  const setDescription = (description: string): void => {
-    draft.current.description = description
-    setDescriptionValue(description)
-  }
-  const setAssistanceMode = (assistanceMode: boolean): void => {
-    draft.current.assistanceMode = assistanceMode
-    setAssistanceModeValue(assistanceMode)
-  }
-  const queue = useRef<Promise<string | null> | null>(null)
-  const save = (): Promise<string | null> => {
-    const originalName = workItem.externalTask ? workItem.name : draft.current.name
-    const next = {
-      ...draft.current,
-      name: originalName.trim(),
-      description: workItem.externalTask ? workItem.description : draft.current.description
-    }
-    if (
-      !queue.current &&
-      next.name === workItem.name &&
-      next.description === workItem.description &&
-      next.assistanceMode === workItem.assistanceMode
-    ) {
-      setError(null)
-      if (originalName !== next.name) setName(next.name)
-      return Promise.resolve(null)
-    }
-    const result: Promise<string | null> = (queue.current ?? Promise.resolve(null))
-      .then(async () => {
-        if (!next.name) return 'Work item name is required'
-        return onEdit(next)
-      })
-      .then((message) => {
-        setError(message)
-        if (!message && draft.current.name === originalName) setName(next.name)
-        return message
-      })
-      .finally(() => {
-        if (queue.current === result) queue.current = null
-      })
-    queue.current = result
-    return result
-  }
-  useTabGuard('work-item-edit', {
-    dirty:
-      (!workItem.externalTask &&
-        (name !== workItem.name || description !== workItem.description)) ||
-      assistanceMode !== workItem.assistanceMode,
-    save,
-    discard: () => {
-      setName(workItem.name)
-      setDescription(workItem.description)
-      setAssistanceMode(workItem.assistanceMode)
-      setError(null)
-    }
-  })
-  return {
-    name,
-    setName,
-    description,
-    setDescription,
-    assistanceMode,
-    setAssistanceMode,
-    error,
-    save
-  }
+  const discard = useCallback(() => {
+    void draft.discard()
+    setError(null)
+  }, [draft])
+  return { draft, error, save, discard }
 }

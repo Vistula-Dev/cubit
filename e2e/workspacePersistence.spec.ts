@@ -1,4 +1,4 @@
-import { expect } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 import { restoreProjectConversation } from './support/restoreProjectConversation'
 import { app, launchApp, page, test } from './support/app'
 import { createProject, createWorkItem } from './support/steps'
@@ -40,31 +40,106 @@ test('floating windows move drafts, share project changes, restore sessions and 
       .find((window) => window.webContents.getURL().includes('#workspace='))!
       .close()
   )
-  const sessionId = new URL(restored.url()).hash.slice('#workspace='.length)
   await restored.getByRole('button', { name: 'Discard', exact: true }).click()
   await expect.poll(() => app!.windows().length).toBe(1)
-  const savedName = await page.evaluate(async (id) => {
-    const database = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('workspace')
-      request.onsuccess = () => resolve(request.result)
-      request.onerror = () => reject(request.error)
-    })
-    try {
-      return await new Promise<unknown>((resolve, reject) => {
-        const request = database.transaction('session').objectStore('session').get(id)
-        request.onsuccess = () =>
-          resolve(
-            request.result.tabs.find((tab) => tab.content.kind === 'workItem')?.values[
-              'work-item-name'
-            ]
-          )
-        request.onerror = () => reject(request.error)
-      })
-    } finally {
-      database.close()
-    }
-  }, sessionId)
-  expect(savedName).toBe('Floating draft')
+  await page.getByRole('main').getByText('Floating draft', { exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
+    'Floating draft'
+  )
+  await expect(page.getByText('· Unsaved changes', { exact: true })).toHaveCount(0)
+})
+
+function workItemPanes(window: Page): Locator {
+  return window
+    .getByRole('tabpanel')
+    .filter({ has: window.getByRole('region', { name: 'Work item details', exact: true }) })
+}
+
+test('two groups share unsaved edits without moving either reader', async () => {
+  await createWorkItem('Fix login')
+  await page.getByRole('tab', { name: 'Fix login', exact: true }).dblclick()
+  await page
+    .getByRole('textbox', { name: 'Description', exact: true })
+    .fill(Array.from({ length: 60 }, (_, index) => `Step ${index}`).join('\n'))
+  await page.keyboard.press('Control+Backslash')
+  const panes = workItemPanes(page)
+  await expect(panes).toHaveCount(2)
+  const [left, right] = [panes.nth(0), panes.nth(1)]
+  const nameIn = (pane: Locator): Locator =>
+    pane.getByRole('textbox', { name: 'Name', exact: true })
+  const descriptionIn = (pane: Locator): Locator =>
+    pane.getByRole('textbox', { name: 'Description', exact: true })
+  const unsavedIn = (pane: Locator): Locator => pane.getByText('· Unsaved changes', { exact: true })
+  await expect(descriptionIn(right)).toContainText('Step 59')
+
+  await nameIn(left).fill('Fix sign-in')
+  await expect(nameIn(right)).toHaveValue('Fix sign-in')
+  await expect(unsavedIn(left)).toBeVisible()
+  await expect(unsavedIn(right)).toBeVisible()
+
+  await right.hover()
+  await page.mouse.wheel(0, 400)
+  await expect.poll(() => right.evaluate((element) => element.scrollTop)).toBeGreaterThan(100)
+  await descriptionIn(right).getByText('Step 20', { exact: true }).click()
+  await page.keyboard.press('End')
+  const scrolled = await Promise.all(
+    [left, right].map((pane) => pane.evaluate((element) => element.scrollTop))
+  )
+  await page.keyboard.type(' from the right')
+  await expect(descriptionIn(left)).toContainText('Step 20 from the right')
+  await expect(unsavedIn(left)).toBeVisible()
+  expect(
+    await Promise.all([left, right].map((pane) => pane.evaluate((element) => element.scrollTop)))
+  ).toEqual(scrolled)
+  await expect(descriptionIn(right)).toBeFocused()
+
+  await nameIn(left).fill('')
+  await nameIn(left).blur()
+  await expect(left.getByRole('alert')).toContainText('Work item name is required')
+  await expect(unsavedIn(left)).toBeVisible()
+  await expect(unsavedIn(right)).toBeVisible()
+  await nameIn(right).fill('Fix sign-in again')
+  await nameIn(right).blur()
+  await expect(unsavedIn(left)).toHaveCount(0)
+  await expect(unsavedIn(right)).toHaveCount(0)
+  await expect(nameIn(left)).toHaveValue('Fix sign-in again')
+})
+
+test('a floating window and the main window restore one shared draft', async () => {
+  await createWorkItem('Fix login')
+  await page.getByRole('tab', { name: 'Fix login', exact: true }).dblclick()
+  await page.getByRole('tab', { name: 'Fix login', exact: true }).click({ button: 'right' })
+  const opened = app!.waitForEvent('window')
+  await page.getByRole('menuitem', { name: 'Copy into New Window', exact: true }).click()
+  const floating = await opened
+  const expectBothEdits = async (window: Page): Promise<void> => {
+    await expect(window.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
+      'Fix sign-in'
+    )
+    await expect(window.getByRole('textbox', { name: 'Description', exact: true })).toHaveText(
+      'Fix: Expired sessions'
+    )
+    await expect(window.getByText('· Unsaved changes', { exact: true })).toBeVisible()
+  }
+  const description = page.getByRole('textbox', { name: 'Description', exact: true })
+  const floatingDescription = floating.getByRole('textbox', { name: 'Description', exact: true })
+  await description.click()
+  await page.keyboard.type('Expired')
+  await expect(floatingDescription).toHaveText('Expired')
+  // Text added in front of the cursor of the other window must not move that cursor.
+  await floatingDescription.click()
+  await floating.keyboard.press('Home')
+  await floating.keyboard.type('Fix: ')
+  await expect(description).toHaveText('Fix: Expired')
+  await page.keyboard.type(' sessions')
+  await expect(floatingDescription).toHaveText('Fix: Expired sessions')
+  await floating.getByRole('textbox', { name: 'Name', exact: true }).fill('Fix sign-in')
+  await expectBothEdits(page)
+  await expectBothEdits(floating)
+  await app!.close()
+  await launchApp()
+  await expect.poll(() => app!.windows().length).toBe(2)
+  for (const window of app!.windows()) await expectBothEdits(window)
 })
 
 test('floating transfers wait for attachments before moving the conversation draft', async () => {

@@ -22,7 +22,7 @@ export interface ProjectsState {
   deleteProject: (project: Project) => Promise<void>
   deleteWorkItem: (workItem: WorkItem) => Promise<void>
   editProject: (project: Project, draft: ProjectDraft) => Promise<string | null>
-  editWorkItem: (workItem: WorkItem, draft: WorkItemDraft) => Promise<string | null>
+  editWorkItem: (workItem: WorkItem, changes: Partial<WorkItemDraft>) => Promise<string | null>
   moveWorkItem: (
     workItemId: string,
     columnId: KanbanColumnId,
@@ -94,8 +94,8 @@ export function useProjects(): ProjectsState {
       submit({ action: 'edit', projectId: project.id, ...draft }).then(replyError),
     deleteProject: (project) => run({ action: 'delete', projectId: project.id }),
     createWorkItem: (request) => submit(request).then(replyError),
-    editWorkItem: (workItem, draft) =>
-      submit({ action: 'editWorkItem', workItemId: workItem.id, ...draft }).then(replyError),
+    editWorkItem: (workItem, changes) =>
+      submit({ action: 'editWorkItem', workItemId: workItem.id, ...changes }).then(replyError),
     deleteWorkItem: (workItem) => run({ action: 'deleteWorkItem', workItemId: workItem.id }),
     moveWorkItem: async (workItemId, columnId, itemOrder) => {
       const column = kanbanColumns.find(({ id }) => id === columnId)

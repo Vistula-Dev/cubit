@@ -7,9 +7,15 @@ import { ClickUpLinkForm } from '../integrations/clickup/ClickUpLinkForm'
 import { PublicationControls } from '../integrations/taskSources/PublicationControls'
 import { GitHubWorkItemSummary } from '../integrations/github/GitHubWorkItemSummary'
 import { WorkItemContentFields } from '../components/workItems/WorkItemContentFields'
-import { Button, Stack, Text, UnstyledButton } from '@mantine/core'
+import { Button, Group, Stack, Text, UnstyledButton } from '@mantine/core'
 import { DeleteConfirmationControl } from '../components/DeleteConfirmationControl'
-import { WorkItemAssistanceToggle } from '../components/workItems/WorkItemAssistanceToggle'
+import {
+  WorkItemDraftAssistance,
+  WorkItemDraftDescription,
+  WorkItemDraftName,
+  WorkItemDraftNotices,
+  WorkItemUnsavedLabel
+} from '../components/workItems/WorkItemDraftFields'
 import { WorkItemTimeline } from '../components/workItems/WorkItemTimeline'
 import {
   WorkItemConversations,
@@ -39,7 +45,7 @@ interface WorkItemViewProps {
   ideaName?: string
   onClose: (permanent?: boolean) => void
   onDelete: () => void
-  onEdit: (draft: WorkItemDraft) => Promise<string | null>
+  onEdit: (changes: Partial<WorkItemDraft>) => Promise<string | null>
   onOpenConversation: (conversationId: string) => void
   conversationIds: WorkItemConversationIds
   projectName: string
@@ -98,16 +104,7 @@ function WorkItemDetailsFields({
   ideaName?: string
   onOpenIdea: (id: string) => void
 }): React.JSX.Element {
-  const assistance = (
-    <WorkItemAssistanceToggle
-      checked={editor.assistanceMode}
-      disabled={workItem.lifecycleState !== 'draft'}
-      onChange={(assistanceMode) => {
-        editor.setAssistanceMode(assistanceMode)
-        void editor.save()
-      }}
-    />
-  )
+  const assistance = <WorkItemDraftAssistance workItem={workItem} editor={editor} />
   const vendor = workItem.externalTask?.vendor
   if (vendor) {
     const LinkedWorkItem = vendor === 'clickup' ? ClickUpWorkItem : TaskSourceWorkItem
@@ -122,10 +119,10 @@ function WorkItemDetailsFields({
   return (
     <WorkItemContentFields
       workItem={workItem}
-      editor={editor}
+      nameField={<WorkItemDraftName workItem={workItem} editor={editor} />}
+      descriptionField={<WorkItemDraftDescription workItem={workItem} editor={editor} />}
       ideaName={ideaName}
       onOpenIdea={onOpenIdea}
-      onSave={() => void editor.save()}
     >
       {assistance}
       <TaskSourceContext.Provider value="clickup">
@@ -183,7 +180,7 @@ function WorkItemProjectLink({
 }: Pick<WorkItemViewProps, 'projectName' | 'onClose'>): React.JSX.Element {
   return (
     <UnstyledButton
-      className="self-start text-sm !text-foreground-secondary hover:underline"
+      className="min-w-0 truncate text-sm !text-foreground-secondary hover:underline"
       onClick={() => onClose(false)}
       onDoubleClick={() => onClose(true)}
       onKeyDown={(event) => {
@@ -228,7 +225,11 @@ function WorkItemDetails({
   const controls = usePlanningConversation(editor, onOpenConversation)
   return (
     <Stack component="section" aria-label="Work item details" className="min-w-0" gap="lg">
-      <WorkItemProjectLink projectName={projectName} onClose={onClose} />
+      <Group gap="xs" wrap="nowrap">
+        <WorkItemProjectLink projectName={projectName} onClose={onClose} />
+        <WorkItemUnsavedLabel workItem={workItem} editor={editor} />
+      </Group>
+      <WorkItemDraftNotices workItem={workItem} draft={editor.draft} />
       <WorkItemPlanningModal workItemId={workItem.id} controls={controls} />
       <WorkItemDetailsFields
         editor={editor}

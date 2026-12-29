@@ -9,7 +9,11 @@ import {
 } from '@phosphor-icons/react'
 import type { ComponentType, ReactNode } from 'react'
 import { mappedTaskStatus } from '../../../../shared/integrations/taskSources/externalTask'
-import { WorkItemContentFields } from '../../components/workItems/WorkItemContentFields'
+import {
+  WorkItemContentFields,
+  WorkItemDescriptionField
+} from '../../components/workItems/WorkItemContentFields'
+import { WorkItemNameInput } from '../../components/workItems/WorkItemNameInput'
 import type { WorkItem } from '../../models/WorkItem'
 import { TaskNotice } from './TaskSourceNotices'
 import { useTaskSourceEditor, type TaskSourceEditor } from './useTaskSourceEditor'
@@ -148,7 +152,10 @@ function TaskSourceEditorView({
     <>
       <WorkItemContentFields
         workItem={workItem}
-        editor={editor}
+        nameField={<WorkItemNameInput value={editor.name} onChange={editor.setName} />}
+        descriptionField={
+          <WorkItemDescriptionField value={editor.description} onChange={editor.setDescription} />
+        }
         metadata={
           <TaskMetadataFields
             key={`${item.task.id}:${item.task.accountId}:${item.task.listId}`}

@@ -14,11 +14,13 @@ import { registerConversations } from './conversations/registerConversations.ts'
 import { DiagnosticService } from './diagnostics/DiagnosticService.ts'
 import { registerDiagnostics } from './diagnostics/registerDiagnostics.ts'
 import { DraftStore } from './drafts/DraftStore.ts'
-import { registerDrafts } from './drafts/registerDrafts.ts'
+import { LiveDrafts } from './drafts/LiveDrafts.ts'
+import { registerDrafts, registerLiveDrafts } from './drafts/registerDrafts.ts'
 import { registerIdeas } from './ideas/registerIdeas.ts'
 import { registerIntegrations } from './integrations/registerIntegrations.ts'
 import { broadcastSavedState } from './persistence/broadcastSavedState.ts'
 import { PersistenceService } from './persistence/PersistenceService.ts'
+import { persistenceFailure } from './persistence/SavedState.ts'
 import { resetPersistentState } from './persistence/resetPersistentState.ts'
 import { PerformanceTracker } from './performance/PerformanceTracker.ts'
 import { registerPerformance } from './performance/registerPerformance.ts'
@@ -32,7 +34,7 @@ import { SettingsStore } from './settings/SettingsStore.ts'
 import { TerminalService, type TerminalTarget } from './terminal/TerminalService.ts'
 import { TrustedIpc } from './TrustedIpc.ts'
 import { AppUpdater } from './updates/AppUpdater.ts'
-import { reportUnexpectedErrors, userMessage } from './UserFacingError.ts'
+import { reportUnexpectedError, reportUnexpectedErrors, userMessage } from './UserFacingError.ts'
 import { WorkbenchWindows } from './windows/WorkbenchWindows.ts'
 
 app.setName('Cubit')
@@ -103,6 +105,31 @@ async function startDiagnostics(
   return service
 }
 
+/** Live drafts name their saved record and are deleted with it. */
+function createLiveDrafts(
+  drafts: DraftStore,
+  persistence: PersistenceService,
+  ipc: TrustedIpc
+): LiveDrafts {
+  const liveDrafts = new LiveDrafts(
+    drafts,
+    async ({ id }) => {
+      const item = await persistence.loadItem(id)
+      if (!item.ok) throw persistenceFailure(item.error)
+      return item.value?.name ?? null
+    },
+    (draft) => ipc.broadcast('live-drafts:changed', draft)
+  )
+  persistence.onSaved(({ workItems }, previous) => {
+    if (workItems === previous.workItems) return
+    const kept = new Set(workItems.map(({ id }) => id))
+    for (const { id } of previous.workItems)
+      if (!kept.has(id))
+        void liveDrafts.remove({ kind: 'workItem', id }).catch(reportUnexpectedError)
+  })
+  return liveDrafts
+}
+
 async function start(): Promise<void> {
   const performanceTracker = new PerformanceTracker()
   performanceTracker.markStartup('appReady')
@@ -155,6 +182,7 @@ async function start(): Promise<void> {
 
   const settings = new SettingsStore(directory)
   const drafts = new DraftStore(directory)
+  const liveDrafts = createLiveDrafts(drafts, persistence, ipc)
   await settings.load()
   performanceTracker.markStartup('settingsLoaded')
   const runs = new AgentRunSlot(() => settings.snapshot().settings['agents.maxConcurrentRuns'])
@@ -203,7 +231,7 @@ async function start(): Promise<void> {
       await ideas.generation.cancelAll()
       await conversations.flush()
       await persistence.flush()
-      await drafts.flush()
+      await liveDrafts.flush()
     },
     preserveWindows: () => workbenchWindows.preserveForQuit(),
     closeSettings: () => settings.close(),
@@ -219,10 +247,22 @@ async function start(): Promise<void> {
     quit: () => app.quit(),
     installUpdate: () => updater.install()
   })
-  app.on('will-quit', () => settings.close())
+  let draftsWritten = false
+  app.on('will-quit', (event) => {
+    settings.close()
+    if (draftsWritten) return
+    // Closing windows send their last typing, which must reach the disk before the process ends.
+    event.preventDefault()
+    void liveDrafts.flush().finally(() => {
+      draftsWritten = true
+      // Electron ignores a quit requested while it still handles this event.
+      setImmediate(() => app.quit())
+    })
+  })
 
   registerDiagnostics(ipc, diagnostics)
   registerDrafts(ipc, drafts)
+  registerLiveDrafts(ipc, liveDrafts)
   registerPerformance(ipc, performanceTracker)
   registerSettings(ipc, settings, () => lifecycle!.reset())
   registerWorkspaceRequests(ipc, projects, terminals, updater, attention)
