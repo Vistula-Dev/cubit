@@ -140,7 +140,7 @@ test('ClickUp journey connects, previews publication and import, and retains off
   const name = details.getByRole('textbox', { name: 'Name', exact: true })
   await name.fill('Approved offline title')
   await changeFakeClickUp(app!, { offline: true })
-  await details.getByRole('button', { name: 'Upload ClickUp task changes', exact: true }).click()
+  await details.getByRole('button', { name: 'Upload to ClickUp', exact: true }).click()
   await expect(details.getByLabel('Pending ClickUp edit')).toContainText('pending')
   await changeFakeClickUp(app!, {
     offline: false,
@@ -198,7 +198,7 @@ test('ClickUp journey connects, previews publication and import, and retains off
   expect(
     resolved.workItems.find(({ name }) => name === 'Follow-up: Teammate title')?.description
   ).toContain('Do not execute this new remote scope.')
-  await details.getByRole('button', { name: 'Discard ClickUp task changes', exact: true }).click()
+  await details.getByRole('button', { name: 'Discard', exact: true }).click()
   const unlink = details
     .getByLabel('ClickUp task controls')
     .getByRole('button', { name: 'Unlink ClickUp task', exact: true })
@@ -257,12 +257,32 @@ async function openImportedTask(): Promise<
   const details = page.getByRole('region', { name: 'Work item details', exact: true })
   const name = details.getByRole('textbox', { name: 'Name', exact: true })
   const description = details.getByRole('textbox', { name: 'Description', exact: true })
-  const upload = details.getByRole('button', { name: 'Upload ClickUp task changes', exact: true })
-  const discard = details.getByRole('button', { name: 'Discard ClickUp task changes', exact: true })
+  const upload = details.getByRole('button', { name: 'Upload to ClickUp', exact: true })
+  const discard = details.getByRole('button', { name: 'Discard', exact: true })
   const status = details.getByRole('combobox', { name: 'ClickUp status', exact: true })
   await expect(status).toBeEnabled()
   return { details, name, description, upload, discard, status }
 }
+
+test('ClickUp uploads a title and date together and preserves other fields', async () => {
+  const { details, name, upload } = await openImportedTask()
+  await name.fill('Scheduled task')
+  const date = details.locator('input[type=date]')
+  await date.fill('2026-11-12')
+  await date.press('Tab')
+  await expect(details.getByText('Draft for ClickUp \u00b7 Title, Due date')).toBeVisible()
+  expect((await remoteTask()).due_date).toBeUndefined()
+  expect((await remoteTask()).name).toBe('Imported task')
+  await changeFakeClickUp(app!, { status: 'done' }, 'incoming1')
+  await upload.press('Enter')
+  await expect(upload).toHaveCount(0)
+  await expect(date).toBeFocused()
+  expect(await remoteTask()).toMatchObject({
+    name: 'Scheduled task',
+    due_date: String(new Date('2026-11-12T04:00:00').getTime()),
+    status: { status: 'done' }
+  })
+})
 
 test('ClickUp editors share local fields and upload only reviewed changes', async () => {
   const { details, name, description, upload, discard, status } = await openImportedTask()
@@ -277,8 +297,8 @@ test('ClickUp editors share local fields and upload only reviewed changes', asyn
     'href',
     'https://app.clickup.com/t/incoming1'
   )
-  await expect(upload).toBeDisabled()
-  await expect(discard).toBeDisabled()
+  await expect(upload).toHaveCount(0)
+  await expect(discard).toHaveCount(0)
   await expect(status).toHaveValue('Open')
   const freshness = details.getByLabel('ClickUp task controls').getByRole('status')
   await expect(freshness).toHaveText(/^ClickUp: stale · Last refreshed: /)
@@ -322,11 +342,13 @@ test('ClickUp editors share local fields and upload only reviewed changes', asyn
   await name.fill('Uploaded title')
   await description.fill('Uploaded description')
   await upload.click()
-  await expect(upload).toBeDisabled()
+  await expect(upload).toHaveCount(0)
   await expect.poll(async () => (await savedItem()).name).toBe('Uploaded title')
   const uploaded = await remoteTask()
   expect(uploaded.name).toBe('Uploaded title')
   expect(uploaded.markdown_description!.trim()).toBe('Uploaded description')
+  // Start the metadata edits in a fresh ClickUp request window.
+  await shiftMainClock(2)
   await status.click()
   await page.getByRole('option', { name: 'Building', exact: true }).click()
   await status.blur()
@@ -348,7 +370,15 @@ test('ClickUp editors share local fields and upload only reviewed changes', asyn
   expect(beforeUpload.due_date).toBeUndefined()
   expect(beforeUpload.assignees.map(({ id }) => id)).toEqual([7])
   expect(beforeUpload.priority?.priority).toBe('high')
-  await upload.click()
+  await details.getByRole('button', { name: 'View changes' }).press('Enter')
+  const review = details.getByRole('region', { name: 'ClickUp changes' })
+  await expect(review).toContainText('Before: Alex')
+  await expect(review).toContainText('After: Alex, Pat')
+  await expect(review.getByRole('img', { name: 'Account', exact: true })).toBeVisible()
+  await expect(review).toContainText('Visible to everyone with access to Team delivery')
+  await review.getByRole('button', { name: 'Upload to ClickUp' }).press('Enter')
+  await expect(priority).toBeFocused()
+  await expect(details.getByText('Uploaded to ClickUp', { exact: true })).toHaveCount(1)
   await expect.poll(async () => (await remoteTask()).status.status).toBe('building')
   await expect(status).toHaveValue('Building')
   const uploadedMetadata = await remoteTask()
@@ -368,7 +398,7 @@ test('ClickUp editors share local fields and upload only reviewed changes', asyn
   await expect(status).toHaveValue('Building')
   await expect(details.getByRole('button', { name: 'Assignees', exact: true })).toContainText('Pat')
   await expect(name).toHaveValue('Uploaded title')
-  await expect(upload).toBeDisabled()
+  await expect(upload).toHaveCount(0)
   await expect(details.getByRole('button', { name: 'Save metadata', exact: true })).toHaveCount(0)
   await expect(details.getByText(/Last successful refresh:/)).toHaveCount(0)
 })
@@ -429,12 +459,12 @@ test('ClickUp drafts survive a failed upload on closing and follow a mapped stag
     if (!moved.ok) throw new Error(moved.error)
   })
   await expect(status).toBeDisabled()
-  await expect(upload).toBeDisabled()
+  await expect(upload).toHaveCount(0)
   await details.getByRole('img', { name: 'ClickUp status', exact: true }).hover()
   await expect(page.getByRole('tooltip', { name: /controlled by the mapping/ })).toBeVisible()
   await name.fill('Mapped content edit')
   await upload.click()
-  await expect(upload).toBeDisabled()
+  await expect(upload).toHaveCount(0)
   await expect.poll(async () => (await remoteTask()).name).toBe('Mapped content edit')
   // ClickUp learns the mapped status on the next refresh.
   expect((await remoteTask()).status.status).toBe('open')
@@ -735,7 +765,15 @@ test('GitHub Issues journey connects upstream, browses and imports reviewed work
   await expect(details.getByRole('combobox', { name: 'Priority', exact: true })).toHaveCount(0)
   await expect(details.locator('input[type="date"]')).toHaveCount(0)
   await details.getByRole('textbox', { name: 'Name', exact: true }).fill('Reviewed GitHub title')
-  await details.getByRole('button', { name: 'Upload GitHub Issue changes', exact: true }).click()
+  await expect(details.getByText('Draft for GitHub \u00b7 Title')).toBeVisible()
+  await details.getByRole('button', { name: 'View changes' }).press('Enter')
+  const review = details.getByRole('region', { name: 'GitHub changes' })
+  await expect(review).toContainText('Before: Incoming GitHub work')
+  await expect(review).toContainText('After: Reviewed GitHub title')
+  await expect(review).toContainText('team/upstream')
+  await review.getByRole('button', { name: 'Upload to GitHub' }).press('Enter')
+  await expect(details.getByRole('textbox', { name: 'Name', exact: true })).toBeFocused()
+  await expect(review).toHaveCount(0)
   await expect(details.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
     'Reviewed GitHub title'
   )

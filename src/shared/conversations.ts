@@ -155,6 +155,25 @@ export const conversationTurnSchema = conversationTurnRecordSchema
   .strict()
 export type ConversationTurn = z.infer<typeof conversationTurnSchema>
 
+export const conversationEarlierAttemptRecordSchema = z
+  .object({
+    id,
+    createdAt: timestamp,
+    afterTurnId: id.nullable(),
+    turns: z.array(conversationTurnRecordSchema).min(1).max(10_000)
+  })
+  .strict()
+export type ConversationEarlierAttemptRecord = z.infer<
+  typeof conversationEarlierAttemptRecordSchema
+>
+
+export const conversationEarlierAttemptSchema = conversationEarlierAttemptRecordSchema
+  .extend({
+    turns: z.array(conversationTurnSchema).min(1).max(10_000)
+  })
+  .strict()
+export type ConversationEarlierAttempt = z.infer<typeof conversationEarlierAttemptSchema>
+
 export function isConversationTurnActive(turn?: Pick<ConversationTurn, 'status'>): boolean {
   return turn?.status === 'starting' || turn?.status === 'active'
 }
@@ -165,7 +184,11 @@ export function conversationTitleFromPrompt(value: string): string {
 }
 
 export const conversationProviderStateSchema = z
-  .object({ threadId: z.string().max(200).nullable(), turnId: z.string().max(200).nullable() })
+  .object({
+    threadId: z.string().max(200).nullable(),
+    turnId: z.string().max(200).nullable(),
+    replayHistory: z.boolean().optional()
+  })
   .strict()
 export type ConversationProviderState = z.infer<typeof conversationProviderStateSchema>
 
@@ -180,6 +203,7 @@ export const conversationRecordSchema = z
     title: z.string().min(1).max(200),
     titleIsCustom: z.boolean(),
     turns: z.array(conversationTurnRecordSchema).max(10_000),
+    earlierAttempts: z.array(conversationEarlierAttemptRecordSchema).max(1_000).default([]),
     selectedTurnId: id.nullable(),
     status: z.enum(['idle', 'starting', 'active', 'completed', 'interrupted', 'failed']),
     error: z.string().max(300).nullable(),
@@ -196,6 +220,7 @@ export type ConversationRecord = z.infer<typeof conversationRecordSchema>
 export const conversationSchema = conversationRecordSchema
   .extend({
     turns: z.array(conversationTurnSchema).max(10_000),
+    earlierAttempts: z.array(conversationEarlierAttemptSchema).max(1_000).default([]),
     streamRevision: z.number().int().nonnegative().optional(),
     implementationRun: runSchema.nullable().optional(),
     reviewRun: runSchema.nullable().optional(),
@@ -423,7 +448,8 @@ const conversationReplies = {
       matches: z.array(
         z.object({
           id,
-          snippet: z.array(z.object({ text: z.string(), highlighted: z.boolean() })).optional()
+          snippet: z.array(z.object({ text: z.string(), highlighted: z.boolean() })).optional(),
+          earlierAttempt: z.boolean().optional()
         })
       )
     },

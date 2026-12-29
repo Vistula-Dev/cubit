@@ -1,15 +1,54 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   minimumNavigationWidth,
+  minimumSupportWidth,
+  minimumTerminalHeight,
+  sidebarSpace,
   type WorkbenchPanel,
   type WorkbenchPanels
 } from './useWorkbenchPanels'
 
-const minimumSupportWidth = 160
-const minimumTerminalHeight = 120
+interface PanelDrag {
+  element: HTMLDivElement
+  id: number
+}
+
+function usePanelDrag(onCancel: () => void): {
+  drag: PanelDrag | null
+  setDrag: (drag: PanelDrag) => void
+  latestRef: React.RefObject<{ x: number; y: number } | null>
+  cancel: () => void
+} {
+  const [drag, setDrag] = useState<PanelDrag | null>(null)
+  const latestRef = useRef<{ x: number; y: number } | null>(null)
+  const cancel = (): void => {
+    latestRef.current = null
+    if (drag?.element.hasPointerCapture(drag.id)) drag.element.releasePointerCapture(drag.id)
+    setDrag(null)
+    onCancel()
+  }
+  useEffect(() => {
+    if (!drag) return
+    const escape = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      cancel()
+    }
+    window.addEventListener('keydown', escape, true)
+    window.addEventListener('blur', cancel)
+    return () => {
+      window.removeEventListener('keydown', escape, true)
+      window.removeEventListener('blur', cancel)
+    }
+  })
+  return { drag, setDrag, latestRef, cancel }
+}
 
 function ResizeHandle({
   label,
+  side,
+  onReset,
   onResize,
   onPreview,
   onCancel,
@@ -18,6 +57,8 @@ function ResizeHandle({
   value,
   style
 }: {
+  side: PanelResizeHandleProps['side']
+  onReset: () => void
   label: string
   onResize: (x: number, y: number) => void
   onPreview: (x: number, y: number) => void
@@ -27,13 +68,13 @@ function ResizeHandle({
   value: number
   style: React.CSSProperties
 }): React.JSX.Element {
-  const latest = useRef<{ x: number; y: number } | null>(null)
+  const { drag, setDrag, latestRef, cancel } = usePanelDrag(onCancel)
   return (
     <div
       aria-label={label}
       aria-orientation={vertical ? 'vertical' : 'horizontal'}
       aria-valuenow={value}
-      className={`absolute z-10 touch-none hover:bg-foreground-secondary/40 ${vertical ? 'w-2 cursor-col-resize' : 'h-2 cursor-row-resize'}`}
+      className={`absolute z-10 touch-none hover:bg-foreground-secondary/40 focus-visible:bg-foreground-secondary/60 ${vertical ? 'w-2 cursor-col-resize' : 'h-2 cursor-row-resize'}`}
       onKeyDown={(event) => {
         const step = vertical
           ? event.key === 'ArrowRight'
@@ -50,35 +91,47 @@ function ResizeHandle({
         event.preventDefault()
         onStep(step)
       }}
+      onDoubleClick={onReset}
       onPointerDown={(event) => {
+        if (event.button !== 0 || !event.isPrimary) return
+        setDrag({ element: event.currentTarget, id: event.pointerId })
         event.currentTarget.setPointerCapture(event.pointerId)
         event.preventDefault()
       }}
       onPointerMove={(event) => {
         if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-          latest.current = { x: event.clientX, y: event.clientY }
+          latestRef.current = { x: event.clientX, y: event.clientY }
           onPreview(event.clientX, event.clientY)
         }
       }}
-      onPointerUp={() => {
-        if (latest.current) onResize(latest.current.x, latest.current.y)
-        latest.current = null
-        onCancel()
+      onPointerUp={(event) => {
+        if (drag?.id !== event.pointerId) return
+        if (latestRef.current) onResize(latestRef.current.x, latestRef.current.y)
+        cancel()
       }}
-      onPointerCancel={() => {
-        latest.current = null
-        onCancel()
+      onPointerCancel={cancel}
+      onLostPointerCapture={() => {
+        if (drag) cancel()
       }}
       role="separator"
       style={style}
       tabIndex={0}
-    />
+    >
+      {drag && !value && (
+        <span
+          className="pointer-events-none absolute whitespace-nowrap rounded bg-foreground px-2 py-1 text-sm text-background"
+          style={vertical ? { [side]: 12, top: '50%' } : { bottom: 12, left: '50%' }}
+        >
+          Release to hide
+        </span>
+      )}
+    </div>
   )
 }
 
 interface PanelResizeHandleProps {
   side: 'left' | 'right' | 'bottom'
-  panel: Pick<WorkbenchPanel, 'open' | 'setOpen' | 'size' | 'setSize'>
+  panel: Pick<WorkbenchPanel, 'defaultSize' | 'open' | 'setOpen' | 'size' | 'setSize'>
   minimumSize: number
   otherWidth: number
   layout: React.RefObject<HTMLDivElement | null>
@@ -89,7 +142,7 @@ interface PanelResizeHandleProps {
 
 function PanelResizeHandle({
   side,
-  panel: { open, setOpen, size, setSize },
+  panel: { defaultSize, open, setOpen, size, setSize },
   minimumSize,
   otherWidth,
   layout,
@@ -100,8 +153,8 @@ function PanelResizeHandle({
   const dimensions = (value: number): { open: boolean; size: number } => {
     const available =
       side === 'bottom'
-        ? (layout.current?.clientHeight ?? 800) - 8
-        : (layout.current?.clientWidth ?? 1200) - otherWidth - 320
+        ? (layout.current?.clientHeight ?? 800) - 12
+        : sidebarSpace(layout.current?.clientWidth ?? 1200, otherWidth ? 2 : 1) - otherWidth
     return {
       open: value >= minimumSize / 2,
       size: Math.min(Math.max(value, minimumSize), Math.max(minimumSize, available))
@@ -124,6 +177,11 @@ function PanelResizeHandle({
   }
   return (
     <ResizeHandle
+      side={side}
+      onReset={() => {
+        setOpen(true)
+        setSize(defaultSize)
+      }}
       label={side === 'bottom' ? 'Resize terminal panel' : `Resize ${side} side bar`}
       onResize={(x, y) => resize(distance(x, y))}
       onPreview={(x, y) => {
@@ -133,7 +191,8 @@ function PanelResizeHandle({
       onCancel={onCancel}
       onStep={(step) => {
         const change = side === 'left' ? step : -step
-        resize(open ? size + change : change > 0 ? minimumSize : 0)
+        if (open) resize(size + change)
+        else if (change > 0) setOpen(true)
       }}
       style={{ ...style, [side]: open ? size + 2 : 2 }}
       value={open ? size : 0}
@@ -155,14 +214,6 @@ function TerminalResizeHandle({
   onPreview,
   onCancel
 }: PanelResizeHandlesProps): React.JSX.Element {
-  const [layoutHeight, setLayoutHeight] = useState(800)
-  useEffect(() => {
-    const element = layout.current
-    if (!element) return
-    const observer = new ResizeObserver(() => setLayoutHeight(element.clientHeight))
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [layout])
   const setHeight = (height: number): void => {
     const maximized = height >= (layout.current?.clientHeight ?? 800) - 40
     terminal.setMaximized(maximized)
@@ -176,9 +227,7 @@ function TerminalResizeHandle({
       minimumSize={minimumTerminalHeight}
       otherWidth={0}
       panel={{
-        open: terminal.open,
-        setOpen: terminal.setOpen,
-        size: terminal.open && terminal.maximized ? layoutHeight - 8 : terminal.size,
+        ...terminal,
         setSize: setHeight
       }}
       side="bottom"

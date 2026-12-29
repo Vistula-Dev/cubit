@@ -23,6 +23,7 @@ import {
   type Workbench
 } from './app/useWorkbench'
 import { useEntityCommands } from './app/useEntityCommands'
+import { useReportWindowViews } from './app/useWindowList'
 import { useTabCommands } from './components/workbench/useTabCommands'
 import { useWorkbenchTabKeyboard } from './components/workbench/useWorkbenchTabKeyboard'
 import { WorkbenchLayout } from './app/WorkbenchLayout'
@@ -206,6 +207,7 @@ export default function App(): React.JSX.Element {
   useWorkbenchTabKeyboard(tabs)
   useTabCommands(tabs)
   useEntityCommands(workbench, openNewProject)
+  useReportWindowViews(workbench)
   const latest = useRef({ conversations, tabs })
   useLayoutEffect(() => {
     latest.current = { conversations, tabs }

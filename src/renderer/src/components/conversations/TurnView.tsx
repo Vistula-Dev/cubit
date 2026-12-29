@@ -220,11 +220,11 @@ function CompletedTurnActivity({
   onOpenDiff
 }: {
   turn: ConversationTurn
-  owner: ActivityOwner
+  owner?: ActivityOwner
   requestedId?: string
   activities: ConversationTurn['activities']
   elapsedLabel: string
-  onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
+  onPermission?: (activityId: string, decision: PermissionDecision) => Promise<void>
   onOpenDiff: (diff: string, file?: string) => void
 }): React.JSX.Element {
   const [expanded, setExpanded] = useState(false)
@@ -264,14 +264,16 @@ function TurnActivity({
   active,
   startedAt,
   onPermission,
-  onOpenDiff
+  onOpenDiff,
+  readOnly = false
 }: {
   turn: ConversationTurn
   conversationId: string
   active: boolean
   startedAt: string
-  onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
+  onPermission?: (activityId: string, decision: PermissionDecision) => Promise<void>
   onOpenDiff: (diff: string, file?: string) => void
+  readOnly?: boolean
 }): React.JSX.Element {
   const activities = turn.activities
     .filter(({ type }) => type !== 'reasoning')
@@ -289,7 +291,7 @@ function TurnActivity({
   const section = usePlaceTarget<HTMLDivElement>({
     kind: 'activity',
     ...owner,
-    activityId: hiddenId ?? ''
+    activityId: readOnly ? '' : (hiddenId ?? '')
   })
   if (!active) {
     const { label } = formatElapsed(startedAt, Date.parse(turn.updatedAt))
@@ -298,11 +300,11 @@ function TurnActivity({
         <CompletedTurnActivity
           turn={turn}
           activities={shown}
-          owner={owner}
-          requestedId={requestedId}
+          owner={readOnly ? undefined : owner}
+          requestedId={readOnly ? undefined : requestedId}
           elapsedLabel={label}
           onOpenDiff={onOpenDiff}
-          onPermission={onPermission}
+          onPermission={readOnly ? undefined : onPermission}
         />
       </div>
     )
@@ -401,10 +403,12 @@ function TurnResponse({
 function useMessageTarget(
   conversationId: string,
   turn: ConversationTurn,
-  role: 'user' | 'assistant'
+  role: 'user' | 'assistant',
+  enabled = true
 ): RefObject<HTMLDivElement | null> {
   const place = usePlaceRequest(
     (place) =>
+      enabled &&
       place.kind === 'message' &&
       place.conversationId === conversationId &&
       place.turnId === turn.id &&
@@ -414,7 +418,7 @@ function useMessageTarget(
     kind: 'message',
     conversationId,
     turnId: turn.id,
-    messageId: place?.kind === 'message' ? place.messageId : ''
+    messageId: enabled && place?.kind === 'message' ? place.messageId : ''
   })
 }
 
@@ -429,10 +433,11 @@ export const TurnView = memo(function TurnView({
   hasWorkItem,
   conversationId,
   streamRevision,
-  onSaveFinding
+  onSaveFinding,
+  readOnly = false
 }: {
   onSaveFinding?: (turn: ConversationTurn) => void
-  onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
+  onPermission?: (activityId: string, decision: PermissionDecision) => Promise<void>
   onOpenDiff: (diff: string, file?: string) => void
   /** Missing until the attachments are saved with the Turn. */
   onOpenAttachment?: (turnId: string, index: number, name: string) => void
@@ -443,10 +448,11 @@ export const TurnView = memo(function TurnView({
   streamRevision: number
   purpose?: Conversation['purpose']
   hasWorkItem: boolean
+  readOnly?: boolean
 }): React.JSX.Element {
   const active = isConversationTurnActive(turn)
-  const prompt = useMessageTarget(conversationId, turn, 'user')
-  const response = useMessageTarget(conversationId, turn, 'assistant')
+  const prompt = useMessageTarget(conversationId, turn, 'user', !readOnly)
+  const response = useMessageTarget(conversationId, turn, 'assistant', !readOnly)
   const userMessage = turn.messages.find(({ role }) => role === 'user')
   const contextChips = userMessage?.context ?? []
   const startedAt = (turn.status === 'starting' && sentAt) || turn.createdAt
@@ -497,17 +503,18 @@ export const TurnView = memo(function TurnView({
           active={active}
           startedAt={startedAt}
           onOpenDiff={onOpenDiff}
-          onPermission={onPermission}
+          onPermission={readOnly ? undefined : onPermission}
+          readOnly={readOnly}
           turn={turn}
           conversationId={conversationId}
         />
         <TurnResponse
-          onSaveFinding={onSaveFinding}
+          onSaveFinding={readOnly ? undefined : onSaveFinding}
           turn={turn}
           purpose={purpose}
           hasWorkItem={hasWorkItem}
           conversationId={conversationId}
-          streamRevision={streamRevision}
+          streamRevision={readOnly ? 0 : streamRevision}
           onOpenDiff={onOpenDiff}
         />
       </div>

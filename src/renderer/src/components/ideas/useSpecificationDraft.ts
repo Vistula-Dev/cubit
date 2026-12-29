@@ -6,12 +6,13 @@ import type {
   SpecificationContent,
   SpecificationRevision
 } from '../../../../shared/ideas/ideas'
+import { projectStore } from '../workbench/entityStores'
 import {
   specificationHasChanges,
   specificationTextChanged
 } from '../../../../shared/ideas/specificationChanges'
 import { useTabGuard } from '../workbench/tabContext'
-import { readSpecification } from './ideaForms'
+import { discardedRevisionNote, readSpecification, specificationChanges } from './ideaForms'
 import type { IdeaState } from './useIdeas'
 import {
   useSpecificationGeneration,
@@ -133,6 +134,19 @@ export function useSpecificationDraft({
       : dirty
         ? 'Save or discard the specification draft before opening a floating window.'
         : undefined,
+    describe: () => ({
+      id: `specification:${idea.id}`,
+      name: idea.title,
+      type: 'Specification',
+      project: projectStore.get(idea.projectId ?? '')?.name,
+      changes:
+        pending || !form.current
+          ? []
+          : specificationChanges(readSpecification(form.current, idea), idea, revision),
+      discardNote: pending
+        ? 'A draft is still being generated. Discarding drops it.'
+        : discardedRevisionNote('specification revision', idea.revisions.at(-1)?.number)
+    }),
     save,
     discard: () => {
       setDirty(false)
