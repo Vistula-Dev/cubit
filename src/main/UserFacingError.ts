@@ -1,6 +1,9 @@
 /** An error whose message was written for the user. Any other error is replaced in replies. */
 export class UserFacingError extends Error {}
 
+/** Names every working Run, so it is never shortened. It is answered but never saved. */
+export class RunLimitError extends UserFacingError {}
+
 /** Each error counts once, however many times it is rethrown and answered. */
 const reported = new WeakSet<object>()
 
@@ -27,8 +30,12 @@ export function reportUnexpectedError(error: unknown): void {
   report(error)
 }
 
-/** The message to show for an error, at most 300 characters long. Reports unexpected errors. */
+/**
+ * The message to show for an error, at most 300 characters long unless it names the Runs at the
+ * limit. Reports unexpected errors.
+ */
 export function userMessage(error: unknown, fallback: string): string {
   reportUnexpectedError(error)
+  if (error instanceof RunLimitError) return error.message
   return (error instanceof UserFacingError ? error.message : fallback).slice(0, 300)
 }

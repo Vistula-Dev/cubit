@@ -68,12 +68,14 @@ function WorkItemImportModals({
 }): React.JSX.Element {
   return (
     <>
-      <ClickUpImportModal
-        projectId={projectId}
-        controls={clickup}
-        opened={source === 'clickup'}
-        onClose={onClose}
-      />
+      <TaskSourceContext.Provider value="clickup">
+        <ClickUpImportModal
+          projectId={projectId}
+          controls={clickup}
+          opened={source === 'clickup'}
+          onClose={onClose}
+        />
+      </TaskSourceContext.Provider>
       <TaskSourceContext.Provider value="github">
         <IssueBrowserModal projectId={projectId} opened={source === 'github'} onClose={onClose} />
       </TaskSourceContext.Provider>

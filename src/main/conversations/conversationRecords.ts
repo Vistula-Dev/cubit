@@ -9,25 +9,41 @@ export function isPlanningConversation({ purpose }: Pick<ConversationRecord, 'pu
   return purpose !== 'implementation' && purpose !== 'review'
 }
 
-/** Marks an active Turn interrupted and holds any waiting queued messages after a restart. */
+/**
+ * Marks a Turn that was still running in the saved state as interrupted, and holds any waiting
+ * queued messages after a restart. Quitting saves how each Turn ended, so only an unexpected end
+ * of the application leaves an active Turn.
+ */
 export function recoverRecord(record: ConversationRecord): ConversationRecord {
   const turn = record.turns.at(-1)
   const activeTurn = Boolean(turn && isConversationTurnActive(turn))
   const hasUnheldQueue = record.queuedMessages.some((message) => message.holdReason === null)
   if (!activeTurn && !hasUnheldQueue) return record
   const updatedAt = new Date().toISOString()
-  const error = 'Conversation Turn interrupted by application restart.'
+  // Discussions, which have no Project, and Planning never write files.
+  const readOnly =
+    record.projectId === null || (record.workItemId !== null && isPlanningConversation(record))
   return {
     ...record,
     ...(activeTurn && turn
       ? {
           turns: record.turns.map((candidate) =>
             candidate.id === turn.id
-              ? { ...candidate, status: 'interrupted' as const, error, updatedAt }
+              ? {
+                  ...candidate,
+                  status: 'interrupted' as const,
+                  endedBy: 'crash' as const,
+                  ...(readOnly ? { diff: '' } : {}),
+                  activities: candidate.activities.map((activity) =>
+                    activity.status === 'pending'
+                      ? { ...activity, status: 'expired' as const, updatedAt }
+                      : activity
+                  ),
+                  updatedAt
+                }
               : candidate
           ),
-          status: 'interrupted' as const,
-          error
+          status: 'interrupted' as const
         }
       : {}),
     ...(hasUnheldQueue
@@ -87,7 +103,8 @@ export function toRecord(conversation: Conversation): ConversationRecord {
       ...(turn.implementationPlan ? { implementationPlan: turn.implementationPlan } : {}),
       ...(turn.method ? { method: turn.method } : {}),
       ...(turn.executionInput ? { executionInput: turn.executionInput } : {}),
-      ...(turn.diff ? { diff: turn.diff } : {}),
+      ...(turn.endedBy ? { endedBy: turn.endedBy } : {}),
+      ...(turn.diff !== undefined ? { diff: turn.diff } : {}),
       createdAt: turn.createdAt,
       updatedAt: turn.updatedAt
     }))

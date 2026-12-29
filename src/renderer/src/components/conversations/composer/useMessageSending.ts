@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import type { ConversationPermission } from '../../../../../shared/conversations'
-import { convertHtmlToMarkdown } from '../../../utils/convertHtmlToMarkdown'
+import { convertComposerHtml } from '../../../utils/convertHtmlToMarkdown'
 import { useTabGuard } from '../../workbench/tabContext'
 import type { ReportError, SendMessage } from '../useConversation'
 import type { MessageAttachments } from './useMessageAttachments'
@@ -60,8 +60,8 @@ export function useMessageSending({
     inFlight.current = true
     setSending(true)
     return await (async () => {
-      const prompt = await convertHtmlToMarkdown(draft.getHtml())
-      if (!prompt.trim() && !files.ready.length) return
+      const { markdown: prompt, context } = await convertComposerHtml(draft.getHtml())
+      if (!prompt.trim() && !files.ready.length && !context.length) return
       if (unowned && unowned !== confirmedBranch) return setConfirming(unowned)
       const attachments = files.ready
       const restore = draft.take()
@@ -70,13 +70,14 @@ export function useMessageSending({
         permission,
         branch: git?.branch ?? undefined,
         confirmUnownedBranch: !!unowned,
-        attachments
+        attachments,
+        ...(context.length ? { context } : {})
       })
       if (failure) restore()
       else draft.focus()
     })()
-      .catch(() => {
-        onError('Message could not be sent.')
+      .catch((cause) => {
+        onError(cause instanceof Error ? cause.message : 'Message could not be sent.')
       })
       .finally(() => {
         inFlight.current = false

@@ -215,6 +215,8 @@ async function createHarness(options?: { maxConcurrentRuns?: number }): Promise<
       },
       claimRun: (runId) => runs.claim(runId),
       releaseRun: (runId) => runs.release(runId),
+      describeRun: (runId, read) => runs.describe(runId, read),
+      activeWorkChanged: () => undefined,
       emit: (event) => events.push(event),
       emitStream: () => {},
       emitSkills: () => {}

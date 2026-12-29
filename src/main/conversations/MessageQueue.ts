@@ -9,9 +9,13 @@ import {
   type QueuedMessage,
   type QueuedMessageHoldReason
 } from '../../shared/conversations.ts'
-import { RunCapacityError } from '../AgentRunSlot.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
-import { UserFacingError, reportUnexpectedError, userMessage } from '../UserFacingError.ts'
+import {
+  RunLimitError,
+  UserFacingError,
+  reportUnexpectedError,
+  userMessage
+} from '../UserFacingError.ts'
 import type { ConversationSessions } from './ConversationSessions.ts'
 import type { RuntimeConversation } from './RuntimeConversation.ts'
 
@@ -93,6 +97,7 @@ export class MessageQueue {
       checkout: prepared.checkout,
       holdReason: null,
       holdDetail: null,
+      ...(request.context?.length ? { context: request.context } : {}),
       createdAt: new Date().toISOString()
     }
     if (attachments.length) {
@@ -239,10 +244,10 @@ export class MessageQueue {
             .deleteTurnAttachments(session.id, taken.id)
             .catch(reportUnexpectedError)
           await session.holdQueuedMessages('failed', queueHoldMessages.failed)
-        } else if (error instanceof RunCapacityError) {
+        } else if (error instanceof RunLimitError) {
           await session.restoreQueuedMessage(taken, {
             reason: 'runCapacity',
-            detail: queueHoldMessages.runCapacity
+            detail: userMessage(error, queueHoldMessages.runCapacity).slice(0, 300)
           })
         } else {
           await session.restoreQueuedMessage(taken, {

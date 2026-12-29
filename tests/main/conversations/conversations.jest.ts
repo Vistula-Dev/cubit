@@ -1167,8 +1167,8 @@ describe('public Conversation contract', () => {
         conversation: {
           provider: { threadId: 'provider-thread', turnId: 'provider-turn-1' },
           status: 'interrupted',
-          error: 'Conversation Turn interrupted by application restart.',
-          turns: [{ status: 'interrupted' }]
+          error: null,
+          turns: [{ status: 'interrupted', endedBy: 'crash' }]
         }
       })
 

@@ -63,7 +63,7 @@ export class ConversationTurns {
     request: SendRequest,
     enqueue?: (session: RuntimeConversation, request: SendRequest) => Promise<OpenConversationReply>
   ): Promise<OpenConversationReply> {
-    const { sessions, diffs } = this.context
+    const { sessions, diffs, savedVersions } = this.context
     const session =
       'conversationId' in request
         ? sessions.require(request.conversationId)
@@ -85,6 +85,7 @@ export class ConversationTurns {
       async () => {
         await diffs.settled(session.id)
         const conversation = session.projection()
+        if (conversation.workItemId) await savedVersions.settled(conversation.workItemId)
         if (conversation.sourceIdeaId)
           throw new SkillMethodError(
             'Generation method history is read-only. Continue the original Idea Conversation.'
@@ -336,7 +337,7 @@ export class ConversationTurns {
     message: QueuedMessage,
     attachments: ConversationAttachment[]
   ): Promise<void> {
-    const { sessions, diffs } = this.context
+    const { sessions, diffs, savedVersions } = this.context
     const request: SendRequest = {
       action: 'send',
       conversationId: session.id,
@@ -344,7 +345,8 @@ export class ConversationTurns {
       permission: message.permission,
       ...(message.branch ? { branch: message.branch } : {}),
       confirmUnownedBranch: message.confirmUnownedBranch,
-      ...(attachments.length ? { attachments } : {})
+      ...(attachments.length ? { attachments } : {}),
+      ...(message.context?.length ? { context: message.context } : {})
     }
     await sessions.change(
       session.id,
@@ -352,6 +354,7 @@ export class ConversationTurns {
       async () => {
         await diffs.settled(session.id)
         const conversation = session.projection()
+        if (conversation.workItemId) await savedVersions.settled(conversation.workItemId)
         if (conversation.sourceIdeaId)
           throw new SkillMethodError(
             'Generation method history is read-only. Continue the original Idea Conversation.'
@@ -467,13 +470,18 @@ export class ConversationTurns {
         planningIsAbsurd:
           !!item &&
           latestTimelineEntry(item.timeline, 'planning_started')?.payload.difficulty === 'absurd',
+        context: request.context,
         attachments: request.attachments,
         attachmentPolicy,
         saveAttachments: (turnId, attachments) =>
           dependencies.persistence.saveAttachments(session.id, turnId, attachments)
       }
       if (subject.kind === 'run')
-        await runs.continue(session, subject.item.id, subject.run, () => session.send(turn))
+        await runs.continue(session, subject.item.id, subject.run, () => {
+          const { id, profile } = subject.run
+          runs.describe(id, () => session.work('implementing', profile.target.providerId))
+          return session.send(turn)
+        })
       else await session.send(turn)
       diffs.track(session, cwd, before, discard)
     } catch (error) {

@@ -505,7 +505,7 @@ test('does not offer a pending permission request from before an application res
     registry.addSource(permissionEntries(conversations))
     await registry.flush()
 
-    // Even though recoverRecord leaves the pending activity unchanged, restart offers 0 entries.
+    // Nobody can answer the request any more.
     const readBack = await conversations.request({
       action: 'read',
       conversationId: persistedConversation.id
@@ -513,7 +513,7 @@ test('does not offer a pending permission request from before an application res
     assert.equal(readBack.ok, true)
     if (readBack.ok) {
       assert.equal(readBack.conversation?.status, 'interrupted')
-      assert.equal(readBack.conversation?.turns[0].activities[0].status, 'pending')
+      assert.equal(readBack.conversation?.turns[0].activities[0].status, 'expired')
     }
     assert.deepEqual(await registry.entries(), [])
   } finally {

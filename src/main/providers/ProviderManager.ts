@@ -1,3 +1,4 @@
+import type { ActiveWork } from '../../shared/activeWork.ts'
 import type { AvailableModelTarget, ConversationModelTarget } from '../../shared/modelTargets.ts'
 import { UserFacingError, reportUnexpectedError, userMessage } from '../UserFacingError.ts'
 import { availableModelTargets } from '../../shared/modelTargets.ts'
@@ -100,6 +101,29 @@ export class ProviderManager {
         }
       })
     )
+  }
+
+  /** The CLI updates that are being installed. */
+  activeWork(): ActiveWork[] {
+    return providerIds.flatMap((id) => {
+      const startedAt = this.runtimes[id].updateStartedAt
+      if (!startedAt) return []
+      return [
+        {
+          id: `update:${id}`,
+          activity: 'updating' as const,
+          usesRunPlace: false,
+          waiting: false,
+          projectId: null,
+          workItemId: null,
+          ideaId: null,
+          conversationId: null,
+          providerId: id,
+          sessionId: null,
+          startedAt
+        }
+      ]
+    })
   }
 
   conversationTargets(): AvailableModelTarget[] {
@@ -435,23 +459,29 @@ export class ProviderManager {
       this.onChanged()
       return
     }
-    // Windows locks a running executable, so the CLI must not be in use while it is replaced.
-    await this.stop(id)
-    const operation = installProviderUpdate(update, this.providers[id].environment()).then(
-      () => {
-        runtime.update = undefined
-      },
-      (error) => {
-        reportUnexpectedError(error)
-        this.failure(runtime, 'Update failed. Run the update command in a terminal, then refresh.')
-      }
-    )
-    runtime.operation = operation
+    runtime.updateStartedAt = new Date().toISOString()
     this.onChanged()
     try {
+      // Windows locks a running executable, so the CLI must not be in use while it is replaced.
+      await this.stop(id)
+      const operation = installProviderUpdate(update, this.providers[id].environment()).then(
+        () => {
+          runtime.update = undefined
+        },
+        (error) => {
+          reportUnexpectedError(error)
+          this.failure(
+            runtime,
+            'Update failed. Run the update command in a terminal, then refresh.'
+          )
+        }
+      )
+      runtime.operation = operation
+      this.onChanged()
       await operation
     } finally {
       runtime.operation = undefined
+      runtime.updateStartedAt = undefined
       this.onChanged()
     }
     await this.check(id)

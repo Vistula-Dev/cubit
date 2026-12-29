@@ -22,8 +22,18 @@
   --font-sans: 'JetBrains Mono', monospace;
 }
 
+@utility surface-primary {
+  background-color: var(--color-background);
+  --code-background: var(--color-background-secondary);
+}
+
+@utility surface-secondary {
+  background-color: var(--color-background-secondary);
+  --code-background: var(--color-background);
+}
+
 body {
-  @apply min-h-screen bg-background font-sans text-foreground;
+  @apply min-h-screen surface-primary font-sans text-foreground;
 }
 
 .chat-content,
@@ -88,7 +98,7 @@ body {
 }
 
 .create-work-item-modal {
-  @apply !border !border-solid !border-foreground-secondary/30 !bg-background-secondary;
+  @apply !border !border-solid !border-foreground-secondary/30 !surface-secondary;
   box-shadow: 0 24px 80px var(--color-background);
 }
 
@@ -105,7 +115,7 @@ body {
 }
 
 .create-work-item-modal .work-item-description-editor {
-  @apply border border-foreground-secondary/30 bg-background;
+  @apply border border-foreground-secondary/30 surface-primary;
 }
 
 .create-work-item-modal .work-item-description-editor:focus-within {
@@ -229,13 +239,13 @@ body {
 }
 
 .work-item-description-editor .tiptap code {
-  background-color: var(--color-background);
+  background-color: var(--code-background, var(--color-background-secondary));
   border-radius: var(--mantine-radius-sm);
   padding: 0 var(--mantine-spacing-xs);
 }
 
 .work-item-description-editor .tiptap pre {
-  background-color: var(--color-background);
+  background-color: var(--code-background, var(--color-background-secondary));
   border-radius: var(--mantine-radius-sm);
   margin-top: var(--mantine-spacing-xs);
   overflow-x: auto;
@@ -320,7 +330,7 @@ body {
 
 .assistant-markdown .code-block,
 .assistant-markdown code {
-  background: var(--color-background-secondary);
+  background: var(--code-background, var(--color-background-secondary));
   border-radius: var(--mantine-radius-sm);
 }
 
@@ -339,6 +349,7 @@ body {
 }
 
 .assistant-markdown pre code {
+  background: transparent;
   padding: 0;
 }
 
