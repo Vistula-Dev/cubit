@@ -24,7 +24,7 @@ function EarlierAttemptSummary({
 }): React.JSX.Element {
   return (
     <summary className="cursor-pointer select-none text-sm text-foreground-secondary">
-      <Group component="span" gap="xs" wrap="nowrap" className="inline-flex align-middle">
+      <Group component="span" gap="xs" wrap="nowrap" className="!inline-flex align-middle">
         <ArrowCounterClockwiseIcon aria-hidden size={14} className="shrink-0" />
         <Text span fw={500} size="sm" className="!text-foreground">
           Earlier attempt
