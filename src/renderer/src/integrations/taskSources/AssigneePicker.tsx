@@ -133,7 +133,7 @@ function AssigneeTarget({
         }}
       >
         {props.selected
-          .map((id) => props.members.find((member) => member.id === id)?.name ?? String(id))
+          .map((id) => props.members.find((member) => member.id === id)?.name ?? 'Unknown member')
           .join(', ') || 'Unassigned'}
       </Input>
     </Popover.Target>

@@ -1,3 +1,7 @@
+import {
+  isTemporary,
+  TaskSourceError
+} from '../../../../src/main/integrations/taskSources/TaskSourceError.ts'
 import assert from 'node:assert/strict'
 import { afterEach, mock, test } from 'node:test'
 const cleanup: (() => void | Promise<void>)[] = []
@@ -827,4 +831,46 @@ test('shutdown rejects new synchronization and drains in-flight work before retu
     await f.service.request({ action: 'connect', token: 'other' }),
     /ClickUp synchronization is shutting down/
   )
+})
+for (const [result, reason, sent] of [
+  ['ECONNREFUSED', 'offline', 'no'],
+  ['ENOTFOUND', 'offline', 'no'],
+  ['ETIMEDOUT', 'offline', 'unknown'],
+  ['ECONNRESET', 'offline', 'unknown'],
+  [401, 'signedOut', 'refused'],
+  [403, 'denied', 'refused'],
+  [404, 'missing', 'refused'],
+  [422, 'refused', 'refused'],
+  [429, 'limit', 'refused'],
+  [500, 'service', 'unknown'],
+  [200, 'unreadable', 'unknown']
+] as const) {
+  test(`ClickUp classifies ${result}`, async () => {
+    const client = new ClickUpClient(
+      async () => 'secret',
+      async () => {
+        if (typeof result === 'string')
+          throw new TypeError('secret', { cause: Object.assign(new Error(), { code: result }) })
+        return new Response('secret', { status: result })
+      },
+      () => 100000
+    )
+    await assert.rejects(client.api('user', z.unknown()), (error) => {
+      assert.ok(error instanceof TaskSourceError)
+      assert.equal(error.reason, reason)
+      assert.equal(error.sent, sent)
+      assert.equal(error.retryAt, reason === 'limit' ? 160000 : null)
+      assert.equal(isTemporary(error), ['limit', 'offline', 'service'].includes(reason))
+      assert.equal(error.code, ['limit', 'offline'].includes(reason) ? 'pending' : 'failed')
+      assert.doesNotMatch(error.message, /secret/)
+      return true
+    })
+  })
+}
+test('missing ClickUp credential prevents a request', async () => {
+  const client = new ClickUpClient(
+    async () => '',
+    async () => assert.fail()
+  )
+  await assert.rejects(client.account(), { reason: 'signedOut', sent: 'no' })
 })

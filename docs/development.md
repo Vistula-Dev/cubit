@@ -11,6 +11,14 @@ If Electron's executable is missing after an earlier install, run `pnpm rebuild 
 
 See [`package.json`](../package.json) for the available scripts and pnpm version. See [Releasing Cubit](releasing.md) for platform packaging.
 
+To style the GitHub pull request requirements in the real Work Item sidebar, run:
+
+```sh
+pnpm dev:github-requirements
+```
+
+This builds the Electron main process and preload, starts a Vite renderer with hot reload, and opens an isolated demo session with fake GitHub responses. It creates a temporary Project and Work Item automatically, without running tests or any agent workflow or modifying your normal application data. Edit the renderer components and styles to see updates immediately. Enter `1`, `2`, `3`, or `4` in the terminal to switch between required and optional checks, unavailable requirements, optional checks only, and all requirements satisfied. Close the demo window or enter `q` to close the session and delete its temporary data. Main process and preload changes require restarting the command.
+
 ## Source layout
 
 - `src/main` owns authoritative application state, Agent Runtimes, Git, and integrations. Its folders follow the application domains.

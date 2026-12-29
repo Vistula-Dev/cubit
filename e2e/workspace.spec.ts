@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { restoreProjectConversation } from './support/restoreProjectConversation'
 import { app, launchApp, page, test } from './support/app'
@@ -26,6 +27,8 @@ for (const [side, panelName, minimumSize, shortcut, inwardKey, outwardKey] of [
   ['bottom', 'Terminal panel', 120, 'Control+Backquote', 'ArrowUp', 'ArrowDown']
 ] as const) {
   test(`${side} panel snaps at half its minimum and reopens during the same drag`, async () => {
+    await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1100, 750))
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1100)
     if (side === 'bottom') await createAndOpenProject()
     if (side === 'bottom')
       await page.getByRole('button', { name: 'Show terminal panel (Ctrl+`)' }).click()
@@ -35,7 +38,7 @@ for (const [side, panelName, minimumSize, shortcut, inwardKey, outwardKey] of [
     const handle = page.getByRole('separator', {
       name: side === 'bottom' ? 'Resize terminal panel' : `Resize ${side} side bar`
     })
-    const panelBox = (await sidebar.boundingBox())!
+    let panelBox = (await sidebar.boundingBox())!
     const box = (await handle.boundingBox())!
     const x = box.x + box.width / 2
     const y = box.y + box.height / 2
@@ -46,8 +49,23 @@ for (const [side, panelName, minimumSize, shortcut, inwardKey, outwardKey] of [
             side === 'left' ? panelBox.x + size : panelBox.x + panelBox.width - size,
             y
           )
-    await page.mouse.move(x, y)
-    await page.mouse.down()
+    const startDrag = async (): Promise<void> => {
+      await handle.hover()
+      await page.mouse.down()
+    }
+    await startDrag()
+    await move(360)
+    await page.mouse.up()
+    await expect(handle).toHaveAttribute('aria-valuenow', '360')
+    await startDrag()
+    await move(minimumSize / 2 - 1)
+    await expect(page.getByText('Release to hide')).toBeVisible()
+    await move(minimumSize)
+    await expect(page.getByText('Release to hide')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await expect(handle).toHaveAttribute('aria-valuenow', '360')
+    await startDrag()
     for (const size of [minimumSize, minimumSize - 1, minimumSize / 2]) {
       await move(size)
       await expect(handle).toHaveAttribute('aria-valuenow', String(minimumSize))
@@ -61,6 +79,25 @@ for (const [side, panelName, minimumSize, shortcut, inwardKey, outwardKey] of [
     await expect(handle).toHaveAttribute('aria-valuenow', String(minimumSize))
     await move(minimumSize / 2 - 1)
     await page.mouse.up()
+    await expect(sidebar).toHaveCount(0)
+    await page.keyboard.press(shortcut)
+    await expect(handle).toHaveAttribute('aria-valuenow', '360')
+    if (side === 'right') {
+      for (const width of [800, 1200]) {
+        await app!.evaluate(
+          ({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setSize(width, 750),
+          width
+        )
+        await expect(handle).toHaveAttribute('aria-valuenow', width === 800 ? '240' : '360')
+      }
+    }
+    panelBox = (await sidebar.boundingBox())!
+    await handle.dblclick()
+    await expect(handle).toHaveAttribute(
+      'aria-valuenow',
+      String(side === 'left' ? 224 : side === 'right' ? 288 : 192)
+    )
+    await page.keyboard.press(shortcut)
     await expect(sidebar).toHaveCount(0)
     const edgeBox = (await handle.boundingBox())!
     await page.mouse.move(edgeBox.x + edgeBox.width / 2, edgeBox.y + edgeBox.height / 2)
@@ -244,7 +281,7 @@ test('work item tabs protect invalid unsaved edits with save, discard and cancel
   await dialog.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(dialog.getByRole('alert')).toContainText('name is required')
   await expect(strip.getByRole('tab', { name: 'Original item', exact: true })).toBeVisible()
-  await dialog.getByRole('button', { name: 'Discard', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Discard changes', exact: true }).click()
   await page.getByRole('button', { name: 'Expand E2E project', exact: true }).click()
   await page
     .getByRole('region', { name: 'Projects', exact: true })
@@ -256,6 +293,56 @@ test('work item tabs protect invalid unsaved edits with save, discard and cancel
   await expect(strip.getByRole('tab', { name: 'Saved item', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Close Saved item', exact: true }).click()
   await expect(dialog).toHaveCount(0)
+})
+
+test('closing an edited work item names it, compares its description and discards the edits', async () => {
+  await createWorkItem('Authentication')
+  const name = page.getByRole('textbox', { name: 'Name', exact: true })
+  const description = page.getByRole('textbox', { name: 'Description', exact: true })
+  await description.fill('Sign in with a password')
+  await name.focus()
+  const saved = (): Promise<string[]> =>
+    page.evaluate(async () => {
+      const reply = await window.api.projects.request({ action: 'state' })
+      if (!reply.ok) throw new Error(reply.error)
+      return reply.workItems.map(({ name, description }) => `${name} ${description}`)
+    })
+  const original = ['Authentication <p>Sign in with a password</p>']
+  await expect.poll(saved).toEqual(original)
+  await description.fill('Sign in with a passkey')
+  const dialog = page.getByRole('dialog', { name: 'Unsaved changes', exact: true })
+  await page.keyboard.press('Control+w')
+  await expect(dialog).toContainText('Discarding restores the last saved description.')
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(description).toBeFocused()
+  expect(await saved()).toEqual(original)
+  await description.fill('Sign in with a password')
+  // Autosave refuses an empty name, so both fields stay unsaved.
+  await name.fill('')
+  await description.fill('Sign in with a passkey')
+  await page.keyboard.press('Control+w')
+  for (const text of ['Authentication', 'Title', 'Description'])
+    await expect(dialog.getByText(text, { exact: true })).toBeVisible()
+  await expect(dialog).toContainText('Work Item · E2E project')
+  await expect(dialog).toContainText('Discarding restores the last saved title and description.')
+  await dialog.getByRole('button', { name: 'View changes', exact: true }).click()
+  const changes = dialog.getByRole('region', { name: 'Description', exact: true })
+  await expect(changes).toContainText('Sign in with a password')
+  await expect(changes).toContainText('Sign in with a passkey')
+  await page.screenshot({ path: join(process.cwd(), 'output/playwright/unsaved-changes.png') })
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(name).toHaveValue('')
+  await expect(description).toHaveText('Sign in with a passkey')
+  await page.keyboard.press('Control+w')
+  await dialog.getByRole('button', { name: 'Discard changes', exact: true }).click()
+  await expect(page.getByRole('tab', { name: 'Authentication', exact: true })).toHaveCount(0)
+  await expect(dialog).toHaveCount(0)
+  await page.keyboard.press('Control+Shift+t')
+  await expect(name).toHaveValue('Authentication')
+  await expect(description).toHaveText('Sign in with a password')
+  expect(await saved()).toEqual(original)
 })
 
 test('sidebar drops open tabs in an empty workspace and tab dragging reorders them', async () => {
@@ -417,7 +504,7 @@ test('tab context controls pin tabs, preserve them on bulk close, reopen, and pr
   )
   await page.getByRole('tab', { name: 'Menu item', exact: true }).click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Close All', exact: true }).click()
-  await page.getByRole('button', { name: 'Discard', exact: true }).click()
+  await page.getByRole('button', { name: 'Discard changes', exact: true }).click()
   await expect(page.getByRole('tablist', { name: 'Workspace tabs' }).getByRole('tab')).toHaveText([
     'E2E project'
   ])
@@ -525,7 +612,7 @@ test('split commands copy sole tabs, layouts preserve mounted drafts, and inner 
     .first()
     .click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Join Editor in Group', exact: true }).click()
-  await page.getByRole('button', { name: 'Discard', exact: true }).click()
+  await page.getByRole('button', { name: 'Discard changes', exact: true }).click()
   await expect(names.first()).toHaveValue('Primary draft')
   await expect(names).toHaveCount(2)
 })

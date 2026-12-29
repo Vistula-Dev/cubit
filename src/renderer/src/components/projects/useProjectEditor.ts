@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useTabGuard, useTabDraft } from '../workbench/tabContext'
+import { useTabGuard, useTabDraft, type DraftChange } from '../workbench/tabContext'
 import type { Project } from '../../../../shared/projects'
 
 // Drafts may be incomplete, so this is looser than the saved Project.
@@ -24,21 +24,46 @@ export interface ProjectEditor {
   save: () => Promise<string | null>
 }
 
-function sameDraft(a: ProjectDraft, b: ProjectDraft): boolean {
+function sameChecks(a: ProjectDraft['checks'], b: ProjectDraft['checks']): boolean {
   return (
-    a.name === b.name &&
-    a.description === b.description &&
-    a.color === b.color &&
-    a.commitInstructions === b.commitInstructions &&
-    a.branchInstructions === b.branchInstructions &&
-    a.standardsFiles.length === b.standardsFiles.length &&
-    a.standardsFiles.every((file, index) => file === b.standardsFiles[index]) &&
-    a.checks.length === b.checks.length &&
-    a.checks.every((check, index) => {
-      const other = b.checks[index]
+    a.length === b.length &&
+    a.every((check, index) => {
+      const other = b[index]
       return check.id === other.id && check.name === other.name && check.script === other.script
     })
   )
+}
+
+function projectChanges(saved: ProjectDraft, edited: ProjectDraft): DraftChange[] {
+  const changes: DraftChange[] = []
+  if (saved.name !== edited.name) changes.push({ label: 'Name' })
+  if (saved.color !== edited.color) changes.push({ label: 'Color' })
+  if (saved.description !== edited.description)
+    changes.push({
+      label: 'Description',
+      text: { saved: saved.description, edited: edited.description, html: true }
+    })
+  if (saved.commitInstructions !== edited.commitInstructions)
+    changes.push({
+      label: 'Commit message instructions',
+      text: { saved: saved.commitInstructions, edited: edited.commitInstructions }
+    })
+  if (saved.branchInstructions !== edited.branchInstructions)
+    changes.push({
+      label: 'Branch name instructions',
+      text: { saved: saved.branchInstructions, edited: edited.branchInstructions }
+    })
+  if (
+    saved.standardsFiles.length !== edited.standardsFiles.length ||
+    saved.standardsFiles.some((file, index) => file !== edited.standardsFiles[index])
+  )
+    changes.push({ label: 'Project standards' })
+  if (!sameChecks(saved.checks, edited.checks)) changes.push({ label: 'Automated checks' })
+  return changes
+}
+
+function sameDraft(a: ProjectDraft, b: ProjectDraft): boolean {
+  return !projectChanges(a, b).length
 }
 
 export function useProjectEditor(project: Project, onEdit: EditProject): ProjectEditor {
@@ -107,6 +132,12 @@ export function useProjectEditor(project: Project, onEdit: EditProject): Project
   }
   useTabGuard('project-edit', {
     dirty: !sameDraft(draft, original),
+    describe: () => ({
+      id: `project:${project.id}`,
+      name: project.name,
+      type: 'Project',
+      changes: projectChanges(original, draft)
+    }),
     save,
     discard: () => {
       current.current = original

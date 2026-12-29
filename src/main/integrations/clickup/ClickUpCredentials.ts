@@ -1,3 +1,4 @@
+import { TaskSourceError } from '../taskSources/TaskSourceError.ts'
 import { UserFacingError } from '../../UserFacingError.ts'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -63,7 +64,10 @@ export class ClickUpCredentials {
     const document = await this.read()
     if (this.decrypted?.document === document) return this.decrypted.token
     if (!document.token)
-      throw new UserFacingError('Connect ClickUp in Settings → Integrations first.')
+      throw new TaskSourceError('Connect ClickUp in Settings → Integrations first.', {
+        reason: 'signedOut',
+        sent: 'no'
+      })
     try {
       const token = this.encryption.decryptString(Buffer.from(document.token, 'base64'))
       this.decrypted = { document, token }
