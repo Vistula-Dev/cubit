@@ -4,50 +4,27 @@ import { InfoIcon } from '@phosphor-icons/react'
 import { AssistantMarkdown } from '../../components/AssistantMarkdown'
 import { CollapsibleCard } from '../../components/CollapsibleCard'
 import { useEffect, useState, type ReactNode } from 'react'
-import { taskPriorities } from '../../../../shared/integrations/taskSources/metadata'
-import { taskDate } from '../../../../shared/integrations/taskSources/date'
+import type { TaskEditOptions } from '../../../../shared/integrations/taskSources/metadata'
+import { taskDraftChanges } from './taskDraftChanges'
 import { buttonClass, secondaryClass } from '../../components/controlClasses'
 import type { TaskSourceSnapshot } from '../../../../shared/integrations/taskSources/contracts'
 import type { TaskSourceControls } from './useTaskSourceControls'
 
 type TaskItem = TaskSourceSnapshot['items'][number]
+type Members = TaskEditOptions['members']
 function PendingEditPreview({
-  pending
+  pending,
+  members
 }: {
   pending: NonNullable<TaskItem['task']['pendingEdit']>
+  members: Members
 }): React.JSX.Element {
-  const command = pending.command
-  const fields = [
-    ...(command.name !== command.baseline.name ? [{ label: 'Title', value: command.name }] : []),
-    ...(command.description !== command.baseline.description
-      ? [{ label: 'Description', value: command.description }]
-      : []),
-    ...(command.status !== undefined && command.status !== command.baseline.status
-      ? [{ label: 'Business status', value: command.status }]
-      : []),
-    ...(command.priority !== undefined
-      ? [
-          {
-            label: 'Priority',
-            value: command.priority ? taskPriorities[command.priority - 1] : 'none'
-          }
-        ]
-      : []),
-    ...(command.assigneeIds !== undefined
-      ? [{ label: 'Assignees', value: command.assigneeIds.join(', ') || 'nobody' }]
-      : []),
-    ...(command.labels !== undefined
-      ? [{ label: 'Labels', value: command.labels.join(', ') || 'none' }]
-      : []),
-    ...(command.dueDate !== undefined
-      ? [{ label: 'Due date', value: taskDate(command.dueDate) || 'none' }]
-      : [])
-  ]
+  const fields = taskDraftChanges(pending.command, members)
   return (
     <Stack gap="xs">
       {fields.map((field) => (
         <Text key={field.label} size="sm" className="whitespace-pre-wrap break-words">
-          {field.label}: {field.value}
+          {field.label}: {field.newValue}
         </Text>
       ))}
     </Stack>
@@ -55,10 +32,12 @@ function PendingEditPreview({
 }
 
 function PendingEdit({
+  members,
   item,
   controls
 }: {
   item: TaskItem
+  members: Members
   controls: TaskSourceControls
 }): React.JSX.Element | null {
   const { label } = useTaskSource()
@@ -70,7 +49,7 @@ function PendingEdit({
         Approved edit: {pending.state}. Queued {new Date(pending.createdAt).toLocaleString()}.{' '}
         {pending.error}
       </Text>
-      <PendingEditPreview pending={pending} />
+      <PendingEditPreview members={members} pending={pending} />
       <Group>
         <Button
           className={buttonClass}
@@ -208,6 +187,7 @@ export function TaskFreshness({
 }
 
 export function PendingChanges({
+  members,
   item,
   controls,
   acceptedDescription,
@@ -216,12 +196,13 @@ export function PendingChanges({
   item: TaskItem
   controls: TaskSourceControls
   acceptedDescription: string
+  members: Members
   /** How a changed remote description can be handled. */
   scopeActions: ReactNode
 }): React.JSX.Element {
   return (
     <Stack gap="sm">
-      <PendingEdit item={item} controls={controls} />
+      <PendingEdit members={members} item={item} controls={controls} />
       <ScopeProposal item={item} acceptedDescription={acceptedDescription} actions={scopeActions} />
     </Stack>
   )

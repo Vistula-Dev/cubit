@@ -18,6 +18,7 @@ import { GitHubService } from '../../../../src/main/integrations/github/GitHubSe
 import { GitHubStore } from '../../../../src/main/integrations/github/GitHubStore'
 import { GitHubWorkspace } from '../../../../src/main/integrations/github/GitHubWorkspace.ts'
 import { PullRequestLinks } from '../../../../src/main/integrations/github/PullRequestLinks'
+import { PullRequestRequirements } from '../../../../src/main/integrations/github/PullRequestRequirements'
 import { PersistenceService } from '../../../../src/main/persistence/PersistenceService'
 import { ProjectService } from '../../../../src/main/projects/ProjectService'
 import { conversationRecordSchema } from '../../../../src/shared/conversations'
@@ -89,6 +90,7 @@ export interface GitHubFixture {
   push: jest.SpyInstance
   setPr: (value: Record<string, unknown>) => void
   remotePr: () => Record<string, unknown>
+  setRequirements: (value: Record<string, unknown> | Error | null) => void
   failRead: () => void
   timeoutCreation: () => void
   postCount: () => number
@@ -108,10 +110,20 @@ export function createGitHubService(
   const connection = new GitHubConnection(store, client, projects)
   const links = new PullRequestLinks(store, client, connection, persistence)
   const merging = new GitHubMerging(client, connection, links, pullRequestOptions.removeCredits)
+  const requirements = new PullRequestRequirements(client)
   return new GitHubService(
     client,
     connection,
-    new GitHubPullRequests(store, client, connection, links, merging, projects, pullRequestOptions),
+    new GitHubPullRequests(
+      store,
+      client,
+      connection,
+      links,
+      merging,
+      requirements,
+      projects,
+      pullRequestOptions
+    ),
     merging,
     changed
   )
@@ -254,6 +266,7 @@ export function createGitHubTestContext(): GitHubTestContext {
     const store = new GitHubStore(join(directory, 'app'))
     let currentAccount = githubAccount
     let pr: Record<string, unknown> | null = null
+    let requirementsAnswer: Record<string, unknown> | Error | null | undefined = undefined
     let postCount = 0
     let failRead = false
     let timeoutCreation = false
@@ -273,6 +286,33 @@ export function createGitHubTestContext(): GitHubTestContext {
       base: { ref: 'main', repo: { id: 5 } }
     })
     const graphql = (query: string): unknown => {
+      if (query.includes('statusCheckRollup')) {
+        if (requirementsAnswer instanceof Error) throw requirementsAnswer
+        if (requirementsAnswer === null) return { data: { repository: { pullRequest: null } } }
+        if (requirementsAnswer !== undefined) {
+          return 'data' in requirementsAnswer || 'errors' in requirementsAnswer
+            ? requirementsAnswer
+            : { data: { repository: { pullRequest: requirementsAnswer } } }
+        }
+        return {
+          data: {
+            repository: {
+              pullRequest: {
+                isDraft: Boolean(pr?.draft),
+                mergeable: pr?.mergeable_state === 'dirty' ? 'CONFLICTING' : 'MERGEABLE',
+                mergeStateStatus: pr?.mergeable_state
+                  ? String(pr.mergeable_state).toUpperCase()
+                  : 'CLEAN',
+                reviewDecision: null,
+                checksUrl: pr?.html_url ? `${String(pr.html_url)}/checks` : null,
+                baseRef: { refUpdateRule: null, rules: { nodes: [] } },
+                latestOpinionatedReviews: { nodes: [] },
+                statusCheckRollup: null
+              }
+            }
+          }
+        }
+      }
       const numbers = [...query.matchAll(/pullRequest\(number: (\d+)\)/g)].map(
         ([, number]) => number
       )
@@ -378,6 +418,9 @@ export function createGitHubTestContext(): GitHubTestContext {
         pr = value
       },
       remotePr,
+      setRequirements: (value: Record<string, unknown> | Error | null) => {
+        requirementsAnswer = value
+      },
       failRead: () => {
         failRead = true
       },

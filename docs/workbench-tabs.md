@@ -14,6 +14,8 @@ Right-click a tab to pin it, close tabs, reopen the last closed tab, split the v
 
 Split commands copy the view, including when it is the group's only tab. **Split Editor in Group** shows two independent views inside one tab. Its menu can change their orientation or join them again. Joining protects the secondary view's unsaved draft and leaves the primary draft intact.
 
+Closing or replacing a view with unsaved edits to one Work Item, Project, Specification, or task breakdown opens a dialog that names the record and its changed fields. **View changes** compares the saved and edited text.
+
 ## Open an exact place
 
 `useOpenPlace` opens a [place](../src/shared/place.ts), such as a message, a permission request or a setting, in the current window. It resolves with `opened` once the element is in view, or with `missing` after opening the closest existing parent. To let a place open at an exact element, attach the ref from `usePlaceTarget` to it and list the kind in `kindsWithTarget`. Until then, the place opens only its tab.

@@ -1,6 +1,9 @@
 import { expect } from '@playwright/test'
+import { execFileSync } from 'node:child_process'
+import { mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
 import { restoreProjectConversation } from './support/restoreProjectConversation'
-import { app, launchApp, page, test } from './support/app'
+import { app, launchApp, page, test, userData } from './support/app'
 import { createProject, createWorkItem, openInboxMenu } from './support/steps'
 
 test('floating windows move drafts, share project changes, restore sessions and protect closing', async () => {
@@ -41,7 +44,7 @@ test('floating windows move drafts, share project changes, restore sessions and 
       .close()
   )
   const sessionId = new URL(restored.url()).hash.slice('#workspace='.length)
-  await restored.getByRole('button', { name: 'Discard', exact: true }).click()
+  await restored.getByRole('button', { name: 'Discard changes', exact: true }).click()
   await expect.poll(() => app!.windows().length).toBe(1)
   const savedName = await page.evaluate(async (id) => {
     const database = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -99,7 +102,7 @@ test('a moved group keeps its tab order and active tab', async () => {
   await createWorkItem('Grouped item')
   const tabs = page.getByRole('tablist', { name: 'Workspace tabs' }).getByRole('tab')
   await tabs.filter({ hasText: 'Grouped item' }).dblclick()
-  await page.getByRole('button', { name: 'Inbox', exact: true }).dblclick()
+  await openInboxMenu()
   await page.getByRole('button', { name: 'All Ideas', exact: true }).dblclick()
   await expect(tabs).toHaveCount(4)
   const order = await tabs.allTextContents()
@@ -611,4 +614,188 @@ test('locked groups route navigation elsewhere and layout presets retain empty d
   await page.reload()
   await expect(page.getByRole('tablist', { name: 'Workspace tabs' })).toHaveCount(4)
   await expect(page.locator('[aria-label="Locked group"]')).toHaveCount(1)
+})
+
+test('sidebar counts permissions, failures and unread messages, filters groups and shares read state across windows', async () => {
+  const repository = join(userData, 'sidebar-repo')
+  await mkdir(repository, { recursive: true })
+  execFileSync('git', ['init', '--initial-branch=main', repository])
+  execFileSync('git', ['config', 'user.name', 'E2E'], { cwd: repository })
+  execFileSync('git', ['config', 'user.email', 'e2e@example.com'], { cwd: repository })
+  execFileSync('git', ['commit', '--allow-empty', '-m', 'Initial commit'], { cwd: repository })
+
+  await createProject(repository)
+  await page.getByRole('button', { name: 'Create project', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Quiet project')
+  await dialog.getByRole('textbox', { name: 'Local repository folder' }).fill(repository)
+  await dialog.getByRole('button', { name: 'Create', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+
+  await openInboxMenu()
+  await page.getByRole('tab', { name: 'Inbox', exact: true }).click({ button: 'right' })
+  const opened = app!.waitForEvent('window')
+  await page.getByRole('menuitem', { name: 'Copy into New Window', exact: true }).click()
+  const floating = await opened
+  await floating.waitForLoadState('domcontentloaded')
+
+  const mainConversations = page.getByRole('region', { name: 'Conversations', exact: true })
+  const floatingConversations = floating.getByRole('region', { name: 'Conversations', exact: true })
+  await expect(
+    floatingConversations.getByRole('button', { name: 'E2E project', exact: true })
+  ).toBeVisible()
+
+  const ids = await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const projectId = state.projects.find(({ name }) => name === 'E2E project')!.id
+    const send = async (prompt: string, permission?: 'alwaysAsk'): Promise<{ id: string }> => {
+      const reply = await window.api.conversations.request({
+        action: 'send',
+        projectId,
+        newConversationId: crypto.randomUUID(),
+        prompt,
+        ...(permission ? { permission } : {})
+      })
+      if (!reply.ok) throw new Error(reply.error)
+      return { id: reply.conversation.id }
+    }
+    const unread = await send('Unread note')
+    const failed = await send('FAIL_TURN')
+    const permission = await send('PERMISSION_STREAM', 'alwaysAsk')
+    return { unreadId: unread.id, failedId: failed.id, permissionId: permission.id }
+  })
+
+  await expect
+    .poll(() =>
+      page.evaluate(async ({ unreadId, failedId, permissionId }) => {
+        const list = await window.api.conversations.request({ action: 'list' })
+        if (!list.ok) return false
+        const byId = new Map(list.conversations.map((item) => [item.id, item]))
+        const unread = byId.get(unreadId)
+        const failed = byId.get(failedId)
+        const permission = byId.get(permissionId)
+        return Boolean(
+          unread?.status === 'completed' &&
+          unread.latestMessageId &&
+          failed?.status === 'failed' &&
+          failed.latestMessageId &&
+          permission?.pendingPermission &&
+          permission.latestMessageId
+        )
+      }, ids)
+    )
+    .toBe(true)
+
+  // Read the permission conversation so only its permission state counts, while FAIL_TURN counts as Failed and Unread.
+  await mainConversations.getByRole('button', { name: /^E2E project/ }).click()
+  await mainConversations.getByRole('button', { name: /^PERMISSION_STREAM/ }).click()
+  await expect(page.getByRole('button', { name: 'Allow once', exact: true })).toBeVisible()
+  await openInboxMenu()
+  await mainConversations.getByRole('button', { name: /^E2E project/ }).click()
+
+  for (const region of [mainConversations, floatingConversations]) {
+    const projectRow = region.getByRole('button', { name: /^E2E project/ })
+    await expect(projectRow).toHaveAttribute('aria-expanded', 'false')
+    await expect(projectRow).toHaveAccessibleName(
+      'E2E project 1 Waiting for permission 1 Failed 2 Unread'
+    )
+    await expect(region.getByRole('button', { name: 'Quiet project', exact: true })).toBeVisible()
+  }
+
+  // Answer the permission request and confirm the count clears in both windows without reload.
+  await page.evaluate(async (conversationId) => {
+    const reply = await window.api.conversations.request({ action: 'read', conversationId })
+    if (!reply.ok || !reply.conversation) throw new Error('Missing conversation')
+    const activity = reply.conversation.turns[0].activities.find(
+      ({ type, status }) => type === 'permission' && status === 'pending'
+    )
+    if (!activity) throw new Error('Missing pending permission')
+    await window.api.conversations.request({
+      action: 'respondToPermission',
+      conversationId,
+      activityId: activity.id,
+      decision: 'allowOnce'
+    })
+    await window.api.conversations.request({ action: 'stop', conversationId })
+  }, ids.permissionId)
+
+  for (const region of [mainConversations, floatingConversations]) {
+    await expect(region.getByRole('button', { name: /^E2E project/ })).toHaveAccessibleName(
+      'E2E project 1 Failed 2 Unread'
+    )
+  }
+
+  // Expand in the floating window, check multi-state row (urgent state first, unread beside it), and read Unread note there.
+  await floatingConversations.getByRole('button', { name: /^E2E project/ }).click()
+  const failedRow = floatingConversations.getByRole('button', { name: /^FAIL_TURN/ })
+  await expect(
+    failedRow
+      .getByRole('img')
+      .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-label')))
+  ).resolves.toEqual(['Failed', 'Unread'])
+  await floatingConversations.getByRole('button', { name: /^Unread note/ }).click()
+
+  // Main window sees Unread note as read without reload.
+  await expect(
+    mainConversations.getByRole('button', { name: /^E2E project/ })
+  ).toHaveAccessibleName('E2E project 1 Failed 1 Unread')
+
+  // Recent lists show the same order in both windows.
+  await mainConversations.getByRole('button', { name: 'Recent conversations', exact: true }).click()
+  await expect(
+    floatingConversations.getByRole('button', { name: 'Recent conversations', exact: true })
+  ).toHaveAttribute('aria-pressed', 'true')
+  const rowLabels = async (region: typeof mainConversations): Promise<string[]> =>
+    region
+      .locator('[data-sidebar-row]')
+      .evaluateAll((nodes) => nodes.map((node) => node.textContent ?? ''))
+  await expect
+    .poll(async () => rowLabels(mainConversations))
+    .toEqual(await rowLabels(floatingConversations))
+
+  // Grouped filter hides unmatched projects, reveals matches inside collapsed groups, and restores expanded groups on Clear filter.
+  await mainConversations
+    .getByRole('button', { name: 'Grouped conversations', exact: true })
+    .click()
+  await mainConversations.getByRole('button', { name: 'Quiet project', exact: true }).click()
+  await expect(
+    mainConversations.getByRole('button', { name: 'Quiet project', exact: true })
+  ).toHaveAttribute('aria-expanded', 'true')
+  await expect(mainConversations.getByRole('button', { name: /^E2E project/ })).toHaveAttribute(
+    'aria-expanded',
+    'false'
+  )
+
+  await mainConversations.getByRole('button', { name: 'Filter conversations', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Unread', exact: true }).click()
+  const activeFilterButton = mainConversations.getByRole('button', {
+    name: 'Filter conversations: Unread',
+    exact: true
+  })
+  await expect(activeFilterButton).toHaveAttribute('aria-pressed', 'true')
+  await expect(mainConversations.getByRole('button', { name: 'Quiet project' })).toHaveCount(0)
+  await expect(mainConversations.getByRole('button', { name: /^FAIL_TURN/ })).toBeVisible()
+  await expect(mainConversations.getByRole('button', { name: /^Unread note/ })).toHaveCount(0)
+
+  await activeFilterButton.click()
+  await page.getByRole('menuitem', { name: 'Waiting for permission', exact: true }).click()
+  await expect(
+    mainConversations.getByText('No conversations match Waiting for permission.', { exact: true })
+  ).toBeVisible()
+
+  await mainConversations
+    .getByRole('button', { name: 'Filter conversations: Waiting for permission', exact: true })
+    .click()
+  await page.getByRole('menuitem', { name: 'Clear filter', exact: true }).click()
+  await expect(
+    mainConversations.getByRole('button', { name: 'Filter conversations', exact: true })
+  ).toHaveAttribute('aria-pressed', 'false')
+  await expect(
+    mainConversations.getByRole('button', { name: 'Quiet project', exact: true })
+  ).toHaveAttribute('aria-expanded', 'true')
+  await expect(mainConversations.getByRole('button', { name: /^E2E project/ })).toHaveAttribute(
+    'aria-expanded',
+    'false'
+  )
 })

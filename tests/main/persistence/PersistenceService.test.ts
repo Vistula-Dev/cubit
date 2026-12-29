@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { PersistenceService } from '../../../src/main/persistence/PersistenceService.ts'
 import { SavedState } from '../../../src/main/persistence/SavedState.ts'
+import { conversationRecordSchema } from '../../../src/shared/conversations.ts'
 import {
   projectSchema,
   workItemSchema,
@@ -288,6 +289,82 @@ test('a listener that throws neither fails a save nor hides it from the others',
     assert.equal(saved.ok, true)
     assert.equal(heard, 1)
     assert.equal(errors.mock.callCount(), 1)
+  } finally {
+    await rm(directory, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+test('persists and reloads Conversation earlier attempts without losing Turns or messages', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-earlier-attempts-'))
+  try {
+    const persistence = new PersistenceService(directory)
+    const project = makeProject()
+    const now = new Date().toISOString()
+    const activeTurnId = randomUUID()
+    const cutTurnId = randomUUID()
+    const attemptId = randomUUID()
+    const conversation = conversationRecordSchema.parse({
+      id: randomUUID(),
+      projectId: project.id,
+      title: 'Rewound conversation',
+      titleIsCustom: false,
+      turns: [
+        {
+          id: activeTurnId,
+          messages: [
+            { id: randomUUID(), role: 'user', content: 'First prompt', createdAt: now },
+            { id: randomUUID(), role: 'assistant', content: 'First reply', createdAt: now }
+          ],
+          status: 'completed',
+          error: null,
+          createdAt: now,
+          updatedAt: now
+        }
+      ],
+      earlierAttempts: [
+        {
+          id: attemptId,
+          createdAt: now,
+          afterTurnId: activeTurnId,
+          turns: [
+            {
+              id: cutTurnId,
+              messages: [
+                { id: randomUUID(), role: 'user', content: 'Old prompt', createdAt: now },
+                { id: randomUUID(), role: 'assistant', content: 'Old reply', createdAt: now }
+              ],
+              attachmentNames: ['notes.txt'],
+              attachmentMimeTypes: ['text/plain'],
+              diff: 'diff --git a/a.ts b/a.ts\n',
+              status: 'completed',
+              error: null,
+              createdAt: now,
+              updatedAt: now
+            }
+          ]
+        }
+      ],
+      selectedTurnId: activeTurnId,
+      status: 'completed',
+      error: null,
+      createdAt: now,
+      updatedAt: now,
+      provider: { threadId: null, turnId: null, replayHistory: true }
+    })
+
+    const saved = await persistence.update((state) => ({
+      ok: true,
+      value: { ...state, projects: [project], conversations: [conversation] }
+    }))
+    assert.equal(saved.ok, true)
+
+    const reloaded = await new PersistenceService(directory).load()
+    assert.equal(reloaded.ok, true)
+    if (!reloaded.ok) return
+    assert.equal(reloaded.value.conversations.length, 1)
+    const loadedConversation = reloaded.value.conversations[0]
+    assert.deepEqual(loadedConversation.earlierAttempts, conversation.earlierAttempts)
+    assert.equal(loadedConversation.provider.replayHistory, true)
   } finally {
     await rm(directory, { recursive: true, force: true, maxRetries: 5 })
   }

@@ -188,6 +188,15 @@ test('reviewed Idea delivery generates editable slices, creates one local batch,
   await page
     .getByRole('textbox', { name: 'Objective', exact: true })
     .fill('First objective line\nSecond objective line')
+  await page.getByRole('button', { name: 'Close Local delivery journey', exact: true }).click()
+  const unsaved = page.getByRole('dialog', { name: 'Unsaved changes', exact: true })
+  await expect(unsaved.getByText('Task breakdown', { exact: false }).first()).toBeVisible()
+  await unsaved.getByRole('button', { name: 'View changes', exact: true }).click()
+  await expect(unsaved.getByRole('region', { name: /: Objective$/ })).toContainText(
+    'Second objective line'
+  )
+  await expect(unsaved).toContainText(/Discarding restores task breakdown \d+\./)
+  await unsaved.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(tickets.locator('select[multiple]')).toHaveCount(0)
   await page.getByRole('button', { name: 'Finish editing breakdown', exact: true }).click()
   await expect(tickets.getByRole('textbox', { name: 'Ticket title', exact: true })).toHaveCount(0)

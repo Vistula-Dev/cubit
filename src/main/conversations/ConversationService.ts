@@ -3,6 +3,7 @@ import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
 import {
   conversationRequestSchema,
   isConversationTurnActive,
+  type ConversationEarlierAttemptRecord,
   type ConversationRecord,
   type ConversationReply,
   type ConversationRequest,
@@ -19,11 +20,20 @@ import { IdeaAgents } from './IdeaAgents.ts'
 import type { ConversationDependencies } from './ConversationDependencies.ts'
 import { ConversationDirectories } from './ConversationDirectories.ts'
 import { ConversationMethods } from './ConversationMethods.ts'
-import { recoverRecord, withoutProviderSession } from './conversationRecords.ts'
+import {
+  findConversationTurn,
+  recoverRecord,
+  withoutProviderSession
+} from './conversationRecords.ts'
 import { ConversationSessions } from './ConversationSessions.ts'
 import { ConversationTurns } from './ConversationTurns.ts'
 import { ModelTargets } from './ModelTargets.ts'
-import type { PendingPermission, RuntimeConversation } from './RuntimeConversation.ts'
+import type {
+  ConversationRewindCheck,
+  ConversationRewindOptions,
+  PendingPermission,
+  RuntimeConversation
+} from './RuntimeConversation.ts'
 import { publicSkills, SkillCatalog } from './skills/SkillCatalog.ts'
 import { SkillMethodError } from './skills/SkillMethodError.ts'
 import { SkillPresets, type PresetRequest } from './skills/SkillPresets.ts'
@@ -274,6 +284,64 @@ export class ConversationService {
 
   whileIdle<T>(ids: string[], busyMessage: string, operation: () => Promise<T>): Promise<T> {
     return this.context.sessions.whileIdle(ids, busyMessage, operation)
+  }
+
+  canRewind(
+    conversationId: string,
+    turnId: string,
+    options: Omit<ConversationRewindOptions, 'changing'> = {}
+  ): ConversationRewindCheck {
+    if (this.planning.isStarting(conversationId))
+      return { ok: false, reason: 'Cannot rewind while Planning is starting.' }
+    return this.context.sessions.canRewind(conversationId, turnId, options)
+  }
+
+  async rewind(
+    conversationId: string,
+    turnId: string,
+    options: Omit<ConversationRewindOptions, 'changing'> = {}
+  ): Promise<ConversationEarlierAttemptRecord | null> {
+    const check = this.canRewind(conversationId, turnId, options)
+    if (!check.ok) throw new UserFacingError(check.reason)
+    const { sessions, diffs } = this.context
+    const session = sessions.require(conversationId)
+    return sessions.change(
+      conversationId,
+      'Cannot rewind while the Conversation is changing.',
+      async () => {
+        await diffs.settled(conversationId)
+        return session.rewind(turnId, options)
+      }
+    )
+  }
+
+  canRestoreAttempt(
+    conversationId: string,
+    attemptId: string,
+    options: Omit<ConversationRewindOptions, 'changing'> = {}
+  ): ConversationRewindCheck {
+    if (this.planning.isStarting(conversationId))
+      return { ok: false, reason: 'Cannot restore an earlier attempt while Planning is starting.' }
+    return this.context.sessions.canRestoreAttempt(conversationId, attemptId, options)
+  }
+
+  async restoreAttempt(
+    conversationId: string,
+    attemptId: string,
+    options: Omit<ConversationRewindOptions, 'changing'> = {}
+  ): Promise<ConversationEarlierAttemptRecord[]> {
+    const check = this.canRestoreAttempt(conversationId, attemptId, options)
+    if (!check.ok) throw new UserFacingError(check.reason)
+    const { sessions, diffs } = this.context
+    const session = sessions.require(conversationId)
+    return sessions.change(
+      conversationId,
+      'Cannot restore an earlier attempt while the Conversation is changing.',
+      async () => {
+        await diffs.settled(conversationId)
+        return session.restoreAttempt(attemptId, options)
+      }
+    )
   }
 
   /**
@@ -564,10 +632,8 @@ export class ConversationService {
     index
   }: RequestFor<'readAttachment'>): Promise<ConversationReply<'readAttachment'>> {
     const { sessions, dependencies } = this.context
-    const turn = sessions
-      .get(conversationId)
-      ?.projection()
-      .turns.find(({ id }) => id === turnId)
+    const conversation = sessions.get(conversationId)?.projection()
+    const turn = conversation ? findConversationTurn(conversation, turnId) : undefined
     const name = turn?.attachmentNames[index]
     if (!name) throw new UserFacingError('Attachment is unavailable.')
     const data = await dependencies.persistence.readAttachment(conversationId, turnId, index)
