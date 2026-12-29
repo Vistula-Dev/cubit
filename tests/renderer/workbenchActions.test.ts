@@ -14,6 +14,7 @@ import {
   closeWorkbenchTabs,
   pinTab,
   reopenTab,
+  returnTabs,
   selectTab,
   toggleGroupLock
 } from '../../src/renderer/src/components/workbench/workbenchActions.ts'
@@ -32,6 +33,39 @@ function session(): ReturnType<typeof openTab> {
     { permanent: true }
   )
 }
+
+test('returned tabs join the session without undoing later changes', () => {
+  const [project, workItem, inbox] = session().tabs
+  const left = closeWorkbenchTabs(session(), ['p', 'w', 'i'])
+  const later = openTab(left, { kind: 'ideas', entityId: 'all' }, 'later', { permanent: true })
+  const returned = returnTabs(later, [
+    { ...project, values: { draft: 'retain' } },
+    { ...workItem, groupId: 'gone' }
+  ])
+  assert.deepEqual(
+    returned.tabs.map(({ id, groupId }) => [id, groupId]),
+    [
+      ['later', later.activeGroupId],
+      ['p', project.groupId],
+      ['w', later.activeGroupId]
+    ]
+  )
+  assert.equal(returned.tabs[1].values.draft, 'retain')
+  assert.equal(activeTabId(returned), 'later')
+  assert.equal(activeTabId(returnTabs(left, [inbox])), 'i')
+})
+
+test('opening a preview leaves a preview that is in transfer', () => {
+  const preview = openTab(emptyWorkbench, { kind: 'project', entityId: 'a' }, 'a')
+  const opened = openTab(preview, { kind: 'project', entityId: 'b' }, 'b', { keep: new Set(['a']) })
+  assert.deepEqual(
+    opened.tabs.map(({ id, temporary }) => [id, temporary]),
+    [
+      ['a', true],
+      ['b', true]
+    ]
+  )
+})
 
 test('bulk close excludes pinned tabs, respects group boundaries and reopens a separate view', () => {
   let current = pinTab(session(), 'p')

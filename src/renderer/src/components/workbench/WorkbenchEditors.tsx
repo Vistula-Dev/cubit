@@ -253,6 +253,8 @@ function EditorGroupToolbar({
   title,
   iconColor
 }: Omit<EditorGroupFrameProps, 'bounds'>): React.JSX.Element {
+  const ids = tabs.session.tabs.filter((tab) => tab.groupId === group.id).map(({ id }) => id)
+  const transferring = ids.some((id) => tabs.transferring.has(id))
   return (
     <div className="flex h-10 shrink-0 items-center bg-background-secondary">
       <ActionIcon
@@ -260,15 +262,10 @@ function EditorGroupToolbar({
         title="Drag this editor group"
         variant="subtle"
         className="!bg-background-secondary !text-foreground-secondary"
-        draggable
+        disabled={transferring}
+        draggable={!transferring}
         onDragStart={(event) => startWorkbenchDrag(event.dataTransfer, { groupId: group.id })}
-        onDragEnd={(event) =>
-          detachOutsideWindow(
-            event,
-            tabs,
-            tabs.session.tabs.filter((tab) => tab.groupId === group.id).map(({ id }) => id)
-          )
-        }
+        onDragEnd={(event) => detachOutsideWindow(event, tabs, ids)}
         size="xs"
       >
         <DotsSixIcon aria-hidden size={14} />
