@@ -10,6 +10,17 @@ export async function topMenuAction(menu: string, action: string): Promise<void>
   await page.getByRole('menuitem', { name: action, exact: true }).click()
 }
 
+export async function openInboxMenu(): Promise<void> {
+  const go = page.getByRole('button', { name: 'Go', exact: true })
+  if (await go.isVisible()) {
+    await go.click()
+  } else {
+    await page.getByRole('button', { name: 'Application menu', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Go', exact: true }).hover()
+  }
+  await page.getByRole('menuitem', { name: 'Inbox', exact: true }).click()
+}
+
 export async function editIdeaSpecification(): Promise<void> {
   const edit = page.getByRole('button', { name: 'Edit specification', exact: true })
   if (await edit.count()) await edit.click()

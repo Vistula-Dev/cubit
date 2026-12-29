@@ -6,7 +6,7 @@ import { providerNames } from '../src/shared/providers'
 import { restoreProjectConversation } from './support/restoreProjectConversation'
 import { openPlace } from './support/openPlace'
 import { app, closeApp, launchApp, page, test } from './support/app'
-import { createAndOpenProject } from './support/steps'
+import { createAndOpenProject, openInboxMenu } from './support/steps'
 
 test('app windows are granted only the web permissions the interface uses', async () => {
   const outcome = await page.evaluate(async () => ({
@@ -190,7 +190,7 @@ test('font selectors retain built-in choices and manual entry when discovery fai
 })
 
 test('settings UI and JSON share a local file, recover from invalid external edits, and persist after restart', async () => {
-  await page.getByRole('button', { name: 'Inbox', exact: true }).click()
+  await openInboxMenu()
   await page.getByRole('tab', { name: 'Inbox', exact: true }).click({ button: 'right' })
   const opened = app!.waitForEvent('window')
   await page.getByRole('menuitem', { name: 'Copy into New Window', exact: true }).click()
