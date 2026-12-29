@@ -27,6 +27,8 @@ for (const [side, panelName, minimumSize, shortcut, inwardKey, outwardKey] of [
   ['bottom', 'Terminal panel', 120, 'Control+Backquote', 'ArrowUp', 'ArrowDown']
 ] as const) {
   test(`${side} panel snaps at half its minimum and reopens during the same drag`, async () => {
+    await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1100, 750))
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1100)
     if (side === 'bottom') await createAndOpenProject()
     if (side === 'bottom')
       await page.getByRole('button', { name: 'Show terminal panel (Ctrl+`)' }).click()
@@ -36,7 +38,7 @@ for (const [side, panelName, minimumSize, shortcut, inwardKey, outwardKey] of [
     const handle = page.getByRole('separator', {
       name: side === 'bottom' ? 'Resize terminal panel' : `Resize ${side} side bar`
     })
-    const panelBox = (await sidebar.boundingBox())!
+    let panelBox = (await sidebar.boundingBox())!
     const box = (await handle.boundingBox())!
     const x = box.x + box.width / 2
     const y = box.y + box.height / 2
@@ -47,8 +49,23 @@ for (const [side, panelName, minimumSize, shortcut, inwardKey, outwardKey] of [
             side === 'left' ? panelBox.x + size : panelBox.x + panelBox.width - size,
             y
           )
-    await page.mouse.move(x, y)
-    await page.mouse.down()
+    const startDrag = async (): Promise<void> => {
+      await handle.hover()
+      await page.mouse.down()
+    }
+    await startDrag()
+    await move(360)
+    await page.mouse.up()
+    await expect(handle).toHaveAttribute('aria-valuenow', '360')
+    await startDrag()
+    await move(minimumSize / 2 - 1)
+    await expect(page.getByText('Release to hide')).toBeVisible()
+    await move(minimumSize)
+    await expect(page.getByText('Release to hide')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await expect(handle).toHaveAttribute('aria-valuenow', '360')
+    await startDrag()
     for (const size of [minimumSize, minimumSize - 1, minimumSize / 2]) {
       await move(size)
       await expect(handle).toHaveAttribute('aria-valuenow', String(minimumSize))
@@ -62,6 +79,25 @@ for (const [side, panelName, minimumSize, shortcut, inwardKey, outwardKey] of [
     await expect(handle).toHaveAttribute('aria-valuenow', String(minimumSize))
     await move(minimumSize / 2 - 1)
     await page.mouse.up()
+    await expect(sidebar).toHaveCount(0)
+    await page.keyboard.press(shortcut)
+    await expect(handle).toHaveAttribute('aria-valuenow', '360')
+    if (side === 'right') {
+      for (const width of [800, 1200]) {
+        await app!.evaluate(
+          ({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setSize(width, 750),
+          width
+        )
+        await expect(handle).toHaveAttribute('aria-valuenow', width === 800 ? '240' : '360')
+      }
+    }
+    panelBox = (await sidebar.boundingBox())!
+    await handle.dblclick()
+    await expect(handle).toHaveAttribute(
+      'aria-valuenow',
+      String(side === 'left' ? 224 : side === 'right' ? 288 : 192)
+    )
+    await page.keyboard.press(shortcut)
     await expect(sidebar).toHaveCount(0)
     const edgeBox = (await handle.boundingBox())!
     await page.mouse.move(edgeBox.x + edgeBox.width / 2, edgeBox.y + edgeBox.height / 2)

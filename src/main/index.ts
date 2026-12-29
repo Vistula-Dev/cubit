@@ -265,8 +265,9 @@ async function start(): Promise<void> {
   settings.watch()
 
   const mainWindow = windows.create()
+  workbenchWindows.registerMainWindow(mainWindow)
   performanceTracker.markStartup('windowCreated')
-  windows.reopenOnActivate()
+  windows.reopenOnActivate((window) => workbenchWindows.registerMainWindow(window))
   let deferredStarted = false
   const startDeferredWork = (): void => {
     if (deferredStarted) return
