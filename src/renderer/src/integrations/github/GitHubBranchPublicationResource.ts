@@ -17,6 +17,7 @@ export class GitHubBranchPublicationResource {
   private timer?: ReturnType<typeof setInterval>
   private unsubscribeChanges?: () => void
   private reading?: Promise<void>
+  private outdated = false
 
   constructor(projectId: string, workItemId: string) {
     this.projectId = projectId
@@ -31,7 +32,7 @@ export class GitHubBranchPublicationResource {
       this.refreshWhenVisible()
       this.timer = setInterval(this.refreshWhenVisible, 30000)
       window.addEventListener('focus', this.refreshWhenVisible)
-      this.unsubscribeChanges = window.api.integrations.github.onChanged(this.refreshWhenVisible)
+      this.unsubscribeChanges = window.api.integrations.github.onChanged(this.refreshAfterChange)
       document.addEventListener('visibilitychange', this.refreshWhenVisible)
     }
     return () => {
@@ -47,6 +48,12 @@ export class GitHubBranchPublicationResource {
 
   private readonly refreshWhenVisible = (): void => {
     if (document.visibilityState === 'visible') void this.refresh()
+  }
+
+  private readonly refreshAfterChange = (): void => {
+    // A read that already started can miss this change.
+    this.outdated = Boolean(this.reading)
+    this.refreshWhenVisible()
   }
 
   private update(snapshot: BranchPublicationSnapshot): void {
@@ -76,6 +83,7 @@ export class GitHubBranchPublicationResource {
   }
 
   private async read(): Promise<void> {
+    this.outdated = false
     try {
       const reply = await window.api.integrations.github.request({
         action: 'branchStatus',
@@ -89,5 +97,6 @@ export class GitHubBranchPublicationResource {
         error: 'Could not check branch publication. Refresh to try again.'
       })
     }
+    if (this.outdated) await this.read()
   }
 }

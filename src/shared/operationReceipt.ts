@@ -32,6 +32,22 @@ export const operationRemoteSchema = z
   .strict()
 export type OperationRemote = z.infer<typeof operationRemoteSchema>
 
+/** What a push sends, so that a later check or retry concerns the same commit. */
+export const operationPushSchema = z
+  .object({
+    repositoryId: z.number().int().positive(),
+    branch: z.string().min(1).max(255),
+    commit: z.string().regex(/^[0-9a-f]{40,64}$/),
+    /** How many commits were new on GitHub, or null while that was not counted. */
+    commits: z.number().int().nonnegative().nullable(),
+    /** Whether it publishes a new branch and must leave an existing one unchanged. */
+    createsBranch: z.boolean(),
+    /** Whether the user confirmed to publish without a Review. */
+    skipReview: z.boolean()
+  })
+  .strict()
+export type OperationPush = z.infer<typeof operationPushSchema>
+
 /** What Cubit knows about one write to a remote service. */
 export const operationReceiptSchema = z
   .object({
@@ -47,7 +63,9 @@ export const operationReceiptSchema = z
     requestedAt: z.iso.datetime().nullable(),
     confirmedAt: z.iso.datetime().nullable(),
     error: z.string().min(1).max(300).nullable(),
-    remote: operationRemoteSchema.nullable()
+    remote: operationRemoteSchema.nullable(),
+    /** Only for a push. */
+    push: operationPushSchema.optional()
   })
   .strict()
 export type OperationReceipt = z.infer<typeof operationReceiptSchema>

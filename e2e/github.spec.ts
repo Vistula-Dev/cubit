@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
+import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, type Locator } from '@playwright/test'
 import type {
-  GitHubBranchPublicationStatus,
   GitHubPullRequest,
   GitHubPullRequestRequirements,
   GitHubRequest
@@ -13,7 +13,13 @@ import { ProjectService } from '../src/main/projects/ProjectService'
 import { createWorkItemTimelineEntry } from '../src/shared/workItems/workItemTimeline'
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
 import { changeFakeGitHub, installFakeGitHub, type FakeGitHubState } from './support/fakeGitHub'
-import { connectGitHubRemote, createRepository, git, writeFiles } from './support/repository'
+import {
+  connectGitHubRemote,
+  createRepository,
+  cutConnectionAfterPush,
+  git,
+  writeFiles
+} from './support/repository'
 import { createWorkItem } from './support/steps'
 
 test('GitHub summary shows empty branch and PR states and keeps details available', async () => {
@@ -180,9 +186,9 @@ test('GitHub integration reuses the CLI account, pushes the branch, and creates 
   expect(git(bare, 'rev-parse', 'refs/heads/cubit/github-feature')).toBe(commit)
   await expect(summary).toContainText('No PR found')
   await expect(
-    summary.getByRole('button', { name: 'Open Pull Request', exact: true })
+    summary.getByRole('button', { name: 'Create pull request…', exact: true })
   ).toBeEnabled()
-  await summary.getByRole('button', { name: 'Open Pull Request', exact: true }).click()
+  await summary.getByRole('button', { name: 'Create pull request…', exact: true }).click()
   const publication = page.getByRole('dialog', { name: 'Create Pull Request', exact: true })
   await expect(publication.getByRole('button', { name: 'Push changes', exact: true })).toHaveCount(
     0
@@ -387,7 +393,7 @@ for (const { needsPush, skipReview } of [
       await summary.scrollIntoViewIfNeeded()
       await expect(
         summary.getByRole('button', {
-          name: skipReview ? 'Open PR without review' : 'Open Pull Request',
+          name: skipReview ? 'Open PR without review' : 'Create pull request…',
           exact: true
         })
       ).toBeEnabled({ timeout: 500 })
@@ -401,7 +407,7 @@ for (const { needsPush, skipReview } of [
     ).toBe(0)
     if (skipReview) {
       await expect(
-        summary.getByRole('button', { name: 'Open Pull Request', exact: true })
+        summary.getByRole('button', { name: 'Create pull request…', exact: true })
       ).toBeDisabled()
       const force = summary.getByRole('button', { name: 'Open PR without review', exact: true })
       await force.click()
@@ -416,7 +422,7 @@ for (const { needsPush, skipReview } of [
       ).toHaveCount(0)
       await force.click()
       await warning.getByRole('button', { name: 'Continue without review', exact: true }).click()
-    } else await summary.getByRole('button', { name: 'Open Pull Request', exact: true }).click()
+    } else await summary.getByRole('button', { name: 'Create pull request…', exact: true }).click()
     const modal = page.getByRole('dialog', { name: 'Create Pull Request', exact: true })
     const submit = modal.getByRole('button', {
       name: needsPush ? 'Push changes and create pull request' : 'Create pull request',
@@ -543,10 +549,10 @@ test('GitHub PR modal moves the target selector to a second line when the source
   await expect(async () => {
     await summary.scrollIntoViewIfNeeded()
     await expect(
-      summary.getByRole('button', { name: 'Open Pull Request', exact: true })
+      summary.getByRole('button', { name: 'Create pull request…', exact: true })
     ).toBeEnabled({ timeout: 500 })
   }).toPass({ timeout: 10_000 })
-  await summary.getByRole('button', { name: 'Open Pull Request', exact: true }).click()
+  await summary.getByRole('button', { name: 'Create pull request…', exact: true }).click()
   const modal = page.getByRole('dialog', { name: 'Create Pull Request', exact: true })
   const source = modal.getByText(longSource, { exact: true })
   const arrow = modal.getByLabel('into', { exact: true })
@@ -940,7 +946,7 @@ test('GitHub setup recovers discovery and save failures, resets branches per rep
   await setup.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(setup).not.toBeVisible()
   await expect(
-    github.getByRole('button', { name: 'Open Pull Request', exact: true })
+    github.getByRole('button', { name: 'Create pull request…', exact: true })
   ).toBeDisabled()
   await github.getByRole('button', { name: 'Set up pull requests', exact: true }).click()
   await expect(repository).toHaveValue('')
@@ -951,7 +957,7 @@ test('GitHub setup recovers discovery and save failures, resets branches per rep
   await expect(setup).not.toBeVisible()
   await expect(github).toContainText('Accept the implementation before publishing its changes.')
   await expect(
-    github.getByRole('button', { name: 'Open Pull Request', exact: true })
+    github.getByRole('button', { name: 'Create pull request…', exact: true })
   ).toBeDisabled()
   await app!.evaluate(() => {
     ;(
@@ -959,7 +965,9 @@ test('GitHub setup recovers discovery and save failures, resets branches per rep
     ).githubReadiness.accepted = true
   })
   await github.getByRole('button', { name: 'Refresh PR status', exact: true }).click()
-  await expect(github.getByRole('button', { name: 'Open Pull Request', exact: true })).toBeEnabled()
+  await expect(
+    github.getByRole('button', { name: 'Create pull request…', exact: true })
+  ).toBeEnabled()
 })
 
 test('GitHub setup shows sign-in before loading repository branches', async () => {
@@ -1183,39 +1191,147 @@ test('a merge on GitHub completes the Work Item with only the board open', async
   await expect.poll(completions, { timeout: 15_000 }).toBe(1)
 })
 
-test('GitHub shows a running and a failed automatic branch publication in both views', async () => {
-  // Automatic publication starts with an implementation, so its two brief states are given here.
-  await app!.evaluate(({ ipcMain }) => {
-    ipcMain.removeHandler('integrations:github')
-    ipcMain.handle('integrations:github', (_event, request: GitHubRequest) => {
-      if (request.action === 'syncWorkItem')
-        return { ok: true, connected: true, branch: 'cubit/publication-states', pullRequest: null }
-      if (request.action !== 'branchStatus') return { ok: false, error: 'Not part of this test.' }
-      return {
-        ok: true,
-        publication: {
-          state: 'publishing',
-          branch: 'cubit/publication-states',
-          localCommit: 'a'.repeat(40),
-          remoteCommit: null,
-          ...(Reflect.get(globalThis, '__publication') as object | undefined)
-        } satisfies GitHubBranchPublicationStatus
-      }
+/** Restarts with accepted work in a connected Project, ready to be pushed. */
+async function acceptedWork(name: string): Promise<{
+  repository: string
+  bare: string
+  commit: string
+  workspace: string
+}> {
+  const repository = await createRepository({ 'README.md': 'Example\n' })
+  const bare = connectGitHubRemote(repository, 'octocat/repo', ['main', 'dev'])
+  await createWorkItem(name, repository)
+  await closeApp()
+  const commit = await acceptImplementation({ 'README.md': 'Changed\n' }, 'Change')
+  const workspace = await prepareWorkspace()
+  await launchApp()
+  await installFakeGitHub(app!, { ...emptyGitHub, bare })
+  await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const bound = await window.api.integrations.github.request({
+      action: 'bind',
+      projectId: state.projects[0].id,
+      remote: 'origin',
+      baseBranch: 'dev',
+      mergeMethod: 'squash',
+      autoMerge: false,
+      pushTimeoutMinutes: 2
     })
+    if (!bound.ok) throw new Error(bound.error)
   })
-  await createWorkItem('Publication states')
-  const { main, sidebar } = await branchViews()
-  for (const view of [main, sidebar])
-    await expect(view.getByText('Publishing', { exact: true })).toBeVisible()
-  await app!.evaluate(() => {
-    const error = 'Push failed. Your local work is preserved.'
-    Reflect.set(globalThis, '__publication', { state: 'failed', error })
+  return { repository, bare, commit, workspace }
+}
+
+/** Starts a push in its dialog and closes the dialog without waiting for the result. */
+async function pushAndCloseDialog(section: Locator): Promise<void> {
+  // A section that is scrolled out of sight does not refresh.
+  await section.scrollIntoViewIfNeeded()
+  const publish = section.getByRole('button', { name: 'Publish branch', exact: true })
+  await expect(publish).toBeEnabled({ timeout: 15_000 })
+  await publish.click()
+  const dialog = page.getByRole('dialog', { name: 'Publish branch', exact: true })
+  await dialog.getByRole('button', { name: 'Push changes', exact: true }).click()
+  await expect(dialog.getByText('Pushing', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+}
+
+async function writePrePushHook(repository: string, script: string): Promise<void> {
+  await writeFile(join(repository, '.git', 'hooks', 'pre-push'), `#!/bin/sh\n${script}\n`, {
+    mode: 0o755
   })
-  await sidebar.getByRole('button', { name: 'Refresh branch status', exact: true }).click()
-  for (const view of [main, sidebar]) {
-    await expect(view.getByText('Publish failed', { exact: true })).toBeVisible()
-    await expect(view).toContainText('Push failed. Your local work is preserved.')
+}
+
+const pushedCommits = (): Promise<string[]> =>
+  page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    return state.workItems[0].timeline.flatMap((entry) =>
+      entry.type === 'changes_pushed_to_github' ? [entry.payload.commit] : []
+    )
+  })
+
+test('a push continues without its dialog, and a lost answer is checked in both windows', async () => {
+  test.setTimeout(90_000)
+  const { repository, bare, commit } = await acceptedWork('Lost answer')
+  const reconnect = cutConnectionAfterPush(repository, bare)
+  // Slow enough to see the step after the dialog was closed.
+  await writePrePushHook(repository, 'sleep 4')
+  const opened = app!.waitForEvent('window')
+  await page.getByRole('tab', { name: 'Lost answer', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Copy into New Window', exact: true }).click()
+  const second = await opened
+  const sections = [page, second].map((window) =>
+    window.getByRole('main').getByRole('region', { name: 'Work Item GitHub', exact: true })
+  )
+  await app!.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows().forEach((window) => window.setSize(1600, 1000))
+  )
+  await pushAndCloseDialog(sections[0])
+  for (const section of sections)
+    await expect(section.getByText('Pushing', { exact: true })).toBeVisible()
+  for (const section of sections) {
+    await expect(section.getByText('Result unknown', { exact: true })).toBeVisible({
+      timeout: 20_000
+    })
+    await expect(section.getByText('Status unavailable', { exact: true })).toBeVisible({
+      timeout: 20_000
+    })
+    await expect(section.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0)
+    await expect(
+      section.getByRole('button', { name: 'Publish branch', exact: true })
+    ).toBeDisabled()
   }
+  expect(await pushedCommits()).toEqual([])
+  await page.screenshot({ path: join(process.cwd(), 'output', 'playwright', 'push-unknown.png') })
+
+  await reconnect()
+  await sections[0].getByRole('button', { name: 'Check GitHub', exact: true }).click()
+  for (const section of sections)
+    await expect(section).toContainText(
+      `Pushed 1 commit to octocat/repo at ${commit.slice(0, 7)}`,
+      { timeout: 15_000 }
+    )
+  expect(await pushedCommits()).toEqual([commit])
+  await expect(
+    sections[0].getByRole('button', { name: 'Create pull request…', exact: true })
+  ).toBeVisible()
+  await page.screenshot({ path: join(process.cwd(), 'output', 'playwright', 'push-pushed.png') })
+})
+
+test('a failed push keeps its reason after a restart and can be tried again', async () => {
+  test.setTimeout(90_000)
+  const { repository, bare, commit, workspace } = await acceptedWork('Failed push')
+  await writePrePushHook(repository, 'sleep 3; exit 1')
+  await pushAndCloseDialog((await branchViews()).main)
+  const branch = git(workspace, 'branch', '--show-current')
+  const expectFailure = async (): Promise<void> => {
+    const { main, sidebar } = await branchViews()
+    for (const view of [main, sidebar]) {
+      await expect(
+        view.getByText('Saved on this computer, not pushed', { exact: true })
+      ).toBeVisible({ timeout: 15_000 })
+      await expect(view).toContainText('Push did not complete.')
+      await expect(view.getByText('Publish failed', { exact: true })).toBeVisible({
+        timeout: 15_000
+      })
+    }
+  }
+  await expectFailure()
+  await page.screenshot({ path: join(process.cwd(), 'output', 'playwright', 'push-failed.png') })
+
+  await closeApp()
+  await launchApp()
+  await installFakeGitHub(app!, { ...emptyGitHub, bare })
+  await expectFailure()
+  await writePrePushHook(repository, 'exit 0')
+  const { main, sidebar } = await branchViews()
+  await main.getByRole('button', { name: 'Try again', exact: true }).click()
+  for (const view of [main, sidebar])
+    await expect(view).toContainText('Pushed 1 commit to octocat/repo', { timeout: 15_000 })
+  expect(git(bare, 'rev-parse', `refs/heads/${branch}`)).toBe(commit)
+  expect(await pushedCommits()).toEqual([commit])
 })
 
 test('GitHub hidden task views stop background requests and visible views poll at most twice a minute', async () => {
