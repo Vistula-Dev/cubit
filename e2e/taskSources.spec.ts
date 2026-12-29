@@ -1,19 +1,23 @@
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, type Locator } from '@playwright/test'
+import { GitHubStore } from '../src/main/integrations/github/GitHubStore'
+import { PersistenceService } from '../src/main/persistence/PersistenceService'
 import type { WorkItemData } from '../src/shared/projects'
 import type { ClickUpTask } from '../src/main/integrations/clickup/clickUpTask'
 import {
   changeFakeClickUp,
   importFakeClickUpTask,
   installFakeClickUp,
-  readFakeClickUp
+  readFakeClickUp,
+  readFakeClickUpComments,
+  readFakeClickUpUpdates
 } from './support/fakeClickUp'
 import { installFakeGitHub } from './support/fakeGitHub'
 import { createRepository, git } from './support/repository'
 import type { ClickUpReply, ClickUpRequest } from '../src/shared/integrations/clickup/contracts'
 import type { TaskSourceBinding } from '../src/shared/integrations/taskSources/externalTask'
-import { app, page, test } from './support/app'
+import { app, closeApp, launchApp, page, test, userData } from './support/app'
 import { createAndOpenProject, createWorkItem, openProjectSection } from './support/steps'
 
 test('ClickUp journey connects, previews publication and import, and retains offline conflicts and scope proposals', async () => {
@@ -787,4 +791,133 @@ test('GitHub Issues journey connects upstream, browses and imports reviewed work
   await page.screenshot({
     path: join(process.cwd(), 'output/playwright/github-issues-journey.png')
   })
+})
+
+test('ClickUp timeline records status and PR comment separately and retries failed or unconfirmed entries', async () => {
+  test.setTimeout(90_000)
+  await createAndOpenProject()
+  await installFakeClickUp(app!, {
+    name: 'Timeline task',
+    markdown_description: 'Track updates in the timeline.'
+  })
+  await importFakeClickUpTask(page, 'incoming1', { review: 'building', completed: 'done' }, true)
+
+  // Attach a branch and linked pull request so commentFallback posts its link.
+  const prUrl = 'https://github.com/octocat/repo/pull/42'
+  await closeApp()
+  const persistence = new PersistenceService(userData)
+  const loaded = await persistence.load()
+  if (!loaded.ok) throw new Error(loaded.error.message)
+  const project = loaded.value.projects[0]
+  const workItem = loaded.value.workItems[0]
+  const saved = await persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      workItems: state.workItems.map((item) =>
+        item.id === workItem.id
+          ? {
+              ...item,
+              assistanceMode: false,
+              workspace: {
+                branch: 'cubit/timeline-task',
+                sourceBranch: 'main',
+                baseCommit: 'a'.repeat(40)
+              }
+            }
+          : item
+      )
+    }
+  }))
+  if (!saved.ok) throw new Error(saved.error.message)
+  await new GitHubStore(userData).update((doc) => ({
+    ...doc,
+    projects: {
+      ...doc.projects,
+      [project.id]: {
+        accountId: 7,
+        remote: 'origin',
+        repositoryId: 5,
+        owner: 'octocat',
+        repository: 'repo',
+        baseBranch: 'main',
+        mergeMethod: 'squash',
+        autoMerge: false,
+        pushTimeoutMinutes: 10
+      }
+    },
+    workItems: {
+      ...doc.workItems,
+      [workItem.id]: {
+        projectId: project.id,
+        repositoryId: 5,
+        number: 42,
+        cached: {
+          number: 42,
+          title: 'Timeline task PR',
+          body: 'Summary',
+          url: prUrl,
+          state: 'open',
+          draft: false,
+          headBranch: 'cubit/timeline-task',
+          headCommit: 'a'.repeat(40),
+          baseBranch: 'main',
+          mergeState: null,
+          autoMerge: false,
+          syncedAt: new Date().toISOString()
+        }
+      }
+    }
+  }))
+  await launchApp()
+  await installFakeClickUp(app!, {
+    name: 'Timeline task',
+    markdown_description: 'Track updates in the timeline.'
+  })
+  await page.getByRole('main').getByText('Timeline task', { exact: true }).click()
+  const details = page.getByRole('region', { name: 'Work item details', exact: true })
+  const timeline = page.getByRole('region', { name: 'Work item timeline', exact: true })
+
+  // Move to Review while ClickUp loses the answer after saving the PR comment.
+  await changeFakeClickUp(app!, { commentTimeout: true }, 'incoming1')
+  await page.evaluate(async (id) => {
+    const moved = await window.api.projects.request({
+      action: 'moveWorkItem',
+      workItemId: id,
+      lifecycleState: 'review',
+      itemOrder: { review: [id] }
+    })
+    if (!moved.ok) throw new Error(moved.error)
+  }, workItem.id)
+  await details.getByRole('button', { name: 'Refresh ClickUp task' }).click()
+
+  // Two separate entries: status Sent (open -> building) and PR comment Not confirmed.
+  await expect(timeline).toContainText('Task Progress Update')
+  await expect(timeline).toContainText('open → building')
+  await expect(timeline).toContainText('Sent')
+  await expect(timeline).toContainText('Pull Request Comment')
+  await expect(timeline).toContainText('Not confirmed')
+  await expect(timeline.getByRole('link', { name: prUrl, exact: true })).toBeVisible()
+  expect(await readFakeClickUpUpdates(app!)).toEqual([{ status: 'building' }])
+  expect(await readFakeClickUpComments(app!, 'incoming1')).toHaveLength(1)
+
+  // Retry the unconfirmed comment: reads comments first, leaves 1 comment, updates entry to Posted.
+  await changeFakeClickUp(app!, { commentTimeout: false }, 'incoming1')
+  await timeline.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(timeline).toContainText('Posted')
+  await expect(timeline.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0)
+  expect(await readFakeClickUpUpdates(app!)).toEqual([{ status: 'building' }])
+  expect(await readFakeClickUpComments(app!, 'incoming1')).toHaveLength(1)
+
+  // Entries persist across restart (the Work Item tab is restored automatically).
+  await closeApp()
+  await launchApp()
+  await installFakeClickUp(app!, {
+    name: 'Timeline task',
+    markdown_description: 'Track updates in the timeline.',
+    status: { status: 'building' }
+  })
+  const reopenedTimeline = page.getByRole('region', { name: 'Work item timeline', exact: true })
+  await expect(reopenedTimeline).toContainText('open → building')
+  await expect(reopenedTimeline).toContainText('Posted')
 })

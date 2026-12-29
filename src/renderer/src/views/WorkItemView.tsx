@@ -306,7 +306,10 @@ export default function WorkItemView(props: WorkItemViewProps): React.JSX.Elemen
         ) : (
           <WorkItemDetails {...props} editor={editor} />
         )}
-        <WorkItemTimeline entries={props.workItem.timeline} />
+        <WorkItemTimeline
+          entries={props.workItem.timeline}
+          workItemId={props.workItem.archivedAt ? undefined : props.workItem.id}
+        />
       </div>
     </main>
   )

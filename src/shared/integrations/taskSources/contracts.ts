@@ -69,7 +69,8 @@ export const taskSourceRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('route'), ...item, projectId: z.uuid() }).strict(),
   taskEditSchema,
   z.object({ action: z.literal('retryEdit'), ...item }).strict(),
-  z.object({ action: z.literal('discardEdit'), ...item }).strict()
+  z.object({ action: z.literal('discardEdit'), ...item }).strict(),
+  z.object({ action: z.literal('retryUpdate'), ...item, entryId: z.uuid() }).strict()
 ])
 /** A request that every task source answers. */
 export type TaskSourceRequest = z.infer<typeof taskSourceRequestSchema>
