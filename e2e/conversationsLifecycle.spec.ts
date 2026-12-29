@@ -189,11 +189,11 @@ test('planning proposals, estimate details and saved versions share the conversa
   await expect(retry).toHaveCount(0)
   await expect(page.getByText('Retained response', { exact: true })).toBeVisible()
   const estimateWidget = page.getByRole('region', { name: 'Difficulty estimate', exact: true })
-  const messageViewport = page.getByRole('region', { name: 'Conversation messages', exact: true })
-  const main = page.getByRole('main')
-  const messagesHeight = await messageViewport.evaluate((element) => element.clientHeight)
-  const mainHeight = await main.evaluate((element) => element.clientHeight)
-  expect(messagesHeight).toBeGreaterThan(mainHeight * 0.4)
+  // Messages give up height so the controls never need to scroll.
+  const composer = page.getByRole('region', { name: 'Message composer', exact: true })
+  expect(
+    await composer.evaluate((element) => element.scrollHeight - element.clientHeight)
+  ).toBeLessThanOrEqual(0)
   await expect(estimateWidget.getByText('Difficulty', { exact: true })).toBeVisible()
   await expect(estimateWidget.getByText('Scoped repository change.', { exact: true })).toBeHidden()
   await estimateWidget.locator('summary').click()
@@ -394,30 +394,28 @@ test('an accepted plan is implemented, reviewed with its checks and corrected in
     await reviewFinished(count)
   }
   await updateReview('No implementation changes remain', 3)
-  await page.getByRole('button', { name: 'Review options', exact: true }).click()
-  await expect(
-    page.getByRole('menuitem', { name: 'Generate implementation changes', exact: true })
-  ).toHaveCount(0)
-  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button', { name: 'Request changes…', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Request changes…', exact: true }).click()
+  const changeModal = page.getByRole('dialog', { name: 'Request changes', exact: true })
+  await expect(changeModal.getByText('Automated check failed: Review failure.')).toBeVisible()
+  const changeDraft = changeModal.getByRole('textbox', { name: 'Change request', exact: true })
+  await expect(changeDraft).toHaveValue('')
+  await changeModal.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(changeModal).toHaveCount(0)
+
   await updateReview('Reopen the selected finding', 4)
-  await page.getByRole('button', { name: 'Review options', exact: true }).click()
-  await page.getByRole('menuitem', { name: 'Generate implementation changes', exact: true }).click()
-  const changeModal = page.getByRole('dialog', {
-    name: 'Post-review implementation changes',
-    exact: true
-  })
-  const changeDraft = changeModal.getByRole('textbox', {
-    name: 'Implementation change prompt',
-    exact: true
-  })
-  await expect(changeDraft).toBeEnabled()
-  await expect(changeDraft).toHaveValue('Retained response')
+  await page.getByRole('button', { name: 'Request changes…', exact: true }).click()
+  await expect(changeDraft).toHaveValue('')
+  await changeModal.getByRole('button', { name: 'Draft from findings', exact: true }).click()
+  await expect(changeDraft).toHaveValue(
+    'Drafted from review findings: fix the timezone conversion.'
+  )
   expect((await readConversation('implementation'))!.turns).toHaveLength(1)
   await changeDraft.fill('Post-review selected corrections: address only the selected finding.')
   await page.screenshot({
     path: join(process.cwd(), 'output', 'playwright', 'review-change-prompt.png')
   })
-  await changeModal.getByRole('button', { name: 'Send to implementation', exact: true }).click()
+  await changeModal.getByRole('button', { name: 'Send to Implementation', exact: true }).click()
   await expect(changeModal).toHaveCount(0)
   await expect(implementationTab()).toHaveAttribute('aria-selected', 'true')
   await expect
@@ -915,6 +913,75 @@ test('a message that could not be sent returns to the composer before newer text
   ])
 })
 
+test('Resume after Stop shows what carries over and continues the same Implementation Run', async () => {
+  test.setTimeout(60_000)
+  await restorePlanning([proposedTurn])
+  await planActions()
+    .getByRole('button', { name: 'Accept implementation plan', exact: true })
+    .click()
+  await page
+    .getByRole('dialog', { name: 'Start implementation', exact: true })
+    .getByRole('button', { name: 'Accept plan and implement', exact: true })
+    .click()
+  await expect(implementationTab()).toHaveAttribute('aria-selected', 'true')
+  await expect
+    .poll(async () => (await readConversation('implementation'))?.status)
+    .toBe('completed')
+
+  const implementationPanel = page.getByRole('tabpanel', {
+    name: 'Planning sidebar - Implementation',
+    exact: true
+  })
+  await implementationPanel.locator('input[type="file"]').setInputFiles({
+    name: 'spec.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('Attached specification notes')
+  })
+  const message = implementationPanel.getByRole('textbox', { name: 'Message', exact: true })
+  await message.fill('MENU_WAIT')
+  await implementationPanel.getByRole('button', { name: 'Send', exact: true }).click()
+  const stop = implementationPanel.getByRole('button', { name: 'Stop', exact: true })
+  await expect(stop).toBeVisible()
+  await stop.click()
+
+  const summary = implementationPanel.getByRole('region', { name: 'Resume summary', exact: true })
+  await expect(summary).toBeVisible()
+  await expect(summary).toContainText('Fake Model')
+  await expect(summary).toContainText('Default (no skills)')
+  await expect(summary).toContainText('cubit/planning-sidebar')
+  await expect(summary).toContainText('spec.txt')
+  await expect(summary).toContainText('Allow all')
+  await expect(summary).toContainText('90 minutes')
+  for (const [text, explanation] of [
+    ['2 prior turns', 'Keeps 2 prior turns in this Run.'],
+    ['Changes kept', 'Files changed so far are kept.'],
+    ['spec.txt', 'Attached files are not sent again.'],
+    ['No active approvals', 'Allow for Run']
+  ]) {
+    await summary.getByText(text, { exact: true }).hover()
+    await expect(page.getByRole('tooltip').filter({ hasText: explanation })).toBeVisible()
+  }
+
+  // Showing the summary starts nothing and changes nothing.
+  const beforeResume = await readConversation('implementation')
+  expect(beforeResume!.turns).toHaveLength(2)
+  const originalRunId = beforeResume!.implementationRun!.id
+
+  const resume = summary.getByRole('button', { name: 'Resume', exact: true })
+  await expect(resume).toBeEnabled()
+  await resume.click()
+  await expect
+    .poll(async () => {
+      const impl = await readConversation('implementation')
+      return impl?.status === 'completed' ? impl.turns.length : 0
+    })
+    .toBe(3)
+  const resumed = await readConversation('implementation')
+  expect(resumed!.turns[2].runId).toBe(originalRunId)
+  const state = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+  expect(state.ok && state.workItems[0].implementationRuns).toHaveLength(1)
+})
+
 test('an Idea discussion shows that the agent is starting', async () => {
   await openIdeas()
   await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Slow idea')
@@ -928,4 +995,146 @@ test('an Idea discussion shows that the agent is starting', async () => {
   await expect(page.getByText('Starting agent...', { exact: true })).toBeVisible()
   await expect(sentMessage('Retained response')).toBeVisible({ timeout: 10_000 })
   await expect(sentMessage('SLOW_START 3000')).toHaveCount(1)
+})
+
+test('change request draft survives a restart, supports stopping drafting, and explains no-changes state', async () => {
+  await restorePlanning([{ status: 'completed', error: null, implementationPlan: planContent }])
+  await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const [project] = state.projects
+    const updated = await window.api.projects.request({
+      action: 'edit',
+      projectId: project.id,
+      name: project.name,
+      description: project.description,
+      color: project.color,
+      checks: project.checks.filter((check) => check.name !== 'Review failure'),
+      commitInstructions: project.commitInstructions,
+      branchInstructions: project.branchInstructions
+    })
+    if (!updated.ok) throw new Error(updated.error)
+  })
+  const readConversation = (purpose: Conversation['purpose']): Promise<Conversation | null> =>
+    page.evaluate(async (wanted) => {
+      const list = await window.api.conversations.request({ action: 'list' })
+      if (!list.ok) return null
+      const summary = list.conversations.find((item) => item.purpose === wanted)
+      if (!summary) return null
+      const reply = await window.api.conversations.request({
+        action: 'read',
+        conversationId: summary.id
+      })
+      return reply.ok ? reply.conversation : null
+    }, purpose)
+  const reviewFinished = async (turns: number): Promise<void> => {
+    await expect
+      .poll(async () => {
+        const review = await readConversation('review')
+        return review?.turns.length === turns && review.turns.at(-1)?.status
+      })
+      .toBe('completed')
+  }
+  const generateCount = (): Promise<number> =>
+    page.evaluate(async () => {
+      const reply = await window.api.performance.request({ action: 'snapshot' })
+      if (!reply.ok) throw new Error(reply.error)
+      return (
+        reply.snapshot.main.counters['ipc.request.conversations:request.generateReviewChanges'] ?? 0
+      )
+    })
+
+  await page
+    .getByRole('group', { name: 'Implementation plan actions', exact: true })
+    .getByRole('button', { name: 'Accept implementation plan', exact: true })
+    .click()
+  await page
+    .getByRole('dialog', { name: 'Start implementation', exact: true })
+    .getByRole('button', { name: 'Accept plan and implement', exact: true })
+    .click()
+  await expect(
+    page.getByRole('button', { name: 'Accept implementation', exact: true })
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Accept implementation', exact: true }).click()
+  await page
+    .getByRole('dialog', { name: 'Start review', exact: true })
+    .getByRole('button', { name: 'Accept and review', exact: true })
+    .click()
+  await reviewFinished(1)
+
+  const updateReview = async (prompt: string, count: number): Promise<void> => {
+    await page.getByRole('textbox', { name: 'Message', exact: true }).fill(prompt)
+    await page.getByRole('button', { name: 'Send', exact: true }).click()
+    await reviewFinished(count)
+  }
+
+  // No changes needed with clean checks keeps Request changes disabled in the menu with its reason.
+  await updateReview('No implementation changes remain', 2)
+  await expect(page.getByRole('button', { name: 'Request changes…', exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Review options', exact: true }).click()
+  const disabledMenuItem = page.getByRole('menuitem', { name: /Request changes…/ })
+  await expect(disabledMenuItem).toBeDisabled()
+  await expect(disabledMenuItem).toContainText('Reviewer found no required changes')
+  await page.keyboard.press('Escape')
+
+  // Changes needed shows Request changes… beside the finish action; opening and closing sends nothing.
+  await updateReview('Please fix the time zone handling', 3)
+  const requestChangesButton = (): Locator =>
+    page.getByRole('button', { name: 'Request changes…', exact: true })
+  const dialog = (): Locator => page.getByRole('dialog', { name: 'Request changes', exact: true })
+  const editor = (): Locator =>
+    dialog().getByRole('textbox', { name: 'Change request', exact: true })
+
+  await expect(requestChangesButton()).toBeVisible()
+  await requestChangesButton().click()
+  await expect(dialog().getByText(/Fake Model/)).toBeVisible()
+  await expect(
+    dialog().getByText(
+      'Sends to Implementation, same model, can edit this worktree. Review starts again after you accept the new changes.'
+    )
+  ).toBeVisible()
+  await dialog().getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(dialog()).toHaveCount(0)
+  expect(await generateCount()).toBe(0)
+
+  // Draft from findings, edit to "Use the system time zone.", close, restart Cubit, and verify it returns.
+  await requestChangesButton().click()
+  await dialog().getByRole('button', { name: 'Draft from findings', exact: true }).click()
+  await expect(editor()).toHaveValue('Drafted from review findings: fix the timezone conversion.')
+  await editor().fill('Use the system time zone.')
+  await dialog().getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page.getByText('Draft request', { exact: true })).toBeVisible()
+
+  await closeApp()
+  await launchApp()
+  await page.getByRole('tab', { name: 'Planning sidebar - Review', exact: true }).click()
+  await expect(page.getByText('Draft request', { exact: true })).toBeVisible()
+  await requestChangesButton().click()
+  await expect(editor()).toHaveValue('Use the system time zone.')
+  expect((await readConversation('implementation'))!.turns).toHaveLength(1)
+
+  // Drafting with existing text asks before overwriting: Replace / Add below.
+  await dialog().getByRole('button', { name: 'Draft from findings', exact: true }).click()
+  await expect(dialog().getByRole('button', { name: 'Replace', exact: true })).toBeVisible()
+  await expect(dialog().getByRole('button', { name: 'Add below', exact: true })).toBeVisible()
+  await expect(editor()).toHaveValue('Use the system time zone.')
+  await dialog().getByRole('button', { name: 'Dismiss', exact: true }).click()
+  await dialog().getByRole('button', { name: 'Close', exact: true }).click()
+
+  // Slow drafting can survive closing and reopening, and Stop drafting ends the Turn without changing text.
+  await updateReview('SLOW_CHANGE_DRAFT', 4)
+  await requestChangesButton().click()
+  await dialog().getByRole('button', { name: 'Draft from findings', exact: true }).click()
+  await expect(dialog().getByRole('button', { name: 'Stop drafting', exact: true })).toBeVisible()
+  await expect(editor()).toBeEnabled()
+  await dialog().getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(dialog()).toHaveCount(0)
+  await requestChangesButton().click()
+  await expect(dialog().getByRole('button', { name: 'Stop drafting', exact: true })).toBeVisible()
+  await dialog().getByRole('button', { name: 'Stop drafting', exact: true }).click()
+  await expect(
+    dialog().getByRole('button', { name: 'Draft from findings', exact: true })
+  ).toBeVisible()
+  await expect(editor()).toHaveValue('Use the system time zone.')
+  expect((await readConversation('implementation'))!.turns).toHaveLength(1)
 })
