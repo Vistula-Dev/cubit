@@ -5,7 +5,7 @@ import {
   type IdeaSource,
   type SpecificationContent,
   type SpecificationRevision
-} from '../../../../shared/ideas/ideas'
+} from '../../../../shared/ideas/ideas.ts'
 import type { DraftChange } from '../workbench/tabContext'
 
 export function sourceKey(source: IdeaSource): string {
