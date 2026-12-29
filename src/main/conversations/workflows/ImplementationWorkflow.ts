@@ -6,6 +6,7 @@ import {
   type ConversationReply,
   type OpenConversationReply
 } from '../../../shared/conversations.ts'
+import { newChanges, type ChangeStatus } from '../../../shared/workItems/changeSet.ts'
 import type { Run } from '../../../shared/workItems/runs.ts'
 import {
   getCurrentAcceptedPlan,
@@ -22,6 +23,7 @@ import {
 import {
   commitMessageOf,
   currentBranch,
+  git,
   hasCommitsSince,
   headCommit
 } from '../../repository/git.ts'
@@ -33,7 +35,8 @@ import {
   type WorkspaceChanges
 } from '../../repository/workspaceChanges.ts'
 import { WorkspaceGitError } from '../../repository/WorkspaceGitError.ts'
-import { UserFacingError } from '../../UserFacingError.ts'
+import { UserFacingError, userMessage } from '../../UserFacingError.ts'
+import { WorkItemChanges, type WorkspaceChangeState } from '../../workItems/WorkItemChanges.ts'
 import { appendToTimeline, changeRun, newRun } from '../../workItems/WorkItemRuns.ts'
 import { canRestartMethod } from '../ConversationMethods.ts'
 import type { RuntimeConversation } from '../RuntimeConversation.ts'
@@ -58,6 +61,7 @@ export class ImplementationWorkflow {
   private readonly context: WorkflowContext
   private readonly planning: PlanningWorkflow
   private readonly review: ReviewWorkflow
+  private readonly workItemChanges = new WorkItemChanges()
   private readonly onAccepted?: (conversationId: string) => Promise<void>
 
   constructor(
@@ -158,19 +162,70 @@ export class ImplementationWorkflow {
 
   async status(conversationId: string): Promise<ConversationReply<'implementationStatus'>> {
     const id = this.implementationItem(conversationId)
-    const [cwd, item] = await Promise.all([
-      this.context.dependencies.workItemDirectory(id),
-      this.context.store.item(id)
-    ])
-    const [hasUnsavedChanges, head, hasNewCommits] = await Promise.all([
-      hasUncommittedChanges(cwd),
-      headCommit(cwd),
-      hasCommitsSince(cwd, lastAcceptedCommit(item))
-    ])
-    const hasChanges = hasUnsavedChanges || hasNewCommits
-    // A clean worktree can still have commits to inspect from an earlier review.
-    const hasDiff = hasChanges || head !== item.workspace!.baseCommit
-    return { ok: true, hasChanges, hasDiff, hasUnsavedChanges }
+    const { dependencies, sessions, store } = this.context
+    const working = (['implementation', 'review'] as const).some(
+      (purpose) => sessions.forWorkItem(id, purpose)?.active
+    )
+    try {
+      const [cwd, item] = await Promise.all([
+        dependencies.locateWorkItemDirectory(id),
+        store.item(id)
+      ])
+      const workspace = item.workspace!
+      const changes = await this.workItemChanges.read({
+        cwd,
+        baseCommit: workspace.baseCommit,
+        acceptedCommit: lastAcceptedCommit(item)
+      })
+      return {
+        ok: true,
+        changeSet: changes.changeSet,
+        status: working
+          ? { state: 'working' }
+          : changeStatus(changes, workspace.branch, this.agentWorks(id))
+      }
+    } catch (error) {
+      const reason = userMessage(error, 'The changes could not be checked.')
+      return {
+        ok: true,
+        changeSet: null,
+        status: working ? { state: 'working' } : { state: 'unavailable', reason }
+      }
+    }
+  }
+
+  /** Whether any Conversation of the Work Item, which all use its worktree, has an active Turn. */
+  private agentWorks(workItemId: string): boolean {
+    return this.context.sessions
+      .all()
+      .some((session) => session.active && session.projection().workItemId === workItemId)
+  }
+
+  /** Checks out the recorded branch in a clean worktree. It never stashes, discards or commits. */
+  async returnToBranch(
+    conversationId: string
+  ): Promise<ConversationReply<'returnToWorkItemBranch'>> {
+    const id = this.implementationItem(conversationId)
+    const { dependencies, savedVersions, sessions, store } = this.context
+    const checkOut = async (): Promise<ConversationReply<'returnToWorkItemBranch'>> => {
+      if (this.agentWorks(id)) throw new UserFacingError(waitForAgent)
+      const [cwd, item] = await Promise.all([
+        dependencies.locateWorkItemDirectory(id),
+        store.item(id)
+      ])
+      const { branch } = item.workspace!
+      // Commits made without a branch could be lost by leaving them.
+      if (!(await currentBranch(cwd))) throw new UserFacingError(noBranch(branch))
+      if (await hasUncommittedChanges(cwd))
+        throw new UserFacingError('Commit or move the changed files before switching back.')
+      await git(cwd, ['switch', '--no-guess', '--no-overwrite-ignore', branch]).catch((error) => {
+        throw new WorkspaceGitError(`switch back to ${branch}`, error)
+      })
+      return { ok: true }
+    }
+    return sessions.change(conversationId, 'Implementation is changing. Retry this action.', () =>
+      savedVersions.runExclusive(id, checkOut)
+    )
   }
 
   async changes(conversationId: string): Promise<ConversationReply<'implementationChanges'>> {
@@ -565,6 +620,38 @@ export class ImplementationWorkflow {
       )
     )
   }
+}
+
+const waitForAgent = 'Wait for the agent to finish first.'
+const noBranch = (recorded: string): string =>
+  `The worktree is not on a branch. Check out ${recorded} there first.`
+
+/** Whether an idle implementation can be accepted, or why not. */
+function changeStatus(
+  { branch, changeSet, tooLarge }: WorkspaceChangeState,
+  recorded: string,
+  agentWorks: boolean
+): ChangeStatus {
+  const changes = newChanges(changeSet)
+  if (!branch) return { state: 'unavailable', reason: noBranch(recorded) }
+  if (branch !== recorded) {
+    const count = changes.filter(({ uncommitted }) => uncommitted).length
+    const files = `${count} changed ${count === 1 ? 'file' : 'files'}`
+    const dirty = count ? `Commit or move ${files} on ${branch} first.` : null
+    return {
+      state: 'unavailable',
+      reason: `The worktree is on ${branch} instead of ${recorded}.`,
+      otherBranch: { current: branch, recorded, blocker: agentWorks ? waitForAgent : dirty }
+    }
+  }
+  if (tooLarge) {
+    const largest = changeSet.files.toSorted((a, b) => b.sizeBytes - a.sizeBytes)[0]
+    return {
+      state: 'unavailable',
+      reason: `Git returned more than 10 MB of changes. The largest changed file is ${largest.path}. Unstage it if it is new, or commit a smaller version, then check again.`
+    }
+  }
+  return { state: changes.length ? 'ready' : 'none' }
 }
 
 function lastAcceptedCommit(item: WorkItemData): string {

@@ -1,5 +1,5 @@
 import type { ConversationModelTarget } from '../../../../../shared/modelTargets'
-import { replyError } from '../../../../../shared/actionReply'
+import { newChanges } from '../../../../../shared/workItems/changeSet'
 import { conversationStore } from '../../workbench/entityStores'
 import { useCallback, useState, useSyncExternalStore } from 'react'
 import type { ReportError } from '../useConversation'
@@ -8,15 +8,16 @@ import { StartReviewModal } from './StartReviewModal'
 import { useOpenConversation } from '../conversationNavigationContext'
 import { Button, Stack, Text } from '@mantine/core'
 import { ArrowRightIcon, FloppyDiskIcon, GitDiffIcon } from '@phosphor-icons/react'
+import { unavailableMessage } from '../../../utils/useTrackedRequest'
 import { useVisibleQuery } from '../../../utils/useVisibleQuery'
 import { useTabActive } from '../../workbench/tabContext'
 import { useWorkbenchCommands } from '../../workbench/useWorkbenchCommands'
 import {
   isConversationTurnActive,
   type Conversation,
-  type ConversationReply,
   type ConversationSummary
 } from '../../../../../shared/conversations'
+import { ChangeStatusLine, type ImplementationStatus } from './ChangeStatusLine'
 import { ConversationActionGroup } from './ConversationActionGroup'
 import { RetrySummary } from './RetrySummary'
 import { buttonClass } from '../../controlClasses'
@@ -28,11 +29,9 @@ interface ImplementationActionsProps {
   onError: ReportError
 }
 
-type ImplementationChanges = Extract<ConversationReply<'implementationStatus'>, { ok: true }>
-
 function useImplementationChanges({ id, turns }: Conversation): {
-  changes: ImplementationChanges | null
-  error: string | null
+  /** Null while the first answer is awaited. */
+  changes: ImplementationStatus | null
   clear: () => void
 } {
   const active = isConversationTurnActive(turns.at(-1))
@@ -42,13 +41,15 @@ function useImplementationChanges({ id, turns }: Conversation): {
     () =>
       window.api.conversations
         .request({ action: 'implementationStatus', conversationId: id })
-        .catch(() => ({ ok: false as const, error: 'Changes unavailable.' })),
+        .catch(() => ({ ok: false as const, error: unavailableMessage })),
     useTabActive(),
     3000
   )
   return {
-    changes: reply?.ok ? reply : null,
-    error: reply ? replyError(reply) : null,
+    changes:
+      reply && !reply.ok
+        ? { changeSet: null, status: { state: 'unavailable', reason: reply.error } }
+        : reply,
     clear: () => setRevision((value) => value + 1)
   }
 }
@@ -60,10 +61,11 @@ function useImplementationActions(
   active: boolean
   busy: boolean
   saving: boolean
-  changesError: string | null
   /** Shown in the dialog that starts the Review. */
   reviewError: string | null
-  changes: ImplementationChanges | null
+  changes: ImplementationStatus | null
+  checkAgain: () => void
+  switchBack: () => Promise<void>
   finish: (target?: ConversationModelTarget) => Promise<boolean>
   saveVersion: () => Promise<void>
   resume: (expectedTurnId?: string | null) => Promise<void>
@@ -86,7 +88,7 @@ function useImplementationActions(
     [conversation.workItemId]
   )
   const review = useSyncExternalStore(subscribe, getReview)
-  const { changes, error: changesError, clear } = useImplementationChanges(conversation)
+  const { changes, clear } = useImplementationChanges(conversation)
   const action = useConversationAction(onError)
   const saveAction = useConversationAction(onError)
   const reviewStart = useConversationAction()
@@ -95,9 +97,12 @@ function useImplementationActions(
     active: isConversationTurnActive(conversation.turns.at(-1)),
     busy: action.busy || saveAction.busy || reviewStart.busy,
     saving: saveAction.busy,
-    changesError,
     reviewError: reviewStart.error,
     changes,
+    checkAgain: clear,
+    switchBack: async () => {
+      if (await action.run({ action: 'returnToWorkItemBranch', conversationId })) clear()
+    },
     finish: async (target) => {
       const { run } = target ? reviewStart : action
       const reply = await run({ action: 'finishImplementation', conversationId, target })
@@ -197,18 +202,17 @@ function ImplementationButtons({
 }): React.JSX.Element {
   const { active, busy, saving, changes, finish, saveVersion, review } = controls
   const [modal, setModal] = useState(false)
+  const ready = !active && !busy && changes?.status.state === 'ready'
   const accept = (): void => {
     if (review) void finish()
     else setModal(true)
   }
-  useWorkbenchCommands([
-    { id: 'run.accept', enabled: !active && !busy && !!changes?.hasChanges, run: accept }
-  ])
+  useWorkbenchCommands([{ id: 'run.accept', enabled: ready, run: accept }])
   return (
     <ConversationActionGroup label="Implementation actions">
       <ViewChanges
         conversationId={conversation.id}
-        enabled={!!changes?.hasDiff}
+        enabled={!!changes?.changeSet?.files.length}
         onOpenDiff={onOpenDiff}
       />
       {canSaveVersion && <SaveVersionButton busy={busy} saving={saving} onSave={saveVersion} />}
@@ -217,7 +221,7 @@ function ImplementationButtons({
         className={buttonClass}
         rightSection={<ArrowRightIcon aria-hidden size={16} />}
         loading={busy && !saving}
-        disabled={active || busy || !changes?.hasChanges}
+        disabled={!ready}
         onClick={accept}
       >
         Accept implementation
@@ -243,9 +247,18 @@ export function ImplementationActions(props: ImplementationActionsProps): React.
     props.conversation.turns.at(-1)?.status ?? ''
   )
   const canSaveVersion =
-    !controls.active && interruptedOrFailed && !!controls.changes?.hasUnsavedChanges
+    !controls.active &&
+    interruptedOrFailed &&
+    newChanges(controls.changes?.changeSet ?? null).some(({ uncommitted }) => uncommitted)
   return (
     <Stack align="center" gap="xs" className="py-2">
+      <ChangeStatusLine
+        changes={controls.changes}
+        active={controls.active}
+        busy={controls.busy}
+        onCheckAgain={controls.checkAgain}
+        onSwitchBack={() => void controls.switchBack()}
+      />
       <ImplementationButtons {...props} controls={controls} canSaveVersion={canSaveVersion} />
       {!controls.active && interruptedOrFailed && (
         <RetrySummary
@@ -257,11 +270,6 @@ export function ImplementationActions(props: ImplementationActionsProps): React.
           registerRetryCommand
           onRun={controls.resume}
         />
-      )}
-      {controls.changesError && (
-        <Text role="alert" className="text-danger">
-          {controls.changesError}
-        </Text>
       )}
     </Stack>
   )
