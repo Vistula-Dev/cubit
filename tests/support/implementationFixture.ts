@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { ConversationService } from '../../src/main/conversations/ConversationService.ts'
+import type { BeforeSave } from '../../src/main/workItems/SavedVersions.ts'
 import { PersistenceService } from '../../src/main/persistence/PersistenceService.ts'
 import type { PersistedAppState } from '../../src/main/persistence/PersistenceService.ts'
 import { ProjectService } from '../../src/main/projects/ProjectService.ts'
@@ -97,8 +98,12 @@ export class ImplementationFixture {
   proposalId!: string
   /** The Agent Run that holds the only slot. */
   slot: string | null = null
+  /** What Runs said they were doing, in order. */
+  readonly activities: string[] = []
   executionBlocked = false
+  pullRequestConflict = false
   publicationChanges = 0
+  beforeSave?: BeforeSave
   private readonly directory: string
   private readonly repository: string
   private readonly persistence: PersistenceService
@@ -171,7 +176,10 @@ export class ImplementationFixture {
     return this.projects.workspaces.directory(this.workItemId)
   }
 
-  async setChecks(next: ProjectCheck[]): Promise<void> {
+  async setChecks(
+    next: ProjectCheck[],
+    commitInstructions = 'Project format: feat:'
+  ): Promise<void> {
     const reply = await this.projects.request({
       action: 'edit',
       projectId: this.projectId,
@@ -179,7 +187,7 @@ export class ImplementationFixture {
       description: '',
       color: 'theme',
       checks: next,
-      commitInstructions: 'Project format: feat:'
+      commitInstructions
     })
     if (!reply.ok) throw new Error(reply.error)
   }
@@ -239,16 +247,18 @@ export class ImplementationFixture {
     return id
   }
 
-  /** Resolves once the latest of this many Turns is over and its Run released the slot. */
+  /** Resolves once the latest of this many Turns is over, its slot is free, and post-turn work settled. */
   async finished(conversationId: string, turns: number): Promise<Conversation> {
-    return waitFor(() => {
-      const conversation = this.current.get(conversationId)
+    const conversation = await waitFor(() => {
+      const current = this.current.get(conversationId)
       const over =
-        conversation?.turns.length === turns &&
-        !['starting', 'active'].includes(conversation.status) &&
+        current?.turns.length === turns &&
+        !['starting', 'active'].includes(current.status) &&
         this.slot === null
-      return over ? conversation : null
+      return over ? current : null
     })
+    await this.service.settled(conversationId)
+    return this.current.get(conversationId) ?? conversation
   }
 
   /** Accepts the first plan and waits until it is implemented. */
@@ -353,11 +363,17 @@ export class ImplementationFixture {
       releaseRun: (id) => {
         if (this.slot === id) this.slot = null
       },
+      describeRun: (_id, read) => {
+        const { activity } = read()
+        if (this.activities.at(-1) !== activity) this.activities.push(activity)
+      },
       workItemDirectory: (id) => this.projects.workspaces.directory(id),
       prepareWorkItemDirectory: (id) => this.projects.workspaces.prepare(id),
       prepareWorkItemForExecution: async () => {
         if (this.executionBlocked) throw new UserFacingError('Task source blocks execution.')
-      }
+      },
+      hasPullRequestConflict: async () => this.pullRequestConflict,
+      beforeSave: (files) => this.beforeSave?.(files) ?? null
     })
   }
 }

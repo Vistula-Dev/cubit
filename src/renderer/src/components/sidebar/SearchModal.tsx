@@ -1,5 +1,5 @@
 import { IconButton } from '../IconButton'
-import { Group, Modal, Stack, Text, TextInput } from '@mantine/core'
+import { Badge, Group, Modal, Stack, Text, TextInput } from '@mantine/core'
 import {
   ChatCircleTextIcon,
   FoldersIcon,
@@ -26,6 +26,7 @@ interface SearchResult {
   name: string
   kind: SearchKind
   snippet?: SearchFragment[]
+  earlierAttempt?: boolean
   open: (permanent?: boolean) => void
 }
 interface SearchCandidate extends SearchResult {
@@ -97,6 +98,14 @@ function SearchResultRow({
       <span className="flex items-center gap-2">
         <Icon aria-label={result.kind} className="shrink-0" size={16} />
         <span className="min-w-0 truncate">{result.name}</span>
+        {result.earlierAttempt && (
+          <Badge
+            className="shrink-0 !bg-foreground-secondary/20 !text-foreground !normal-case"
+            size="xs"
+          >
+            Earlier attempt
+          </Badge>
+        )}
       </span>
       {result.snippet && (
         <span className="whitespace-pre-wrap break-words pl-6 text-xs text-foreground-secondary">
@@ -115,7 +124,7 @@ function SearchResultRow({
   )
 }
 
-type ConversationMatches = Map<string, { snippet?: SearchFragment[] }>
+type ConversationMatches = Map<string, { snippet?: SearchFragment[]; earlierAttempt?: boolean }>
 
 function getResults(
   props: SearchModalProps,
@@ -256,7 +265,12 @@ function useConversationMatches(
               query,
               fuzzy,
               matches: new Map(
-                reply.ok ? reply.matches.map(({ id, snippet }) => [id, { snippet }]) : []
+                reply.ok
+                  ? reply.matches.map(({ id, snippet, earlierAttempt }) => [
+                      id,
+                      { snippet, earlierAttempt }
+                    ])
+                  : []
               )
             })
         })

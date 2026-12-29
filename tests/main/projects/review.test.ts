@@ -14,6 +14,7 @@ import {
 import {
   getReviewChecks,
   getReviewMessage,
+  reviewChangeRequestReasons,
   reviewNeedsImplementationChanges
 } from '../../../src/shared/workItems/review.ts'
 import {
@@ -192,4 +193,65 @@ test('implementation handoff is offered only for unresolved actionable changes i
     )
   assert.equal(getReviewMessage(required.assistantText), 'A correction is needed.')
   assert.equal(getReviewMessage('Done.\n<!-- Cubit-Review-Changes: None -->'), 'Done.')
+})
+
+test('reviewChangeRequestReasons combines findings, failed checks, and pull request conflicts', () => {
+  const now = new Date().toISOString()
+  const makeTurn = (assistantText: string): ConversationTurn =>
+    conversationTurnSchema.parse({
+      id: randomUUID(),
+      messages: [],
+      status: 'completed',
+      error: null,
+      createdAt: now,
+      updatedAt: now,
+      prompt: 'Review',
+      assistantText
+    })
+  const check = { id: randomUUID(), name: 'Tests', script: 'pnpm test' }
+  const cleanReview = {
+    purpose: 'review' as const,
+    turns: [makeTurn('All clear.\n<!-- cubit-review-changes: none -->')]
+  }
+  const findingsReview = {
+    purpose: 'review' as const,
+    turns: [makeTurn('Fix timezone.\n<!-- cubit-review-changes: required -->')]
+  }
+  const failedTimeline = [
+    createWorkItemTimelineEntry({
+      type: 'checks_started',
+      description: 'Running checks.',
+      payload: [check]
+    }),
+    createWorkItemTimelineEntry({
+      type: 'check_failed',
+      description: 'Tests failed.',
+      payload: {
+        checkId: check.id,
+        name: check.name,
+        command: check.script,
+        workingDirectory: '.',
+        startedAt: now,
+        finishedAt: now,
+        stdout: '',
+        stderr: 'boom',
+        exitCode: 1,
+        outcome: 'fail'
+      }
+    }),
+    createWorkItemTimelineEntry({
+      type: 'checks_complete',
+      description: 'Checks complete.',
+      payload: { successful: 0, failed: 1, cancelled: 0 }
+    })
+  ]
+  assert.deepEqual(reviewChangeRequestReasons(cleanReview, [], false), [])
+  assert.deepEqual(reviewChangeRequestReasons(findingsReview, [], false), ['findings'])
+  assert.deepEqual(reviewChangeRequestReasons(cleanReview, failedTimeline, false), ['failedChecks'])
+  assert.deepEqual(reviewChangeRequestReasons(cleanReview, [], true), ['pullRequestConflict'])
+  assert.deepEqual(reviewChangeRequestReasons(findingsReview, failedTimeline, true), [
+    'findings',
+    'failedChecks',
+    'pullRequestConflict'
+  ])
 })

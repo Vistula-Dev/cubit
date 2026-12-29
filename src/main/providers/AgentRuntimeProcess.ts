@@ -54,6 +54,12 @@ export interface StartedTurn {
   error?: { message: string } | null
 }
 
+export interface RewindThreadRequest {
+  threadId: string
+  /** Number of active Turns to keep in the provider Thread. */
+  keepTurnCount: number
+}
+
 /** A process that belongs to a provider. */
 export interface ProviderProcess {
   readonly running: boolean
@@ -85,6 +91,11 @@ export interface AgentRuntimeProcess extends ProviderProcess {
   supportsDelegation: () => Promise<boolean>
   /** The items of every Turn of a Thread, where the runtime can read them back. */
   readThreadItems?: (threadId: string) => Promise<unknown[][]>
+  /**
+   * Moves an open Thread back to an earlier Turn inside the runtime itself, where the runtime has
+   * a verified operation for it.
+   */
+  rewindThread?: (request: RewindThreadRequest) => Promise<void>
   /** Answers to a request. They do nothing once the process has stopped. */
   approve: (id: number | string) => void
   decline: (id: number | string) => void

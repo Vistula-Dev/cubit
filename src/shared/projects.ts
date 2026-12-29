@@ -21,6 +21,7 @@ export const projectSchema = z
     color: z.string().min(1).max(200),
     repositoryLocation: z.string().min(1).max(4096),
     commitInstructions: z.string().max(100_000).default(''),
+    branchInstructions: z.string().max(100_000).default(''),
     checks: z.array(projectCheckSchema).max(100).default([]),
     standardsFiles: z.array(z.string().trim().min(1).max(4096)).max(1000).optional(),
     skillPreset: skillPresetSchema.optional(),
@@ -71,6 +72,7 @@ export const workItemSchema = z
     name: z.string().trim().min(1).max(200),
     description: z.string().max(100_000),
     assistanceMode: z.boolean(),
+    archivedAt: z.iso.datetime().optional(),
     ordering: z.number().int().nonnegative(),
     timeline: z.array(workItemTimelineEntrySchema).min(1),
     promotion: conversationPromotionSchema.nullable().default(null),
@@ -98,6 +100,7 @@ const workItemFields = workItemSchema.omit({
   executionInput: true,
   id: true,
   projectId: true,
+  archivedAt: true,
   ordering: true,
   timeline: true,
   promotion: true,
@@ -118,6 +121,7 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
       standardsFiles: true,
       skillPreset: true,
       commitInstructions: true,
+      branchInstructions: true,
       taskSource: true,
       githubIssuesSource: true
     })
@@ -136,6 +140,14 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
   z
     .object({ action: z.literal('editWorkItem'), workItemId: z.uuid() })
     .extend(workItemFields.shape)
+    .strict(),
+  z.object({ action: z.literal('archiveWorkItem'), workItemId: z.uuid() }).strict(),
+  z
+    .object({
+      action: z.literal('restoreWorkItem'),
+      workItemId: z.uuid(),
+      undo: z.boolean().optional()
+    })
     .strict(),
   z.object({ action: z.literal('deleteWorkItem'), workItemId: z.uuid() }).strict(),
   z

@@ -1,7 +1,9 @@
 import {
   isConversationTurnActive,
   type Conversation,
-  type ConversationRecord
+  type ConversationRecord,
+  type ConversationTurn,
+  type ConversationTurnRecord
 } from '../../shared/conversations.ts'
 
 /** Work Item Conversations that are not bound to a later Stage belong to Planning. */
@@ -9,28 +11,75 @@ export function isPlanningConversation({ purpose }: Pick<ConversationRecord, 'pu
   return purpose !== 'implementation' && purpose !== 'review'
 }
 
-/** Marks a Turn that was running when the application closed as interrupted. */
+/**
+ * Marks a Turn that was still running in the saved state as interrupted. Quitting saves how each
+ * Turn ended, so only an unexpected end of the application leaves one.
+ */
 export function recoverRecord(record: ConversationRecord): ConversationRecord {
   const turn = record.turns.at(-1)
   if (!turn || !isConversationTurnActive(turn)) return record
   const updatedAt = new Date().toISOString()
-  const error = 'Conversation Turn interrupted by application restart.'
+  // Discussions, which have no Project, and Planning never write files.
+  const readOnly =
+    record.projectId === null || (record.workItemId !== null && isPlanningConversation(record))
   return {
     ...record,
+    provider:
+      record.provider.replayHistory === true && record.provider.threadId && record.provider.turnId
+        ? { ...record.provider, replayHistory: false }
+        : record.provider,
     turns: record.turns.map((candidate) =>
       candidate.id === turn.id
-        ? { ...candidate, status: 'interrupted', error, updatedAt }
+        ? {
+            ...candidate,
+            status: 'interrupted',
+            endedBy: 'crash',
+            ...(readOnly ? { diff: '' } : {}),
+            activities: candidate.activities.map((activity) =>
+              activity.status === 'pending'
+                ? { ...activity, status: 'expired', updatedAt }
+                : activity
+            ),
+            updatedAt
+          }
         : candidate
     ),
     status: 'interrupted',
-    error,
     updatedAt
   }
 }
 
 /** A record whose next Turn starts a new session, because the old one had another context. */
-export function withoutProviderSession(record: ConversationRecord): ConversationRecord {
-  return { ...record, provider: { threadId: null, turnId: null } }
+export function withoutProviderSession(
+  record: ConversationRecord,
+  retainHistory: boolean
+): ConversationRecord {
+  const exclude = (turn: ConversationTurnRecord): ConversationTurnRecord => ({
+    ...turn,
+    excludedFromContinuation: true
+  })
+  return {
+    ...record,
+    provider: { threadId: null, turnId: null },
+    turns: retainHistory ? record.turns : record.turns.map(exclude),
+    earlierAttempts: retainHistory
+      ? record.earlierAttempts
+      : record.earlierAttempts.map((attempt) => ({ ...attempt, turns: attempt.turns.map(exclude) }))
+  }
+}
+
+/** Finds a Turn in either the active Conversation or one of its earlier attempts. */
+export function findConversationTurn<T extends { id: string }>(
+  conversation: { turns: readonly T[]; earlierAttempts?: readonly { turns: readonly T[] }[] },
+  turnId: string
+): T | undefined {
+  const active = conversation.turns.find(({ id }) => id === turnId)
+  if (active) return active
+  for (const attempt of conversation.earlierAttempts ?? []) {
+    const archived = attempt.turns.find(({ id }) => id === turnId)
+    if (archived) return archived
+  }
+  return undefined
 }
 
 export function replaceRecord(
@@ -40,6 +89,30 @@ export function replaceRecord(
   return conversations.some(({ id }) => id === changed.id)
     ? conversations.map((record) => (record.id === changed.id ? changed : record))
     : [...conversations, changed]
+}
+
+function toTurnRecord(turn: ConversationTurn): ConversationTurnRecord {
+  return {
+    id: turn.id,
+    messages: turn.messages,
+    citations: turn.citations,
+    activities: turn.activities,
+    promptOrigin: turn.promptOrigin,
+    attachmentNames: turn.attachmentNames,
+    attachmentMimeTypes: turn.attachmentMimeTypes,
+    runId: turn.runId,
+    ...(turn.startsContext ? { startsContext: true } : {}),
+    ...(turn.excludedFromContinuation ? { excludedFromContinuation: true } : {}),
+    status: turn.status,
+    error: turn.error,
+    ...(turn.implementationPlan ? { implementationPlan: turn.implementationPlan } : {}),
+    ...(turn.method ? { method: turn.method } : {}),
+    ...(turn.executionInput ? { executionInput: turn.executionInput } : {}),
+    ...(turn.endedBy ? { endedBy: turn.endedBy } : {}),
+    ...(turn.diff !== undefined ? { diff: turn.diff } : {}),
+    createdAt: turn.createdAt,
+    updatedAt: turn.updatedAt
+  }
 }
 
 /** Drops the fields that are derived when a Conversation is shown. */
@@ -54,23 +127,10 @@ export function toRecord(conversation: Conversation): ConversationRecord {
   void [_run, _reviewRun, _restartAvailable, _streamRevision]
   return {
     ...record,
-    turns: conversation.turns.map((turn) => ({
-      id: turn.id,
-      messages: turn.messages,
-      citations: turn.citations,
-      activities: turn.activities,
-      promptOrigin: turn.promptOrigin,
-      attachmentNames: turn.attachmentNames,
-      attachmentMimeTypes: turn.attachmentMimeTypes,
-      runId: turn.runId,
-      status: turn.status,
-      error: turn.error,
-      ...(turn.implementationPlan ? { implementationPlan: turn.implementationPlan } : {}),
-      ...(turn.method ? { method: turn.method } : {}),
-      ...(turn.executionInput ? { executionInput: turn.executionInput } : {}),
-      ...(turn.diff ? { diff: turn.diff } : {}),
-      createdAt: turn.createdAt,
-      updatedAt: turn.updatedAt
+    turns: conversation.turns.map(toTurnRecord),
+    earlierAttempts: conversation.earlierAttempts.map((attempt) => ({
+      ...attempt,
+      turns: attempt.turns.map(toTurnRecord)
     }))
   }
 }

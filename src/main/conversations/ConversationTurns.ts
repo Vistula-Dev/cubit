@@ -11,7 +11,8 @@ import type { Run } from '../../shared/workItems/runs.ts'
 import { canContinuePlanning } from '../../shared/workItems/planning.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
 import { emptySkillMethod, type SkillMethod } from '../../shared/skillMethods.ts'
-import { ideaConversationInstructions } from './prompts/ideaConversationPrompt.ts'
+import { ideaConversationContext } from './prompts/ideaConversationPrompt.ts'
+import { continuationTurns } from './continuationRecords.ts'
 import { implementationConversationInstructions } from './prompts/implementationConversationPrompt.ts'
 import { planningConversationInstructions } from './prompts/planningConversationPrompt.ts'
 import { snapshotTree } from '../repository/workspaceChanges.ts'
@@ -19,6 +20,7 @@ import { UserFacingError, reportUnexpectedError } from '../UserFacingError.ts'
 import type { RuntimeConversation } from './RuntimeConversation.ts'
 import { SkillMethodError } from './skills/SkillMethodError.ts'
 import { enterBranch } from './turnBranch.ts'
+import type { TurnRequest } from './TurnRequest.ts'
 import type { PlanningWorkflow } from './workflows/PlanningWorkflow.ts'
 import type { ReviewWorkflow } from './workflows/ReviewWorkflow.ts'
 import type { WorkflowContext } from './workflows/WorkflowContext.ts'
@@ -51,7 +53,7 @@ export class ConversationTurns {
   }
 
   async send(request: SendRequest): Promise<OpenConversationReply> {
-    const { sessions, diffs } = this.context
+    const { sessions, diffs, savedVersions } = this.context
     const session =
       'conversationId' in request
         ? sessions.require(request.conversationId)
@@ -65,6 +67,7 @@ export class ConversationTurns {
       async () => {
         await diffs.settled(session.id)
         const conversation = session.projection()
+        if (conversation.workItemId) await savedVersions.settled(conversation.workItemId)
         if (conversation.sourceIdeaId)
           throw new SkillMethodError(
             'Generation method history is read-only. Continue the original Idea Conversation.'
@@ -161,6 +164,9 @@ export class ConversationTurns {
           subject.kind === 'planning' ? 'planning' : subject.kind === 'idea' ? 'discovery' : null,
         pinned: pinnedMethod(subject, conversation)
       })
+      const contextTokens =
+        available?.capabilities?.configuredContextTokens ??
+        available?.capabilities?.maxContextTokens
       const before = readOnly ? null : await snapshotTree(cwd)
       const turn: Parameters<typeof session.send>[0] = {
         prompt: request.prompt,
@@ -171,20 +177,23 @@ export class ConversationTurns {
         ...(run ? { run: { id: run.id, target: run.profile.target } } : {}),
         ...methods.turnOptions(session, method, readSkills),
         executionInput: run ? run.executionInput : item?.executionInput,
-        developerInstructions: this.instructions(subject, conversation),
-        contextTokens:
-          available?.capabilities?.configuredContextTokens ??
-          available?.capabilities?.maxContextTokens,
+        ...this.discussionContext(subject, conversation, contextTokens),
+        contextTokens,
         planningIsAbsurd:
           !!item &&
           latestTimelineEntry(item.timeline, 'planning_started')?.payload.difficulty === 'absurd',
+        context: request.context,
         attachments: request.attachments,
         attachmentPolicy,
         saveAttachments: (turnId, attachments) =>
           dependencies.persistence.saveAttachments(session.id, turnId, attachments)
       }
       if (subject.kind === 'run')
-        await runs.continue(session, subject.item.id, subject.run, () => session.send(turn))
+        await runs.continue(session, subject.item.id, subject.run, () => {
+          const { id, profile } = subject.run
+          runs.describe(id, () => session.work('implementing', profile.target.providerId))
+          return session.send(turn)
+        })
       else await session.send(turn)
       diffs.track(session, cwd, before, discard)
     } catch (error) {
@@ -193,15 +202,67 @@ export class ConversationTurns {
     }
   }
 
-  private instructions(subject: TurnSubject, conversation: Conversation): string | undefined {
-    if (subject.kind === 'planning') return planningConversationInstructions
-    if (subject.kind === 'run') return implementationConversationInstructions
-    if (subject.kind !== 'idea') return undefined
-    const related = subject.idea.conversationIds.flatMap(
-      (id) => this.context.sessions.get(id)?.projection() ?? []
+  private discussionContext(
+    subject: TurnSubject,
+    conversation: Conversation,
+    contextTokens?: number | null
+  ): Pick<TurnRequest, 'developerInstructions' | 'evidence' | 'validateContext'> {
+    if (subject.kind === 'planning')
+      return { developerInstructions: planningConversationInstructions }
+    if (subject.kind === 'run')
+      return { developerInstructions: implementationConversationInstructions }
+    if (subject.kind !== 'idea') return {}
+    const { idea } = subject
+    const related = idea.conversationIds.flatMap((id) =>
+      id === conversation.id ? [] : (this.context.sessions.get(id)?.projection() ?? [])
     )
-    return ideaConversationInstructions(subject.idea, conversation, related)
+    return {
+      ...ideaConversationContext(idea, conversation, related, contextTokens),
+      validateContext: () => this.assertUnchanged(idea, conversation.id, related)
+    }
   }
+
+  /** What an agent learns of an Idea must still be agreed and available when its Turn starts. */
+  private async assertUnchanged(
+    idea: Idea,
+    conversationId: string,
+    related: readonly Conversation[]
+  ): Promise<void> {
+    const current = await this.context.directories.ideaFor(conversationId)
+    if (
+      !current ||
+      agreedContext(current) !== agreedContext(idea) ||
+      related.some(({ id, turns }) => {
+        const source = this.context.sessions.get(id)?.projection()
+        return (
+          !current.conversationIds.includes(id) ||
+          !source ||
+          retainedDiscussionVersion(source.turns) !== retainedDiscussionVersion(turns)
+        )
+      })
+    )
+      throw new UserFacingError('The Idea changed before the Turn could start. Send it again.')
+  }
+}
+
+function retainedDiscussionVersion(turns: Conversation['turns']): string {
+  return JSON.stringify(
+    continuationTurns(turns).flatMap(({ id, status, updatedAt }) =>
+      status === 'completed' ? [[id, updatedAt]] : []
+    )
+  )
+}
+
+function agreedContext({
+  title,
+  objective,
+  projectId,
+  archived,
+  findings,
+  questions
+}: Idea): string {
+  const adopted = findings.filter(({ status }) => status === 'adopted')
+  return JSON.stringify([title, objective, projectId, archived, adopted, questions])
 }
 
 /** Discovery and Planning never write; a Run writes unless the user asks to confirm changes. */

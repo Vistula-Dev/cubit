@@ -80,17 +80,36 @@ export class ClaudeCodeTurn {
     this.id = options.turnId
     this.options = options
     const { executable, args, env, cwd } = options
+    let startupError = ''
+    let initialized = false
     this.child = new OwnedProcess({
       executable,
       args,
       env,
       cwd,
-      output: (value) => this.receive(value),
+      output: (value) => {
+        this.receive(value)
+        if (
+          typeof value === 'object' &&
+          value !== null &&
+          'type' in value &&
+          value.type === 'system'
+        )
+          initialized = true
+      },
+      onStderr: (chunk) => {
+        if (!initialized) startupError = (startupError + chunk.toString('utf8')).slice(-1024)
+      },
       onExit: () => {
         options.onExit(this)
+        const lost = !initialized && /\bno conversation found with session id\b/i.test(startupError)
         this.finish(
           this.interruptRequested ? 'interrupted' : 'failed',
-          this.interruptRequested ? undefined : 'Claude Code exited before completing the Turn.'
+          this.interruptRequested
+            ? undefined
+            : lost
+              ? 'Claude Code session not found.'
+              : 'Claude Code exited before completing the Turn.'
         )
       }
     })

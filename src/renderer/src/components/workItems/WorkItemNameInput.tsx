@@ -1,8 +1,9 @@
 import { Textarea } from '@mantine/core'
+import type { FocusEventHandler } from 'react'
 
 interface WorkItemNameInputProps {
   error?: string
-  onBlur?: () => void
+  onBlur?: FocusEventHandler<HTMLElement>
   onChange: (name: string) => void
   placeholder?: string
   required?: boolean

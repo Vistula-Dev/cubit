@@ -1,3 +1,9 @@
+import { GitHubIssuesClient } from '../../../../src/main/integrations/github/GitHubIssuesClient.ts'
+import {
+  GitHubError,
+  githubCommandFailure
+} from '../../../../src/main/integrations/github/GitHubError.ts'
+import { TaskSourceError } from '../../../../src/main/integrations/taskSources/TaskSourceError.ts'
 import { afterEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -188,6 +194,7 @@ async function fixture(): Promise<IssueFixture> {
           color: 'theme',
           repositoryLocation: directory,
           commitInstructions: '',
+          branchInstructions: '',
           checks: [],
           taskSource: {
             vendor: 'clickup',
@@ -540,7 +547,7 @@ test('browser marks linked Issues, including archived ones and other Projects, u
           ? {
               ...item,
               projectId: otherProjectId,
-              externalTask: { ...item.externalTask!, archived: true }
+              archivedAt: new Date().toISOString()
             }
           : item
       )
@@ -822,4 +829,62 @@ test('an exhausted request budget leaves the Issues that were not read as they w
   refused(await f.service.request({ action: 'refresh' }), /budget is resting/)
   const { items } = await f.request({ action: 'state' })
   assert.equal(items.filter(({ task }) => task.availability === 'unavailable').length, 1)
+})
+for (const [diagnostic, reason, sent] of [
+  ['dial tcp: connection refused', 'offline', 'no'],
+  ['no such host', 'offline', 'no'],
+  ['timeout', 'offline', 'unknown'],
+  ['connection reset', 'offline', 'unknown'],
+  ['HTTP 401', 'signedOut', 'refused'],
+  ['HTTP 403', 'denied', 'refused'],
+  ['HTTP 404', 'missing', 'refused'],
+  ['HTTP 422', 'refused', 'refused'],
+  ['HTTP 429', 'limit', 'refused'],
+  ['rate limit exceeded (HTTP 403)', 'limit', 'refused'],
+  ['HTTP 500', 'service', 'unknown'],
+  ['invalid JSON', 'unreadable', 'unknown'],
+  ['unknown', 'other', 'unknown']
+] as const) {
+  test(`GitHub Issues classifies ${diagnostic}`, async () => {
+    const client = new GitHubIssuesClient(
+      new GitHubClient(async () => {
+        if (diagnostic === 'invalid JSON') return 'secret'
+        throw new GitHubError('secret', 'failed', {
+          failure: githubCommandFailure(diagnostic, false)
+        })
+      })
+    )
+    const before = Date.now()
+    await assert.rejects(client.task('1_2'), (error) => {
+      assert.ok(error instanceof TaskSourceError)
+      assert.equal(error.reason, reason)
+      assert.equal(error.sent, sent)
+      if (reason === 'limit') assert.ok(error.retryAt && error.retryAt >= before + 60000)
+      else assert.equal(error.retryAt, null)
+      assert.doesNotMatch(error.message, /secret/)
+      return true
+    })
+    if (reason === 'limit')
+      await assert.rejects(client.task('1_2'), {
+        reason: 'limit',
+        sent: 'no',
+        retryAt: client.retryAt
+      })
+  })
+}
+test('a transferred Issue can also change number', async () => {
+  const client = new GitHubIssuesClient(
+    new GitHubClient(async () =>
+      JSON.stringify({
+        number: 3,
+        title: 'Issue',
+        body: null,
+        html_url: 'https://github.com/a/b/issues/3',
+        state: 'open',
+        assignees: [],
+        labels: []
+      })
+    )
+  )
+  await assert.rejects(client.task('1_2'), { reason: 'moved' })
 })
