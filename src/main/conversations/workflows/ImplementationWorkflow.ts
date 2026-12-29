@@ -240,7 +240,7 @@ export class ImplementationWorkflow {
     const { projectId, title } = planning.projection()
     const runId = randomUUID()
     return runs.claimFor(runId, async () => {
-      const cwd = await dependencies.prepareWorkItemDirectory(workItemId)
+      const cwd = await dependencies.prepareWorkItemDirectory(workItemId, target)
       const { executionInput } = await store.item(workItemId)
       const method = await methods.prepare(planning, {
         cwd,
