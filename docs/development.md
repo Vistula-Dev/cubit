@@ -38,9 +38,21 @@ The [quality workflow](../.github/workflows/quality.yml) runs on pull requests a
 
 The [main source workflow](../.github/workflows/main-source.yml) fails every pull request to `main` unless it comes from this repository's `dev` branch.
 
-## Pull request screenshots
+## Pull requests with visible changes
 
-Pull requests with visible changes show them in the description:
+Their description needs a **Screenshots** section and a **How to test** section.
+
+The [visual changes workflow](../.github/workflows/visual-changes.yml) fails a pull request that changes `src/renderer` without an image and steps directly under a "How to test" heading. It runs again when the description or labels change. If nothing looks different, such as after a refactor, add the `no-visual-change` label. The check cannot tell whether an image shows the right thing, and it does not notice visible changes made outside `src/renderer`.
+
+### How to test
+
+Write numbered steps that someone can follow without reading code:
+
+1. Start with `gh pr checkout <number>`, `pnpm install` and `pnpm dev`. Mention any setup, such as a connected GitHub account.
+2. Say what to open and click, and what should appear after each action.
+3. Include a case that should be refused or stay unchanged, if there is one.
+
+### Screenshots
 
 1. In the Playwright spec that covers the change, save the view with `page.screenshot({ path: join(process.cwd(), 'output/playwright/<name>.png') })`. Specs use a fake Codex and a temporary data directory, so the images contain no personal data. For a "before" image, run the same capture on the base branch.
 2. Run `pnpm build:bundle`, then `pnpm exec playwright test e2e/<feature>.spec.ts`. Open the images and check that they show the change.
