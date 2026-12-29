@@ -8,7 +8,8 @@ import {
   createProject,
   editIdeaSpecification,
   openIdeaSpecification,
-  openIdeas
+  openIdeas,
+  openRevisionComparison
 } from './support/steps'
 
 async function specificationMenuAction(name: string): Promise<void> {
@@ -765,4 +766,34 @@ test('requirements and multiline criteria keep stable numbers and links across r
   expect(requirements[0].acceptanceCriteria[0]).toMatchObject({ number: 1, text: gwt })
   expect(requirements[0].decisionIds).toEqual([saved.findings[0].id])
   expect(requirements[0].questionIds).toEqual([saved.questions[0].id])
+})
+
+test('a comparison counts changes by record and a count opens its first change', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await openRevisionComparison()
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/specification-changes.png')
+  })
+  const counts = page.getByRole('group', { name: 'Changes between the revisions', exact: true })
+  for (const name of ['1 added', '1 edited', '2 removed', '1 moved'])
+    await expect(counts.getByRole('button', { name, exact: true })).toBeEnabled()
+
+  await counts.getByRole('button', { name: '1 edited', exact: true }).click()
+  const highlighted = page.locator('[data-place-highlight]')
+  await expect(highlighted).toContainText('A log older than 14 days is deleted')
+  await expect(highlighted).toBeInViewport()
+  await expect(highlighted).toBeFocused()
+  await counts.getByRole('button', { name: '1 moved', exact: true }).click()
+  await expect(highlighted).toContainText('Moved from position 4 to 1')
+  await counts.getByRole('button', { name: '2 removed', exact: true }).click()
+  await expect(highlighted).toContainText('Logs of area 2 are kept')
+  await expect(page.getByText('Withdrawn', { exact: true })).toHaveCount(1)
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/specification-changes-reveal.png')
+  })
+
+  // Comparing a revision with itself leaves nothing to open.
+  await page.getByRole('combobox', { name: 'Earlier revision', exact: true }).click()
+  await page.getByRole('option', { name: 'Revision 2 · Draft', exact: true }).click()
+  await expect(counts.getByRole('button', { name: '0 edited', exact: true })).toBeDisabled()
 })

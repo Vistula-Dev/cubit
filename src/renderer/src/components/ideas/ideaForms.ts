@@ -7,10 +7,6 @@ import type {
 } from '../../../../shared/ideas/ideas'
 import type { DraftChange } from '../workbench/tabContext'
 
-export function sourceKey(source: IdeaSource): string {
-  return `${source.conversationId}/${source.turnId}/${source.messageId}`
-}
-
 export function readSources(data: FormData, name: string): IdeaSource[] {
   return String(data.get(name) ?? '')
     .split(',')

@@ -35,6 +35,15 @@ export const specificationContentSchema = z
   })
   .strict()
 export type SpecificationContent = z.infer<typeof specificationContentSchema>
+export const requirementRelationSchema = z
+  .object({
+    kind: z.enum(['split', 'merged', 'superseded']),
+    requirementId: id,
+    successorIds: z.array(id).min(1).max(1000)
+  })
+  .strict()
+/** Which requirements took the place of one that is no longer in the Specification. */
+export type RequirementRelation = z.infer<typeof requirementRelationSchema>
 export const specificationRevisionSchema = z
   .object({
     id,
@@ -46,6 +55,7 @@ export const specificationRevisionSchema = z
         .strict()
     ),
     decisions: z.array(z.object({ id, text, sources }).strict()),
+    requirementRelations: z.array(requirementRelationSchema).max(1000).optional(),
     createdAt: z.iso.datetime(),
     reviewedAt: z.iso.datetime().nullable(),
     method: skillMethodSchema.optional()

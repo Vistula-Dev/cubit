@@ -4,6 +4,9 @@ const id = z.uuid()
 const recordNumber = z.number().int().positive()
 export const ideaText = z.string().trim().min(1).max(100_000)
 export const ideaSourceSchema = z.object({ conversationId: id, turnId: id, messageId: id }).strict()
+export function ideaSourceKey(source: z.infer<typeof ideaSourceSchema>): string {
+  return `${source.conversationId}/${source.turnId}/${source.messageId}`
+}
 export const ideaCriterionSchema = z
   .object({
     id,

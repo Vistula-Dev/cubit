@@ -2,7 +2,7 @@ import { ActionIcon, Group, MultiSelect, Tooltip } from '@mantine/core'
 import { ChatCircleTextIcon } from '@phosphor-icons/react'
 import type { Conversation } from '../../../../shared/conversations'
 import type { IdeaSource } from '../../../../shared/ideas/ideas'
-import { sourceKey } from './ideaForms'
+import { ideaSourceKey } from '../../../../shared/ideas/ideaEvidence'
 import { inputClasses } from '../controlClasses'
 
 export function SourceSelect({
@@ -25,13 +25,13 @@ export function SourceSelect({
       name={name}
       searchable
       onChange={onChange}
-      defaultValue={sources.map(sourceKey)}
+      defaultValue={sources.map(ideaSourceKey)}
       data={conversations.flatMap((conversation) =>
         conversation.turns
           .filter((turn) => turn.status === 'completed')
           .flatMap((turn) =>
             turn.messages.map((message) => ({
-              value: sourceKey({
+              value: ideaSourceKey({
                 conversationId: conversation.id,
                 turnId: turn.id,
                 messageId: message.id
@@ -63,7 +63,7 @@ export function SourceLinks({
         const label = `${conversation?.title ?? 'Conversation'}: ${message?.content.slice(0, 100) ?? 'Open evidence'}`
         return (
           <Tooltip
-            key={sourceKey(source)}
+            key={ideaSourceKey(source)}
             label={label}
             multiline
             w={280}

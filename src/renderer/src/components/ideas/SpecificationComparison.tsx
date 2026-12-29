@@ -1,5 +1,5 @@
 import { Group, Select, Stack, Text, Title } from '@mantine/core'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { Conversation } from '../../../../shared/conversations'
 import type { Idea, IdeaSource, SpecificationRevision } from '../../../../shared/ideas/ideas'
 import { ChangedText, ComparisonLegend, type ComparisonSide } from './ChangedText'
@@ -7,6 +7,15 @@ import {
   formatCriterionNumber,
   formatRequirementNumber
 } from '../../../../shared/ideas/specificationIds'
+import {
+  specificationChangeList,
+  type SpecificationRecordChange,
+  type SpecificationSection
+} from '../../../../shared/ideas/specificationChangeList'
+import { reveal } from '../navigation/usePlaceTarget'
+import { ChangeCounts } from './comparison/ChangeCounts'
+import { findChangedRecord } from './comparison/changedRecord'
+import { ComparedRecord } from './comparison/ComparedRecord'
 import { SourceLinks } from './IdeaSources'
 import { inputClasses } from '../controlClasses'
 
@@ -20,6 +29,7 @@ interface RevisionProps extends Pick<ComparisonProps, 'conversations' | 'onSourc
   revision: SpecificationRevision
   other: SpecificationRevision
   side: ComparisonSide
+  changes: SpecificationRecordChange[]
 }
 
 function ComparedText({
@@ -47,54 +57,68 @@ function ComparedRequirements({
   revision,
   other,
   side,
+  changes,
   conversations,
   onSource
 }: RevisionProps): React.JSX.Element {
+  // A criterion can belong to another requirement in the other revision.
+  const otherCriteria = new Map(
+    other.content.requirements.flatMap(({ acceptanceCriteria }) =>
+      acceptanceCriteria.map((criterion) => [criterion.id, criterion.text] as const)
+    )
+  )
   return (
     <>
       <Text fw={600}>Requirements</Text>
       {revision.content.requirements.map((requirement) => {
         const previous = other.content.requirements.find(({ id }) => id === requirement.id)
         return (
-          <Stack key={requirement.id} gap={4}>
+          <ComparedRecord
+            key={requirement.id}
+            recordId={requirement.id}
+            side={side}
+            changes={changes}
+            gap={4}
+          >
             <Group gap="xs" align="baseline" wrap="nowrap">
               <Text size="xs" fw={600} className="shrink-0 !text-foreground-secondary">
                 {formatRequirementNumber(requirement.number)}
               </Text>
               <ComparedText text={requirement.text} other={previous?.text ?? ''} side={side} bold />
             </Group>
-            {requirement.acceptanceCriteria.map((criterion) => {
-              const previousCriterion = previous?.acceptanceCriteria.find(
-                ({ id }) => id === criterion.id
-              )
-              return (
-                <Stack key={criterion.id} gap={2} pl="sm">
-                  <Group gap="xs" align="baseline" wrap="nowrap">
-                    <Text size="xs" fw={600} className="shrink-0 !text-foreground-secondary">
-                      {formatCriterionNumber(criterion.number)}
-                    </Text>
-                    <ComparedText
-                      text={criterion.text}
-                      other={previousCriterion?.text ?? ''}
-                      side={side}
-                    />
-                  </Group>
-                  {criterion.sources.length > 0 && (
-                    <SourceLinks
-                      sources={criterion.sources}
-                      conversations={conversations}
-                      onSource={onSource}
-                    />
-                  )}
-                </Stack>
-              )
-            })}
+            {requirement.acceptanceCriteria.map((criterion) => (
+              <ComparedRecord
+                key={criterion.id}
+                recordId={criterion.id}
+                side={side}
+                changes={changes}
+                pl="sm"
+              >
+                <Group gap="xs" align="baseline" wrap="nowrap">
+                  <Text size="xs" fw={600} className="shrink-0 !text-foreground-secondary">
+                    {formatCriterionNumber(criterion.number)}
+                  </Text>
+                  <ComparedText
+                    text={criterion.text}
+                    other={otherCriteria.get(criterion.id) ?? ''}
+                    side={side}
+                  />
+                </Group>
+                {criterion.sources.length > 0 && (
+                  <SourceLinks
+                    sources={criterion.sources}
+                    conversations={conversations}
+                    onSource={onSource}
+                  />
+                )}
+              </ComparedRecord>
+            ))}
             <SourceLinks
               sources={requirement.sources}
               conversations={conversations}
               onSource={onSource}
             />
-          </Stack>
+          </ComparedRecord>
         )
       })}
     </>
@@ -105,6 +129,7 @@ function ComparedContext({
   revision,
   other,
   side,
+  changes,
   conversations,
   onSource
 }: RevisionProps): React.JSX.Element {
@@ -112,7 +137,7 @@ function ComparedContext({
     <>
       <Text fw={600}>Decisions</Text>
       {revision.decisions.map((decision) => (
-        <Stack key={decision.id} gap={2}>
+        <ComparedRecord key={decision.id} recordId={decision.id} side={side} changes={changes}>
           <ComparedText
             text={decision.text}
             other={other.decisions.find(({ id }) => id === decision.id)?.text ?? ''}
@@ -123,7 +148,7 @@ function ComparedContext({
             conversations={conversations}
             onSource={onSource}
           />
-        </Stack>
+        </ComparedRecord>
       ))}
       <Text fw={600}>Questions at this revision</Text>
       {revision.questions.map((question) => {
@@ -131,52 +156,58 @@ function ComparedContext({
         const describe = (item: typeof question): string =>
           `${item.text} · ${item.answer ?? (item.blocking ? 'Unresolved — blocking' : 'Unresolved')}`
         return (
-          <ComparedText
-            key={question.id}
-            text={describe(question)}
-            other={matching ? describe(matching) : ''}
-            side={side}
-          />
+          <ComparedRecord key={question.id} recordId={question.id} side={side} changes={changes}>
+            <ComparedText
+              text={describe(question)}
+              other={matching ? describe(matching) : ''}
+              side={side}
+            />
+          </ComparedRecord>
         )
       })}
     </>
   )
 }
 
+function ComparedSection({
+  id,
+  label,
+  revision,
+  other,
+  side,
+  changes
+}: RevisionProps & {
+  id: Exclude<SpecificationSection, 'sources'>
+  label: string
+}): React.JSX.Element {
+  return (
+    <ComparedRecord recordId={id} side={side} changes={changes} gap={0}>
+      <Text fw={600}>{label}</Text>
+      <ComparedText text={revision.content[id]} other={other.content[id]} side={side} />
+    </ComparedRecord>
+  )
+}
+
 function RevisionContent(props: RevisionProps): React.JSX.Element {
-  const { revision, other, side, conversations, onSource } = props
-  const fields = [
-    ['Problem', revision.content.problem, other.content.problem],
-    ['Intended behavior', revision.content.intendedBehavior, other.content.intendedBehavior]
-  ]
-  const remaining = [
-    ['Constraints', revision.content.constraints, other.content.constraints],
-    ['Non-goals', revision.content.nonGoals, other.content.nonGoals]
-  ]
+  const { revision, side, changes, conversations, onSource } = props
   return (
     <Stack gap="xs" className="min-w-0">
       <Title order={4}>
         Revision {revision.number} · {revision.reviewedAt ? 'Reviewed' : 'Draft'}
       </Title>
-      {fields.map(([label, text, previous]) => (
-        <div key={label}>
-          <Text fw={600}>{label}</Text>
-          <ComparedText text={text} other={previous} side={side} />
-        </div>
-      ))}
+      <ComparedSection {...props} id="problem" label="Problem" />
+      <ComparedSection {...props} id="intendedBehavior" label="Intended behavior" />
       <ComparedRequirements {...props} />
-      {remaining.map(([label, text, previous]) => (
-        <div key={label}>
-          <Text fw={600}>{label}</Text>
-          <ComparedText text={text} other={previous} side={side} />
-        </div>
-      ))}
+      <ComparedSection {...props} id="constraints" label="Constraints" />
+      <ComparedSection {...props} id="nonGoals" label="Non-goals" />
       <ComparedContext {...props} />
-      <SourceLinks
-        sources={revision.content.sources}
-        conversations={conversations}
-        onSource={onSource}
-      />
+      <ComparedRecord recordId="sources" side={side} changes={changes}>
+        <SourceLinks
+          sources={revision.content.sources}
+          conversations={conversations}
+          onSource={onSource}
+        />
+      </ComparedRecord>
     </Stack>
   )
 }
@@ -188,12 +219,14 @@ export function SpecificationComparison({
 }: ComparisonProps): React.JSX.Element | null {
   const [beforeId, setBeforeId] = useState<string | null>(null)
   const [afterId, setAfterId] = useState<string | null>(null)
+  const columns = useRef<HTMLDivElement>(null)
   if (!idea.revisions.length) return null
   const before =
     idea.revisions.find((revision) => revision.id === beforeId) ??
     idea.revisions.at(-2) ??
     idea.revisions[0]
   const after = idea.revisions.find((revision) => revision.id === afterId) ?? idea.revisions.at(-1)!
+  const changes = specificationChangeList(before, after)
   const data = idea.revisions.map((revision) => ({
     value: revision.id,
     label: `Revision ${revision.number}${revision.reviewedAt ? ' · Reviewed' : ' · Draft'}`
@@ -217,12 +250,20 @@ export function SpecificationComparison({
           onChange={setAfterId}
         />
       </Group>
+      <ChangeCounts
+        changes={changes}
+        onOpen={(change) => {
+          const record = columns.current && findChangedRecord(columns.current, change)
+          if (record) reveal(record)
+        }}
+      />
       <ComparisonLegend />
-      <div className="grid min-w-0 grid-cols-1 gap-4 @md:grid-cols-2">
+      <div ref={columns} className="grid min-w-0 grid-cols-1 gap-4 @md:grid-cols-2">
         <RevisionContent
           revision={before}
           other={after}
           side="before"
+          changes={changes}
           conversations={conversations}
           onSource={onSource}
         />
@@ -230,6 +271,7 @@ export function SpecificationComparison({
           revision={after}
           other={before}
           side="after"
+          changes={changes}
           conversations={conversations}
           onSource={onSource}
         />

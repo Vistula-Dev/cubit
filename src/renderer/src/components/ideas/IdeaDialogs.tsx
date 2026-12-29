@@ -2,7 +2,8 @@ import { Button, Modal, Select, Stack, Text, Textarea } from '@mantine/core'
 import { useState } from 'react'
 import type { IdeaDiscussionState } from './useIdeaDiscussion'
 import type { IdeaSource } from '../../../../shared/ideas/ideas'
-import { readSources, sourceKey } from './ideaForms'
+import { ideaSourceKey } from '../../../../shared/ideas/ideaEvidence'
+import { readSources } from './ideaForms'
 import type { IdeaDialogKind, IdeaWorkspaceProps } from './ideaViewProps'
 import { IdeaForm, QuestionForm } from './IdeaForm'
 import { SourceLinks, SourceSelect } from './IdeaSources'
@@ -46,7 +47,7 @@ function FindingFields({
       />
       {source ? (
         <>
-          <input type="hidden" name="findingSources" value={sourceKey(source)} />
+          <input type="hidden" name="findingSources" value={ideaSourceKey(source)} />
           <Text size="sm">Source message</Text>
           <SourceLinks sources={[source]} conversations={conversations} onSource={onSource} />
         </>
