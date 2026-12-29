@@ -55,6 +55,10 @@ export async function openDemo(): Promise<void> {
     .getByRole('dialog', { name: 'Start implementation', exact: true })
     .getByRole('button', { name: 'Accept plan and implement', exact: true })
     .click()
+  // The implementation opens its own tab, so the Work Item is selected after it has finished.
+  await expect(
+    page.getByRole('button', { name: 'Accept implementation', exact: true })
+  ).toBeVisible({ timeout: 20_000 })
   await page.getByRole('tab', { name, exact: true }).first().click()
   await section.scrollIntoViewIfNeeded()
   await expect(section.getByText('Result unknown', { exact: true })).toBeVisible({
