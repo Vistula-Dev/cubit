@@ -1,6 +1,6 @@
 import { ActionIcon, Button, Group, Menu, Modal, Stack, Text, UnstyledButton } from '@mantine/core'
 import { ArchiveIcon, DotsThreeIcon } from '@phosphor-icons/react'
-import { createContext, useContext, useState } from 'react'
+import { useContext, useState } from 'react'
 import { replyError } from '../../../../shared/actionReply'
 import { getKanbanColumn } from '../../models/kanban'
 import type { WorkItem } from '../../models/WorkItem'
@@ -8,7 +8,8 @@ import { useUndo } from '../undo/useUndo'
 import { conversationStore } from '../workbench/entityStores'
 import { unavailableMessage } from '../../utils/useTrackedRequest'
 
-export const ArchiveConversationContext = createContext<((id: string) => void) | null>(null)
+import { ArchiveConversationContext } from './archiveConversationContext'
+
 const button = '!bg-background-secondary !text-foreground'
 function restore(workItemId: string, undo = false): Promise<string | null> {
   return window.api.projects

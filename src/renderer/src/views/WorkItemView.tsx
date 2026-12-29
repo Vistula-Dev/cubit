@@ -1,10 +1,6 @@
-import {
-  ArchiveControl,
-  ArchiveConversationContext,
-  RestoreButton
-} from '../components/workItems/ArchivedWorkItems'
+import { ArchiveControl, RestoreButton } from '../components/workItems/ArchivedWorkItems'
 import { AssistantMarkdown } from '../components/AssistantMarkdown'
-import { Group } from '@mantine/core'
+import { ArchiveConversationContext } from '../components/workItems/archiveConversationContext'
 import { TaskSourceContext } from '../integrations/taskSources/taskSourceContext'
 import { IssueBrowser } from '../integrations/github/IssueBrowser'
 import { WorkItemSource } from '../components/workItems/WorkItemSource'
@@ -14,7 +10,7 @@ import { ClickUpLinkForm } from '../integrations/clickup/ClickUpLinkForm'
 import { PublicationControls } from '../integrations/taskSources/PublicationControls'
 import { GitHubWorkItemSummary } from '../integrations/github/GitHubWorkItemSummary'
 import { WorkItemContentFields } from '../components/workItems/WorkItemContentFields'
-import { Button, Stack, Text, UnstyledButton } from '@mantine/core'
+import { Button, Group, Stack, Text, UnstyledButton } from '@mantine/core'
 import { DeleteConfirmationControl } from '../components/DeleteConfirmationControl'
 import { WorkItemAssistanceToggle } from '../components/workItems/WorkItemAssistanceToggle'
 import { WorkItemTimeline } from '../components/workItems/WorkItemTimeline'

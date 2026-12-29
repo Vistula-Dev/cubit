@@ -1,4 +1,4 @@
-import { ArchiveConversationContext } from '../components/workItems/ArchivedWorkItems'
+import { ArchiveConversationContext } from '../components/workItems/archiveConversationContext'
 import { Stack, Text, Title } from '@mantine/core'
 import { lazy, memo, Suspense, useCallback } from 'react'
 import type { ConversationSummary } from '../../../shared/conversations'
