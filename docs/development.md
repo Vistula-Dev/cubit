@@ -37,3 +37,36 @@ Playwright launches the built Electron app. Put feature specs in `e2e/` and shar
 The [quality workflow](../.github/workflows/quality.yml) runs on pull requests and pushes to `dev`. Docs-only pull requests run only `docs-check`. Code changes run `checks`, `build`, `windows-node-tests` and `windows-jest-tests` in parallel. After a successful build, bundle comparison, runtime benchmarks, eight Ubuntu Playwright shards and two Windows Playwright jobs run independently. A failed performance check leaves the E2E results available. Local-model tests are excluded. See [performance checks](performance.md) for thresholds and scheduled workloads.
 
 The [main source workflow](../.github/workflows/main-source.yml) fails every pull request to `main` unless it comes from this repository's `dev` branch.
+
+## Pull requests with visible changes
+
+Their description needs a **Screenshots** section and a **How to test** section.
+
+The [visual changes workflow](../.github/workflows/visual-changes.yml) fails a pull request that changes `src/renderer` without a before image, an after image, and steps directly under a "How to test" heading. It runs again when the description or labels change. If nothing looks different, such as after a refactor, add the `no-visual-change` label. The check cannot tell whether an image shows the right thing, and it does not notice visible changes made outside `src/renderer`.
+
+### How to test
+
+Write numbered steps that someone can follow without reading code:
+
+1. Start with `gh pr checkout <number>`, `pnpm install` and `pnpm dev`. Mention any setup, such as a connected GitHub account.
+2. Say what to open and click, and what should appear after each action.
+3. Include a case that should be refused or stay unchanged, if there is one.
+
+### Screenshots
+
+Show the same view, at the same window size, before and after the change. For something new, the before image is the same place without it.
+
+1. In the Playwright spec that covers the change, save the view with `page.screenshot({ path: join(process.cwd(), 'output/playwright/<name>.png') })`. Specs use a fake Codex and a temporary data directory, so the images contain no personal data.
+2. **Before:** with the interface still unchanged, run `pnpm build:bundle`, then `pnpm exec playwright test e2e/<feature>.spec.ts`. Rename the image to `<name>-before.png`. If you have already changed the interface, do this in a separate worktree of the base branch, and take the capture before any step that needs the new interface.
+3. **After:** make the change, build and run the spec again, and rename the image to `<name>-after.png`. Open both images and check that they show the difference.
+4. From the pull request branch, run `pnpm pr:screenshots output/playwright/<name>-before.png output/playwright/<name>-after.png`. It pushes the images to the `pr-screenshots` branch and prints Markdown. Put the images side by side:
+
+```md
+| Before              | After              |
+| ------------------- | ------------------ |
+| ![name before](...) | ![name after](...) |
+```
+
+The check looks for "before" and "after" in the image names, which the command takes from the file names.
+
+The repository is public, so never publish screenshots of your own Cubit data. The `pr-screenshots` branch holds only images and is never merged. Links point to a commit, so later uploads do not change them. Do not delete or rewrite the branch: older pull requests would lose their images.
