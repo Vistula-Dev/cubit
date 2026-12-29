@@ -49,6 +49,7 @@ interface BranchPublicationFixture {
   persistence: PersistenceService
   setEnabled: (value: boolean) => void
   switchAccount: (id: number) => void
+  activeWorkChanged: jest.Mock
   request: { projectId: string; workItemId: string }
   status: () => Promise<GitHubReply>
   publish: () => Promise<GitHubReply>
@@ -132,13 +133,14 @@ async function fixture(): Promise<BranchPublicationFixture> {
   // The service tests use a local bare remote; production target validation is covered separately.
   jest.spyOn(workspace, 'pushTarget').mockResolvedValue(remote)
   let enabled = true
+  const activeWorkChanged = jest.fn()
   const service = new GitHubBranchPublication(
     store,
     client,
     new GitHubConnection(store, client, projects),
     projects,
     persistence,
-    { workspace, autoPublishEnabled: () => enabled, changed: () => {} }
+    { workspace, autoPublishEnabled: () => enabled, changed: () => {}, activeWorkChanged }
   )
   return {
     repository,
@@ -153,6 +155,7 @@ async function fixture(): Promise<BranchPublicationFixture> {
     client,
     workspace,
     service,
+    activeWorkChanged,
     projects,
     persistence,
     switchAccount: (id) => {
@@ -208,7 +211,12 @@ test('initial publication sends only the starting commit, preserves implementati
     new GitHubConnection(f.store, f.client, f.projects),
     f.projects,
     f.persistence,
-    { workspace: f.workspace, autoPublishEnabled: () => true, changed: () => {} }
+    {
+      workspace: f.workspace,
+      autoPublishEnabled: () => true,
+      changed: () => {},
+      activeWorkChanged: () => {}
+    }
   )
   expect(await restarted.reply({ ...f.request })).toMatchObject({
     publication: { state: 'published' }
@@ -276,9 +284,15 @@ test('shared in-flight publication deduplicates windows and status reports publi
   const second = f.publish()
   expect(await f.status()).toMatchObject({ publication: { state: 'publishing' } })
   expect(create).toHaveBeenCalledTimes(1)
+  expect(f.service.activeWork()).toMatchObject([
+    { ...f.request, activity: 'pushing', usesRunPlace: false }
+  ])
   release()
   expect(await first).toMatchObject({ ok: true, publication: { state: 'published' } })
   expect(await second).toMatchObject({ ok: true, publication: { state: 'published' } })
+  expect(f.service.activeWork()).toEqual([])
+  // Once when the push started and once when it ended.
+  expect(f.activeWorkChanged).toHaveBeenCalledTimes(2)
 })
 
 test('push hooks are preserved; verified failures, unknown reads, and later manual success are distinct', async () => {
@@ -289,6 +303,8 @@ test('push hooks are preserved; verified failures, unknown reads, and later manu
     ok: false,
     publication: { state: 'failed', remoteCommit: null }
   })
+  expect(f.service.activeWork()).toEqual([])
+  expect(f.activeWorkChanged).toHaveBeenCalledTimes(2)
   expect(await f.status()).toMatchObject({ publication: { state: 'failed' } })
   const remoteHead = jest
     .spyOn(f.workspace, 'remoteHead')

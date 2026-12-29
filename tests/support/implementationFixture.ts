@@ -97,6 +97,8 @@ export class ImplementationFixture {
   proposalId!: string
   /** The Agent Run that holds the only slot. */
   slot: string | null = null
+  /** What Runs said they were doing, in order. */
+  readonly activities: string[] = []
   executionBlocked = false
   publicationChanges = 0
   private readonly directory: string
@@ -352,6 +354,10 @@ export class ImplementationFixture {
       },
       releaseRun: (id) => {
         if (this.slot === id) this.slot = null
+      },
+      describeRun: (_id, read) => {
+        const { activity } = read()
+        if (this.activities.at(-1) !== activity) this.activities.push(activity)
       },
       workItemDirectory: (id) => this.projects.workspaces.directory(id),
       prepareWorkItemDirectory: (id) => this.projects.workspaces.prepare(id),

@@ -1,3 +1,4 @@
+import type { ActiveWorkAPI } from '../../src/shared/activeWork.ts'
 import type { AttentionAPI } from '../../src/shared/attention.ts'
 import { conversationSchema, type ConversationAPI } from '../../src/shared/conversations.ts'
 import type { DraftsAPI } from '../../src/shared/drafts.ts'
@@ -16,6 +17,7 @@ jest.mock('electron', () => ({
 }))
 
 describe('Conversation preload boundary', () => {
+  let activeWork: ActiveWorkAPI
   let attention: AttentionAPI
   let conversations: ConversationAPI
   let drafts: DraftsAPI
@@ -25,6 +27,7 @@ describe('Conversation preload boundary', () => {
 
   beforeAll(async () => {
     await import('../../src/preload/index.ts')
+    activeWork = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].activeWork
     attention = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].attention
     conversations = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].conversations
     drafts = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].drafts
@@ -34,6 +37,20 @@ describe('Conversation preload boundary', () => {
   })
 
   beforeEach(() => invoke.mockReset())
+
+  test('lists active work, forwards its changes and removes the subscription', async () => {
+    const reply = { ok: true, work: [] }
+    invoke.mockResolvedValue(reply)
+    await expect(activeWork.request({ action: 'list' })).resolves.toEqual(reply)
+    expect(invoke).toHaveBeenCalledWith('active-work:request', { action: 'list' })
+    const listener = jest.fn()
+    const unsubscribe = activeWork.onChanged(listener)
+    const receive = on.mock.calls.at(-1)![1]
+    receive({}, [])
+    expect(listener).toHaveBeenCalledWith([])
+    unsubscribe()
+    expect(removeListener).toHaveBeenCalledWith('active-work:changed', receive)
+  })
 
   test('forwards context-menu events and removes its subscription', () => {
     const listener = jest.fn()

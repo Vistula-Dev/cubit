@@ -6,7 +6,15 @@ import { runRestrictedPrompt } from './runRestrictedPrompt.ts'
 import { ConversationService } from './ConversationService.ts'
 
 export async function registerConversations(
-  { ipc, persistence, projects, providers, settings, runs }: Omit<AppServices, 'directory'>,
+  {
+    ipc,
+    persistence,
+    projects,
+    providers,
+    settings,
+    runs,
+    activeWork
+  }: Omit<AppServices, 'directory'>,
   onChanged?: () => void
 ): Promise<ConversationService> {
   const subscriptions = new ConversationSubscriptions(ipc)
@@ -42,6 +50,8 @@ export async function registerConversations(
       ),
     claimRun: (runId) => runs.claim(runId),
     releaseRun: (runId) => runs.release(runId),
+    describeRun: (runId, read) => runs.describe(runId, read),
+    activeWorkChanged: () => activeWork.changed(),
     emit: (event) => {
       subscriptions.emit(event)
       onChanged?.()
@@ -51,6 +61,7 @@ export async function registerConversations(
     emitPublicationChanged: () => ipc.broadcast('integrations:github-changed')
   })
   await conversations.load()
+  activeWork.addSource(() => conversations.activeWork())
   ipc.handle('conversations:request', (input) => conversations.request(input))
   return conversations
 }

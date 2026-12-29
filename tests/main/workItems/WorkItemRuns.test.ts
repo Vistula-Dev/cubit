@@ -54,6 +54,7 @@ async function activeRun(): Promise<RunFixture> {
   const announced = new Promise<string>((resolve) => (announce = resolve))
   const runs = new WorkItemRuns(store, {
     claim: () => {},
+    describe: () => {},
     release: (runId) => released.push(runId),
     changed: async (workItemId) => announce(workItemId)
   })
@@ -68,6 +69,7 @@ test('a Run that cannot start gives up its slot even when the failure cannot be 
   } as unknown as PersistenceService
   const runs = new WorkItemRuns(new SavedState(persistence), {
     claim: () => {},
+    describe: () => {},
     release: (runId) => released.push(runId),
     changed: async () => {}
   })

@@ -1,3 +1,4 @@
+import type { ActiveWork } from '../../shared/activeWork.ts'
 import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
 import {
   conversationRequestSchema,
@@ -86,6 +87,7 @@ export class ConversationService {
     const runs = new WorkItemRuns(store, {
       claim: dependencies.claimRun,
       release: dependencies.releaseRun,
+      describe: dependencies.describeRun,
       changed: (workItemId) =>
         sessions.announceWhere((conversation) => conversation.workItemId === workItemId)
     })
@@ -191,6 +193,18 @@ export class ConversationService {
     return this.context.sessions
       .all()
       .some((session) => (!projectId || session.projectId === projectId) && this.isBusy(session))
+  }
+
+  /** The active Turns that use no Run place. Runs describe themselves to the place they hold. */
+  activeWork(): ActiveWork[] {
+    const { sessions, dependencies } = this.context
+    const ideas = dependencies.persistence.cachedState()?.ideas ?? []
+    return sessions.all().flatMap((session) => {
+      const work = this.planning.isStarting(session.id) ? null : session.ordinaryTurnWork()
+      if (!work) return []
+      const idea = ideas.find(({ conversationIds }) => conversationIds.includes(session.id))
+      return [{ ...work, ideaId: work.ideaId ?? idea?.id ?? null }]
+    })
   }
 
   pendingPermissions(): PendingPermission[] {

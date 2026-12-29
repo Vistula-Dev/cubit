@@ -400,7 +400,8 @@ export class ImplementationWorkflow {
     run: Run,
     prompt: string
   ): Promise<void> {
-    const { models, methods, diffs, dependencies } = this.context
+    const { models, methods, runs, diffs, dependencies } = this.context
+    runs.describe(run.id, () => session.work('implementing', run.profile.target.providerId))
     const capabilities = models.find(run.profile.target)?.capabilities
     const readSkills = methods.skillsReader(session, cwd, run.profile.target)
     const method = await methods.prepare(session, {
@@ -454,13 +455,15 @@ export class ImplementationWorkflow {
       throw new UserFacingError('Return to the implementation primary branch before accepting.')
     if (!(await hasUncommittedChanges(cwd)))
       throw new UserFacingError('There are no changes to accept.')
+    const target = models.commitMessages ?? run.profile.target
     runs.claim(run.id)
+    runs.describe(run.id, () => session.work('committing', target.providerId))
     let message: string
     try {
       message = await commitWorkspace({
         cwd,
         project,
-        target: models.commitMessages ?? run.profile.target,
+        target,
         dependencies,
         subject: 'implementation changes',
         retry: 'Review the changes and accept again.'

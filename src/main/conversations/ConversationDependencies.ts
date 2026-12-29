@@ -6,6 +6,7 @@ import type {
   ConversationStreamEvent
 } from '../../shared/conversations.ts'
 import type { DifficultyEstimate } from '../../shared/workItems/difficultyEstimate.ts'
+import type { RunWork } from '../AgentRunSlot.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import type { ConnectRuntime } from '../providers/RuntimeConnection.ts'
 
@@ -41,6 +42,10 @@ export interface ConversationDependencies {
   ) => Promise<DifficultyEstimate>
   claimRun: (runId: string) => void
   releaseRun: (runId: string) => void
+  /** Says what a claimed Run is doing from now on. */
+  describeRun: (runId: string, read: () => RunWork) => void
+  /** Runs when `ConversationService.activeWork` may have changed. */
+  activeWorkChanged: () => void
   emit: (event: ConversationEvent) => void
   emitStream: (event: ConversationStreamEvent) => void
   emitSkills: (event: ConversationSkillsEvent) => void

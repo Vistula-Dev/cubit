@@ -184,7 +184,11 @@ export class ConversationTurns {
           dependencies.persistence.saveAttachments(session.id, turnId, attachments)
       }
       if (subject.kind === 'run')
-        await runs.continue(session, subject.item.id, subject.run, () => session.send(turn))
+        await runs.continue(session, subject.item.id, subject.run, () => {
+          const { id, profile } = subject.run
+          runs.describe(id, () => session.work('implementing', profile.target.providerId))
+          return session.send(turn)
+        })
       else await session.send(turn)
       diffs.track(session, cwd, before, discard)
     } catch (error) {
