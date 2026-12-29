@@ -113,6 +113,11 @@ export function UnsavedTabModal({ tabs }: { tabs: WorkbenchTabs }): React.JSX.El
               : 'Discard the unsaved draft before closing or replacing this tab?'}
         </Text>
         {draft && <DraftChanges key={draft.id} draft={draft} />}
+        {upload && (
+          <Text size="sm">
+            {shown?.guards.flatMap((guard) => guard.changeLabels ?? []).join(', ')}
+          </Text>
+        )}
         {error && <Text role="alert">{error}</Text>}
         <UnsavedTabActions tabs={tabs} shown={shown} busy={busy} onSave={() => void save()} />
       </Stack>

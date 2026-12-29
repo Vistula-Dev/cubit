@@ -39,6 +39,7 @@ export interface TabGuard {
   /** Describes unsaved edits to a local record. Runs only when Cubit asks about them. */
   describe?: () => DraftDescription
   saveLabel?: 'Upload'
+  changeLabels?: string[]
   transferError?: string
   save?: () => Promise<string | null>
   discard: () => void
