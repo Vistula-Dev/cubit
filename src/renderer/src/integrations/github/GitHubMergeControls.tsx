@@ -4,7 +4,6 @@ import { useState, type ReactNode } from 'react'
 import type {
   GitHubMergeMethod,
   GitHubPullRequest,
-  GitHubPullRequestRequirements,
   GitHubReply,
   GitHubRequest
 } from '../../../../shared/integrations/github/contracts'
@@ -14,7 +13,6 @@ import {
   mergeBlocker
 } from '../../../../shared/integrations/github/mergeReadiness'
 import { buttonClass, secondaryClass } from '../../components/controlClasses'
-import { PullRequestRequirementList } from './PullRequestRequirementList'
 import { useGitHubAction } from './useGitHub'
 import type { GitHubWorkItemScope } from './useGitHubWorkItem'
 
@@ -167,13 +165,11 @@ export function GitHubMergeControls({
   scope,
   pr,
   options,
-  requirements,
   refresh
 }: {
   scope: GitHubWorkItemScope
   pr: GitHubPullRequest
   options: MergeOptions
-  requirements?: GitHubPullRequestRequirements
   refresh: () => Promise<void>
 }): React.JSX.Element {
   const { busy, error, run } = useGitHubAction()
@@ -202,7 +198,6 @@ export function GitHubMergeControls({
         />
       </div>
       <MergeStatus pr={pr} error={error} message={message} />
-      <PullRequestRequirementList requirements={requirements} pullRequestUrl={pr.url} />
     </Stack>
   )
 }

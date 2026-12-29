@@ -1,6 +1,8 @@
-import { Anchor, Group, Stack, Text } from '@mantine/core'
+import { Anchor, Group, Stack, Text, Tooltip } from '@mantine/core'
 import {
   ArrowSquareOutIcon,
+  CaretDownIcon,
+  CheckCircleIcon,
   ClockIcon,
   UsersIcon,
   WarningCircleIcon,
@@ -18,6 +20,19 @@ export interface PullRequestRequirementListProps {
   pullRequestUrl: string
 }
 
+type CheckCounts = Record<GitHubPullRequestCheck['result'], number>
+
+const checkStates = {
+  passed: {
+    label: 'Passed',
+    icon: CheckCircleIcon,
+    color: 'text-kanban-done',
+    bar: 'bg-kanban-done'
+  },
+  running: { label: 'Running', icon: ClockIcon, color: 'text-proposal-4', bar: 'bg-proposal-4' },
+  failed: { label: 'Failed', icon: XCircleIcon, color: 'text-danger', bar: 'bg-danger' }
+} as const
+
 function ExternalLink({
   href,
   children
@@ -31,9 +46,9 @@ function ExternalLink({
       target="_blank"
       rel="noreferrer"
       size="xs"
-      className="!text-foreground underline inline-flex items-center gap-1"
+      className="!inline-flex max-w-full min-w-0 !items-center gap-1 !text-foreground underline align-middle"
     >
-      {children}
+      <span className="min-w-0 break-words">{children}</span>
       <ArrowSquareOutIcon size={12} className="shrink-0" aria-hidden="true" />
     </Anchor>
   )
@@ -47,11 +62,9 @@ function RequirementRow({
   children: ReactNode
 }): React.JSX.Element {
   return (
-    <li className="flex items-start gap-1.5">
-      <span className="mt-0.5 shrink-0" aria-hidden="true">
-        {icon}
-      </span>
-      <span className="min-w-0 break-words">{children}</span>
+    <li className="flex items-center gap-2">
+      <span className="inline-flex shrink-0 items-center">{icon}</span>
+      <span className="flex min-w-0 items-center break-words">{children}</span>
     </li>
   )
 }
@@ -61,15 +74,17 @@ function CheckStateIcon({
 }: {
   result: GitHubPullRequestCheck['result']
 }): React.JSX.Element {
-  return result === 'failed' ? (
-    <XCircleIcon size={14} className="text-danger" />
-  ) : (
-    <ClockIcon size={14} className="text-proposal-4" />
+  const { label, icon: Icon, color } = checkStates[result]
+  return (
+    <Tooltip label={label} events={{ hover: true, focus: true, touch: false }}>
+      <span role="img" aria-label={label} tabIndex={0} className="inline-flex items-center">
+        <Icon size={14} className={color} aria-hidden="true" />
+      </span>
+    </Tooltip>
   )
 }
 
 function CheckItem({ check }: { check: GitHubPullRequestCheck }): React.JSX.Element {
-  const stateLabel = check.result === 'failed' ? 'failed' : 'running'
   return (
     <RequirementRow icon={<CheckStateIcon result={check.result} />}>
       {check.url ? (
@@ -78,11 +93,97 @@ function CheckItem({ check }: { check: GitHubPullRequestCheck }): React.JSX.Elem
         <Text span size="xs" className="!text-foreground">
           {check.name}
         </Text>
-      )}{' '}
-      <Text span size="xs" className="!text-foreground-secondary">
-        ({stateLabel})
-      </Text>
+      )}
     </RequirementRow>
+  )
+}
+
+function checkSummary(counts: CheckCounts): string {
+  const pending = (['running', 'failed'] as const)
+    .filter((state) => counts[state] > 0)
+    .map((state) => `${counts[state]} ${state}`)
+  return pending.length ? pending.join(', ') : 'All passed'
+}
+
+function ChecksBar({ counts }: { counts: CheckCounts }): React.JSX.Element {
+  const total = counts.passed + counts.running + counts.failed
+  return (
+    <span
+      role="img"
+      aria-label={`${counts.passed} passed, ${counts.running} running, ${counts.failed} failed`}
+      className="flex h-1.5 w-full overflow-hidden rounded-full bg-background-secondary"
+    >
+      {(['passed', 'running', 'failed'] as const).map((state) =>
+        counts[state] > 0 ? (
+          <span
+            key={state}
+            className={checkStates[state].bar}
+            style={{ width: `${(counts[state] / total) * 100}%` }}
+          />
+        ) : null
+      )}
+    </span>
+  )
+}
+
+function ChecksSummary({
+  title,
+  counts
+}: {
+  title: string
+  counts: CheckCounts
+}): React.JSX.Element {
+  return (
+    <>
+      <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <Text span size="xs" fw={600} className="!text-foreground">
+            {title}
+          </Text>
+          <Text span size="xs" className="!text-foreground-secondary">
+            {checkSummary(counts)}
+          </Text>
+        </span>
+        <ChecksBar counts={counts} />
+      </span>
+      <CaretDownIcon
+        size={14}
+        aria-hidden="true"
+        className="shrink-0 text-foreground-secondary transition-transform group-open:rotate-180"
+      />
+    </>
+  )
+}
+
+function ChecksGroup({
+  title,
+  checks
+}: {
+  title: string
+  checks: GitHubPullRequestCheck[]
+}): React.JSX.Element {
+  const counts = checks.reduce<CheckCounts>(
+    (current, { result }) => {
+      current[result]++
+      return current
+    },
+    { passed: 0, running: 0, failed: 0 }
+  )
+  return (
+    <details
+      role="group"
+      aria-label={title}
+      className="group rounded border border-foreground-secondary/20"
+    >
+      <summary className="flex cursor-pointer list-none items-center gap-3 rounded px-3 py-2 hover:bg-background-secondary focus-visible:outline-foreground [&::-webkit-details-marker]:hidden">
+        <ChecksSummary title={title} counts={counts} />
+      </summary>
+      <ul className="flex flex-col gap-2 border-t border-foreground-secondary/20 px-3 py-2">
+        {checks.map((check, index) => (
+          <CheckItem key={`${check.name}-${check.url ?? index}`} check={check} />
+        ))}
+      </ul>
+    </details>
   )
 }
 
@@ -92,76 +193,60 @@ function approvalMessage(missing: GitHubPullRequestApprovals['missing']): string
   return missing === 1 ? '1 approval missing' : `${missing} approvals missing`
 }
 
-function RequiredGroup({
-  checks,
+function RequiredBlockers({
   approvals,
   conflicts
 }: {
-  checks: GitHubPullRequestCheck[]
   approvals: GitHubPullRequestApprovals
   conflicts: boolean
-}): React.JSX.Element {
-  const missingApprovalText = approvalMessage(approvals.missing)
+}): React.JSX.Element | null {
+  const missing = approvalMessage(approvals.missing)
+  if (!missing && !approvals.changesRequested && !conflicts) return null
   return (
-    <Stack gap={4} role="group" aria-label="Required by GitHub">
-      <Text size="xs" fw={600} className="!text-foreground">
-        Required by GitHub
-      </Text>
-      <ul className="flex flex-col gap-1">
-        {conflicts && (
-          <RequirementRow icon={<WarningCircleIcon size={14} className="text-danger" />}>
-            <Text span size="xs" className="!text-foreground">
-              Merge conflicts must be resolved
-            </Text>
-          </RequirementRow>
-        )}
-        {approvals.changesRequested && (
-          <RequirementRow icon={<XCircleIcon size={14} className="text-danger" />}>
-            <Text span size="xs" className="!text-foreground">
-              Changes requested by reviewer
-            </Text>
-          </RequirementRow>
-        )}
-        {missingApprovalText && (
-          <RequirementRow icon={<UsersIcon size={14} className="text-proposal-4" />}>
-            <Text span size="xs" className="!text-foreground">
-              {missingApprovalText}
-            </Text>
-          </RequirementRow>
-        )}
-        {checks.map((check, index) => (
-          <CheckItem key={`${check.name}-${check.url ?? index}`} check={check} />
-        ))}
-      </ul>
-    </Stack>
+    <ul aria-label="Required by GitHub" className="flex flex-col gap-2">
+      {conflicts && (
+        <RequirementRow
+          icon={<WarningCircleIcon size={14} className="text-danger" aria-hidden="true" />}
+        >
+          <Text span size="xs" className="!text-foreground">
+            Merge conflicts must be resolved
+          </Text>
+        </RequirementRow>
+      )}
+      {approvals.changesRequested && (
+        <RequirementRow icon={<XCircleIcon size={14} className="text-danger" aria-hidden="true" />}>
+          <Text span size="xs" className="!text-foreground">
+            Changes requested by reviewer
+          </Text>
+        </RequirementRow>
+      )}
+      {missing && (
+        <RequirementRow
+          icon={<UsersIcon size={14} className="text-proposal-4" aria-hidden="true" />}
+        >
+          <Text span size="xs" className="!text-foreground">
+            {missing}
+          </Text>
+        </RequirementRow>
+      )}
+    </ul>
   )
 }
 
-function OptionalChecksGroup({
-  checks,
-  checksHref
+function RequirementNotice({
+  icon,
+  children
 }: {
-  checks: GitHubPullRequestCheck[]
-  checksHref: string
+  icon: ReactNode
+  children: ReactNode
 }): React.JSX.Element {
-  const summary =
-    checks.length === 1
-      ? '1 optional GitHub check has not passed'
-      : `${checks.length} optional GitHub checks have not passed`
   return (
-    <Stack gap={4} role="group" aria-label="Optional GitHub checks">
-      <Group gap="xs" wrap="wrap" align="center">
-        <Text size="xs" fw={600} className="!text-foreground-secondary">
-          {summary}
-        </Text>
-        <ExternalLink href={checksHref}>View checks</ExternalLink>
-      </Group>
-      <ul className="flex flex-col gap-1">
-        {checks.map((check, index) => (
-          <CheckItem key={`${check.name}-${check.url ?? index}`} check={check} />
-        ))}
-      </ul>
-    </Stack>
+    <Group gap="xs" wrap="nowrap" align="center">
+      {icon}
+      <Text size="xs" className="!text-foreground-secondary">
+        {children}
+      </Text>
+    </Group>
   )
 }
 
@@ -171,17 +256,20 @@ function UnavailableRequirements({
   pullRequestUrl: string
 }): React.JSX.Element {
   return (
-    <Group gap="xs" wrap="wrap" align="center">
-      <WarningCircleIcon size={14} className="shrink-0 text-proposal-4" aria-hidden="true" />
-      <Text size="xs" className="!text-foreground-secondary">
+    <Stack gap="xs">
+      <RequirementNotice
+        icon={
+          <WarningCircleIcon size={14} className="shrink-0 text-proposal-4" aria-hidden="true" />
+        }
+      >
         GitHub has not said what is missing.
-      </Text>
+      </RequirementNotice>
       <ExternalLink href={pullRequestUrl}>View on GitHub</ExternalLink>
-    </Group>
+    </Stack>
   )
 }
 
-/** Lists what GitHub still requires and which optional GitHub checks have not passed. */
+/** Summarizes GitHub checks while keeping approval and conflict blockers visible. */
 export function PullRequestRequirementList({
   requirements,
   pullRequestUrl
@@ -189,32 +277,36 @@ export function PullRequestRequirementList({
   if (!requirements) return null
   if (requirements.status === 'unavailable')
     return <UnavailableRequirements pullRequestUrl={pullRequestUrl} />
-
-  const requiredPending = requirements.required.filter(({ result }) => result !== 'passed')
-  const optionalPending = requirements.optional.filter(({ result }) => result !== 'passed')
-  const hasRequired =
+  const hasChecks = requirements.required.length > 0 || requirements.optional.length > 0
+  const hasBlockers =
     requirements.conflicts ||
     requirements.approvals.changesRequested ||
     requirements.approvals.missing === null ||
-    requirements.approvals.missing > 0 ||
-    requiredPending.length > 0
-
-  if (!hasRequired && optionalPending.length === 0) return null
-
+    requirements.approvals.missing > 0
+  const satisfied =
+    !hasBlockers &&
+    requirements.required.every(({ result }) => result === 'passed') &&
+    requirements.optional.every(({ result }) => result === 'passed')
   return (
-    <Stack gap="xs" className="pt-1">
-      {hasRequired && (
-        <RequiredGroup
-          checks={requiredPending}
-          approvals={requirements.approvals}
-          conflicts={requirements.conflicts}
-        />
+    <Stack gap="xs" component="section" aria-label="GitHub requirements">
+      {satisfied && (
+        <RequirementNotice
+          icon={
+            <CheckCircleIcon size={14} className="shrink-0 text-kanban-done" aria-hidden="true" />
+          }
+        >
+          All GitHub requirements satisfied
+        </RequirementNotice>
       )}
-      {optionalPending.length > 0 && (
-        <OptionalChecksGroup
-          checks={optionalPending}
-          checksHref={requirements.checksUrl ?? pullRequestUrl}
-        />
+      <RequiredBlockers approvals={requirements.approvals} conflicts={requirements.conflicts} />
+      {requirements.required.length > 0 && (
+        <ChecksGroup title="Required checks" checks={requirements.required} />
+      )}
+      {requirements.optional.length > 0 && (
+        <ChecksGroup title="Optional checks" checks={requirements.optional} />
+      )}
+      {hasChecks && (
+        <ExternalLink href={requirements.checksUrl ?? pullRequestUrl}>View all checks</ExternalLink>
       )}
     </Stack>
   )

@@ -7,10 +7,13 @@ jest.mock('@mantine/core', () => ({
   Anchor: 'a',
   Group: 'div',
   Stack: 'div',
-  Text: 'span'
+  Text: 'span',
+  Tooltip: 'tooltip'
 }))
 jest.mock('@phosphor-icons/react', () => ({
   ArrowSquareOutIcon: 'icon',
+  CaretDownIcon: 'icon',
+  CheckCircleIcon: 'icon',
   ClockIcon: 'icon',
   UsersIcon: 'icon',
   WarningCircleIcon: 'icon',
@@ -58,30 +61,48 @@ function render(requirements: GitHubPullRequestRequirements | undefined): TestNo
   return rendered ? (rendered as TestNode) : null
 }
 
-test('a pull request without any checks or missing requirements renders nothing', () => {
+test('unknown requirements render nothing and available empty requirements show the satisfied placeholder', () => {
   expect(render(undefined)).toBeNull()
+  const tree = render({
+    status: 'available',
+    required: [],
+    optional: [],
+    approvals: { missing: 0, changesRequested: false },
+    conflicts: false,
+    checksUrl: null
+  })
+  expect(textOf(tree)).toContain('All GitHub requirements satisfied')
+  expect(walk(tree).filter(({ type }) => type === 'details')).toHaveLength(0)
+})
+
+test('passing checks remain visible with an All passed summary and a full passing bar', () => {
+  const tree = render({
+    status: 'available',
+    required: [{ name: 'build', result: 'passed', url: `${prUrl}/checks` }],
+    optional: [{ name: 'lint', result: 'passed', url: null }],
+    approvals: { missing: 0, changesRequested: false },
+    conflicts: false,
+    checksUrl: `${prUrl}/checks`
+  })
+  const groups = walk(tree).filter(({ props }) => props.role === 'group')
+  expect(groups).toHaveLength(2)
+  expect(textOf(tree)).toContain('All GitHub requirements satisfied')
+  for (const group of groups) {
+    expect(textOf(group)).toContain('All passed')
+    const bar = walk(group).find(
+      ({ props }) => props['aria-label'] === '1 passed, 0 running, 0 failed'
+    )
+    expect(
+      walk(bar)
+        .filter(({ props }) => props.style)
+        .map(({ props }) => props.style)
+    ).toEqual([{ width: '100%' }])
+  }
   expect(
-    render({
-      status: 'available',
-      required: [],
-      optional: [],
-      approvals: { missing: 0, changesRequested: false },
-      conflicts: false,
-      checksUrl: null
-    })
-  ).toBeNull()
-  expect(
-    render({
-      status: 'available',
-      required: [
-        { name: 'build', result: 'passed', url: 'https://github.com/octocat/repo/runs/1' }
-      ],
-      optional: [{ name: 'lint', result: 'passed', url: 'https://github.com/octocat/repo/runs/2' }],
-      approvals: { missing: 0, changesRequested: false },
-      conflicts: false,
-      checksUrl: `${prUrl}/checks`
-    })
-  ).toBeNull()
+    walk(tree)
+      .filter(({ type }) => type === 'tooltip')
+      .map(({ props }) => props.label)
+  ).toEqual(['Passed', 'Passed'])
 })
 
 test('one required running check and one optional failed check render in separate groups', () => {
@@ -99,21 +120,34 @@ test('one required running check and one optional failed check render in separat
   })
   const groups = walk(tree).filter(({ props }) => props.role === 'group')
   expect(groups.map(({ props }) => props['aria-label'])).toEqual([
-    'Required by GitHub',
-    'Optional GitHub checks'
+    'Required checks',
+    'Optional checks'
   ])
   expect(textOf(groups[0])).toContain('ci/build')
+  expect(textOf(tree)).not.toContain('All GitHub requirements satisfied')
   expect(textOf(groups[0])).toContain('running')
   expect(textOf(groups[0])).not.toContain('ci/lint')
-  expect(textOf(groups[1])).toContain('1 optional GitHub check has not passed')
+  expect(textOf(groups[1])).toContain('1 failed')
   expect(textOf(groups[1])).toContain('ci/lint')
   expect(textOf(groups[1])).toContain('failed')
   expect(textOf(groups[1])).not.toContain('ci/build')
-  const links = walk(groups[1]).filter(({ type }) => type === 'a')
+  const links = walk(tree).filter(({ type }) => type === 'a')
   expect(links.map(({ props }) => props.href)).toEqual([
-    `${prUrl}/checks`,
-    'https://github.com/octocat/repo/runs/2'
+    'https://github.com/octocat/repo/runs/1',
+    'https://github.com/octocat/repo/runs/2',
+    `${prUrl}/checks`
   ])
+  expect(textOf(links.at(-1))).toBe('View all checks')
+  expect(
+    walk(tree)
+      .filter(({ type }) => type === 'tooltip')
+      .map(({ props }) => props.label)
+  ).toEqual(['Running', 'Failed'])
+  expect(
+    walk(tree)
+      .filter(({ type }) => type === 'li')
+      .map(textOf)
+  ).toEqual(['ci/build', 'ci/lint'])
 })
 
 test('two non-passing optional checks show plural count with link and no required group', () => {
@@ -129,8 +163,8 @@ test('two non-passing optional checks show plural count with link and no require
     checksUrl: `${prUrl}/checks`
   })
   const groups = walk(tree).filter(({ props }) => props.role === 'group')
-  expect(groups.map(({ props }) => props['aria-label'])).toEqual(['Optional GitHub checks'])
-  expect(textOf(groups[0])).toContain('2 optional GitHub checks have not passed')
+  expect(groups.map(({ props }) => props['aria-label'])).toEqual(['Optional checks'])
+  expect(textOf(groups[0])).toContain('1 running, 1 failed')
   expect(textOf(groups[0])).toContain('e2e')
   expect(textOf(groups[0])).toContain('perf')
 })
@@ -144,13 +178,44 @@ test('missing approvals, changes requested, and conflicts appear in the required
     conflicts: true,
     checksUrl: null
   })
-  const groups = walk(tree).filter(({ props }) => props.role === 'group')
+  const groups = walk(tree).filter(({ type, props }) => type === 'ul' && props['aria-label'])
   expect(groups.map(({ props }) => props['aria-label'])).toEqual(['Required by GitHub'])
   const text = textOf(groups[0])
   expect(text).toContain('Merge conflicts must be resolved')
   expect(text).toContain('Changes requested by reviewer')
   expect(text).toContain('2 approvals missing')
   expect(text).not.toContain('check')
+  expect(textOf(tree)).not.toContain('All GitHub requirements satisfied')
+})
+
+test('mixed check summaries and bar proportions include passed checks without hiding pending results', () => {
+  const tree = render({
+    status: 'available',
+    required: [
+      { name: 'types', result: 'passed', url: null },
+      { name: 'format', result: 'passed', url: null },
+      { name: 'build', result: 'running', url: null },
+      { name: 'test', result: 'failed', url: null }
+    ],
+    optional: [],
+    approvals: { missing: 0, changesRequested: false },
+    conflicts: false,
+    checksUrl: null
+  })
+  const summary = walk(tree).find(({ type }) => type === 'summary')
+  expect(textOf(summary)).toContain('1 running, 1 failed')
+  expect(
+    walk(summary)
+      .filter(({ props }) => props.style)
+      .map(({ props }) => props.style)
+  ).toEqual([{ width: '50%' }, { width: '25%' }, { width: '25%' }])
+  expect(
+    walk(tree)
+      .filter(({ type }) => type === 'li')
+      .map(textOf)
+  ).toEqual(['types', 'format', 'build', 'test'])
+  const link = walk(tree).find(({ type }) => type === 'a')
+  expect(link?.props.href).toBe(prUrl)
 })
 
 test('unavailable rules show the message with View on GitHub and no empty list', () => {

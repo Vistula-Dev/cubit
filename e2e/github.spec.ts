@@ -1262,7 +1262,7 @@ test('open pull requests list GitHub requirements and optional checks separately
     const pr: GitHubPullRequest = {
       number: 42,
       title: 'Requirements display',
-      body: '',
+      body: 'Pull request description follows the GitHub checks.',
       url: 'https://github.com/octocat/repo/pull/42',
       state: 'open',
       draft: false,
@@ -1278,6 +1278,7 @@ test('open pull requests list GitHub requirements and optional checks separately
       requirements: {
         status: 'available',
         required: [
+          { name: 'ci/types', result: 'passed', url: null },
           {
             name: 'ci/build',
             result: 'running',
@@ -1285,6 +1286,7 @@ test('open pull requests list GitHub requirements and optional checks separately
           }
         ],
         optional: [
+          { name: 'ci/format', result: 'passed', url: null },
           {
             name: 'ci/lint',
             result: 'failed',
@@ -1328,17 +1330,76 @@ test('open pull requests list GitHub requirements and optional checks separately
     })
   })
   await createWorkItem('GitHub requirements')
-  const summary = page
+  const workItemSummary = page
     .getByRole('main')
     .getByRole('region', { name: 'Work Item GitHub', exact: true })
-  const required = summary.getByRole('group', { name: 'Required by GitHub', exact: true })
-  const optional = summary.getByRole('group', { name: 'Optional GitHub checks', exact: true })
-  await expect(required).toContainText('ci/build')
-  await expect(required).toContainText('1 approval missing')
+  await expect(
+    workItemSummary.getByRole('group', { name: 'Required checks', exact: true })
+  ).toHaveCount(0)
+  await workItemSummary.getByRole('button', { name: 'Open details', exact: true }).click()
+  const panel = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
+  const summary = panel.getByRole('region', { name: 'Work Item GitHub', exact: true })
+  const required = summary.getByRole('group', { name: 'Required checks', exact: true })
+  const optional = summary.getByRole('group', { name: 'Optional checks', exact: true })
+  await expect(summary).toContainText('1 approval missing')
+  await expect(required.locator('summary')).toContainText('1 running')
+  await expect(optional.locator('summary')).toContainText('1 failed')
+  await expect(required).toHaveJSProperty('open', false)
+  await expect(optional).toHaveJSProperty('open', false)
+  await expect(required.getByRole('link', { name: 'ci/build', exact: true })).not.toBeVisible()
+  await expect(
+    required.getByRole('img', { name: '1 passed, 1 running, 0 failed', exact: true })
+  ).toBeVisible()
+  await expect(
+    optional.getByRole('img', { name: '1 passed, 0 running, 1 failed', exact: true })
+  ).toBeVisible()
+  const header = await summary
+    .getByRole('heading', { name: 'Requirements display (#42)', exact: true })
+    .boundingBox()
+  const requirements = await summary
+    .getByRole('region', { name: 'GitHub requirements', exact: true })
+    .boundingBox()
+  const description = await summary
+    .getByText('Pull request description follows the GitHub checks.', { exact: true })
+    .boundingBox()
+  expect(header!.y + header!.height).toBeLessThan(requirements!.y)
+  expect(requirements!.y + requirements!.height).toBeLessThan(description!.y)
+  await panel.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'github-checks-collapsed.png')
+  })
+  await required.locator('summary').click()
+  await optional.locator('summary').click()
+  await expect(required.getByRole('link', { name: 'ci/build', exact: true })).toBeVisible()
+  await required.getByRole('img', { name: 'Running', exact: true }).hover()
+  await expect(page.getByRole('tooltip')).toHaveText('Running')
+  await page.mouse.move(0, 0)
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
+  await required.locator('summary').focus()
+  await page.keyboard.press('Tab')
+  await expect(required.getByRole('img', { name: 'Passed', exact: true })).toBeFocused()
+  await expect(page.getByRole('tooltip')).toHaveText('Passed')
+  await required.getByRole('img', { name: 'Passed', exact: true }).blur()
+  await page.mouse.move(0, 0)
   await expect(required).not.toContainText('ci/lint')
-  await expect(optional).toContainText('1 optional GitHub check has not passed')
   await expect(optional).toContainText('ci/lint')
   await expect(optional).not.toContainText('ci/build')
+  const allChecks = summary.getByRole('link', { name: 'View all checks', exact: true })
+  await expect(allChecks).toHaveAttribute('href', 'https://github.com/octocat/repo/pull/42/checks')
+  const optionalBox = await optional.boundingBox()
+  const allChecksBox = await allChecks.boundingBox()
+  expect(allChecksBox!.y).toBeGreaterThanOrEqual(optionalBox!.y + optionalBox!.height)
+  const checkLink = required.getByRole('link', { name: 'ci/build', exact: true })
+  const checkNameBox = await checkLink.locator('span').boundingBox()
+  const externalIconBox = await checkLink.locator('svg').boundingBox()
+  const statusBox = await required.getByRole('img', { name: 'Running', exact: true }).boundingBox()
+  const textCenter = checkNameBox!.y + checkNameBox!.height / 2
+  expect(
+    Math.abs(externalIconBox!.y + externalIconBox!.height / 2 - textCenter)
+  ).toBeLessThanOrEqual(1)
+  expect(Math.abs(statusBox!.y + statusBox!.height / 2 - textCenter)).toBeLessThanOrEqual(1)
+  await panel.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'github-checks-expanded.png')
+  })
 
   await app!.evaluate(() => {
     const fixture = (
@@ -1382,7 +1443,7 @@ test('open pull requests list GitHub requirements and optional checks separately
   })
   await summary.getByRole('button', { name: 'Refresh PR status', exact: true }).click()
   await expect(required).toHaveCount(0)
-  await expect(optional).toContainText('2 optional GitHub checks have not passed')
+  await expect(optional.locator('summary')).toContainText('1 running, 1 failed')
   await expect(summary.getByRole('button', { name: 'Squash and merge', exact: true })).toBeEnabled()
 
   await app!.evaluate(() => {
@@ -1397,15 +1458,16 @@ test('open pull requests list GitHub requirements and optional checks separately
     fixture.pr.mergeState = 'clean'
     fixture.requirements = {
       status: 'available',
-      required: [],
-      optional: [],
+      required: [{ name: 'ci/build', result: 'passed', url: null }],
+      optional: [{ name: 'ci/lint', result: 'passed', url: null }],
       approvals: { missing: 0, changesRequested: false },
       conflicts: false,
       checksUrl: null
     }
   })
   await summary.getByRole('button', { name: 'Refresh PR status', exact: true }).click()
-  await expect(required).toHaveCount(0)
-  await expect(optional).toHaveCount(0)
-  await expect(summary).not.toContainText('check')
+  await expect(required.locator('summary')).toContainText('All passed')
+  await expect(optional.locator('summary')).toContainText('All passed')
+  await expect(summary).toContainText('All GitHub requirements satisfied')
+  await expect(summary.getByRole('button', { name: 'Squash and merge', exact: true })).toBeEnabled()
 })

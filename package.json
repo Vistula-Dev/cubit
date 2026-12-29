@@ -37,6 +37,7 @@
     "test": "node scripts/run-parallel.ts test:node test:jest",
     "test:e2e": "pnpm build && playwright test",
     "dev": "electron-vite dev --watch",
+    "dev:github-requirements": "pnpm build:bundle && node scripts/preview-github-requirements.ts",
     "dev:fresh": "pnpm state:nuke && pnpm dev",
     "build:bundle": "electron-vite build",
     "build": "pnpm typecheck && pnpm build:bundle",
