@@ -682,19 +682,19 @@ for (const crash of ['main', 'floating']) {
     }
     await expect.poll(response).toBe('alive')
     const victimWindow = await app!.browserWindow(victim)
-    await victimWindow.evaluate(
-      (win) =>
-        new Promise<void>((resolve) => {
-          win.webContents.once('render-process-gone', () => resolve())
-          win.webContents.forcefullyCrashRenderer()
-        })
-    )
-    const remaining = await survivor.evaluate(async (projectId) => {
-      const reply = await window.api.terminal.request({ action: 'list', filter: { projectId } })
-      if (!reply.ok) throw new Error(reply.error)
-      return reply.sessions.map((session) => session.sessionId)
-    }, projectId)
-    expect(remaining).toEqual([sessionId])
+    const victimPid = await victimWindow.evaluate((win) => win.webContents.getOSProcessId())
+    expect(victimPid).toBeGreaterThan(0)
+    // On Linux forcefullyCrashRenderer can block the main process. Kill the renderer externally.
+    process.kill(victimPid, 'SIGKILL')
+    await expect
+      .poll(() =>
+        survivor.evaluate(async (projectId) => {
+          const reply = await window.api.terminal.request({ action: 'list', filter: { projectId } })
+          if (!reply.ok) throw new Error(reply.error)
+          return reply.sessions.map((session) => session.sessionId)
+        }, projectId)
+      )
+      .toEqual([sessionId])
     await expect(response()).resolves.toBe('alive')
   })
 }
