@@ -30,7 +30,6 @@ async function loseFirstSavedReply(): Promise<void> {
 export async function openDemo(): Promise<void> {
   const repository = await createRepository()
   await createProject(repository)
-  await rename(repository, `${repository}-moved`)
   await loseFirstSavedReply()
 
   await page
@@ -43,6 +42,7 @@ export async function openDemo(): Promise<void> {
     .fill('Handle a moved repository')
   await dialog.getByRole('combobox', { name: 'Project', exact: true }).click()
   await page.getByRole('option', { name: 'E2E project', exact: true }).click()
+  await rename(repository, `${repository}-moved`)
   await dialog.getByRole('button', { name: 'Save Idea', exact: true }).click()
   await expect(dialog.getByRole('group', { name: 'Project recovery', exact: true })).toBeVisible({
     timeout: 15_000
