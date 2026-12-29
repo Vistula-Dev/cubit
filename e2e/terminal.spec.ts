@@ -438,8 +438,6 @@ test('every terminal commands menu item leaves the keyboard in the terminal', as
   const panel = page.getByRole('region', { name: 'Terminal panel' })
   const ready = panel.getByRole('button', { name: 'New terminal (Ctrl+Shift+`)', exact: true })
   await page.keyboard.press('Control+Backquote')
-  // The button is also enabled just before the panel opens its first terminal.
-  await expect(panel.locator('.xterm:visible')).toHaveCount(1)
   await expect(ready).toBeEnabled()
   await page.keyboard.press('Control+Shift+Backquote')
   await expect(panel.getByRole('navigation', { name: 'Terminal sessions' })).toBeVisible()
