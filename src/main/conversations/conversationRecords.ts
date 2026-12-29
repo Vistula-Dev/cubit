@@ -24,6 +24,10 @@ export function recoverRecord(record: ConversationRecord): ConversationRecord {
     record.projectId === null || (record.workItemId !== null && isPlanningConversation(record))
   return {
     ...record,
+    provider:
+      record.provider.replayHistory === true && record.provider.threadId && record.provider.turnId
+        ? { ...record.provider, replayHistory: false }
+        : record.provider,
     turns: record.turns.map((candidate) =>
       candidate.id === turn.id
         ? {
@@ -46,8 +50,22 @@ export function recoverRecord(record: ConversationRecord): ConversationRecord {
 }
 
 /** A record whose next Turn starts a new session, because the old one had another context. */
-export function withoutProviderSession(record: ConversationRecord): ConversationRecord {
-  return { ...record, provider: { threadId: null, turnId: null } }
+export function withoutProviderSession(
+  record: ConversationRecord,
+  retainHistory: boolean
+): ConversationRecord {
+  const exclude = (turn: ConversationTurnRecord): ConversationTurnRecord => ({
+    ...turn,
+    excludedFromContinuation: true
+  })
+  return {
+    ...record,
+    provider: { threadId: null, turnId: null },
+    turns: retainHistory ? record.turns : record.turns.map(exclude),
+    earlierAttempts: retainHistory
+      ? record.earlierAttempts
+      : record.earlierAttempts.map((attempt) => ({ ...attempt, turns: attempt.turns.map(exclude) }))
+  }
 }
 
 /** Finds a Turn in either the active Conversation or one of its earlier attempts. */
@@ -83,6 +101,8 @@ function toTurnRecord(turn: ConversationTurn): ConversationTurnRecord {
     attachmentNames: turn.attachmentNames,
     attachmentMimeTypes: turn.attachmentMimeTypes,
     runId: turn.runId,
+    ...(turn.startsContext ? { startsContext: true } : {}),
+    ...(turn.excludedFromContinuation ? { excludedFromContinuation: true } : {}),
     status: turn.status,
     error: turn.error,
     ...(turn.implementationPlan ? { implementationPlan: turn.implementationPlan } : {}),

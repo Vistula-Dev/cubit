@@ -8,7 +8,6 @@ import { getAttachmentPolicy } from '../../../shared/attachmentPolicy.ts'
 import type { ProjectCheck } from '../../../shared/workItems/checks.ts'
 import type {
   Conversation,
-  ConversationTurnRecord,
   ConversationReply,
   OpenConversationReply,
   ConversationRequest
@@ -46,6 +45,7 @@ import { generateReviewChanges } from './generateReviewChanges.ts'
 import { mergeLocalReview } from './mergeLocalReview.ts'
 import type { RuntimeConversation } from '../RuntimeConversation.ts'
 import { commitWorkspace } from './commitWorkspace.ts'
+import { withoutLargeDiff } from '../continuationRecords.ts'
 import type { WorkflowContext } from './WorkflowContext.ts'
 
 type SendRequest = Extract<ConversationRequest, { action: 'send' }>
@@ -444,10 +444,10 @@ export class ReviewWorkflow {
         standards: await readStandards(project, cwd),
         checks: checks.map(({ check }) => check),
         results,
-        priorReview: conversation.turns.map(reviewTurn),
+        priorReview: conversation.turns.map(withoutLargeDiff),
         conversations: conversations
           .filter(({ workItemId, purpose }) => workItemId === item.id && purpose !== 'review')
-          .map((record) => ({ ...record, turns: record.turns.map(reviewTurn) }))
+          .map((record) => ({ ...record, turns: record.turns.map(withoutLargeDiff) }))
       }
       await writeFile(contextFile, JSON.stringify(evidence))
       const prompt = request
@@ -548,9 +548,4 @@ async function readStandards(
       }
     })
   )
-}
-
-/** The reviewer inspects the current Git changes directly. Keep large old patches out of context.json. */
-function reviewTurn(turn: ConversationTurnRecord): ConversationTurnRecord {
-  return turn.diff && turn.diff.length > 64 * 1024 ? { ...turn, diff: undefined } : turn
 }

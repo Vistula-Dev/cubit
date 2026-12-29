@@ -90,7 +90,9 @@ test('accepted input survives provider session loss outside history truncation a
       executionInput: conversation.projection().turns[0].executionInput
     })
     await conversation.whenFinished()
-    expect(conversation.finalAssistantText).toContain('The provider session was lost')
+    expect(conversation.finalAssistantText).toContain(
+      'This is a new session for an existing Conversation'
+    )
     expect(conversation.finalAssistantText).toContain(
       `Current request:\nContinue planning\n\nImmutable accepted Idea input ${input.id}`
     )

@@ -27,6 +27,7 @@ import {
 } from './conversationRecords.ts'
 import { ConversationSessions } from './ConversationSessions.ts'
 import { ConversationTurns } from './ConversationTurns.ts'
+import { removeContextFile } from './continuationRecords.ts'
 import { ModelTargets } from './ModelTargets.ts'
 import type {
   ConversationRewindCheck,
@@ -354,15 +355,17 @@ export class ConversationService {
   async changeContext(
     ids: string[],
     busyMessage: string,
-    change: (state: PersistedAppState) => PersistedAppState
+    change: (state: PersistedAppState) => PersistedAppState,
+    retainHistory?: (state: PersistedAppState) => boolean
   ): Promise<void> {
     const { sessions, store } = this.context
     await sessions.whileIdle(ids, busyMessage, async () => {
       let reopened: ConversationRecord[] = []
       await store.update((state) => {
+        const keepHistory = retainHistory?.(state) ?? false
         const next = change(state)
         const conversations = next.conversations.map((record) =>
-          ids.includes(record.id) ? withoutProviderSession(record) : record
+          ids.includes(record.id) ? withoutProviderSession(record, keepHistory) : record
         )
         reopened = conversations.filter(({ id }) => ids.includes(id))
         return { ...next, conversations }
@@ -503,6 +506,8 @@ export class ConversationService {
     >([])
 
     for (const record of state.conversations) {
+      if (isConversationTurnActive(record.turns.at(-1)))
+        await removeContextFile(record.id).catch(reportUnexpectedError)
       if (isOrphan(record)) {
         orphanIds.add(record.id)
         continue
