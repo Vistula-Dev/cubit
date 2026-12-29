@@ -997,7 +997,70 @@ test('an Idea discussion shows that the agent is starting', async () => {
   await expect(sentMessage('SLOW_START 3000')).toHaveCount(1)
 })
 
+test('Send replaces Stop while active, Stop shortcut keeps text, and queued messages hold on Stop and resume in order', async () => {
+  test.setTimeout(60_000)
+  await createAndOpenProject()
+  await restoreProjectConversation(page)
+  const message = page.getByRole('textbox', { name: 'Message', exact: true })
+  const stopButton = page.getByRole('button', { name: 'Stop', exact: true })
+  const sendButton = page.getByRole('button', { name: 'Send', exact: true })
+  const queueSection = page.getByRole('region', { name: 'Queued messages', exact: true })
+
+  // Start a Turn that stays active until stopped; focus stays in composer.
+  await message.fill('MENU_WAIT')
+  await message.press('Enter')
+  await expect(stopButton).toBeVisible()
+  await expect(message).toBeFocused()
+
+  // Typing replaces Stop with Send; Stop shortcut stops the Turn while keeping text unsent.
+  await message.fill('Keep this draft')
+  await expect(sendButton).toBeVisible()
+  await expect(stopButton).toHaveCount(0)
+  const stopKey = process.platform === 'darwin' ? 'Control+Escape' : 'Alt+Backspace'
+  await page.keyboard.press(stopKey)
+  await expect(stopButton).toHaveCount(0)
+  await expect(message).toHaveText('Keep this draft')
+  await expect(sentMessage('Keep this draft')).toHaveCount(0)
+  await expect(queueSection).toHaveCount(0)
+
+  // Start another active Turn and queue two messages.
+  await message.fill('MENU_WAIT')
+  await message.press('Enter')
+  await expect(stopButton).toBeVisible()
+  await expect(message).toBeFocused()
+
+  await message.fill('Queued first')
+  await expect(sendButton).toBeVisible()
+  await message.press('Enter')
+  await expect(message).toHaveText('')
+  await expect(message).toBeFocused()
+  await expect(queueSection.getByText('Queued first', { exact: true })).toBeVisible()
+
+  await message.fill('Queued second')
+  await message.press('Enter')
+  await expect(queueSection.getByRole('listitem')).toHaveCount(2)
+  await expect(stopButton).toBeVisible()
+
+  // Click waits for the swap guard to re-enable Stop, then holds both queued messages.
+  await stopButton.click()
+  const resumeButton = queueSection.getByRole('button', { name: 'Resume queue', exact: true })
+  await expect(resumeButton).toBeVisible()
+  await expect(queueSection.getByRole('listitem')).toHaveCount(2)
+  await expect(sentMessage('Queued first')).toHaveCount(0)
+  await expect(sentMessage('Queued second')).toHaveCount(0)
+
+  // Resume runs both queued messages in order, once each.
+  await resumeButton.click()
+  await expect(queueSection).toHaveCount(0, { timeout: 15_000 })
+  await expect(sentMessage('Queued first')).toHaveCount(1, { timeout: 15_000 })
+  await expect(sentMessage('Queued second')).toHaveCount(1, { timeout: 15_000 })
+  await expect(page.getByText('Retained response', { exact: true })).toHaveCount(2, {
+    timeout: 15_000
+  })
+})
+
 test('change request draft survives a restart, supports stopping drafting, and explains no-changes state', async () => {
+  test.setTimeout(60_000)
   await restorePlanning([{ status: 'completed', error: null, implementationPlan: planContent }])
   await page.evaluate(async () => {
     const state = await window.api.projects.request({ action: 'state' })
@@ -1029,10 +1092,13 @@ test('change request draft survives a restart, supports stopping drafting, and e
     }, purpose)
   const reviewFinished = async (turns: number): Promise<void> => {
     await expect
-      .poll(async () => {
-        const review = await readConversation('review')
-        return review?.turns.length === turns && review.turns.at(-1)?.status
-      })
+      .poll(
+        async () => {
+          const review = await readConversation('review')
+          return review?.turns.length === turns && review.turns.at(-1)?.status
+        },
+        { timeout: 15_000 }
+      )
       .toBe('completed')
   }
   const generateCount = (): Promise<number> =>

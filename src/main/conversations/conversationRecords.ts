@@ -1,5 +1,6 @@
 import {
   isConversationTurnActive,
+  queueHoldMessages,
   type Conversation,
   type ConversationRecord,
   type ConversationTurn,
@@ -12,39 +13,61 @@ export function isPlanningConversation({ purpose }: Pick<ConversationRecord, 'pu
 }
 
 /**
- * Marks a Turn that was still running in the saved state as interrupted. Quitting saves how each
- * Turn ended, so only an unexpected end of the application leaves one.
+ * Marks a Turn that was still running in the saved state as interrupted, and holds any waiting
+ * queued messages after a restart. Quitting saves how each Turn ended, so only an unexpected end
+ * of the application leaves an active Turn.
  */
 export function recoverRecord(record: ConversationRecord): ConversationRecord {
   const turn = record.turns.at(-1)
-  if (!turn || !isConversationTurnActive(turn)) return record
+  const activeTurn = Boolean(turn && isConversationTurnActive(turn))
+  const hasUnheldQueue = record.queuedMessages.some((message) => message.holdReason === null)
+  if (!activeTurn && !hasUnheldQueue) return record
   const updatedAt = new Date().toISOString()
   // Discussions, which have no Project, and Planning never write files.
   const readOnly =
     record.projectId === null || (record.workItemId !== null && isPlanningConversation(record))
   return {
     ...record,
-    provider:
-      record.provider.replayHistory === true && record.provider.threadId && record.provider.turnId
-        ? { ...record.provider, replayHistory: false }
-        : record.provider,
-    turns: record.turns.map((candidate) =>
-      candidate.id === turn.id
-        ? {
-            ...candidate,
-            status: 'interrupted',
-            endedBy: 'crash',
-            ...(readOnly ? { diff: '' } : {}),
-            activities: candidate.activities.map((activity) =>
-              activity.status === 'pending'
-                ? { ...activity, status: 'expired', updatedAt }
-                : activity
-            ),
-            updatedAt
-          }
-        : candidate
-    ),
-    status: 'interrupted',
+    ...(activeTurn && turn
+      ? {
+          provider:
+            record.provider.replayHistory === true &&
+            record.provider.threadId &&
+            record.provider.turnId
+              ? { ...record.provider, replayHistory: false }
+              : record.provider,
+          turns: record.turns.map((candidate) =>
+            candidate.id === turn.id
+              ? {
+                  ...candidate,
+                  status: 'interrupted' as const,
+                  endedBy: 'crash' as const,
+                  ...(readOnly ? { diff: '' } : {}),
+                  activities: candidate.activities.map((activity) =>
+                    activity.status === 'pending'
+                      ? { ...activity, status: 'expired' as const, updatedAt }
+                      : activity
+                  ),
+                  updatedAt
+                }
+              : candidate
+          ),
+          status: 'interrupted' as const
+        }
+      : {}),
+    ...(hasUnheldQueue
+      ? {
+          queuedMessages: record.queuedMessages.map((message) =>
+            message.holdReason === null
+              ? {
+                  ...message,
+                  holdReason: 'restarted' as const,
+                  holdDetail: queueHoldMessages.restarted
+                }
+              : message
+          )
+        }
+      : {}),
     updatedAt
   }
 }

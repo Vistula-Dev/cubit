@@ -17,6 +17,7 @@ export interface DescriptionEditorHandle {
   getHTML: () => string
   isEmpty: () => boolean
   clear: () => void
+  focus: () => void
   /** Puts content before what was written, without moving the cursor. */
   prepend: (html: string) => void
   /** Inserts a quoted context chip at the cursor, or returns an error text when rejected. */
@@ -144,6 +145,9 @@ export function useDescriptionEditor({
       isEmpty: () => (editor ? isEditorBlank(editor) : !hasText(editorContent.current)),
       clear: () => {
         editor?.commands.clearContent()
+      },
+      focus: () => {
+        editor?.commands.focus()
       },
       prepend: (html) => {
         if (editor?.isEmpty) editor.commands.setContent(html, { emitUpdate: true })

@@ -3,6 +3,7 @@ import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
 import {
   conversationRequestSchema,
   isConversationTurnActive,
+  queueHoldMessages,
   type ConversationEarlierAttemptRecord,
   type ConversationRecord,
   type ConversationReply,
@@ -27,6 +28,7 @@ import {
 } from './conversationRecords.ts'
 import { ConversationSessions } from './ConversationSessions.ts'
 import { ConversationTurns } from './ConversationTurns.ts'
+import { MessageQueue } from './MessageQueue.ts'
 import { removeContextFile } from './continuationRecords.ts'
 import { ModelTargets } from './ModelTargets.ts'
 import type {
@@ -57,6 +59,7 @@ const executionActions: ReadonlySet<Action> = new Set([
   'retryImplementation',
   'restartMethod',
   'send',
+  'resumeQueue',
   'finishImplementation',
   'finalizeReview',
   'completeReview',
@@ -75,6 +78,8 @@ const failureMessages: Partial<Record<Action, string>> = {
   delete: 'Conversation could not be deleted.',
   respondToPermission: 'Permission response could not be sent.',
   stop: 'Conversation could not be stopped.',
+  removeQueuedMessage: 'Queued message could not be removed.',
+  resumeQueue: 'Queue could not be resumed.',
   send: 'Conversation Turn could not start. Check its provider and the Project repository.'
 }
 
@@ -90,6 +95,7 @@ export class ConversationService {
   private readonly implementation: ImplementationWorkflow
   private readonly review: ReviewWorkflow
   private readonly turns: ConversationTurns
+  private readonly queue: MessageQueue
   private loadFailure: string | null = null
 
   constructor(dependencies: ConversationDependencies) {
@@ -98,6 +104,7 @@ export class ConversationService {
       changed: async (conversation) => {
         await runs.update(conversation)
         await this.planning.recordTurn(conversation)
+        this.queue.onConversationChanged(conversation)
       },
       methodRestartAvailable: (...subject) => methods.restartAvailable(...subject)
     })
@@ -152,10 +159,33 @@ export class ConversationService {
     this.citations = new CitationRecovery(dependencies.connect, sessions)
     this.planning = new PlanningWorkflow(this.context)
     this.review = new ReviewWorkflow(this.context)
-    this.implementation = new ImplementationWorkflow(this.context, this.planning, this.review)
+    this.implementation = new ImplementationWorkflow(
+      this.context,
+      this.planning,
+      this.review,
+      (conversationId) =>
+        this.queue.hold(
+          conversationId,
+          'implementationAccepted',
+          queueHoldMessages.implementationAccepted,
+          { overwrite: true }
+        )
+    )
     this.turns = new ConversationTurns(this.context, {
       planning: this.planning,
       review: this.review
+    })
+    this.queue = new MessageQueue(sessions, dependencies.persistence, {
+      prepareQueued: (session, request) => this.turns.prepareQueued(session, request),
+      validateBeforeStart: (session, message, options) =>
+        this.turns.validateQueuedStart(session, message, options),
+      startQueued: (session, message, attachments) =>
+        this.turns.sendQueued(session, message, attachments),
+      isBusy: (session) => this.isBusy(session),
+      waitUntilSettled: async (session) => {
+        await session.whenFinished()
+        await this.settled(session.id)
+      }
     })
   }
 
@@ -221,9 +251,15 @@ export class ConversationService {
   async flush(endedBy: TurnEnd = 'quit'): Promise<void> {
     const { sessions, diffs, dependencies } = this.context
     this.expectEnd(endedBy)
+    await Promise.all(
+      sessions
+        .all()
+        .map((session) => this.queue.hold(session.id, 'restarted', queueHoldMessages.restarted))
+    )
     this.planning.cancelAll()
     await this.review.flush()
     await Promise.all(sessions.all().map((session) => session.stop(endedBy)))
+    await this.queue.flush()
     await this.planning.flush()
     await Promise.all(sessions.all().map((session) => session.flush()))
     await diffs.flush()
@@ -262,10 +298,14 @@ export class ConversationService {
 
   projectDeleted(projectId: string): void {
     this.catalog.forget(projectId)
+    for (const session of this.context.sessions.all())
+      if (session.projectId === projectId) this.queue.conversationClosed(session.id)
     this.context.sessions.closeWhere((conversation) => conversation.projectId === projectId)
   }
 
   workItemDeleted(workItemId: string): void {
+    for (const session of this.context.sessions.all())
+      if (session.projection().workItemId === workItemId) this.queue.conversationClosed(session.id)
     this.context.sessions.closeWhere((conversation) => conversation.workItemId === workItemId)
   }
 
@@ -452,7 +492,15 @@ export class ConversationService {
       case 'restartMethod':
         return this.restartMethod(request.conversationId, request.expectedTurnId)
       case 'send':
-        return this.turns.send(request)
+        return this.turns.send(request, (session, sendRequest) =>
+          this.queue.enqueue(session, sendRequest)
+        )
+      case 'removeQueuedMessage':
+        return this.queue.remove(sessions.require(request.conversationId), request.messageId)
+      case 'resumeQueue':
+        return this.queue.resume(sessions.require(request.conversationId), {
+          confirmReopenImplementation: request.confirmReopenImplementation
+        })
       case 'delete':
         return this.delete(sessions.require(request.conversationId))
       default:
@@ -476,6 +524,7 @@ export class ConversationService {
         await this.selectTarget(session, request.target)
         break
       case 'stop':
+        await this.queue.hold(session.id, 'stopped', queueHoldMessages.stopped)
         this.review.cancel(session.id)
         this.planning.cancel(session.id)
         await session.stop('user')
@@ -583,6 +632,7 @@ export class ConversationService {
     return (
       session.active ||
       this.planning.isStarting(session.id) ||
+      this.review.isStarting(session.id) ||
       this.context.sessions.isChanging(session.id)
     )
   }
@@ -722,6 +772,7 @@ export class ConversationService {
     if (this.isBusy(session)) throw new UserFacingError('Active Conversations cannot be deleted.')
     if (await this.hasOpenRun(session))
       throw new UserFacingError('Finish the active Run before deleting this Conversation.')
+    this.queue.conversationClosed(session.id)
     await this.context.sessions.delete(session.id)
     return { ok: true }
   }

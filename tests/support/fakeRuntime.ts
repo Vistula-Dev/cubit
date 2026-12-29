@@ -185,6 +185,7 @@ export function existingRecord(threadId = 'thread-1'): ConversationRecord {
       }
     ],
     earlierAttempts: [],
+    queuedMessages: [],
     selectedTurnId: null,
     status: 'completed',
     error: null,

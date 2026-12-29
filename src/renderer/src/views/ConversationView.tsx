@@ -322,6 +322,9 @@ export default function ConversationView({
           onError={controller.reportError}
           onSend={send}
           onStop={controller.stop}
+          queuedMessages={conversation?.queuedMessages ?? []}
+          onRemoveQueued={controller.removeQueuedMessage}
+          onResumeQueue={controller.resumeQueue}
           onPreviewAttachment={(attachment) =>
             show({
               title: attachment.name,

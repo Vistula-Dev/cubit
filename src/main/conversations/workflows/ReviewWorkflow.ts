@@ -82,6 +82,10 @@ export class ReviewWorkflow {
     this.draftControllers.get(conversationId)?.abort()
   }
 
+  isStarting(conversationId: string): boolean {
+    return this.tasks.has(conversationId)
+  }
+
   async flush(): Promise<void> {
     for (const controller of this.controllers.values()) controller.abort()
     for (const controller of this.draftControllers.values()) controller.abort()

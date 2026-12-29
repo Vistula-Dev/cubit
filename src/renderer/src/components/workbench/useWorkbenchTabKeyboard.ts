@@ -1,6 +1,9 @@
 import { useEffect, useEffectEvent, useRef } from 'react'
+import { isMac } from '../../utils/platform'
 import { adjacentGroup } from './workbenchActions'
 import { activeTabId, moveTab, workbenchGroups, type SplitSide } from '../../models/workbenchTabs'
+import { workbenchCommands } from './WorkbenchCommands'
+import { isStopShortcut } from './workbenchCommandDefinitions'
 import type { WorkbenchTabs } from './useWorkbenchTabs'
 
 const arrowSides: Record<string, SplitSide | undefined> = {
@@ -102,6 +105,12 @@ export function useWorkbenchTabKeyboard(tabs: WorkbenchTabs): void {
     if (['Control', 'Meta', 'Alt', 'Shift'].includes(event.key)) return
     if (event.target instanceof Element && event.target.closest('[data-terminal-panel]')) return
     if (tabs.pending || document.querySelector('[role="dialog"]')) return
+    if (isStopShortcut(event, isMac) && workbenchCommands.execute('run.stop')) {
+      chordStarted.current = -Infinity
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
     const command = event.ctrlKey || event.metaKey
     const shortcut = { event, tabs, command, id: activeTabId(tabs.session) }
     const inChord = event.timeStamp - chordStarted.current < chordTimeout

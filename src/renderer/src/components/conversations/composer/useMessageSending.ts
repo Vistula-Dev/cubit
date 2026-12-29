@@ -20,6 +20,7 @@ export interface MessageSending {
 /** Sends the message being written, or says why it could not be sent. */
 export function useMessageSending({
   unavailable,
+  attachUnavailable = unavailable,
   draft,
   files,
   git,
@@ -29,6 +30,8 @@ export function useMessageSending({
 }: {
   /** The Conversation does not accept a message now. */
   unavailable: boolean
+  /** Adding new files is currently locked. */
+  attachUnavailable?: boolean
   draft: MessageDraft
   files: MessageAttachments
   git: MessageBranch | null
@@ -62,6 +65,7 @@ export function useMessageSending({
       if (unowned && unowned !== confirmedBranch) return setConfirming(unowned)
       const attachments = files.ready
       const restore = draft.take()
+      draft.focus()
       const failure = await onSend(prompt.trim() || 'Please inspect the attached files.', {
         permission,
         branch: git?.branch ?? undefined,
@@ -70,6 +74,7 @@ export function useMessageSending({
         ...(context.length ? { context } : {})
       })
       if (failure) restore()
+      else draft.focus()
     })()
       .catch((cause) => {
         onError(cause instanceof Error ? cause.message : 'Message could not be sent.')
@@ -80,7 +85,7 @@ export function useMessageSending({
       })
   }
   const attach = (added: Iterable<File>): void => {
-    if (unavailable || inFlight.current) return
+    if (attachUnavailable || inFlight.current) return
     try {
       files.queue.add(Array.from(added), files.policy)
       onError(null)

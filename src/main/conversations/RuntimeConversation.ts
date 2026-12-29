@@ -16,6 +16,8 @@ import { getAttachmentPolicy, attachmentsIssue } from '../../shared/attachmentPo
 import {
   conversationTitleFromPrompt,
   isConversationTurnActive,
+  queueHoldMessages,
+  queuedMessagesMax,
   type ConversationActivity,
   type Conversation,
   type ConversationEarlierAttemptRecord,
@@ -25,6 +27,8 @@ import {
   type ConversationPermission,
   type ConversationStreamEvent,
   type PermissionDecision,
+  type QueuedMessage,
+  type QueuedMessageHoldReason,
   type TurnEnd
 } from '../../shared/conversations.ts'
 import { runtimeMessageSchema, type FinishedTurnStatus } from '../providers/runtimeMessages.ts'
@@ -213,7 +217,8 @@ export class RuntimeConversation {
       provider: { threadId: null, turnId: null },
       target: initialTarget,
       workItemId: null,
-      purpose: 'general'
+      purpose: 'general',
+      queuedMessages: []
     }
     this.id = this.record.id
     this.projectId = this.record.projectId
@@ -350,6 +355,7 @@ export class RuntimeConversation {
     return {
       ...this.record,
       streamRevision: this.streamRevision,
+      queuedMessages: this.record.queuedMessages.map(cloneQueuedMessage),
       turns: this.record.turns.map(projectTurn),
       earlierAttempts: this.record.earlierAttempts.map((attempt) => ({
         ...attempt,
@@ -520,6 +526,87 @@ export class RuntimeConversation {
     this.record.title = title
     this.record.titleIsCustom = true
     this.touchRecord()
+    await this.changed()
+  }
+
+  async enqueueMessage(message: QueuedMessage): Promise<void> {
+    if (this.record.queuedMessages.length >= queuedMessagesMax)
+      throw new UserFacingError(`At most ${queuedMessagesMax} messages can be queued.`)
+    this.record.queuedMessages.push(cloneQueuedMessage(message))
+    this.record.updatedAt = new Date().toISOString()
+    await this.changed()
+  }
+
+  async removeQueuedMessage(messageId: string): Promise<boolean> {
+    const index = this.record.queuedMessages.findIndex(({ id }) => id === messageId)
+    if (index === -1) return false
+    this.record.queuedMessages.splice(index, 1)
+    this.record.updatedAt = new Date().toISOString()
+    await this.changed()
+    return true
+  }
+
+  async holdQueuedMessages(
+    reason: QueuedMessageHoldReason,
+    detail: string,
+    options?: { messageId?: string; overwrite?: boolean }
+  ): Promise<boolean> {
+    if (!this.applyQueueHold(reason, detail, options)) return false
+    this.record.updatedAt = new Date().toISOString()
+    await this.changed()
+    return true
+  }
+
+  private applyQueueHold(
+    reason: QueuedMessageHoldReason,
+    detail: string,
+    options?: { messageId?: string; overwrite?: boolean }
+  ): boolean {
+    let changed = false
+    for (const message of this.record.queuedMessages) {
+      if (options?.messageId && message.id !== options.messageId) continue
+      if (!options?.messageId && !options?.overwrite && message.holdReason !== null) continue
+      if (message.holdReason === reason && message.holdDetail === detail) continue
+      message.holdReason = reason
+      message.holdDetail = detail
+      changed = true
+    }
+    return changed
+  }
+
+  async clearQueueHolds(): Promise<boolean> {
+    let changed = false
+    for (const message of this.record.queuedMessages) {
+      if (message.holdReason === null && message.holdDetail === null) continue
+      message.holdReason = null
+      message.holdDetail = null
+      changed = true
+    }
+    if (!changed) return false
+    this.record.updatedAt = new Date().toISOString()
+    await this.changed()
+    return true
+  }
+
+  /** Removes a queued message from memory right before starting its Turn saves the change. */
+  takeQueuedMessage(messageId: string): QueuedMessage | undefined {
+    const index = this.record.queuedMessages.findIndex(({ id }) => id === messageId)
+    if (index === -1) return undefined
+    const [message] = this.record.queuedMessages.splice(index, 1)
+    return message
+  }
+
+  async restoreQueuedMessage(
+    message: QueuedMessage,
+    hold?: { reason: QueuedMessageHoldReason; detail: string }
+  ): Promise<void> {
+    if (this.record.queuedMessages.some(({ id }) => id === message.id)) return
+    this.record.queuedMessages.unshift({
+      ...cloneQueuedMessage(message),
+      holdReason: hold ? hold.reason : message.holdReason,
+      holdDetail: hold ? hold.detail : message.holdDetail
+    })
+    this.record.updatedAt = new Date().toISOString()
     await this.changed()
   }
 
@@ -1539,6 +1626,15 @@ export class RuntimeConversation {
       }
       this.record.status = status
       this.record.error = error
+      if (status === 'interrupted') {
+        const restarted = turn.stop?.endedBy === 'quit' || turn.stop?.endedBy === 'restart'
+        this.applyQueueHold(
+          restarted ? 'restarted' : 'stopped',
+          restarted ? queueHoldMessages.restarted : queueHoldMessages.stopped
+        )
+      } else if (status === 'failed') {
+        this.applyQueueHold('failed', queueHoldMessages.failed)
+      }
       if (turn.attachmentDirectory)
         await rm(turn.attachmentDirectory, { recursive: true, force: true })
       if (turn.hasContextFile) await removeContextFile(this.id).catch(reportUnexpectedError)
@@ -1802,6 +1898,15 @@ async function repositoryRevision(cwd: string): Promise<string | null> {
 }
 
 /** Whether every action of a command is understood and reads only inside the workspace. */
+function cloneQueuedMessage(message: QueuedMessage): QueuedMessage {
+  return {
+    ...message,
+    attachmentNames: [...message.attachmentNames],
+    attachmentMimeTypes: [...message.attachmentMimeTypes],
+    ...(message.context ? { context: structuredClone(message.context) } : {})
+  }
+}
+
 function staysInWorkspace(
   workspace: string,
   { params: { cwd, commandActions } }: ApprovalRequest

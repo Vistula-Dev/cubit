@@ -25,8 +25,14 @@ function CommandItem({
   definition: WorkbenchCommandDefinition
 }): React.JSX.Element {
   const command = useWorkbenchCommand(definition.id)
-  const keys = command?.shortcut ?? definition.shortcut
-  const shortcut = isMac ? keys?.replace('Ctrl', '⌘').replace('Alt', '⌥') : keys
+  const keys =
+    command?.shortcut ?? (isMac ? definition.macShortcut : undefined) ?? definition.shortcut
+  const shortcut =
+    isMac && !command?.shortcut && definition.macShortcut
+      ? definition.macShortcut
+      : isMac
+        ? keys?.replace('Ctrl', '⌘').replace('Alt', '⌥')
+        : keys
   return (
     <Menu.Item
       className={itemClass}
