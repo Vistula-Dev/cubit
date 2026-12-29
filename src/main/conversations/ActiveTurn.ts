@@ -32,6 +32,11 @@ import type { RuntimeInput } from '../providers/AgentRuntimeProcess.ts'
 import type { ThreadContext } from '../providers/threadContext.ts'
 import type { ConversationSkill } from '../../shared/conversations.ts'
 
+export interface PreparedAttachments {
+  readonly inputs: RuntimeInput[]
+  readonly paths: string[]
+}
+
 export interface PreparedTurnDispatch {
   readonly request: TurnRequest
   readonly connection: RuntimeConnection
@@ -40,6 +45,9 @@ export interface PreparedTurnDispatch {
   readonly target: ConversationModelTarget | null
   readonly epoch: number
   readonly input: RuntimeInput[]
+  readonly attachments: PreparedAttachments
+  /** Set if the input hands retained records to a new session. */
+  readonly handoff?: { revision: string | null }
   readonly skills: readonly (ConversationSkill & { path: string })[]
   context: ThreadContext
   pending: ContextBudgetEstimate
@@ -83,6 +91,7 @@ export class ActiveTurn {
   stop?: { error: unknown }
   finishing?: Promise<void>
   attachmentDirectory?: string
+  hasContextFile = false
   outputLimitExceeded = false
   compactionAttempts = 0
   recoveryAttempts = 0

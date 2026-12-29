@@ -142,7 +142,14 @@ export function conversationTitleFromPrompt(value: string): string {
 }
 
 export const conversationProviderStateSchema = z
-  .object({ threadId: z.string().max(200).nullable(), turnId: z.string().max(200).nullable() })
+  .object({
+    threadId: z.string().max(200).nullable(),
+    turnId: z.string().max(200).nullable(),
+    /** The Turn that began the current context. A new session must not learn of earlier ones. */
+    contextTurnId: id.optional(),
+    /** Whether a replacement session still needs the retained records, or works from them. */
+    handoff: z.enum(['pending', 'delivered']).optional()
+  })
   .strict()
 export type ConversationProviderState = z.infer<typeof conversationProviderStateSchema>
 

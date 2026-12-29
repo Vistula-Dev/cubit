@@ -7,6 +7,7 @@ import type {
 } from '../../shared/conversations.ts'
 import type { ExecutionInput } from '../../shared/ideas/executionInput.ts'
 import type { SkillMethod } from '../../shared/skillMethods.ts'
+import type { ContinuationEvidence } from './continuationRecords.ts'
 import type { ConnectRuntime } from '../providers/RuntimeConnection.ts'
 
 /** One message to an agent and everything that decides how its Turn runs. */
@@ -22,6 +23,10 @@ export interface TurnRequest {
   skills?: SkillInput[]
   method?: SkillMethod
   validateMethod?: () => Promise<void>
+  /** Fails if the records behind this request changed or may no longer be used. */
+  validateContext?: () => Promise<void>
+  /** Records that the instructions mention but leave out, readable while the Turn runs. */
+  evidence?: ContinuationEvidence
   executionInput?: ExecutionInput
   newAttempt?: boolean
   /** Nothing continues this Conversation, so its provider does not have to remember it. */

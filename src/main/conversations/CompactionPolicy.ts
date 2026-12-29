@@ -17,6 +17,7 @@ export type TurnFailureKind =
 export type ContinuationReason =
   | 'oversized_first_request'
   | 'oversized_request'
+  | 'oversized_handoff'
   | 'native_compaction_unsupported'
   | 'native_compaction_failed'
   | 'native_compaction_cancelled'
@@ -118,6 +119,8 @@ const textMimeRe = /json|xml|javascript|typescript|yaml|markdown|csv|svg/i
 const msgs: Record<ContinuationReason, string> = {
   oversized_first_request: 'Request exceeds the available context window for a new session.',
   oversized_request: 'Request exceeds the available context window even after compaction.',
+  oversized_handoff:
+    'The decisions and records that this Conversation must keep do not fit in a new session with this request. Shorten the request or choose a model with a larger context.',
   native_compaction_unsupported:
     'Session exceeds the available context window; native compaction is unsupported.',
   native_compaction_failed: 'Native compaction failed.',
@@ -222,7 +225,10 @@ export function continuationDecision(
     action: 'require_continuation',
     reason,
     freshSessionEligible:
-      !partiallyExecuted && reason !== 'oversized_first_request' && reason !== 'oversized_request',
+      !partiallyExecuted &&
+      reason !== 'oversized_first_request' &&
+      reason !== 'oversized_request' &&
+      reason !== 'oversized_handoff',
     partiallyExecuted,
     message: continuationMessage(reason, detail),
     ...(detail ? { detail } : {}),
