@@ -102,6 +102,7 @@ const api: AppApi = {
   },
   terminal: {
     request: (request) => ipcRenderer.invoke('terminal:request', request),
+    onSessions: (listener) => listen('terminal:sessions', listener),
     onEvent: (listener) => listen('terminal:event', listener)
   }
 }
