@@ -235,6 +235,7 @@ function useWorkbenchDrop(
 interface WorkbenchEditorsProps {
   tabs: WorkbenchTabs
   title: (tab: WorkbenchTab) => string
+  iconColor?: (tab: WorkbenchTab) => string | undefined
   children: (tab: WorkbenchTab, inner: boolean) => React.ReactNode
 }
 
@@ -243,12 +244,14 @@ interface EditorGroupFrameProps {
   bounds: WorkbenchBounds
   tabs: WorkbenchTabs
   title: WorkbenchEditorsProps['title']
+  iconColor?: WorkbenchEditorsProps['iconColor']
 }
 
 function EditorGroupToolbar({
   group,
   tabs,
-  title
+  title,
+  iconColor
 }: Omit<EditorGroupFrameProps, 'bounds'>): React.JSX.Element {
   return (
     <div className="flex h-10 shrink-0 items-center bg-background-secondary">
@@ -274,7 +277,13 @@ function EditorGroupToolbar({
         <LockIcon aria-label="Locked group" className="text-foreground-secondary" size={14} />
       )}
       <div className="min-w-0 flex-1">
-        <WorkbenchTabStrip workspace={tabs} tabs={tabs} title={title} group={group} />
+        <WorkbenchTabStrip
+          workspace={tabs}
+          tabs={tabs}
+          title={title}
+          iconColor={iconColor}
+          group={group}
+        />
       </div>
       <WorkbenchGroupControls tabs={tabs} group={group} />
     </div>
@@ -285,7 +294,8 @@ function EditorGroupFrame({
   group,
   bounds,
   tabs,
-  title
+  title,
+  iconColor
 }: EditorGroupFrameProps): React.JSX.Element {
   return (
     <section
@@ -302,7 +312,7 @@ function EditorGroupFrame({
       className={`absolute flex min-h-0 min-w-0 flex-col border border-foreground-secondary/20 ${!tabs.session.tabs.length && !group.keepEmpty ? 'invisible' : ''} ${tabs.session.activeGroupId === group.id ? 'ring-1 ring-inset ring-foreground-secondary/40' : ''}`}
       style={regionStyle(bounds)}
     >
-      <EditorGroupToolbar group={group} tabs={tabs} title={title} />
+      <EditorGroupToolbar group={group} tabs={tabs} title={title} iconColor={iconColor} />
     </section>
   )
 }
@@ -345,6 +355,7 @@ function TabViews({
 function EditorContents({
   tabs,
   title,
+  iconColor,
   children,
   groups
 }: WorkbenchEditorsProps & { groups: WorkbenchRegion[] }): React.JSX.Element {
@@ -360,6 +371,7 @@ function EditorContents({
               bounds={bounds}
               tabs={tabs}
               title={title}
+              iconColor={iconColor}
             />
           )
       )}
