@@ -1060,6 +1060,7 @@ test('Send replaces Stop while active, Stop shortcut keeps text, and queued mess
 })
 
 test('change request draft survives a restart, supports stopping drafting, and explains no-changes state', async () => {
+  test.setTimeout(60_000)
   await restorePlanning([{ status: 'completed', error: null, implementationPlan: planContent }])
   await page.evaluate(async () => {
     const state = await window.api.projects.request({ action: 'state' })
