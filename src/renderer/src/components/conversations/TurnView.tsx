@@ -184,13 +184,15 @@ function CompletedTurnActivity({
   owner,
   requestedId,
   elapsedLabel,
-  onPermission
+  onPermission,
+  onOpenDiff
 }: {
   owner: ActivityOwner
   requestedId?: string
   activities: ConversationTurn['activities']
   elapsedLabel: string
   onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
+  onOpenDiff: (diff: string, file?: string) => void
 }): React.JSX.Element {
   const [expanded, setExpanded] = useState(false)
   const details = useRef<HTMLDetailsElement>(null)
@@ -211,6 +213,7 @@ function CompletedTurnActivity({
           <ConversationActivityTimeline
             activities={activities}
             owner={owner}
+            onOpenDiff={onOpenDiff}
             onPermission={onPermission}
           />
         ) : (
@@ -225,13 +228,15 @@ function TurnActivity({
   conversationId,
   active,
   startedAt,
-  onPermission
+  onPermission,
+  onOpenDiff
 }: {
   turn: ConversationTurn
   conversationId: string
   active: boolean
   startedAt: string
   onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
+  onOpenDiff: (diff: string, file?: string) => void
 }): React.JSX.Element {
   const activities = turn.activities
     .filter(({ type }) => type !== 'reasoning')
@@ -260,6 +265,7 @@ function TurnActivity({
           owner={owner}
           requestedId={requestedId}
           elapsedLabel={label}
+          onOpenDiff={onOpenDiff}
           onPermission={onPermission}
         />
       </div>
@@ -279,6 +285,7 @@ function TurnActivity({
         allowForRun={Boolean(turn.runId)}
         activities={shown}
         owner={owner}
+        onOpenDiff={onOpenDiff}
         onPermission={onPermission}
       />
     </div>
@@ -441,6 +448,7 @@ export const TurnView = memo(function TurnView({
         <TurnActivity
           active={active}
           startedAt={startedAt}
+          onOpenDiff={onOpenDiff}
           onPermission={onPermission}
           turn={turn}
           conversationId={conversationId}

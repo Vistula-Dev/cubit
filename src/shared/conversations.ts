@@ -7,6 +7,12 @@ import {
   attachmentMaxFiles,
   attachmentMaxImageBytes
 } from './attachmentPolicy.ts'
+import {
+  permissionDecisionSchema,
+  permissionOperationSchema,
+  type PermissionDecision,
+  type PermissionOperation
+} from './permissionOperation.ts'
 import { activityStatusSchema, runSchema } from './workItems/runs.ts'
 import { implementationPlanSchema } from './workItems/implementationPlan.ts'
 import {
@@ -53,13 +59,19 @@ export const conversationActivitySchema = z
     title: z.string().min(1).max(conversationActivityTitleMax),
     detail: z.string().max(conversationTextMax),
     exitCode: z.number().int().nullable().optional(),
+    permissionOperation: permissionOperationSchema.optional(),
+    permissionDecision: permissionDecisionSchema.optional(),
     createdAt: timestamp,
     updatedAt: timestamp
   })
   .strict()
 export type ConversationActivity = z.infer<typeof conversationActivitySchema>
-export const permissionDecisionSchema = z.enum(['allowOnce', 'allowForRun', 'deny'])
-export type PermissionDecision = z.infer<typeof permissionDecisionSchema>
+export {
+  permissionDecisionSchema,
+  permissionOperationSchema,
+  type PermissionDecision,
+  type PermissionOperation
+}
 export const conversationPermissionSchema = z.enum([
   'restricted',
   'alwaysAsk',

@@ -18,8 +18,10 @@ import {
   type ConversationTurnRecord,
   type ConversationPermission,
   type ConversationStreamEvent,
-  type PermissionDecision
+  type PermissionDecision,
+  type PermissionOperation
 } from '../../shared/conversations.ts'
+import { permissionOperationTitle } from '../../shared/permissionOperation.ts'
 import { runtimeMessageSchema, type FinishedTurnStatus } from '../providers/runtimeMessages.ts'
 import type {
   AgentRuntimeProcess,
@@ -48,7 +50,7 @@ import {
   type TurnFailureKind
 } from './CompactionPolicy.ts'
 import { mergeCitations } from './mergeCitations.ts'
-import { stringifyDetail } from './describeActivityItem.ts'
+import { describePermissionOperation, stringifyDetail } from './describeActivityItem.ts'
 import { SessionCompactionCoordinator } from './SessionCompactionCoordinator.ts'
 import type { TurnRequest } from './TurnRequest.ts'
 import { cubitMethodInstructions, requestedSkills } from '../../shared/skillMethods.ts'
@@ -119,6 +121,7 @@ export interface PendingPermission {
   ideaId: string | undefined
   title: string
   detail: string
+  operation?: PermissionOperation
   createdAt: string
 }
 
@@ -238,6 +241,7 @@ export class RuntimeConversation {
         ideaId: this.record.sourceIdeaId,
         title: activity.title,
         detail: activity.detail,
+        ...(activity.permissionOperation ? { operation: activity.permissionOperation } : {}),
         createdAt: activity.createdAt
       })
     }
@@ -380,7 +384,7 @@ export class RuntimeConversation {
     if (decision === 'allowForRun') this.runPermissions.add(pending.key)
     this.turn?.pendingPermissions.delete(activityId)
     activity.status = decision === 'deny' ? 'declined' : 'completed'
-    activity.title = `${activity.title} · ${decision === 'deny' ? 'Denied' : decision === 'allowForRun' ? 'Allowed for Run' : 'Allowed once'}`
+    activity.permissionDecision = decision
     activity.updatedAt = new Date().toISOString()
     this.touch()
     await this.changed()
@@ -1056,17 +1060,31 @@ export class RuntimeConversation {
   private answerApproval(turn: ActiveTurn, message: ApprovalRequest): void {
     turn.noteExecution()
     const decision = this.decideApproval(turn, message)
-    const userInput = message.method === 'item/tool/requestUserInput'
+    if (message.method === 'item/tool/requestUserInput') {
+      turn.addActivity({
+        providerItemId: String(message.id),
+        type: 'userInput',
+        status: approvalStatuses[decision],
+        title: 'External tool request declined',
+        detail: message.params.reason ?? stringifyDetail(message.params)
+      })
+      if (decision === 'decline') this.process?.decline(message.id)
+      this.saveProgress()
+      return
+    }
+    const operation = describePermissionOperation(
+      turn.directory,
+      message,
+      turn.announcedItem(message.params.itemId)
+    )
     const activity = turn.addActivity({
       providerItemId: String(message.id),
-      type: userInput ? 'userInput' : 'permission',
+      type: 'permission',
       status: approvalStatuses[decision],
-      title: userInput
-        ? 'External tool request declined'
-        : decision === 'remembered'
-          ? 'Permission requested · Allowed for Run'
-          : 'Permission requested',
-      detail: message.params.reason ?? stringifyDetail(message.params)
+      title: permissionOperationTitle(operation),
+      detail: '',
+      permissionOperation: operation,
+      ...(decision === 'remembered' ? { permissionDecision: 'allowForRun' } : {})
     })
     if (decision === 'ask')
       turn.pendingPermissions.set(activity.id, {
@@ -1302,8 +1320,13 @@ function approvalPolicy(permission: ConversationPermission): RuntimeApprovalPoli
 
 /** What `allowForRun` remembers about a request. */
 function permissionKey(turn: ActiveTurn, { method, params }: ApprovalRequest): string {
-  if (method !== 'item/fileChange/requestApproval')
-    return JSON.stringify([params.cwd, params.commandActions])
+  if (method !== 'item/fileChange/requestApproval') {
+    const announced = turn.announcedItem(params.itemId)?.item
+    const command =
+      params.command?.trim() ||
+      (announced?.type === 'commandExecution' ? announced.command.trim() : undefined)
+    return JSON.stringify([params.cwd, params.commandActions, command])
+  }
   // Allowing a change in the workspace covers every later one there, but never one outside it.
   return turn.changesWorkspaceOnly(params) ? 'fileChange' : `fileChange:${params.itemId}`
 }
