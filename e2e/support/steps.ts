@@ -10,9 +10,15 @@ export async function topMenuAction(menu: string, action: string): Promise<void>
   await page.getByRole('menuitem', { name: action, exact: true }).click()
 }
 
+export async function showSpecificationView(view: 'Structured' | 'Document'): Promise<void> {
+  await page
+    .getByRole('radiogroup', { name: 'Specification view', exact: true })
+    .getByText(view, { exact: true })
+    .click()
+}
+
 export async function editIdeaSpecification(): Promise<void> {
-  const edit = page.getByRole('button', { name: 'Edit specification', exact: true })
-  if (await edit.count()) await edit.click()
+  await showSpecificationView('Structured')
 }
 
 export async function openIdeaSpecification(edit = false): Promise<void> {

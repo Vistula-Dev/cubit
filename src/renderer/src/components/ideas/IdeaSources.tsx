@@ -2,21 +2,22 @@ import { ActionIcon, Group, MultiSelect, Tooltip } from '@mantine/core'
 import { ChatCircleTextIcon } from '@phosphor-icons/react'
 import type { Conversation } from '../../../../shared/conversations'
 import type { IdeaSource } from '../../../../shared/ideas/ideas'
-import { sourceKey } from './ideaForms'
+import { parseSources, sourceKey } from './ideaForms'
 import { inputClasses } from '../controlClasses'
 
+/** Picks source messages: controlled with `sources`, or a form field with `name`. */
 export function SourceSelect({
   conversations,
   name,
-  sources = [],
+  sources,
   label = 'Evidence',
   onChange
 }: {
   conversations: Conversation[]
-  name: string
+  name?: string
   sources?: IdeaSource[]
   label?: string
-  onChange?: () => void
+  onChange?: (sources: IdeaSource[]) => void
 }): React.JSX.Element {
   return (
     <MultiSelect
@@ -24,8 +25,8 @@ export function SourceSelect({
       label={label}
       name={name}
       searchable
-      onChange={onChange}
-      defaultValue={sources.map(sourceKey)}
+      onChange={(keys) => onChange?.(parseSources(keys))}
+      value={sources?.map(sourceKey)}
       data={conversations.flatMap((conversation) =>
         conversation.turns
           .filter((turn) => turn.status === 'completed')

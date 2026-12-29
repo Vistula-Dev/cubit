@@ -8,7 +8,8 @@ import {
   createProject,
   editIdeaSpecification,
   openIdeaSpecification,
-  openIdeas
+  openIdeas,
+  showSpecificationView
 } from './support/steps'
 
 async function specificationMenuAction(name: string): Promise<void> {
@@ -107,7 +108,7 @@ test('specification saves require changes and reverting edits restores the uncha
   await expect(save).toBeEnabled()
   await page.getByRole('button', { name: 'Remove requirement R-002', exact: true }).click()
   await expect(save).toBeDisabled()
-  await page.getByRole('button', { name: 'Preview specification', exact: true }).click()
+  await showSpecificationView('Document')
   await page.evaluate(async () => {
     const state = await window.api.ideas.request({ action: 'state' })
     if (!state.ok) throw new Error(state.error)
@@ -765,4 +766,68 @@ test('requirements and multiline criteria keep stable numbers and links across r
   expect(requirements[0].acceptanceCriteria[0]).toMatchObject({ number: 1, text: gwt })
   expect(requirements[0].decisionIds).toEqual([saved.findings[0].id])
   expect(requirements[0].questionIds).toEqual([saved.questions[0].id])
+})
+
+test('an unfinished specification draft keeps its text in both views and names what a revision misses', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await openIdeas()
+  await page.getByRole('textbox', { name: 'Objective', exact: true }).fill('Accept unfinished text')
+  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Keep half sentences')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await openIdeaSpecification(true)
+  const problem = page.getByRole('textbox', { name: 'Problem', exact: true })
+  const criterion = page.getByRole('textbox', { name: 'Criterion AC-001', exact: true })
+  const save = page.getByRole('button', { name: 'Save specification draft', exact: true })
+  const revisions = async (): Promise<number> => {
+    const reply = await page.evaluate(() => window.api.ideas.request({ action: 'state' }))
+    if (!reply.ok) throw new Error(reply.error)
+    return reply.ideas[0].revisions.length
+  }
+  await problem.fill('Half a sen')
+  await criterion.fill('')
+  await showSpecificationView('Document')
+  const document = page.getByRole('article', { name: 'Specification document', exact: true })
+  await expect(document).toContainText('Half a sen')
+  await expect(document).toContainText('Keep half sentences')
+  await showSpecificationView('Structured')
+  await expect(problem).toHaveValue('Half a sen')
+  await expect(criterion).toHaveValue('')
+  await expect(page.getByRole('textbox', { name: 'Requirement R-001', exact: true })).toHaveValue(
+    'Keep half sentences'
+  )
+  expect(await revisions()).toBe(0)
+
+  await page.getByRole('textbox', { name: 'Intended behavior', exact: true }).fill('')
+  await showSpecificationView('Document')
+  await save.click()
+  const missing = page.getByRole('alert').filter({ hasText: 'Complete these fields' })
+  await expect(missing.getByRole('button')).toHaveText([
+    'Intended behavior is missing',
+    'R-001 · Criterion AC-001 is missing'
+  ])
+  await missing.getByRole('button', { name: 'R-001 · Criterion AC-001 is missing' }).click()
+  await expect(criterion).toBeFocused()
+  expect(await revisions()).toBe(0)
+
+  await criterion.fill('Half sentences survive')
+  await expect(missing.getByRole('button')).toHaveText(['Intended behavior is missing'])
+  await page
+    .getByRole('group', { name: 'AC-001', exact: true })
+    .getByRole('button', { name: 'Remove criterion', exact: true })
+    .click()
+  await missing
+    .getByRole('button', { name: 'R-001 · Acceptance criterion is missing', exact: true })
+    .click()
+  const add = page.getByRole('button', { name: 'Add criterion', exact: true })
+  await expect(add).toBeFocused()
+  await add.click()
+  await page.getByRole('textbox', { name: /^Criterion AC-/ }).fill('Half sentences survive')
+  await page.getByRole('textbox', { name: 'Intended behavior', exact: true }).fill('Keep them')
+  await expect(missing).toHaveCount(0)
+  await save.click()
+  await expect(page.getByRole('status', { name: 'Specification status', exact: true })).toHaveText(
+    'Revision 1 · Draft'
+  )
+  expect(await revisions()).toBe(1)
 })

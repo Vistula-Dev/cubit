@@ -1,16 +1,12 @@
-import {
-  specificationContentSchema,
-  type Idea,
-  type SpecificationContent,
-  type SpecificationRevision
-} from './ideas.ts'
+import { specificationContentSchema, type Idea, type SpecificationRevision } from './ideas.ts'
+import { specificationDraftIsBlank, type SpecificationDraft } from './specificationDraft.ts'
 import { specificationReadiness } from './specificationReadiness.ts'
 
 export function specificationTextChanged(
-  content: SpecificationContent,
+  content: SpecificationDraft,
   revision: SpecificationRevision | undefined
 ): boolean {
-  if (!revision) return true
+  if (!revision) return !specificationDraftIsBlank(content)
   const parsed = specificationContentSchema.safeParse({
     ...content,
     decisionIds: revision.content.decisionIds
@@ -23,12 +19,12 @@ export function specificationTextChanged(
 }
 
 export function specificationHasChanges(
-  content: SpecificationContent,
+  content: SpecificationDraft,
   idea: Idea,
   revision: SpecificationRevision | undefined
 ): boolean {
+  if (!revision) return specificationTextChanged(content, revision)
   return (
-    !revision ||
     specificationTextChanged(content, revision) ||
     JSON.stringify(content.decisionIds) !== JSON.stringify(revision.content.decisionIds) ||
     specificationReadiness(idea, revision).contextChanged
