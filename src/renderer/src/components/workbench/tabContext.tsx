@@ -10,8 +10,34 @@ import {
 } from 'react'
 import type { z } from 'zod'
 
+export interface DraftText {
+  saved: string
+  edited: string
+  html?: boolean
+}
+
+/** One changed field of a draft. Long fields carry both versions of their text. */
+export interface DraftChange {
+  label: string
+  text?: DraftText
+}
+
+/** What a draft edits, for asking whether to keep it. */
+export interface DraftDescription {
+  /** Identifies the edited record, whichever view holds the draft. */
+  id: string
+  name: string
+  type: 'Work Item' | 'Project' | 'Specification' | 'Task breakdown'
+  project?: string
+  changes: DraftChange[]
+  /** What discarding does, when it does not simply restore the changed fields. */
+  discardNote?: string
+}
+
 export interface TabGuard {
   dirty: boolean
+  /** Describes unsaved edits to a local record. Runs only when Cubit asks about them. */
+  describe?: () => DraftDescription
   saveLabel?: 'Upload'
   transferError?: string
   save?: () => Promise<string | null>
