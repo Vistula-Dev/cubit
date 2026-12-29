@@ -18,7 +18,7 @@ export class ActiveGeneration {
 
   async cancel(): Promise<void> {
     this.cancelled = true
-    await this.generator?.stop('Idea generation was cancelled.')
+    await this.generator?.stop('user', 'Idea generation was cancelled.')
   }
 
   async codexExited(): Promise<void> {

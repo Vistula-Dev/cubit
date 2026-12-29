@@ -102,12 +102,18 @@ const commandExecutionSchema = z.object({
   commandActions: z.array(commandActionSchema).max(100)
 })
 export type RuntimeCommandExecution = z.infer<typeof commandExecutionSchema>
+const readOnlyCommandExecutionSchema = commandExecutionSchema.extend({
+  // Codex inspection evidence uses the completed command even if its display actions are absent or unrecognized.
+  commandActions: commandExecutionSchema.shape.commandActions.optional().catch(undefined),
+  exitCode: z.number().int().nullish()
+})
+export type ReadOnlyCommandExecution = z.infer<typeof readOnlyCommandExecutionSchema>
 export const readOnlyRunMessageSchema = z.union([
   z.object({
     method: z.literal('item/completed'),
     params: runIdsSchema.extend({
       item: z.union([
-        commandExecutionSchema,
+        readOnlyCommandExecutionSchema,
         z.object({
           id: z.string().min(1).max(200),
           type: z.literal('agentMessage'),

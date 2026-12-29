@@ -255,14 +255,14 @@ test('command approval records full command, directory, explanation, and separat
     assert.equal(second.status, 'pending')
     assert.equal(second.title, 'Run command')
 
-    // Ending the Turn declines anything still open.
+    // Ending the Turn expires open requests in history and declines them to the runtime.
     harness.emit({
       method: 'turn/completed',
       params: { threadId: 'thread', turn: { id: 'turn', status: 'completed', error: null } }
     })
     await harness.conversation.whenFinished()
     const closed = harness.latest().turns[0].activities.find(({ id }) => id === second.id)!
-    assert.equal(closed.status, 'declined')
+    assert.equal(closed.status, 'expired')
     assert.deepEqual(harness.decisions.at(-1), { id: 2, allow: false })
   } finally {
     await rm(harness.workspace, { recursive: true, force: true })

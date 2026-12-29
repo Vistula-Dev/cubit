@@ -448,9 +448,19 @@ test('Idea sidebar follows the focused inner editor and survives joining', async
         requirements: [
           {
             id: crypto.randomUUID(),
+            number: 1,
             text: 'Keep each editor independent',
-            acceptanceCriteria: ['Each view opens its own document'],
-            sources: []
+            acceptanceCriteria: [
+              {
+                id: crypto.randomUUID(),
+                number: 1,
+                text: 'Each view opens its own document',
+                sources: []
+              }
+            ],
+            sources: [],
+            decisionIds: [],
+            questionIds: []
           }
         ]
       }

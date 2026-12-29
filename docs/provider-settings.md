@@ -243,18 +243,22 @@ requests through the same sandbox and approval rules as the other runtimes. See
 
 ## Difficulty estimate flow
 
-A difficulty estimate runs two Turns in a temporary read-only Thread of the selected provider's
-runtime.
+A difficulty estimate uses a temporary read-only Thread of the selected provider's runtime.
 
 The first Turn requires the model to list tracked files and read the source, tests, configuration,
 or documentation relevant to the Work Item. The Thread uses the read-only sandbox; on every host, the
 app automatically accepts only commands that the runtime classifies as repository listing, reading, or
 searching (plus a narrow fallback for `git ls-files`, `Get-Content`, `cat`, and `rg`) and declines every
-other approval. The second Turn requests the strict estimate JSON. The main process records the
-`commandExecution` items and rejects the result unless a completed file listing and at least one
-completed read inside the repository occurred. A model that only describes commands or returns
-JSON without inspecting the repository therefore fails the Agent Run. The renderer can leave and
-revisit the Work Item without owning or interrupting the run.
+other approval. Before requesting the strict estimate JSON in a separate Turn, Cubit requires
+completed command evidence of a repository file listing and a read inside the repository. A
+repository with no tracked files requires only a listing.
+
+For Codex, Cubit checks the command text and working directory of completed commands with exit
+code zero. It recognizes `git ls-files` at the repository root and single-file reads with `cat` or
+`Get-Content`. If that evidence is missing, Cubit repeats the inspection Turn once in the same
+Thread and checks the new Turn's commands. If the retry still lacks evidence, the Run fails before
+the estimate Turn. The renderer can leave and revisit the Work Item without owning or
+interrupting the run.
 
 For the Electron integration, one Codex app-server subprocess lives in the main process.
 Project Conversations start with `thread/start`, continue with `thread/resume`, and send prompts

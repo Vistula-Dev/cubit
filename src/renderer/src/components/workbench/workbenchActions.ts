@@ -86,6 +86,15 @@ export function reopenTab(session: WorkbenchSession): WorkbenchSession {
   }
 }
 
+/** Puts back tabs that left the session, in their old group if it is still there. */
+export function returnTabs(session: WorkbenchSession, tabs: WorkbenchTab[]): WorkbenchSession {
+  const groupIds = workbenchGroups(session.layout).map(({ id }) => id)
+  const returned = tabs.map((tab) =>
+    groupIds.includes(tab.groupId) ? tab : { ...tab, groupId: session.activeGroupId }
+  )
+  return pruneWorkbench({ ...session, tabs: [...session.tabs, ...returned] })
+}
+
 export function pinTab(session: WorkbenchSession, id: string): WorkbenchSession {
   const tab = session.tabs.find((tab) => tab.id === id)
   if (!tab) return session

@@ -78,52 +78,33 @@ function useUnsavedTabSave(tabs: WorkbenchTabs): {
   return { busy, error: error ?? null, save }
 }
 
-function FloatingWindowModal({ opened }: { opened: boolean }): React.JSX.Element {
-  return (
-    <Modal
-      centered
-      opened={opened}
-      onClose={() => undefined}
-      withCloseButton={false}
-      closeOnClickOutside={false}
-      closeOnEscape={false}
-      title="Opening floating window"
-    >
-      <Text>Saving the views before opening their window…</Text>
-    </Modal>
-  )
-}
-
 export function UnsavedTabModal({ tabs }: { tabs: WorkbenchTabs }): React.JSX.Element {
   const { busy, error, save } = useUnsavedTabSave(tabs)
   const canSave = tabs.pending?.guards.every((guard) => guard.save)
   const upload = tabs.pending?.guards.some((guard) => guard.saveLabel === 'Upload')
   return (
-    <>
-      <FloatingWindowModal opened={tabs.transferring} />
-      <Modal
-        centered
-        closeOnClickOutside={!busy}
-        closeOnEscape={!busy}
-        onClose={() => {
-          if (!busy) tabs.resolve()
-        }}
-        opened={!!tabs.pending}
-        title={upload ? 'Unuploaded tracker changes' : 'Unsaved changes'}
-        withCloseButton={!busy}
-      >
-        <Stack>
-          <Text>
-            {upload
-              ? 'Upload tracker changes before closing or replacing this tab?'
-              : canSave
-                ? 'Save changes before closing or replacing this tab?'
-                : 'Discard the unsaved draft before closing or replacing this tab?'}
-          </Text>
-          {error && <Text role="alert">{error}</Text>}
-          <UnsavedTabActions tabs={tabs} busy={busy} onSave={() => void save()} />
-        </Stack>
-      </Modal>
-    </>
+    <Modal
+      centered
+      closeOnClickOutside={!busy}
+      closeOnEscape={!busy}
+      onClose={() => {
+        if (!busy) tabs.resolve()
+      }}
+      opened={!!tabs.pending}
+      title={upload ? 'Unuploaded tracker changes' : 'Unsaved changes'}
+      withCloseButton={!busy}
+    >
+      <Stack>
+        <Text>
+          {upload
+            ? 'Upload tracker changes before closing or replacing this tab?'
+            : canSave
+              ? 'Save changes before closing or replacing this tab?'
+              : 'Discard the unsaved draft before closing or replacing this tab?'}
+        </Text>
+        {error && <Text role="alert">{error}</Text>}
+        <UnsavedTabActions tabs={tabs} busy={busy} onSave={() => void save()} />
+      </Stack>
+    </Modal>
   )
 }
