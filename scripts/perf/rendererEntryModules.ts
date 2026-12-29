@@ -8,21 +8,32 @@ export interface RendererChunk {
 const serverModule =
   /(?:^|[/\\])react-dom[/\\](?:server(?:\.[^/\\?]+)?|cjs[/\\]react-dom-server[^/\\?]*)(?:\?|$)/
 
-/** Finds server-rendering modules reachable through an entry's static imports. */
-export function eagerReactDomServerModules(chunks: RendererChunk[]): string[] {
+export function staticImports(
+  chunks: RendererChunk[],
+  entries = chunks.filter((chunk) => chunk.isEntry)
+): Set<string> {
   const byName = new Map(chunks.map((chunk) => [chunk.fileName, chunk]))
-  const pending = chunks.filter(({ isEntry }) => isEntry).map(({ fileName }) => fileName)
+  const pending = entries.map(({ fileName }) => fileName)
   const visited = new Set<string>()
-  const found = new Set<string>()
   while (pending.length) {
     const name = pending.pop()!
     if (visited.has(name)) continue
     visited.add(name)
-    if (serverModule.test(name)) found.add(name)
     const chunk = byName.get(name)
     if (!chunk) continue
-    for (const id of Object.keys(chunk.modules)) if (serverModule.test(id)) found.add(id)
     pending.push(...chunk.imports)
   }
-  return [...found].sort()
+  return visited
+}
+
+export function eagerModules(chunks: RendererChunk[], pattern: RegExp): string[] {
+  const reachable = staticImports(chunks)
+  const ids = new Set(reachable)
+  for (const chunk of chunks)
+    if (reachable.has(chunk.fileName)) for (const id of Object.keys(chunk.modules)) ids.add(id)
+  return [...ids].filter((id) => pattern.test(id)).sort()
+}
+
+export function eagerReactDomServerModules(chunks: RendererChunk[]): string[] {
+  return eagerModules(chunks, serverModule)
 }

@@ -1,6 +1,11 @@
 import { Stack, Text } from '@mantine/core'
 import type { Conversation } from '../../../../shared/conversations'
+import type { IdeaCriterion, IdeaRequirement } from '../../../../shared/ideas/ideaEvidence'
 import type { Idea, IdeaSource, SpecificationContent } from '../../../../shared/ideas/ideas'
+import {
+  formatCriterionNumber,
+  formatRequirementLabel
+} from '../../../../shared/ideas/specificationIds'
 import { AssistantMarkdown } from '../AssistantMarkdown'
 import { SourceLinks } from './IdeaSources'
 import { sourceKey } from './ideaForms'
@@ -11,6 +16,34 @@ interface SpecificationDocumentProps {
   decisions: Array<Pick<Idea['findings'][number], 'id' | 'text' | 'sources'>>
   conversations: Conversation[]
   onSource: (source: IdeaSource) => void
+}
+
+function criterionMarkdown(criterion: IdeaCriterion): string {
+  const lines = criterion.text.split(/\r\n|\r|\n/)
+  const [first, ...rest] = lines
+  const code = `**${formatCriterionNumber(criterion.number)}**`
+  if (!rest.length) return `- ${code} ${first}`
+  return [
+    `- ${code} ${first}  `,
+    ...rest.map((line, index) => `  ${line}${index < rest.length - 1 ? '  ' : ''}`)
+  ].join('\n')
+}
+
+function requirementLinksMarkdown(
+  requirement: IdeaRequirement,
+  decisions: SpecificationDocumentProps['decisions'],
+  questions: Idea['questions']
+): string[] {
+  const linkedDecisions = requirement.decisionIds
+    .map((id) => decisions.find((decision) => decision.id === id)?.text)
+    .filter((text): text is string => Boolean(text))
+  const linkedQuestions = requirement.questionIds
+    .map((id) => questions.find((question) => question.id === id)?.text)
+    .filter((text): text is string => Boolean(text))
+  return [
+    ...(linkedDecisions.length ? [`Linked decisions: ${linkedDecisions.join('; ')}`] : []),
+    ...(linkedQuestions.length ? [`Linked questions: ${linkedQuestions.join('; ')}`] : [])
+  ]
 }
 
 function specificationMarkdown(
@@ -24,9 +57,10 @@ function specificationMarkdown(
     '## Intended behavior',
     content.intendedBehavior,
     '## Requirements',
-    ...content.requirements.flatMap((requirement, index) => [
-      `### ${index + 1}. ${requirement.text}`,
-      ...requirement.acceptanceCriteria.map((criterion) => `- ${criterion}`)
+    ...content.requirements.flatMap((requirement) => [
+      `### ${formatRequirementLabel(requirement)}`,
+      requirement.acceptanceCriteria.map(criterionMarkdown).join('\n'),
+      ...requirementLinksMarkdown(requirement, decisions, questions)
     ]),
     ...(content.constraints ? ['## Constraints', content.constraints] : []),
     ...(content.nonGoals ? ['## Non-goals', content.nonGoals] : []),
@@ -57,7 +91,10 @@ export function SpecificationDocument(props: SpecificationDocumentProps): React.
     ...new Map(
       [
         ...props.content.sources,
-        ...props.content.requirements.flatMap((requirement) => requirement.sources),
+        ...props.content.requirements.flatMap((requirement) => [
+          ...requirement.sources,
+          ...requirement.acceptanceCriteria.flatMap((criterion) => criterion.sources)
+        ]),
         ...props.decisions.flatMap((decision) => decision.sources)
       ].map((source) => [sourceKey(source), source])
     ).values()

@@ -1,5 +1,5 @@
-import { Button, Text } from '@mantine/core'
-import { GlobalNotice } from '../GlobalNoticeStack'
+import { Text } from '@mantine/core'
+import { GlobalNotice, NoticeAction } from '../GlobalNoticeStack'
 import type { UndoTimer } from './UndoTimer'
 
 interface UndoNoticeProps {
@@ -33,14 +33,9 @@ export function UndoNotice({
       onDismiss={onDismiss}
       dismissDisabled={undoing}
       actions={
-        <Button
-          size="compact-sm"
-          className="!bg-background !text-foreground hover:!bg-foreground-secondary/20 disabled:!opacity-50"
-          disabled={undoing}
-          onClick={onUndo}
-        >
+        <NoticeAction disabled={undoing} onClick={onUndo}>
           Undo
-        </Button>
+        </NoticeAction>
       }
     >
       <Text size="sm">{message}</Text>

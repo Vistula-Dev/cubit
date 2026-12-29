@@ -3,8 +3,10 @@ import { release } from 'node:os'
 import { join } from 'node:path'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import { appUpdateRequestSchema, type AppUpdateReply } from '../shared/appUpdates.ts'
+import { activeWorkRequestSchema, type ActiveWorkReply } from '../shared/activeWork.ts'
 import { attentionRequestSchema, type AttentionReply } from '../shared/attention.ts'
 import { editingRequestSchema } from '../shared/editing.ts'
+import { ActiveWorkRegistry } from './activeWork/ActiveWorkRegistry.ts'
 import { AgentRunSlot } from './AgentRunSlot.ts'
 import { AppLifecycle } from './AppLifecycle.ts'
 import { AttentionRegistry } from './attention/AttentionRegistry.ts'
@@ -17,6 +19,8 @@ import { DraftStore } from './drafts/DraftStore.ts'
 import { registerDrafts } from './drafts/registerDrafts.ts'
 import { registerIdeas } from './ideas/registerIdeas.ts'
 import { registerIntegrations } from './integrations/registerIntegrations.ts'
+import { OperationReceipts } from './operations/OperationReceipts.ts'
+import { registerOperations } from './operations/registerOperations.ts'
 import { broadcastSavedState } from './persistence/broadcastSavedState.ts'
 import { PersistenceService } from './persistence/PersistenceService.ts'
 import { resetPersistentState } from './persistence/resetPersistentState.ts'
@@ -26,7 +30,7 @@ import { ProjectService, type ProjectHooks } from './projects/ProjectService.ts'
 import { connectProviders, registerProviders } from './providers/registerProviders.ts'
 import { setGitObserver } from './repository/git.ts'
 import { executeContextMenu } from './windows/registerSpellchecking.ts'
-import { WorkspaceToolsService } from './repository/WorkspaceToolsService.ts'
+import type { WorkspaceToolsService } from './repository/WorkspaceToolsService.ts'
 import { registerSettings } from './settings/registerSettings.ts'
 import { SettingsStore } from './settings/SettingsStore.ts'
 import { TerminalService, type TerminalTarget } from './terminal/TerminalService.ts'
@@ -157,15 +161,33 @@ async function start(): Promise<void> {
   const drafts = new DraftStore(directory)
   await settings.load()
   performanceTracker.markStartup('settingsLoaded')
-  const runs = new AgentRunSlot(() => settings.snapshot().settings['agents.maxConcurrentRuns'])
-  const providers = await registerProviders(ipc, directory, settings, runs, performanceTracker)
+  const activeWork = new ActiveWorkRegistry((work) => ipc.broadcast('active-work:changed', work))
+  const runs = new AgentRunSlot(
+    () => settings.snapshot().settings['agents.maxConcurrentRuns'],
+    {
+      project: (id) =>
+        persistence.cachedState()?.projects.find((project) => project.id === id)?.name,
+      workItem: (id) => persistence.cachedState()?.workItems.find((item) => item.id === id)?.name
+    },
+    activeWork.changed
+  )
+  activeWork.addSource(() => runs.activeWork())
+  const providers = await registerProviders(
+    ipc,
+    directory,
+    settings,
+    runs,
+    activeWork,
+    performanceTracker
+  )
   performanceTracker.markStartup('providersRegistered')
-  const services = { ipc, directory, persistence, projects, settings, providers, runs }
+  const services = { ipc, directory, persistence, projects, settings, providers, runs, activeWork }
   const conversations = await registerConversations(services, () => attention.changed())
   attention.addSource(permissionEntries(conversations))
   performanceTracker.markStartup('conversationsRegistered')
   const ideas = registerIdeas(services, conversations)
   const integrations = registerIntegrations(services)
+  const operations = new OperationReceipts(directory)
   providers.connect({
     conversationActive: () => conversations.hasActiveTurn(),
     codexExited: () => {
@@ -199,10 +221,13 @@ async function start(): Promise<void> {
     closeIntegrations: () => integrations.close(),
     stopAgents: async () => {
       runs.close()
-      await providers.shutdown()
+      conversations.expectEnd('quit')
       await ideas.generation.cancelAll()
-      await conversations.flush()
+      // Finished Turns may still be saving versions through the provider.
+      await conversations.flush('quit')
+      await providers.shutdown()
       await persistence.flush()
+      await operations.flush()
       await drafts.flush()
     },
     preserveWindows: () => workbenchWindows.preserveForQuit(),
@@ -222,16 +247,23 @@ async function start(): Promise<void> {
   app.on('will-quit', () => settings.close())
 
   registerDiagnostics(ipc, diagnostics)
+  registerOperations(ipc, operations)
   registerDrafts(ipc, drafts)
   registerPerformance(ipc, performanceTracker)
   registerSettings(ipc, settings, () => lifecycle!.reset())
   registerWorkspaceRequests(ipc, projects, terminals, updater, attention)
+  ipc.handle('active-work:request', (input): ActiveWorkReply =>
+    activeWorkRequestSchema.safeParse(input).success
+      ? { ok: true, work: activeWork.snapshot() }
+      : { ok: false, error: 'Invalid active work request.' }
+  )
   await diagnostics.watch()
   settings.watch()
 
   const mainWindow = windows.create()
+  workbenchWindows.registerMainWindow(mainWindow)
   performanceTracker.markStartup('windowCreated')
-  windows.reopenOnActivate()
+  windows.reopenOnActivate((window) => workbenchWindows.registerMainWindow(window))
   let deferredStarted = false
   const startDeferredWork = (): void => {
     if (deferredStarted) return
@@ -264,10 +296,16 @@ function registerWorkspaceRequests(
     const snapshot = await attention.snapshot()
     return { ok: true, ...snapshot }
   })
-  const workspaceTools = new WorkspaceToolsService((projectId, workItemId) =>
-    projects.supportingDirectory(projectId, workItemId)
-  )
-  ipc.handle('workspace-tools:request', (input) => workspaceTools.request(input))
+  let workspaceTools: Promise<WorkspaceToolsService> | undefined
+  ipc.handle('workspace-tools:request', async (input) => {
+    workspaceTools ??= import('./repository/WorkspaceToolsService.ts').then(
+      ({ WorkspaceToolsService }) =>
+        new WorkspaceToolsService((projectId, workItemId) =>
+          projects.supportingDirectory(projectId, workItemId)
+        )
+    )
+    return (await workspaceTools).request(input)
+  })
   ipc.handle('projects:request', (input) => projects.request(input))
   ipc.handle('projects:select-repository', async (_input, window) => {
     const result = await dialog.showOpenDialog(window, {

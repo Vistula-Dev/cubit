@@ -84,9 +84,12 @@ async function reviewedIdea(): Promise<Idea> {
       requirements: [
         {
           id: randomUUID(),
+          number: 1,
           text: 'A working behavior',
-          acceptanceCriteria: ['Verify it'],
-          sources: []
+          acceptanceCriteria: [{ id: randomUUID(), number: 1, text: 'Verify it', sources: [] }],
+          sources: [],
+          decisionIds: [],
+          questionIds: []
         }
       ],
       decisionIds: [],
@@ -231,9 +234,12 @@ test('stale reviews, invalid graphs, uncovered scope, and incompatible attachmen
         ...idea.revisions[0].content.requirements,
         {
           id: missingId,
+          number: 2,
           text: 'Another behavior',
-          acceptanceCriteria: ['Verify it too'],
-          sources: []
+          acceptanceCriteria: [{ id: randomUUID(), number: 2, text: 'Verify it too', sources: [] }],
+          sources: [],
+          decisionIds: [],
+          questionIds: []
         }
       ]
     }
@@ -392,7 +398,9 @@ async function revised(idea: Idea): Promise<Idea> {
       requirements: revision.content.requirements.map((r) => ({
         ...r,
         text: 'Updated behavior',
-        acceptanceCriteria: ['Verify the updated behavior']
+        acceptanceCriteria: r.acceptanceCriteria.map((criterion, index) =>
+          index === 0 ? { ...criterion, text: 'Verify the updated behavior' } : criterion
+        )
       }))
     }
   })

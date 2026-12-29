@@ -13,6 +13,7 @@ import { ProjectChecksInput } from '../components/projects/ProjectChecksInput'
 import { ProjectColorInput } from '../components/projects/ProjectColorInput'
 import { RichTextEditor } from '../components/richTextEditor/RichTextEditor'
 import type { Project } from '../../../shared/projects'
+import { saveOnBlur } from '../components/workbench/autosave'
 import { useSettings } from '../components/workbench/useSettings'
 import {
   useProjectEditor,
@@ -35,12 +36,7 @@ function ProjectEditorSection({
   children: ReactNode
 }): React.JSX.Element {
   return (
-    <Stack
-      gap="xs"
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) void editor.save()
-      }}
-    >
+    <Stack gap="xs" onBlur={saveOnBlur(editor.save)}>
       {children}
     </Stack>
   )
@@ -54,7 +50,7 @@ function ProjectIdentityFields({ editor }: { editor: ProjectEditor }): React.JSX
           placeholder="Project name"
           value={editor.draft.name}
           onChange={(name) => editor.update({ name })}
-          onBlur={() => void editor.save()}
+          onBlur={saveOnBlur(editor.save)}
         />
       </div>
       <ProjectColorInput
@@ -68,29 +64,39 @@ function ProjectIdentityFields({ editor }: { editor: ProjectEditor }): React.JSX
   )
 }
 
-function ProjectCommitInstructions({ editor }: { editor: ProjectEditor }): React.JSX.Element {
+function ProjectNamingInstructions({
+  editor,
+  field,
+  label,
+  description
+}: {
+  editor: ProjectEditor
+  field: 'commitInstructions' | 'branchInstructions'
+  label: string
+  description: string
+}): React.JSX.Element {
   const id = useId()
   return (
     <ProjectEditorSection editor={editor}>
       <FieldHeader
-        label="Commit message instructions"
+        label={label}
         id={id}
-        description="Overrides the repository's commit message format instructions. Leave empty to use the repository instructions."
-        resetDisabled={!editor.draft.commitInstructions}
+        description={description}
+        resetDisabled={!editor.draft[field]}
         onReset={() => {
-          editor.update({ commitInstructions: '' })
+          editor.update({ [field]: '' })
           void editor.save()
         }}
       />
       <Textarea
         id={id}
-        aria-label="Commit message instructions"
-        value={editor.draft.commitInstructions}
+        aria-label={label}
+        value={editor.draft[field]}
         autosize
         minRows={3}
         maxRows={10}
         maxLength={100_000}
-        onChange={(event) => editor.update({ commitInstructions: event.currentTarget.value })}
+        onChange={(event) => editor.update({ [field]: event.currentTarget.value })}
         classNames={{
           input: '!bg-background !text-foreground !border-foreground-secondary/40',
           label: '!text-foreground',
@@ -122,7 +128,18 @@ function ProjectGeneralFields({ editor }: { editor: ProjectEditor }): React.JSX.
 function ProjectAgentInstructions({ editor }: { editor: ProjectEditor }): React.JSX.Element {
   return (
     <CollapsibleCard title="Agent instructions">
-      <ProjectCommitInstructions editor={editor} />
+      <ProjectNamingInstructions
+        editor={editor}
+        field="commitInstructions"
+        label="Commit message instructions"
+        description="Overrides the repository's commit message format instructions. Leave empty to use the repository instructions."
+      />
+      <ProjectNamingInstructions
+        editor={editor}
+        field="branchInstructions"
+        label="Branch naming instructions"
+        description="Overrides the repository's branch naming instructions. Leave empty to use the repository instructions."
+      />
       <ProjectStandardsInput
         files={editor.draft.standardsFiles}
         onChange={(standardsFiles) => {

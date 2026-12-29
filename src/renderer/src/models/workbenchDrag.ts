@@ -26,6 +26,13 @@ export interface DropDestination extends TabDestination {
   copy?: boolean
 }
 
+export function draggedTabIds(session: WorkbenchSession, drag: WorkbenchDrag): string[] {
+  if ('content' in drag) return []
+  return 'groupId' in drag
+    ? session.tabs.filter((tab) => tab.groupId === drag.groupId).map(({ id }) => id)
+    : (drag.tabIds ?? [drag.tabId])
+}
+
 export function dropWorkbenchTab(
   session: WorkbenchSession,
   drag: WorkbenchDrag,
@@ -36,10 +43,7 @@ export function dropWorkbenchTab(
   const { groupId, beforeId, side, copy } = destination
   if (!workbenchGroups(session.layout).some(({ id }) => id === groupId)) return session
   if ('groupId' in drag || ('tabId' in drag && drag.tabIds && drag.tabIds.length > 1)) {
-    const ids =
-      'groupId' in drag
-        ? session.tabs.filter((tab) => tab.groupId === drag.groupId).map(({ id }) => id)
-        : drag.tabIds!
+    const ids = draggedTabIds(session, drag)
     if (!copy && !side && 'groupId' in drag && drag.groupId === groupId) return session
     if (!copy && beforeId && ids.includes(beforeId)) return session
     let current = session

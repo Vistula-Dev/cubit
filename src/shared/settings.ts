@@ -85,7 +85,13 @@ export const settingsRequestSchema = z.discriminatedUnion('action', [
     })
     .strict()
 ])
-const settingsState = { settings: settingsSchema, text: z.string(), path: z.string() }
+const settingsState = {
+  settings: settingsSchema,
+  text: z.string(),
+  path: z.string(),
+  /** The names in `text` that this version does not use, such as `providers.codex.transport`. */
+  unknownKeys: z.array(z.string())
+}
 const settingsReplies = {
   success: settingsState,
   failure: settingsState,

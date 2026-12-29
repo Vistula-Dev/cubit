@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { breakdownContentSchema, breakdownRevisionSchema } from './ideaDelivery.ts'
 import { skillMethodSchema } from '../skillMethods.ts'
 import { ideaRequirementSchema, ideaSourceSchema, ideaText as text } from './ideaEvidence.ts'
+import { specificationCountersSchema, specificationRecordIdSchema } from './specificationIds.ts'
 
 const id = z.uuid()
 export type IdeaSource = z.infer<typeof ideaSourceSchema>
@@ -129,6 +130,7 @@ export const ideaSchema = z
       )
       .max(1000),
     revisions: z.array(specificationRevisionSchema).max(1000),
+    specificationCounters: specificationCountersSchema.optional(),
     breakdowns: z.array(breakdownRevisionSchema).max(1000).optional(),
     generatedSpecification: z
       .object({ content: specificationContentSchema, method: skillMethodSchema.optional() })
@@ -278,6 +280,14 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
     .strict(),
   z
     .object({
+      action: z.literal('allocateSpecificationIds'),
+      ideaId: id,
+      requirements: z.number().int().min(0).max(100),
+      criteria: z.number().int().min(0).max(100)
+    })
+    .strict(),
+  z
+    .object({
       action: z.literal('saveSpecification'),
       ideaId: id,
       baseRevisionId: id.nullable(),
@@ -293,6 +303,10 @@ const ideaReplies = {
   actions: {
     state: { ideas: z.array(ideaSchema) },
     saveSpecification: { revision: specificationRevisionSchema },
+    allocateSpecificationIds: {
+      requirements: z.array(specificationRecordIdSchema),
+      criteria: z.array(specificationRecordIdSchema)
+    },
     create: { ideaId: id },
     startDiscussion: { conversationId: id },
     generateSpecification: { generatedContent: specificationContentSchema },

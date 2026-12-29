@@ -132,6 +132,7 @@ interface QuestionAnswerView {
   isOpen: boolean
   candidate: SuggestedAnswerCandidate | undefined
   toggleSummary: (event: React.MouseEvent<HTMLElement>) => void
+  markOpened: () => void
   startEdit: () => void
   finishSave: () => void
   finishSaveAndNext: () => void
@@ -187,6 +188,7 @@ function useQuestionAnswerState({
       }
       setOpenPreference(!isOpen)
     },
+    markOpened: () => setOpenPreference(true),
     startEdit: () => {
       setOpenPreference(true)
       onStartEdit()
@@ -265,7 +267,14 @@ function QuestionAnswer(props: QuestionAnswerProps): React.JSX.Element {
     />
   ) : null
   return (
-    <details open={view.isOpen} className="border-b border-foreground-secondary/20 pb-3">
+    <details
+      data-question={question.id}
+      open={view.isOpen}
+      onToggle={(event) => {
+        if (event.currentTarget.open && !view.isOpen) view.markOpened()
+      }}
+      className="border-b border-foreground-secondary/20 pb-3"
+    >
       <summary className="cursor-pointer text-sm" onClick={view.toggleSummary}>
         {question.text}
         {question.blocking && !question.answer ? ' · Blocks review' : ''}
