@@ -1,14 +1,15 @@
 import { formatRequirementNumber } from '../../../../shared/ideas/specificationIds.ts'
-import type {
-  Idea,
-  IdeaSource,
-  SpecificationContent,
-  SpecificationRevision
-} from '../../../../shared/ideas/ideas'
+import {
+  ideaSourceKey,
+  type Idea,
+  type IdeaSource,
+  type SpecificationContent,
+  type SpecificationRevision
+} from '../../../../shared/ideas/ideas.ts'
 import type { DraftChange } from '../workbench/tabContext'
 
 export function sourceKey(source: IdeaSource): string {
-  return `${source.conversationId}/${source.turnId}/${source.messageId}`
+  return ideaSourceKey(source)
 }
 
 export function readSources(data: FormData, name: string): IdeaSource[] {

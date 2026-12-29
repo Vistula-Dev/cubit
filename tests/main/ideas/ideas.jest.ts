@@ -1080,6 +1080,134 @@ test('extraction and answer confirmation reject agent-authored answer evidence',
   expect((await command({ action: 'state' })).questions[0].answer).toBeNull()
 })
 
+test('stale answers are refused when a question was answered or edited elsewhere', async () => {
+  let idea = await command({
+    action: 'create',
+    title: 'Concurrent answers',
+    objective: 'Prevent silent overwrites'
+  })
+  idea = await command({
+    action: 'addQuestion',
+    ideaId: idea.id,
+    text: 'Which storage?',
+    blocking: true
+  })
+  const questionId = idea.questions[0].id
+  idea = await command({
+    action: 'answer',
+    ideaId: idea.id,
+    questionId,
+    answer: 'SQLite',
+    expectedAnswer: null
+  })
+  expect(idea.questions[0].answer).toBe('SQLite')
+  expect(
+    await ideas.request({
+      action: 'answer',
+      ideaId: idea.id,
+      questionId,
+      answer: 'JSON files',
+      expectedAnswer: null
+    })
+  ).toMatchObject({ ok: false, error: expect.stringContaining('another window') })
+  expect((await command({ action: 'state' })).questions[0].answer).toBe('SQLite')
+  idea = await command({
+    action: 'answer',
+    ideaId: idea.id,
+    questionId,
+    answer: 'JSON files',
+    expectedAnswer: 'SQLite'
+  })
+  expect(idea.questions[0].answer).toBe('JSON files')
+  expect(
+    await ideas.request({
+      action: 'answer',
+      ideaId: idea.id,
+      questionId,
+      answer: 'YAML',
+      expectedAnswer: 'SQLite'
+    })
+  ).toMatchObject({ ok: false, error: expect.stringContaining('another window') })
+  expect((await command({ action: 'state' })).questions[0].answer).toBe('JSON files')
+})
+
+test('dismissed suggested answers stay hidden without new evidence and return with new evidence', async () => {
+  let idea = await prepareDraft()
+  idea = await command({
+    action: 'addQuestion',
+    ideaId: idea.id,
+    text: 'Which format?',
+    blocking: true
+  })
+  await conversations.request({
+    action: 'send',
+    conversationId: idea.conversationIds[0],
+    prompt: 'Use JSON'
+  })
+  await waitForTurn(idea.conversationIds[0])
+  await conversations.context.sessions.get(idea.conversationIds[0])?.flush()
+  const firstExtract = await ideas.request({
+    action: 'extract',
+    ideaId: idea.id,
+    conversationId: idea.conversationIds[0]
+  })
+  if (!firstExtract.ok || !firstExtract.discussionSuggestions)
+    throw new Error(JSON.stringify(firstExtract))
+  const suggestion = firstExtract.discussionSuggestions.answers[0]
+  expect(suggestion).toMatchObject({ questionId: idea.questions[0].id, answer: 'JSON' })
+
+  idea = await command({
+    action: 'dismissAnswer',
+    ideaId: idea.id,
+    questionId: suggestion.questionId,
+    sources: suggestion.sources
+  })
+  expect(idea.questions[0].answer).toBeNull()
+  expect(idea.dismissedAnswers).toEqual([
+    { questionId: suggestion.questionId, sources: suggestion.sources }
+  ])
+
+  const secondExtract = await ideas.request({
+    action: 'extract',
+    ideaId: idea.id,
+    conversationId: idea.conversationIds[0]
+  })
+  if (!secondExtract.ok || !secondExtract.discussionSuggestions)
+    throw new Error(JSON.stringify(secondExtract))
+  expect(secondExtract.discussionSuggestions.answers).toEqual([])
+
+  await conversations.request({
+    action: 'send',
+    conversationId: idea.conversationIds[0],
+    prompt: 'Definitely JSON with schema'
+  })
+  await waitForTurn(idea.conversationIds[0])
+  await conversations.context.sessions.get(idea.conversationIds[0])?.flush()
+
+  const thirdExtract = await ideas.request({
+    action: 'extract',
+    ideaId: idea.id,
+    conversationId: idea.conversationIds[0]
+  })
+  if (!thirdExtract.ok || !thirdExtract.discussionSuggestions)
+    throw new Error(JSON.stringify(thirdExtract))
+  expect(thirdExtract.discussionSuggestions.answers).toHaveLength(1)
+  expect(thirdExtract.discussionSuggestions.answers[0].questionId).toBe(idea.questions[0].id)
+
+  const edited = await command({
+    action: 'answer',
+    ideaId: idea.id,
+    questionId: idea.questions[0].id,
+    answer: 'JSON with schema',
+    expectedAnswer: null,
+    sources: thirdExtract.discussionSuggestions.answers[0].sources
+  })
+  expect(edited.questions[0].answer).toBe('JSON with schema')
+  expect(edited.questions[0].answerSources).toEqual(
+    thirdExtract.discussionSuggestions.answers[0].sources
+  )
+})
+
 test('research chat names are unique within an Idea, including custom titles', async () => {
   let idea = await command({ action: 'create', objective: 'Explore local task storage' })
   expect(idea.title).toBe('Explore local task storage')

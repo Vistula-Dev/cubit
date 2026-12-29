@@ -1,16 +1,13 @@
 import { ArrowClockwiseIcon, LockSimpleIcon, PlusIcon, XIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
-import { Button, Group, Stack, Text, Tooltip } from '@mantine/core'
+import { Group, Stack, Text, Tooltip } from '@mantine/core'
 import type { IdeaDiscussionSuggestions } from '../../../../shared/ideas/ideas'
-import type { IdeaSidebarProps } from './ideaViewProps'
+import type { IdeaSidebarProps, IdeaSuggestionProps } from './ideaViewProps'
 import { SourceLinks } from './IdeaSources'
 import { IconButton } from '../IconButton'
 import { StageModelSelect } from './StageModelSelect'
-import { buttonClass } from '../controlClasses'
 
-type SourceProps = Pick<IdeaSidebarProps, 'conversations' | 'onSource'>
-type SuggestionProps = SourceProps & Pick<IdeaSidebarProps, 'idea' | 'state'>
-type SuggestionsProps = SuggestionProps & Pick<IdeaSidebarProps, 'discovery'>
+type SuggestionsProps = IdeaSuggestionProps & Pick<IdeaSidebarProps, 'discovery'>
 
 export function DiscussionRefresh({
   discovery,
@@ -45,43 +42,13 @@ export function DiscussionRefresh({
   )
 }
 
-function SuggestionAction({
-  disabled,
-  onConfirm,
-  children
-}: {
-  disabled: boolean
-  onConfirm: () => Promise<unknown>
-  children: React.ReactNode
-}): React.JSX.Element {
-  const [pending, setPending] = useState(false)
-  return (
-    <Button
-      className={buttonClass}
-      size="xs"
-      disabled={disabled}
-      loading={pending}
-      onClick={async () => {
-        setPending(true)
-        return await (async () => {
-          await onConfirm()
-        })().finally(() => {
-          setPending(false)
-        })
-      }}
-    >
-      {children}
-    </Button>
-  )
-}
-
 function SuggestedFinding({
   finding,
   idea,
   state,
   conversations,
   onSource
-}: SuggestionProps & {
+}: IdeaSuggestionProps & {
   finding: IdeaDiscussionSuggestions['findings'][number]
 }): React.JSX.Element {
   const [pending, setPending] = useState(false)
@@ -188,7 +155,7 @@ function SuggestedQuestion({
   state,
   conversations,
   onSource
-}: SuggestionProps & {
+}: IdeaSuggestionProps & {
   question: IdeaDiscussionSuggestions['questions'][number]
 }): React.JSX.Element {
   const [pending, setPending] = useState(false)
@@ -243,32 +210,6 @@ export function SuggestedQuestions({
       {questions.map((question, index) => (
         <SuggestedQuestion key={index} {...props} question={question} />
       ))}
-    </Stack>
-  )
-}
-
-export function SuggestedAnswer({
-  answer,
-  idea,
-  state,
-  conversations,
-  onSource
-}: SuggestionProps & {
-  answer: IdeaDiscussionSuggestions['answers'][number]
-}): React.JSX.Element {
-  return (
-    <Stack gap="xs" className="border-b border-foreground-secondary/20 pb-3">
-      <Text size="sm">{answer.answer}</Text>
-      <SourceLinks sources={answer.sources} conversations={conversations} onSource={onSource} />
-      <Text size="xs">Answer found in your messages</Text>
-      <Group>
-        <SuggestionAction
-          disabled={idea.archived}
-          onConfirm={() => state.request({ action: 'confirmAnswer', ideaId: idea.id, ...answer })}
-        >
-          Confirm answer
-        </SuggestionAction>
-      </Group>
     </Stack>
   )
 }

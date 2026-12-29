@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { ConversationRecord } from '../../shared/conversations.ts'
 import {
   ideaSchema,
+  ideaSourceKey,
   type Idea,
   type IdeaRequest,
   type IdeaSource,
@@ -34,6 +35,7 @@ export type IdeaEdit = Extract<
       | 'dismissScopeProposal'
       | 'answer'
       | 'confirmAnswer'
+      | 'dismissAnswer'
       | 'saveSpecification'
       | 'reviewSpecification'
   }
@@ -175,9 +177,21 @@ function edit(command: IdeaEdit, idea: Idea, state: PersistedAppState): void {
     case 'dismissScopeProposal':
       idea.scopeProposals = idea.scopeProposals?.filter(({ id }) => id !== command.proposalId)
       break
-    case 'answer':
-      questionToAnswer(command.questionId, idea).answer = command.answer
+    case 'answer': {
+      const question = questionToAnswer(command.questionId, idea)
+      if (command.expectedAnswer !== undefined && question.answer !== command.expectedAnswer)
+        throw new UserFacingError(
+          'This question was answered in another window. Compare both answers before saving.'
+        )
+      if (command.sources?.length) {
+        validateDiscussionSources(command.sources, discussionRecords(state, idea), 'user')
+        question.answerSources = command.sources
+      } else {
+        delete question.answerSources
+      }
+      question.answer = command.answer
       break
+    }
     case 'confirmAnswer': {
       const question = questionToAnswer(command.questionId, idea)
       if (question.answer)
@@ -186,6 +200,20 @@ function edit(command: IdeaEdit, idea: Idea, state: PersistedAppState): void {
         )
       validateDiscussionSources(command.sources, discussionRecords(state, idea), 'user')
       question.answer = command.answer
+      question.answerSources = command.sources
+      break
+    }
+    case 'dismissAnswer': {
+      questionToAnswer(command.questionId, idea)
+      validateDiscussionSources(command.sources, discussionRecords(state, idea), 'user')
+      const existing = idea.dismissedAnswers ?? []
+      const current = existing.find((entry) => entry.questionId === command.questionId)
+      const merged = mergeUniqueSources([...(current?.sources ?? []), ...command.sources])
+      idea.dismissedAnswers = current
+        ? existing.map((entry) =>
+            entry.questionId === command.questionId ? { ...entry, sources: merged } : entry
+          )
+        : [...existing, { questionId: command.questionId, sources: merged }]
       break
     }
     case 'saveSpecification':
@@ -201,6 +229,18 @@ function questionToAnswer(questionId: string, idea: Idea): Idea['questions'][num
   const question = idea.questions.find(({ id }) => id === questionId)
   if (!question) throw new UserFacingError('Question was not found.')
   return question
+}
+
+function mergeUniqueSources(list: IdeaSource[]): IdeaSource[] {
+  const seen = new Set<string>()
+  const unique: IdeaSource[] = []
+  for (const source of list) {
+    const key = ideaSourceKey(source)
+    if (seen.has(key)) continue
+    seen.add(key)
+    unique.push(source)
+  }
+  return unique
 }
 
 function attachProject(projectId: string, idea: Idea, state: PersistedAppState): void {

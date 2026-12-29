@@ -30,3 +30,6 @@ export interface IdeaSidebarProps extends IdeaWorkspaceProps {
   onDialog: (dialog: IdeaDialogKind) => void
   onSpecification: () => void
 }
+
+export type IdeaSourceProps = Pick<IdeaSidebarProps, 'conversations' | 'onSource'>
+export type IdeaSuggestionProps = IdeaSourceProps & Pick<IdeaSidebarProps, 'idea' | 'state'>

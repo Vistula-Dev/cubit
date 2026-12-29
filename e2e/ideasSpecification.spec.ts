@@ -36,16 +36,11 @@ test('Idea discussion supplies findings, questions, answers, summaries and resea
   await right.getByRole('button', { name: 'Confirm answer', exact: true }).click()
   await expect(right.getByText('Answer: JSON', { exact: true })).toBeVisible()
   await right.getByRole('button', { name: 'Edit answer', exact: true }).click()
-  const answerDialog = page.getByRole('dialog', { name: 'Edit answer', exact: true })
-  await expect(answerDialog.getByText('Which format?', { exact: true })).toBeVisible()
-  await expect(
-    answerDialog.getByRole('textbox', { name: 'Human answer', exact: true })
-  ).toHaveValue('JSON')
-  await expect(
-    answerDialog.getByRole('textbox', { name: 'Human answer', exact: true })
-  ).toHaveJSProperty('tagName', 'TEXTAREA')
+  const answerInput = right.getByRole('textbox', { name: 'Human answer', exact: true })
+  await expect(answerInput).toHaveValue('JSON')
+  await expect(answerInput).toHaveJSProperty('tagName', 'TEXTAREA')
   await page.screenshot({
-    path: join(process.cwd(), 'output/playwright/question-answer-modal.png')
+    path: join(process.cwd(), 'output/playwright/question-answer-inline.png')
   })
   await page.keyboard.press('Escape')
   await right.getByRole('button', { name: 'Research this question', exact: true }).hover()
@@ -387,10 +382,10 @@ test('Idea discovery retains personal history, focused decisions and exact revie
   await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Review revision 1', exact: true })).toBeDisabled()
   await page.getByRole('button', { name: 'Answer blocking question “Which format?”' }).click()
-  await page.getByRole('button', { name: 'Edit answer', exact: true }).click()
+  await page.getByRole('button', { name: 'Answer', exact: true }).click()
   await page.getByRole('textbox', { name: 'Human answer', exact: true }).fill('JSON')
   await page.getByRole('button', { name: 'Save answer', exact: true }).click()
-  await expect(page.getByRole('dialog', { name: 'Edit answer', exact: true })).toBeHidden()
+  await expect(page.getByRole('textbox', { name: 'Human answer', exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: 'Edit answer', exact: true }).click()
   await expect(page.getByRole('textbox', { name: 'Human answer', exact: true })).toHaveValue('JSON')
   await page.keyboard.press('Escape')
@@ -523,7 +518,7 @@ test('Idea specification protects structural edits, evidence edits, stale drafts
     'Retained response'
   )
   await page.locator('summary').filter({ hasText: 'How are drafts retained?' }).click()
-  await page.getByRole('button', { name: 'Edit answer', exact: true }).click()
+  await page.getByRole('button', { name: 'Answer', exact: true }).click()
   await page
     .getByRole('textbox', { name: 'Human answer', exact: true })
     .fill('Keep this pending answer')
@@ -535,7 +530,7 @@ test('Idea specification protects structural edits, evidence edits, stale drafts
       .getByRole('heading', { name: 'Specification', exact: true })
   ).toHaveCount(0)
   await page.getByRole('tab', { name: 'Draft safety', exact: true }).click()
-  await page.getByRole('button', { name: 'Edit answer', exact: true }).click()
+  await page.getByRole('button', { name: 'Answer', exact: true }).click()
   await expect(page.getByRole('textbox', { name: 'Human answer', exact: true })).toHaveValue(
     'Keep this pending answer'
   )
