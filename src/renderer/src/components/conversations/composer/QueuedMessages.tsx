@@ -120,6 +120,24 @@ function QueuedMessagesHeader({
   )
 }
 
+function ReopenImplementationModal({
+  onConfirm,
+  onCancel
+}: {
+  onConfirm: () => void
+  onCancel: () => void
+}): React.JSX.Element {
+  return (
+    <ConfirmationModal
+      title="Reopen accepted implementation"
+      text="This Implementation was already accepted. Sending this queued message will reopen Implementation and move the Work Item back from Review."
+      confirmLabel="Reopen and resume"
+      onConfirm={onConfirm}
+      onCancel={onCancel}
+    />
+  )
+}
+
 export function QueuedMessages({
   messages,
   onRemove,
@@ -131,7 +149,6 @@ export function QueuedMessages({
 }): React.JSX.Element | null {
   const [resuming, setResuming] = useState(false)
   const [confirmingReopen, setConfirmingReopen] = useState(false)
-
   if (!messages.length) return null
 
   const hasHeld = messages.some((message) => message.holdReason !== null)
@@ -158,10 +175,7 @@ export function QueuedMessages({
         ))}
       </Stack>
       {confirmingReopen && (
-        <ConfirmationModal
-          title="Reopen accepted implementation"
-          text="This Implementation was already accepted. Sending this queued message will reopen Implementation and move the Work Item back from Review."
-          confirmLabel="Reopen and resume"
+        <ReopenImplementationModal
           onConfirm={() => {
             setConfirmingReopen(false)
             runResume(true)

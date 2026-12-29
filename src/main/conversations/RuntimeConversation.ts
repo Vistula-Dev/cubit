@@ -16,6 +16,8 @@ import { getAttachmentPolicy, attachmentsIssue } from '../../shared/attachmentPo
 import {
   conversationTitleFromPrompt,
   isConversationTurnActive,
+  queueHoldMessages,
+  queuedMessagesMax,
   type ConversationActivity,
   type Conversation,
   type ConversationRecord,
@@ -301,12 +303,7 @@ export class RuntimeConversation {
     return {
       ...this.record,
       streamRevision: this.streamRevision,
-      queuedMessages: this.record.queuedMessages.map((message) => ({
-        ...message,
-        attachmentNames: [...message.attachmentNames],
-        attachmentMimeTypes: [...message.attachmentMimeTypes],
-        ...(message.context ? { context: structuredClone(message.context) } : {})
-      })),
+      queuedMessages: this.record.queuedMessages.map(cloneQueuedMessage),
       turns: this.record.turns.map((turn) => ({
         ...turn,
         messages: turn.messages.map((message) => ({
@@ -368,14 +365,9 @@ export class RuntimeConversation {
   }
 
   async enqueueMessage(message: QueuedMessage): Promise<void> {
-    if (this.record.queuedMessages.length >= 100)
-      throw new UserFacingError('At most 100 messages can be queued.')
-    this.record.queuedMessages.push({
-      ...message,
-      attachmentNames: [...message.attachmentNames],
-      attachmentMimeTypes: [...message.attachmentMimeTypes],
-      ...(message.context ? { context: structuredClone(message.context) } : {})
-    })
+    if (this.record.queuedMessages.length >= queuedMessagesMax)
+      throw new UserFacingError(`At most ${queuedMessagesMax} messages can be queued.`)
+    this.record.queuedMessages.push(cloneQueuedMessage(message))
     this.record.updatedAt = new Date().toISOString()
     await this.changed()
   }
@@ -445,10 +437,7 @@ export class RuntimeConversation {
   ): Promise<void> {
     if (this.record.queuedMessages.some(({ id }) => id === message.id)) return
     this.record.queuedMessages.unshift({
-      ...message,
-      attachmentNames: [...message.attachmentNames],
-      attachmentMimeTypes: [...message.attachmentMimeTypes],
-      ...(message.context ? { context: structuredClone(message.context) } : {}),
+      ...cloneQueuedMessage(message),
       holdReason: hold ? hold.reason : message.holdReason,
       holdDetail: hold ? hold.detail : message.holdDetail
     })
@@ -1336,10 +1325,10 @@ export class RuntimeConversation {
         const restarted = turn.stop?.endedBy === 'quit' || turn.stop?.endedBy === 'restart'
         this.applyQueueHold(
           restarted ? 'restarted' : 'stopped',
-          restarted ? 'Queue held after Cubit restarted.' : 'Queue held after Stop.'
+          restarted ? queueHoldMessages.restarted : queueHoldMessages.stopped
         )
       } else if (status === 'failed') {
-        this.applyQueueHold('failed', 'Queue held after Turn failed.')
+        this.applyQueueHold('failed', queueHoldMessages.failed)
       }
       if (turn.attachmentDirectory)
         await rm(turn.attachmentDirectory, { recursive: true, force: true })
@@ -1501,6 +1490,15 @@ function promptWithHistory(turns: ConversationTurnRecord[], request: string): st
 }
 
 /** Whether every action of a command is understood and reads only inside the workspace. */
+function cloneQueuedMessage(message: QueuedMessage): QueuedMessage {
+  return {
+    ...message,
+    attachmentNames: [...message.attachmentNames],
+    attachmentMimeTypes: [...message.attachmentMimeTypes],
+    ...(message.context ? { context: structuredClone(message.context) } : {})
+  }
+}
+
 function staysInWorkspace(
   workspace: string,
   { params: { cwd, commandActions } }: ApprovalRequest

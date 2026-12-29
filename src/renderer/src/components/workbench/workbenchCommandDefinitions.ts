@@ -12,7 +12,8 @@ interface CommandDefinition {
 
 /** Label for the Stop Turn shortcut (VS Code `workbench.action.chat.cancel` defaults). */
 export function stopShortcutLabel(mac: boolean): string {
-  return mac ? 'Ctrl+Esc' : 'Alt+Backspace'
+  const definition = getCommandDefinition('run.stop')
+  return mac ? (definition.macShortcut ?? definition.shortcut ?? '') : (definition.shortcut ?? '')
 }
 
 /** Whether a keyboard event matches the platform Stop Turn shortcut with exact modifiers. */

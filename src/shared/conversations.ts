@@ -109,6 +109,15 @@ export const queuedMessageHoldReasonSchema = z.enum([
   'runCapacity'
 ])
 export type QueuedMessageHoldReason = z.infer<typeof queuedMessageHoldReasonSchema>
+export const queuedMessagesMax = 100
+export const queuedMessageHoldDetailMax = 300
+export const queueHoldMessages = {
+  stopped: 'Queue held after Stop.',
+  failed: 'Queue held after Turn failed.',
+  restarted: 'Queue held after Cubit restarted.',
+  implementationAccepted: 'Implementation was accepted. Confirm before reopening it.',
+  runCapacity: 'All Run slots are in use by other work. Resume when a slot is free.'
+} as const
 export const queuedMessageRecordSchema = z
   .object({
     id,
@@ -121,7 +130,7 @@ export const queuedMessageRecordSchema = z
     confirmUnownedBranch: z.boolean().default(false),
     checkout: z.string().min(1).max(4096).nullable().default(null),
     holdReason: queuedMessageHoldReasonSchema.nullable().default(null),
-    holdDetail: z.string().max(300).nullable().default(null),
+    holdDetail: z.string().max(queuedMessageHoldDetailMax).nullable().default(null),
     context: z.array(contextChipSchema).max(contextChipMaxCount).optional(),
     createdAt: timestamp
   })
@@ -206,7 +215,7 @@ export const conversationRecordSchema = z
     target: conversationModelTargetSchema.nullable().default(null),
     workItemId: id.nullable().default(null),
     purpose: z.enum(['general', 'planning', 'implementation', 'review']).default('general'),
-    queuedMessages: z.array(queuedMessageRecordSchema).max(100).default([])
+    queuedMessages: z.array(queuedMessageRecordSchema).max(queuedMessagesMax).default([])
   })
   .strict()
 export type ConversationRecord = z.infer<typeof conversationRecordSchema>

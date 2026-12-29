@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import {
   isConversationTurnActive,
+  queueHoldMessages,
+  queuedMessageHoldDetailMax,
   type Conversation,
   type ConversationAttachment,
   type ConversationPermission,
@@ -51,20 +53,13 @@ export interface MessageQueueHost {
   waitUntilSettled: (session: RuntimeConversation) => Promise<void>
 }
 
-export const queueHoldMessages = {
-  stopped: 'Queue held after Stop.',
-  failed: 'Queue held after Turn failed.',
-  restarted: 'Queue held after Cubit restarted.',
-  implementationAccepted: 'Implementation was accepted. Confirm before reopening it.',
-  runCapacity: 'All Run slots are in use by other work. Resume when a slot is free.'
-} as const
-
 /** Owns persisted per-Conversation message queues, hold rules, and single-start FIFO draining. */
 export class MessageQueue {
   private readonly sessions: ConversationSessions
   private readonly persistence: PersistenceService
   private readonly host: MessageQueueHost
   private readonly draining = new Map<string, Promise<void>>()
+  private readonly drainAgain = new Set<string>()
   private readonly startingIds = new Set<string>()
   private readonly lastHandledTurn = new Map<string, string>()
 
@@ -121,7 +116,15 @@ export class MessageQueue {
     if (this.startingIds.has(messageId))
       throw new UserFacingError('Queued message is already starting.')
     const removed = await session.removeQueuedMessage(messageId)
-    if (removed) await this.persistence.deleteTurnAttachments(session.id, messageId)
+    if (removed) {
+      await this.persistence.deleteTurnAttachments(session.id, messageId)
+      if (
+        !this.host.isBusy(session) &&
+        session.projection().queuedMessages[0]?.holdReason === null
+      ) {
+        this.scheduleDrain(session.id)
+      }
+    }
     return this.sessions.reply(session)
   }
 
@@ -173,6 +176,7 @@ export class MessageQueue {
 
   conversationClosed(conversationId: string): void {
     this.lastHandledTurn.delete(conversationId)
+    this.drainAgain.delete(conversationId)
   }
 
   async flush(): Promise<void> {
@@ -188,9 +192,18 @@ export class MessageQueue {
     options?: { confirmReopenImplementation?: boolean }
   ): Promise<void> {
     const existing = this.draining.get(conversationId)
-    if (existing) return existing
+    if (existing) {
+      this.drainAgain.add(conversationId)
+      return existing
+    }
     const task = this.runDrain(conversationId, options).finally(() => {
       if (this.draining.get(conversationId) === task) this.draining.delete(conversationId)
+      if (this.drainAgain.delete(conversationId)) {
+        const current = this.sessions.get(conversationId)
+        if (current?.projection().queuedMessages[0]?.holdReason === null) {
+          this.scheduleDrain(conversationId)
+        }
+      }
     })
     this.draining.set(conversationId, task)
     return task
@@ -238,6 +251,12 @@ export class MessageQueue {
         void this.persistence
           .deleteTurnAttachments(session.id, taken.id)
           .catch(reportUnexpectedError)
+        if (
+          !this.host.isBusy(session) &&
+          session.projection().queuedMessages[0]?.holdReason === null
+        ) {
+          this.drainAgain.add(conversationId)
+        }
       } catch (error) {
         if (session.projection().turns.length > turnsBefore) {
           void this.persistence
@@ -247,12 +266,18 @@ export class MessageQueue {
         } else if (error instanceof RunLimitError) {
           await session.restoreQueuedMessage(taken, {
             reason: 'runCapacity',
-            detail: userMessage(error, queueHoldMessages.runCapacity).slice(0, 300)
+            detail: userMessage(error, queueHoldMessages.runCapacity).slice(
+              0,
+              queuedMessageHoldDetailMax
+            )
           })
         } else {
           await session.restoreQueuedMessage(taken, {
             reason: 'failed',
-            detail: userMessage(error, 'Queued message could not start.').slice(0, 300)
+            detail: userMessage(error, 'Queued message could not start.').slice(
+              0,
+              queuedMessageHoldDetailMax
+            )
           })
           await session.holdQueuedMessages('failed', queueHoldMessages.failed)
         }

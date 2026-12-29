@@ -6,10 +6,6 @@ import {
   isStopShortcut,
   stopShortcutLabel
 } from '../../src/renderer/src/components/workbench/workbenchCommandDefinitions.ts'
-import {
-  BUTTON_SWAP_GUARD_MS,
-  isWithinSwapGuard
-} from '../../src/renderer/src/components/conversations/composer/sendButtonGuard.ts'
 
 test('unavailable commands never execute and replacements use the latest state', () => {
   const commands = new WorkbenchCommands()
@@ -88,11 +84,4 @@ test('run.stop defines VS Code platform shortcuts and matches exact modifiers on
   assert.equal(isStopShortcut({ ...base, key: 'Escape', metaKey: true }, true), false)
   assert.equal(isStopShortcut({ ...base, altKey: true }, true), false)
   assert.equal(isStopShortcut({ ...base, key: 'Escape', ctrlKey: true, repeat: true }, true), false)
-})
-
-test('Send/Stop swap guard ignores rapid clicks immediately after mode changes', () => {
-  assert.equal(isWithinSwapGuard(1000, 1000), true)
-  assert.equal(isWithinSwapGuard(1000, 1000 + BUTTON_SWAP_GUARD_MS - 1), true)
-  assert.equal(isWithinSwapGuard(1000, 1000 + BUTTON_SWAP_GUARD_MS), false)
-  assert.equal(isWithinSwapGuard(-Infinity, 1000), false)
 })

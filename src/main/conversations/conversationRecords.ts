@@ -1,5 +1,6 @@
 import {
   isConversationTurnActive,
+  queueHoldMessages,
   type Conversation,
   type ConversationRecord
 } from '../../shared/conversations.ts'
@@ -53,7 +54,7 @@ export function recoverRecord(record: ConversationRecord): ConversationRecord {
               ? {
                   ...message,
                   holdReason: 'restarted' as const,
-                  holdDetail: 'Queue held after Cubit restarted.'
+                  holdDetail: queueHoldMessages.restarted
                 }
               : message
           )

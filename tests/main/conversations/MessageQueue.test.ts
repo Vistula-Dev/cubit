@@ -44,6 +44,7 @@ interface RecordedTurn {
 /** Controllable in-memory AgentRuntimeProcess for deterministic queue lifecycle tests. */
 class FakeRuntimeProcess implements AgentRuntimeProcess {
   readonly startedTurns: RecordedTurn[] = []
+  completeImmediately = false
   private readonly listeners = new Set<(message: unknown) => boolean | void>()
   private threadSeq = 0
   private turnSeq = 0
@@ -72,7 +73,11 @@ class FakeRuntimeProcess implements AgentRuntimeProcess {
       sandbox: params.sandbox,
       input: params.input
     })
-    return { id: turnId, status: 'inProgress', error: null }
+    return {
+      id: turnId,
+      status: this.completeImmediately ? 'completed' : 'inProgress',
+      error: null
+    }
   }
 
   async interruptTurn(threadId: string, turnId: string): Promise<void> {
@@ -931,6 +936,145 @@ test('holds a queued Work Item Run message when all Run slots are occupied by ot
     assert.equal(readPrompt(harness.runtime.startedTurns[0]), 'Wait for a Run slot')
 
     await service.flush()
+  } finally {
+    await harness.cleanup()
+  }
+})
+
+test('synchronous Turn completion still drains all remaining queued messages in order', async () => {
+  const harness = await createHarness()
+  try {
+    const first = await harness.service.request({
+      action: 'send',
+      projectId: harness.projectId,
+      prompt: 'First turn',
+      permission: 'allowSafe'
+    })
+    assert.equal(first.ok, true)
+    if (!first.ok) return
+    const conversationId = first.conversation.id
+
+    await harness.service.request({
+      action: 'send',
+      conversationId,
+      prompt: 'Fast one',
+      permission: 'allowSafe'
+    })
+    await harness.service.request({
+      action: 'send',
+      conversationId,
+      prompt: 'Fast two',
+      permission: 'allowSafe'
+    })
+
+    // Queued turns complete immediately inside startTurn.
+    harness.runtime.completeImmediately = true
+    harness.runtime.finishLatest('completed')
+
+    await waitFor(() => harness.runtime.startedTurns.length === 3)
+    assert.equal(readPrompt(harness.runtime.startedTurns[1]), 'Fast one')
+    assert.equal(readPrompt(harness.runtime.startedTurns[2]), 'Fast two')
+    await waitFor(async () => {
+      const read = await harness.service.request({ action: 'read', conversationId })
+      return read.ok && read.conversation?.queuedMessages.length === 0
+    })
+  } finally {
+    await harness.cleanup()
+  }
+})
+
+test('removing a held head message unblocks and starts the next unheld queued message', async () => {
+  const harness = await createHarness()
+  try {
+    const first = await harness.service.request({
+      action: 'send',
+      projectId: harness.projectId,
+      prompt: 'First turn',
+      permission: 'allowSafe',
+      branch: 'main'
+    })
+    assert.equal(first.ok, true)
+    if (!first.ok) return
+    const conversationId = first.conversation.id
+
+    const q1 = await harness.service.request({
+      action: 'send',
+      conversationId,
+      prompt: 'Held on main',
+      permission: 'allowSafe',
+      branch: 'main'
+    })
+    assert.equal(q1.ok, true)
+    if (!q1.ok) return
+    const q1Id = q1.conversation.queuedMessages[0].id
+
+    // Switch branch before queueing q2 so q1 fails branch check while q2 matches 'other'.
+    execFileSync('git', ['switch', '-c', 'other'], { cwd: harness.repo })
+    const q2 = await harness.service.request({
+      action: 'send',
+      conversationId,
+      prompt: 'Valid on other',
+      permission: 'allowSafe',
+      branch: 'other'
+    })
+    assert.equal(q2.ok, true)
+
+    harness.runtime.finishLatest('completed')
+    await waitFor(async () => {
+      const read = await harness.service.request({ action: 'read', conversationId })
+      return read.ok && read.conversation?.queuedMessages[0]?.holdReason === 'branchChanged'
+    })
+
+    // Removing the held head message lets the valid second message start immediately.
+    const removed = await harness.service.request({
+      action: 'removeQueuedMessage',
+      conversationId,
+      messageId: q1Id
+    })
+    assert.equal(removed.ok, true)
+    await waitFor(() => harness.runtime.startedTurns.length === 2)
+    assert.equal(readPrompt(harness.runtime.startedTurns[1]), 'Valid on other')
+  } finally {
+    await harness.cleanup()
+  }
+})
+
+test('writable message queued after terminal branch switch holds and resumes once returned to its branch', async () => {
+  const harness = await createHarness()
+  try {
+    const first = await harness.service.request({
+      action: 'send',
+      projectId: harness.projectId,
+      prompt: 'First turn',
+      permission: 'allowSafe',
+      branch: 'main'
+    })
+    assert.equal(first.ok, true)
+    if (!first.ok) return
+    const conversationId = first.conversation.id
+
+    // Terminal switches to 'other' while the disabled composer still shows 'main'.
+    execFileSync('git', ['switch', '-c', 'other'], { cwd: harness.repo })
+    await harness.service.request({
+      action: 'send',
+      conversationId,
+      prompt: 'Intended for main',
+      permission: 'allowSafe',
+      branch: 'main'
+    })
+
+    harness.runtime.finishLatest('completed')
+    await waitFor(async () => {
+      const read = await harness.service.request({ action: 'read', conversationId })
+      return read.ok && read.conversation?.queuedMessages[0]?.holdReason === 'branchChanged'
+    })
+
+    // Returning the checkout to 'main' lets Resume start the message.
+    execFileSync('git', ['switch', 'main'], { cwd: harness.repo })
+    const resumed = await harness.service.request({ action: 'resumeQueue', conversationId })
+    assert.equal(resumed.ok, true)
+    await waitFor(() => harness.runtime.startedTurns.length === 2)
+    assert.equal(readPrompt(harness.runtime.startedTurns[1]), 'Intended for main')
   } finally {
     await harness.cleanup()
   }

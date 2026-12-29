@@ -5,7 +5,7 @@ import type {
 import type { ConversationStage } from '../ConversationHeader'
 import { Divider, Group, Stack, Text } from '@mantine/core'
 import { UploadSimpleIcon } from '@phosphor-icons/react'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import {
   conversationPermissionSchema,
   type ConversationAttachment,
@@ -25,6 +25,7 @@ import { ConversationAttachments } from './ConversationAttachments'
 import { PermissionSelect, ReadOnlyLabel } from './PermissionSelect'
 import { QueuedMessages } from './QueuedMessages'
 import { SendButton } from './SendButton'
+import { DraftPresence } from './sendButtonGuard'
 import { useFileDrop } from './useFileDrop'
 import { useMessageAttachments, type MessageAttachments } from './useMessageAttachments'
 import { useMessageBranch } from './useMessageBranch'
@@ -205,7 +206,7 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
     )?.capabilities
   )
   const draft = useMessageDraft(files)
-  const [hasText, setHasText] = useState(() => !draft.isEmpty())
+  const [draftPresence] = useState(() => new DraftPresence(!draft.isEmpty()))
   const [permission, setPermission] = useMessagePermission(props)
   const writable = permission !== 'restricted'
   const git = useMessageBranch({ projectId, workItemId, active, writable })
@@ -229,9 +230,6 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
     onFiles: message.attach
   })
   useWorkbenchCommands([{ id: 'run.stop', enabled: active, run: () => void onStop() }])
-
-  const sendButton = useRef<HTMLButtonElement>(null)
-  const hasContent = hasText || files.ready.length > 0
 
   return (
     <Stack
@@ -264,7 +262,7 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
             locked={attachLocked}
             onChange={(editor) => {
               draft.save(editor)
-              setHasText(!isEditorBlank(editor))
+              draftPresence.set(!isEditorBlank(editor))
             }}
             onSend={() => void message.send()}
           />
@@ -278,9 +276,9 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
               onFiles={message.attach}
             />
             <SendButton
-              buttonRef={sendButton}
               active={active}
-              hasContent={hasContent}
+              draftPresence={draftPresence}
+              hasFiles={files.ready.length > 0}
               sending={message.sending}
               disabled={sendLocked || files.pending}
               onSend={message.send}

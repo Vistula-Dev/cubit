@@ -3,6 +3,7 @@ import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
 import {
   conversationRequestSchema,
   isConversationTurnActive,
+  queueHoldMessages,
   type ConversationRecord,
   type ConversationReply,
   type ConversationRequest,
@@ -22,7 +23,7 @@ import { ConversationMethods } from './ConversationMethods.ts'
 import { recoverRecord, withoutProviderSession } from './conversationRecords.ts'
 import { ConversationSessions } from './ConversationSessions.ts'
 import { ConversationTurns } from './ConversationTurns.ts'
-import { MessageQueue, queueHoldMessages } from './MessageQueue.ts'
+import { MessageQueue } from './MessageQueue.ts'
 import { ModelTargets } from './ModelTargets.ts'
 import type { PendingPermission, RuntimeConversation } from './RuntimeConversation.ts'
 import { publicSkills, SkillCatalog } from './skills/SkillCatalog.ts'

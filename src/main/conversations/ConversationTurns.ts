@@ -1,12 +1,13 @@
 import { latestTimelineEntry } from '../../shared/workItems/workItemTimeline.ts'
 import { getAttachmentPolicy, attachmentsIssue } from '../../shared/attachmentPolicy.ts'
-import type {
-  Conversation,
-  ConversationAttachment,
-  ConversationPermission,
-  OpenConversationReply,
-  ConversationRequest,
-  QueuedMessage
+import {
+  queueHoldMessages,
+  type Conversation,
+  type ConversationAttachment,
+  type ConversationPermission,
+  type OpenConversationReply,
+  type ConversationRequest,
+  type QueuedMessage
 } from '../../shared/conversations.ts'
 import type { Idea } from '../../shared/ideas/ideas.ts'
 import type { Run } from '../../shared/workItems/runs.ts'
@@ -20,11 +21,7 @@ import { planningConversationInstructions } from './prompts/planningConversation
 import { currentBranch, git } from '../repository/git.ts'
 import { snapshotTree } from '../repository/workspaceChanges.ts'
 import { UserFacingError, reportUnexpectedError } from '../UserFacingError.ts'
-import {
-  queueHoldMessages,
-  type PreparedQueuedMessage,
-  type QueuedStartValidation
-} from './MessageQueue.ts'
+import type { PreparedQueuedMessage, QueuedStartValidation } from './MessageQueue.ts'
 import type { RuntimeConversation } from './RuntimeConversation.ts'
 import { SkillMethodError } from './skills/SkillMethodError.ts'
 import { enterBranch } from './turnBranch.ts'
@@ -63,7 +60,7 @@ export class ConversationTurns {
     request: SendRequest,
     enqueue?: (session: RuntimeConversation, request: SendRequest) => Promise<OpenConversationReply>
   ): Promise<OpenConversationReply> {
-    const { sessions, diffs, savedVersions } = this.context
+    const { sessions } = this.context
     const session =
       'conversationId' in request
         ? sessions.require(request.conversationId)
@@ -79,22 +76,7 @@ export class ConversationTurns {
       if (!enqueue) throw new UserFacingError('A Conversation Turn is already active.')
       return enqueue(session, request)
     }
-    return sessions.change(
-      session.id,
-      'Implementation Run is changing. Retry this action.',
-      async () => {
-        await diffs.settled(session.id)
-        const conversation = session.projection()
-        if (conversation.workItemId) await savedVersions.settled(conversation.workItemId)
-        if (conversation.sourceIdeaId)
-          throw new SkillMethodError(
-            'Generation method history is read-only. Continue the original Idea Conversation.'
-          )
-        if (conversation.purpose === 'review') return this.review.followUp(session, request)
-        await this.sendTurn(session, request, await this.subject(conversation, request))
-        return sessions.reply(session)
-      }
-    )
+    return this.dispatchTurn(session, request)
   }
 
   /** Validates a message being queued and records its permission, checkout, and branch. */
@@ -120,7 +102,8 @@ export class ConversationTurns {
       checkout = await directories.forConversation(conversation)
     } else if (conversation.purpose === 'review') {
       const { reviewRun: run, workItemId } = conversation
-      if (!workItemId || !run || conversation.turns.at(-1)?.runId !== run.id)
+      const starting = this.review.isStarting(session.id)
+      if (!workItemId || !run || (!starting && conversation.turns.at(-1)?.runId !== run.id))
         throw new UserFacingError('Retry Review before continuing.')
       const item = await store.item(workItemId)
       if (getWorkItemLifecycle(item.timeline, item.implementationRuns) !== 'review')
@@ -293,31 +276,37 @@ export class ConversationTurns {
 
     if (!idea && (message.branch || message.checkoutBranch)) {
       const liveBranch = await tryCurrentBranch(expectedCheckout)
-      if (message.checkoutBranch && liveBranch && liveBranch !== message.checkoutBranch)
-        return {
-          ok: false,
-          reason: 'branchChanged',
-          detail: `Branch changed from ${message.checkoutBranch} to ${liveBranch}.`
-        }
-      if (message.branch && liveBranch && message.branch !== liveBranch) {
-        if (message.permission !== 'restricted')
+      if (message.permission !== 'restricted') {
+        const expectedBranch = message.branch ?? message.checkoutBranch
+        if (expectedBranch && liveBranch && liveBranch !== expectedBranch)
           return {
             ok: false,
             reason: 'branchChanged',
-            detail: `Branch changed from ${message.branch} to ${liveBranch}.`
+            detail: `Branch changed from ${expectedBranch} to ${liveBranch}.`
           }
-        if (!(await branchExists(expectedCheckout, message.branch)))
+        if (expectedBranch && !liveBranch && message.checkoutBranch)
+          return {
+            ok: false,
+            reason: 'branchChanged',
+            detail: `Branch ${expectedBranch} is no longer available.`
+          }
+      } else {
+        if (message.checkoutBranch && liveBranch && liveBranch !== message.checkoutBranch)
+          return {
+            ok: false,
+            reason: 'branchChanged',
+            detail: `Branch changed from ${message.checkoutBranch} to ${liveBranch}.`
+          }
+        if (
+          message.branch &&
+          message.branch !== liveBranch &&
+          !(await branchExists(expectedCheckout, message.branch))
+        )
           return {
             ok: false,
             reason: 'branchChanged',
             detail: `Branch ${message.branch} is no longer available.`
           }
-      } else if (message.branch && !liveBranch && message.checkoutBranch) {
-        return {
-          ok: false,
-          reason: 'branchChanged',
-          detail: `Branch ${message.branch} is no longer available.`
-        }
       }
     }
 
@@ -337,7 +326,6 @@ export class ConversationTurns {
     message: QueuedMessage,
     attachments: ConversationAttachment[]
   ): Promise<void> {
-    const { sessions, diffs, savedVersions } = this.context
     const request: SendRequest = {
       action: 'send',
       conversationId: session.id,
@@ -348,7 +336,15 @@ export class ConversationTurns {
       ...(attachments.length ? { attachments } : {}),
       ...(message.context?.length ? { context: message.context } : {})
     }
-    await sessions.change(
+    await this.dispatchTurn(session, request)
+  }
+
+  private async dispatchTurn(
+    session: RuntimeConversation,
+    request: SendRequest
+  ): Promise<OpenConversationReply> {
+    const { sessions, diffs, savedVersions } = this.context
+    return sessions.change(
       session.id,
       'Implementation Run is changing. Retry this action.',
       async () => {
@@ -359,11 +355,9 @@ export class ConversationTurns {
           throw new SkillMethodError(
             'Generation method history is read-only. Continue the original Idea Conversation.'
           )
-        if (conversation.purpose === 'review') {
-          await this.review.followUp(session, request)
-          return
-        }
+        if (conversation.purpose === 'review') return this.review.followUp(session, request)
         await this.sendTurn(session, request, await this.subject(conversation, request))
+        return sessions.reply(session)
       }
     )
   }

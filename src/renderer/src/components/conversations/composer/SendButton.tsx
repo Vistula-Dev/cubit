@@ -1,28 +1,43 @@
 import { ActionIcon, Tooltip } from '@mantine/core'
 import { PaperPlaneTiltIcon, StopIcon } from '@phosphor-icons/react'
-import { useLayoutEffect, useRef, type RefObject } from 'react'
+import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import { isMac } from '../../../utils/platform'
 import { stopShortcutLabel } from '../../workbench/workbenchCommandDefinitions'
-import { isWithinSwapGuard } from './sendButtonGuard'
+import { isWithinSwapGuard, type DraftPresence } from './sendButtonGuard'
+
+function sendButtonLabels(
+  showStop: boolean,
+  active: boolean,
+  sending: boolean
+): { ariaLabel: string; tooltip: string } {
+  const stopKey = stopShortcutLabel(isMac)
+  if (showStop) return { ariaLabel: 'Stop', tooltip: `Stop (${stopKey})` }
+  if (active) return { ariaLabel: 'Send', tooltip: `Send to queue · Stop (${stopKey})` }
+  return sending
+    ? { ariaLabel: 'Sending', tooltip: 'Sending' }
+    : { ariaLabel: 'Send', tooltip: 'Send' }
+}
 
 /** Sends or queues the message, or stops the Turn that is running when the composer is empty. */
 export function SendButton({
-  buttonRef,
   active,
-  hasContent,
+  draftPresence,
+  hasFiles,
   sending,
   disabled,
   onSend,
   onStop
 }: {
-  buttonRef: RefObject<HTMLButtonElement | null>
   active: boolean
-  hasContent: boolean
+  draftPresence: DraftPresence
+  hasFiles: boolean
   sending: boolean
   disabled: boolean
   onSend: () => Promise<void>
   onStop: () => Promise<void>
 }): React.JSX.Element {
+  const hasText = useSyncExternalStore(draftPresence.subscribe, draftPresence.getSnapshot)
+  const hasContent = hasText || hasFiles
   const showStop = active && !hasContent
   const previousShowStop = useRef(showStop)
   const swappedAt = useRef(-Infinity)
@@ -34,22 +49,13 @@ export function SendButton({
     }
   }, [showStop])
 
-  const stopKey = stopShortcutLabel(isMac)
-  const ariaLabel = showStop ? 'Stop' : sending ? 'Sending' : 'Send'
-  const tooltipLabel = showStop
-    ? `Stop (${stopKey})`
-    : active
-      ? `Send to queue · Stop (${stopKey})`
-      : sending
-        ? 'Sending'
-        : 'Send'
+  const { ariaLabel, tooltip } = sendButtonLabels(showStop, active, sending)
 
   return (
-    <Tooltip label={tooltipLabel}>
+    <Tooltip label={tooltip}>
       <ActionIcon
         aria-label={ariaLabel}
         className="!rounded-full !bg-foreground !text-background disabled:!opacity-50"
-        ref={buttonRef}
         disabled={!showStop && (disabled || !hasContent)}
         onClick={() => {
           if (isWithinSwapGuard(swappedAt.current, performance.now())) return
