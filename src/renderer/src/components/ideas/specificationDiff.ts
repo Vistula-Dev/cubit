@@ -4,12 +4,15 @@ export interface SpecificationDiffPart {
   change: SpecificationChange
 }
 
+const words = (text: string): string[] => text.match(/\s*\S+|\s+$/g) ?? []
+
 export function specificationDiff(
   before: string,
-  after: string
+  after: string,
+  tokenize: (text: string) => string[] = words
 ): { before: SpecificationDiffPart[]; after: SpecificationDiffPart[] } {
-  const left = before.match(/\s*\S+|\s+$/g) ?? []
-  const right = after.match(/\s*\S+|\s+$/g) ?? []
+  const left = tokenize(before)
+  const right = tokenize(after)
   const output = { before: [] as SpecificationDiffPart[], after: [] as SpecificationDiffPart[] }
   const append = (side: 'before' | 'after', text: string, change: SpecificationChange): void => {
     if (!text) return

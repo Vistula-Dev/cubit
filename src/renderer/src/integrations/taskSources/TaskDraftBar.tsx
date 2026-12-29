@@ -1,8 +1,8 @@
 import { Button, Group, Stack, Text } from '@mantine/core'
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { buttonClass, secondaryClass } from '../../components/controlClasses'
-import { convertHtmlToMarkdown } from '../../utils/convertHtmlToMarkdown'
 import type { TaskItem } from './metadataDraft'
+import { TaskDraftReview } from './TaskDraftReview'
 import { useTaskSource } from './taskSourceContext'
 import type { TaskSourceControls } from './useTaskSourceControls'
 import type { TaskSourceEditor } from './useTaskSourceEditor'
@@ -12,24 +12,6 @@ interface Props {
   controls: TaskSourceControls
   editor: TaskSourceEditor
   fields: RefObject<HTMLDivElement | null>
-}
-
-function DescriptionValue({ html }: { html: string }): React.JSX.Element {
-  const [value, setValue] = useState('')
-  useEffect(() => {
-    let active = true
-    void convertHtmlToMarkdown(html)
-      .then((markdown) => {
-        if (active) setValue(markdown.trim() || 'None')
-      })
-      .catch(() => {
-        if (active) setValue(html)
-      })
-    return () => {
-      active = false
-    }
-  }, [html])
-  return <>{value}</>
 }
 
 function UploadButton({
@@ -45,53 +27,6 @@ function UploadButton({
     </Button>
   )
 }
-function DraftReview({
-  item,
-  controls,
-  editor,
-  upload
-}: Props & { upload: () => void }): React.JSX.Element {
-  const { site } = useTaskSource()
-  const snapshot = controls.snapshot
-  const list = snapshot?.projects
-    .find((project) => project.id === item.projectId)
-    ?.binding?.lists.find((list) => list.id === item.task.listId)
-  const account = snapshot?.account
-  const github = item.task.vendor === 'github'
-  const reference = github ? '#' + item.task.id.split('_')[1] : 'CU-' + item.task.id
-  return (
-    <Stack
-      component="section"
-      aria-label={site + ' changes'}
-      gap="xs"
-      className="text-sm break-words"
-    >
-      <Text size="sm">
-        {reference} · {item.name}
-      </Text>
-      <Text size="sm">
-        {github ? 'Repository' : 'List'}: {list?.name ?? 'Unavailable'} · Account:{' '}
-        {account?.id === item.task.accountId ? account.name : 'Disconnected'}
-      </Text>
-      {list && <Text size="sm">Visible to everyone with access to {list.name}</Text>}
-      {editor.changes.map(({ label, oldValue, newValue }) => (
-        <div key={label} className="whitespace-pre-wrap">
-          <strong>{label}</strong>
-          <div>
-            Before: {label === 'Description' ? <DescriptionValue html={oldValue} /> : oldValue}
-          </div>
-          <div>
-            After: {label === 'Description' ? <DescriptionValue html={newValue} /> : newValue}
-          </div>
-        </div>
-      ))}
-      <Group>
-        <UploadButton editor={editor} controls={controls} upload={upload} />
-      </Group>
-    </Stack>
-  )
-}
-
 function DraftActions({
   editor,
   controls,
@@ -114,13 +49,14 @@ function DraftActions({
       <Text size="sm" fw={600}>
         Draft for {site} · {editor.changes.map((change) => change.label).join(', ')}
       </Text>
-      {!expanded && <UploadButton editor={editor} controls={controls} upload={upload} />}
+      {/* Upload comes last so that no button moves into another's place when the review toggles. */}
       <Button size="xs" className={secondaryClass} aria-expanded={expanded} onClick={toggle}>
         {expanded ? 'Hide changes' : 'View changes'}
       </Button>
       <Button size="xs" className={secondaryClass} disabled={disabled} onClick={discard}>
         Discard
       </Button>
+      {!expanded && <UploadButton editor={editor} controls={controls} upload={upload} />}
     </Group>
   )
 }
@@ -195,7 +131,11 @@ export function TaskDraftBar(props: Props): React.JSX.Element {
             expanded={expanded}
             toggle={() => setExpanded(!expanded)}
           />
-          {expanded && <DraftReview upload={() => void upload()} {...props} />}
+          {expanded && (
+            <TaskDraftReview item={props.item} controls={controls} changes={editor.changes}>
+              <UploadButton editor={editor} controls={controls} upload={() => void upload()} />
+            </TaskDraftReview>
+          )}
         </Stack>
       )}
     </>

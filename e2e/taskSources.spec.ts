@@ -352,7 +352,7 @@ test('ClickUp editors share local fields and upload only reviewed changes', asyn
   const review = details.getByRole('region', { name: 'ClickUp changes' })
   await expect(review).toContainText('Before: Alex')
   await expect(review).toContainText('After: Alex, Pat')
-  await expect(review).toContainText('Account: Alex')
+  await expect(review.getByRole('img', { name: 'Account', exact: true })).toBeVisible()
   await expect(review).toContainText('Visible to everyone with access to Team delivery')
   await review.getByRole('button', { name: 'Upload to ClickUp' }).press('Enter')
   await expect(priority).toBeFocused()
