@@ -21,6 +21,7 @@ export const projectSchema = z
     color: z.string().min(1).max(200),
     repositoryLocation: z.string().min(1).max(4096),
     commitInstructions: z.string().max(100_000).default(''),
+    branchInstructions: z.string().max(100_000).default(''),
     checks: z.array(projectCheckSchema).max(100).default([]),
     standardsFiles: z.array(z.string().trim().min(1).max(4096)).max(1000).optional(),
     skillPreset: skillPresetSchema.optional(),
@@ -120,6 +121,7 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
       standardsFiles: true,
       skillPreset: true,
       commitInstructions: true,
+      branchInstructions: true,
       taskSource: true,
       githubIssuesSource: true
     })

@@ -4,8 +4,6 @@ import { lazy, memo, Suspense, useCallback } from 'react'
 import type { ConversationSummary } from '../../../shared/conversations'
 import type { TabContent, WorkbenchTab } from '../models/workbenchTabs'
 import type { WorkItem } from '../models/WorkItem'
-import ConversationView from '../views/ConversationView'
-import IdeasView from '../views/IdeasView'
 import type { ConversationSelection } from '../components/conversations/useConversation'
 import type { SupportingPanelSection } from '../components/workbench/supportingPanelContext'
 import type { RegisterIdeaSections, Workbench } from './useWorkbench'
@@ -15,6 +13,8 @@ import { useEntity } from '../components/workbench/useEntityStore'
 import { useTabActive } from '../components/workbench/tabContext'
 import { sameWorkbenchTabContent } from './sameWorkbenchTabContent'
 
+const ConversationView = lazy(() => import('../views/ConversationView'))
+const IdeasView = lazy(() => import('../views/IdeasView'))
 const IdeaView = lazy(() => import('../views/IdeaView'))
 const KanbanView = lazy(() => import('../views/KanbanView'))
 const ProjectEditorView = lazy(() => import('../views/ProjectEditorView'))

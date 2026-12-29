@@ -25,7 +25,10 @@ interface CatalogFixture {
 }
 
 /** A catalog whose scopes are named `<directory>:<name>`. */
-function catalogFixture(): CatalogFixture {
+function catalogFixture(
+  supportsDelegation = async (): Promise<boolean> => true,
+  onFirstList?: () => void
+): CatalogFixture {
   const listeners: RuntimeMessageListener[] = []
   const listed: string[] = []
   const events: ConversationSkillsEvent[] = []
@@ -37,9 +40,10 @@ function catalogFixture(): CatalogFixture {
       listeners.push(listener)
       return () => {}
     },
-    supportsDelegation: async () => true,
+    supportsDelegation,
     listSkills: async (cwd: string) => {
       listed.push(cwd)
+      if (listed.length === 1) onFirstList?.()
       mostListing = Math.max(mostListing, ++listing)
       await delay(5)
       listing--
@@ -65,6 +69,27 @@ function catalogFixture(): CatalogFixture {
     announce: () => listeners.forEach((listener) => listener({ method: 'skills/changed' }))
   }
 }
+
+test('a change announced before the first load is cached still refreshes that scope', async () => {
+  const checking = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const { catalog, listed, changed, events, announce } = catalogFixture(async () => {
+    checking.resolve()
+    await release.promise
+    return true
+  })
+  const loading = catalog.load('a:1', target)
+  await checking.promise
+  announce()
+  release.resolve()
+  await loading
+  await waitFor(() => changed.length === 1)
+  assert.deepEqual(listed, ['a', 'a'])
+  assert.deepEqual(
+    events.map(({ scopeId }) => scopeId),
+    ['a:1']
+  )
+})
 
 test('changed skills are read once per directory and target, for every scope that uses them', async () => {
   const { catalog, listed, events, changed, announce } = catalogFixture()
@@ -105,4 +130,15 @@ test('a scope that is forgotten during a reload stays forgotten', async () => {
   await waitFor(() => changed.length > 0)
   await delay(30)
   assert.deepEqual([changed, events.map(({ scopeId }) => scopeId)], [['a:2'], ['a:2']])
+})
+
+test('a change during the initial read refreshes the newly loaded scope', async () => {
+  const fixture = catalogFixture(undefined, () => fixture.announce())
+  await fixture.catalog.load('a:1', target)
+  await waitFor(() => fixture.changed.length > 0)
+  assert.deepEqual(fixture.listed, ['a', 'a'])
+  assert.deepEqual(
+    fixture.events.map((event) => event.scopeId),
+    ['a:1']
+  )
 })

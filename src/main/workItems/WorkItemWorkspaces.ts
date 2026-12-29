@@ -1,4 +1,4 @@
-import { mkdir, realpath } from 'node:fs/promises'
+import { mkdir, readFile, realpath } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import type { WorkItemData, WorkItemWorkspace } from '../../shared/projects.ts'
 import { getWorkItemLifecycle } from '../../shared/workItems/workItemLifecycle.ts'
@@ -9,6 +9,7 @@ import {
 import { ExpiringCache } from '../ExpiringCache.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import { SavedState } from '../persistence/SavedState.ts'
+import { discoverProjectStandards, resolveStandardFile } from '../projects/projectStandards.ts'
 import {
   currentBranch,
   descendsFrom,
@@ -22,6 +23,13 @@ import { hasUncommittedChanges } from '../repository/workspaceChanges.ts'
 import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { WorkspaceGitError } from '../repository/WorkspaceGitError.ts'
 import {
+  buildBranchNamePrompt,
+  createWorkspaceBranch,
+  fallbackBranchName,
+  parseGeneratedBranchName,
+  type BranchNameGenerator
+} from './branchName.ts'
+import {
   assertCodeDependencyBase,
   type CodeDependencyEvidence,
   type CodeDependencyEvidenceProvider
@@ -31,19 +39,6 @@ export interface WorkspaceHooks {
   workspaceCreated: (workItemId: string) => void
   prepareLinkedTasks: (workItemId: string) => Promise<void>
   codeDependencyEvidence: CodeDependencyEvidenceProvider
-}
-
-function branchSlug(name: string): string {
-  return (
-    name
-      .normalize('NFKD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '')
-      .slice(0, 48)
-      .replace(/-$/g, '') || 'implementation'
-  )
 }
 
 async function sharedGitDirectory(cwd: string): Promise<string> {
@@ -109,7 +104,7 @@ export class WorkItemWorkspaces {
   }
 
   /** The directory of the Workspace, which is created on first use. */
-  async prepare(workItemId: string): Promise<string> {
+  async prepare(workItemId: string, generate?: BranchNameGenerator): Promise<string> {
     const item = await this.store.item(workItemId)
     if (item.workspace) return this.directory(workItemId)
     const cwd = await this.projectDirectory(item.projectId)
@@ -123,14 +118,45 @@ export class WorkItemWorkspaces {
     await this.assertCodeDependencies(item, cwd, baseCommit, true)
     const sourceBranch = (await currentBranch(cwd)) || undefined
     const branches = await localBranches(cwd)
-    const name = `cubit/${branchSlug(item.name)}`
-    let branch = name
-    for (let suffix = 2; branches.includes(branch); suffix++) branch = `${name}-${suffix}`
-    const path = this.location(workItemId, branch)
-    await mkdir(dirname(path), { recursive: true })
-    await git(cwd, ['worktree', 'add', '-b', branch, path, baseCommit]).catch((error) => {
-      throw new WorkspaceGitError('create the Workspace', error)
-    })
+    const fallback = fallbackBranchName(item.name)
+    let name = fallback
+    if (generate) {
+      const project = await this.store.project(item.projectId)
+      try {
+        const result = await generate({
+          projectId: item.projectId,
+          cwd,
+          prompt: buildBranchNamePrompt(item.name, project.branchInstructions)
+        })
+        name =
+          (await parseGeneratedBranchName(result, project.branchInstructions, async (file) => {
+            const allowedFiles = new Set([
+              ...(project.standardsFiles ?? []),
+              ...(await discoverProjectStandards(cwd))
+            ])
+            if (!allowedFiles.has(file)) return null
+            return readFile(await resolveStandardFile(cwd, file), 'utf8')
+          })) ?? fallback
+      } catch {
+        // Naming must not prevent implementation when the model is unavailable.
+      }
+    }
+    if (
+      !(await git(cwd, ['check-ref-format', '--branch', name]).then(
+        () => true,
+        () => false
+      ))
+    )
+      name = fallback
+    const { branch, path } = await createWorkspaceBranch(
+      name,
+      branches,
+      (branch) => this.location(workItemId, branch),
+      async (branch, path) => {
+        await mkdir(dirname(path), { recursive: true })
+        await git(cwd, ['worktree', 'add', '-b', branch, path, baseCommit])
+      }
+    )
     try {
       await this.record(workItemId, path, { baseCommit, sourceBranch, branch })
     } catch (cause) {

@@ -142,7 +142,8 @@ export class ProjectService {
       repositoryLocation,
       checks: [],
       standardsFiles: await discoverProjectStandards(repositoryLocation),
-      commitInstructions: ''
+      commitInstructions: '',
+      branchInstructions: ''
     }
     try {
       await this.store.update((state) => ({ ...state, projects: [...state.projects, project] }))
@@ -157,7 +158,8 @@ export class ProjectService {
   }
 
   private async edit(command: EditRequest): Promise<Project> {
-    const { projectId, name, description, color, checks, commitInstructions } = command
+    const { projectId, name, description, color, checks, commitInstructions, branchInstructions } =
+      command
     const { repositoryLocation } = await this.store.project(projectId)
     await Promise.all(
       (command.standardsFiles ?? []).map((path) => resolveStandardFile(repositoryLocation, path))
@@ -173,6 +175,7 @@ export class ProjectService {
         color,
         checks,
         commitInstructions,
+        branchInstructions,
         standardsFiles: command.standardsFiles ?? project.standardsFiles
       }
       const replacement = edited

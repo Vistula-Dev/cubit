@@ -1,9 +1,11 @@
+import { taskDraftChanges, type TaskDraftChange } from './taskDraftChanges'
 import { z } from 'zod'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTabGuard, useTabDraft } from '../../components/workbench/tabContext'
 import { convertHtmlToMarkdown } from '../../utils/convertHtmlToMarkdown'
 import type { WorkItemContentEditor } from '../../components/workItems/WorkItemContentFields'
 import {
+  type TaskEditOptions,
   taskEditSchema,
   taskPriorityNumber
 } from '../../../../shared/integrations/taskSources/metadata'
@@ -22,6 +24,8 @@ import type { TaskSourceControls } from './useTaskSourceControls'
 export interface TaskSourceEditor extends WorkItemContentEditor {
   metadata: TaskMetadata
   updateMetadata: (patch: Partial<TaskMetadata>) => void
+  changes: TaskDraftChange[]
+  lastField: React.RefObject<string>
   dirty: boolean
   changed: boolean
   uploading: boolean
@@ -81,7 +85,8 @@ function pendingDraft(item: TaskItem, current: TaskEditorDraft): TaskEditorDraft
 export function useTaskSourceEditor(
   item: TaskItem,
   run: TaskSourceControls['run'],
-  statusLocked: boolean
+  statusLocked: boolean,
+  members: TaskEditOptions['members']
 ): TaskSourceEditor {
   const current = useMemo(() => remoteDraft(item), [item])
   const fallback = useMemo(() => pendingDraft(item, current), [item, current])
@@ -104,6 +109,17 @@ export function useTaskSourceEditor(
     (!sameTaskContent(normalized.content, current.content) ||
       !sameMetadata(normalized.metadata, current.metadata))
   const draft = dirty ? normalized : current
+  const changes = dirty
+    ? taskDraftChanges(
+        {
+          baseline: { ...draft.baseline, description: baselineContent.description },
+          ...draft.content,
+          ...changedMetadata(draft.metadata, draft.initialMetadata)
+        },
+        members
+      )
+    : []
+  const lastField = useRef('name')
   const latest = useRef(draft)
   useLayoutEffect(() => {
     latest.current = draft
@@ -114,7 +130,8 @@ export function useTaskSourceEditor(
   const changed =
     !sameTaskContent(current.baseline, draft.baseline) ||
     !sameMetadata(current.metadata, draft.initialMetadata)
-  const update = (next: TaskEditorDraft): void => {
+  const update = (next: TaskEditorDraft, field?: string): void => {
+    if (field) lastField.current = field
     latest.current = next
     setStored(next)
   }
@@ -176,15 +193,30 @@ export function useTaskSourceEditor(
     pending.current = result
     return result
   }
-  useTabGuard('task-content', { dirty, saveLabel: 'Upload', save: upload, discard })
+  useTabGuard('task-content', {
+    dirty,
+    saveLabel: 'Upload',
+    changeLabels: changes.map((change) => change.label),
+    save: upload,
+    discard
+  })
   return {
     ...draft.content,
     metadata: draft.metadata,
-    setName: (name) => update({ ...latest.current, content: { ...latest.current.content, name } }),
+    setName: (name) =>
+      update({ ...latest.current, content: { ...latest.current.content, name } }, 'name'),
     setDescription: (description) =>
-      update({ ...latest.current, content: { ...latest.current.content, description } }),
+      update(
+        { ...latest.current, content: { ...latest.current.content, description } },
+        'description'
+      ),
     updateMetadata: (patch) =>
-      update({ ...latest.current, metadata: { ...latest.current.metadata, ...patch } }),
+      update(
+        { ...latest.current, metadata: { ...latest.current.metadata, ...patch } },
+        Object.keys(patch)[0]
+      ),
+    changes,
+    lastField,
     dirty,
     changed,
     uploading,

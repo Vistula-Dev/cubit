@@ -7,7 +7,9 @@ import {
   attachmentMaxFiles,
   attachmentMaxImageBytes
 } from './attachmentPolicy.ts'
+import { contextChipMaxCount, contextChipSchema } from './contextChips.ts'
 import { activityStatusSchema, runSchema } from './workItems/runs.ts'
+import { savedVersionSchema } from './workItems/savedVersions.ts'
 import { implementationPlanSchema } from './workItems/implementationPlan.ts'
 import {
   installedSkillSchema,
@@ -30,6 +32,7 @@ export const conversationMessageSchema = z
     id,
     role: z.enum(['user', 'assistant']),
     content: z.string().max(conversationTextMax),
+    context: z.array(contextChipSchema).max(contextChipMaxCount).optional(),
     createdAt: timestamp
   })
   .strict()
@@ -99,8 +102,13 @@ const sendOptions = {
   permission: conversationPermissionSchema.optional(),
   branch: z.string().min(1).max(4096).optional(),
   confirmUnownedBranch: z.boolean().optional(),
-  attachments: z.array(conversationAttachmentSchema).max(attachmentMaxFiles).optional()
+  attachments: z.array(conversationAttachmentSchema).max(attachmentMaxFiles).optional(),
+  context: z.array(contextChipSchema).max(contextChipMaxCount).optional()
 }
+
+/** What ended a Turn that did not finish. A crash is an unexpected end of Cubit itself. */
+export const turnEndSchema = z.enum(['user', 'quit', 'restart', 'timeLimit', 'crash'])
+export type TurnEnd = z.infer<typeof turnEndSchema>
 
 export const conversationTurnRecordSchema = z
   .object({
@@ -113,6 +121,9 @@ export const conversationTurnRecordSchema = z
     attachmentMimeTypes: z.array(z.string().max(100)).default([]),
     status: z.enum(['starting', 'active', 'completed', 'interrupted', 'failed']),
     error: z.string().max(300).nullable(),
+    /** Missing for a Turn that finished or failed by itself. */
+    endedBy: turnEndSchema.optional(),
+    /** Empty if no files changed, and missing while that is unknown. */
     diff: z.string().max(10_000_000).optional(),
     implementationPlan: implementationPlanSchema.optional(),
     method: skillMethodSchema.optional(),
@@ -132,6 +143,25 @@ export const conversationTurnSchema = conversationTurnRecordSchema
   .strict()
 export type ConversationTurn = z.infer<typeof conversationTurnSchema>
 
+export const conversationEarlierAttemptRecordSchema = z
+  .object({
+    id,
+    createdAt: timestamp,
+    afterTurnId: id.nullable(),
+    turns: z.array(conversationTurnRecordSchema).min(1).max(10_000)
+  })
+  .strict()
+export type ConversationEarlierAttemptRecord = z.infer<
+  typeof conversationEarlierAttemptRecordSchema
+>
+
+export const conversationEarlierAttemptSchema = conversationEarlierAttemptRecordSchema
+  .extend({
+    turns: z.array(conversationTurnSchema).min(1).max(10_000)
+  })
+  .strict()
+export type ConversationEarlierAttempt = z.infer<typeof conversationEarlierAttemptSchema>
+
 export function isConversationTurnActive(turn?: Pick<ConversationTurn, 'status'>): boolean {
   return turn?.status === 'starting' || turn?.status === 'active'
 }
@@ -142,7 +172,11 @@ export function conversationTitleFromPrompt(value: string): string {
 }
 
 export const conversationProviderStateSchema = z
-  .object({ threadId: z.string().max(200).nullable(), turnId: z.string().max(200).nullable() })
+  .object({
+    threadId: z.string().max(200).nullable(),
+    turnId: z.string().max(200).nullable(),
+    replayHistory: z.boolean().optional()
+  })
   .strict()
 export type ConversationProviderState = z.infer<typeof conversationProviderStateSchema>
 
@@ -157,6 +191,7 @@ export const conversationRecordSchema = z
     title: z.string().min(1).max(200),
     titleIsCustom: z.boolean(),
     turns: z.array(conversationTurnRecordSchema).max(10_000),
+    earlierAttempts: z.array(conversationEarlierAttemptRecordSchema).max(1_000).default([]),
     selectedTurnId: id.nullable(),
     status: z.enum(['idle', 'starting', 'active', 'completed', 'interrupted', 'failed']),
     error: z.string().max(300).nullable(),
@@ -173,6 +208,7 @@ export type ConversationRecord = z.infer<typeof conversationRecordSchema>
 export const conversationSchema = conversationRecordSchema
   .extend({
     turns: z.array(conversationTurnSchema).max(10_000),
+    earlierAttempts: z.array(conversationEarlierAttemptSchema).max(1_000).default([]),
     streamRevision: z.number().int().nonnegative().optional(),
     implementationRun: runSchema.nullable().optional(),
     reviewRun: runSchema.nullable().optional(),
@@ -339,6 +375,7 @@ export const conversationRequestSchema = z.union([
   z.object({ action: z.literal('applyReviewChanges'), conversationId: id, prompt }).strict(),
   z.object({ action: z.literal('implementationChanges'), conversationId: id }).strict(),
   z.object({ action: z.literal('implementationStatus'), conversationId: id }).strict(),
+  z.object({ action: z.literal('saveVersion'), conversationId: id }).strict(),
   z.object({ action: z.literal('promote'), conversationId: id, turnId: id }).strict(),
   z
     .object({
@@ -399,7 +436,8 @@ const conversationReplies = {
       matches: z.array(
         z.object({
           id,
-          snippet: z.array(z.object({ text: z.string(), highlighted: z.boolean() })).optional()
+          snippet: z.array(z.object({ text: z.string(), highlighted: z.boolean() })).optional(),
+          earlierAttempt: z.boolean().optional()
         })
       )
     },
@@ -412,7 +450,16 @@ const conversationReplies = {
     gitContext: { gitContext: conversationGitContextSchema },
     acceptPlan: { ...openConversation, implementationTargetRequired: z.boolean() },
     implementationChanges: { diff: z.string().max(10_000_000), hasChanges: z.boolean() },
-    implementationStatus: { hasChanges: z.boolean(), hasDiff: z.boolean() },
+    implementationStatus: {
+      hasChanges: z.boolean(),
+      hasDiff: z.boolean(),
+      hasUnsavedChanges: z.boolean()
+    },
+    saveVersion: {
+      saved: savedVersionSchema.optional(),
+      notSaved: z.string().min(1).max(10_000).optional(),
+      output: z.string().max(1_000_000).optional()
+    },
     generateReviewChanges: { implementationChangePrompt: prompt },
     read: { conversation: conversationSchema.nullable() },
     startPlanning: openConversation,
