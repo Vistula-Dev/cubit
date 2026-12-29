@@ -2,7 +2,11 @@ import { Group, Select, Stack, Text, Title } from '@mantine/core'
 import { useState } from 'react'
 import type { Conversation } from '../../../../shared/conversations'
 import type { Idea, IdeaSource, SpecificationRevision } from '../../../../shared/ideas/ideas'
-import { specificationDiff, type SpecificationChange } from './specificationDiff'
+import { ChangedText, ComparisonLegend, type ComparisonSide } from './ChangedText'
+import {
+  formatCriterionNumber,
+  formatRequirementNumber
+} from '../../../../shared/ideas/specificationIds'
 import { SourceLinks } from './IdeaSources'
 import { inputClasses } from '../controlClasses'
 
@@ -12,43 +16,10 @@ interface ComparisonProps {
   onSource: (source: IdeaSource) => void
 }
 
-type Side = 'before' | 'after'
-const changeClasses: Record<SpecificationChange, string> = {
-  unchanged: '',
-  removed: 'bg-danger/40',
-  added: 'bg-kanban-done/40',
-  edited: 'bg-kanban-planning/40'
-}
-
-function ChangedText({
-  before,
-  after,
-  side,
-  bold = false
-}: {
-  before: string
-  after: string
-  side: Side
-  bold?: boolean
-}): React.JSX.Element {
-  const parts = specificationDiff(before, after)[side]
-  return (
-    <Text fw={bold ? 600 : undefined} className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-      {parts.length
-        ? parts.map((part, index) => (
-            <span key={index} data-change={part.change} className={changeClasses[part.change]}>
-              {part.text}
-            </span>
-          ))
-        : 'None'}
-    </Text>
-  )
-}
-
 interface RevisionProps extends Pick<ComparisonProps, 'conversations' | 'onSource'> {
   revision: SpecificationRevision
   other: SpecificationRevision
-  side: Side
+  side: ComparisonSide
 }
 
 function ComparedText({
@@ -59,7 +30,7 @@ function ComparedText({
 }: {
   text: string
   other: string
-  side: Side
+  side: ComparisonSide
   bold?: boolean
 }): React.JSX.Element {
   return (
@@ -85,13 +56,39 @@ function ComparedRequirements({
       {revision.content.requirements.map((requirement) => {
         const previous = other.content.requirements.find(({ id }) => id === requirement.id)
         return (
-          <Stack key={requirement.id} gap={2}>
-            <ComparedText text={requirement.text} other={previous?.text ?? ''} side={side} bold />
-            <ComparedText
-              text={requirement.acceptanceCriteria.map((item) => `• ${item}`).join('\n')}
-              other={previous?.acceptanceCriteria.map((item) => `• ${item}`).join('\n') ?? ''}
-              side={side}
-            />
+          <Stack key={requirement.id} gap={4}>
+            <Group gap="xs" align="baseline" wrap="nowrap">
+              <Text size="xs" fw={600} className="shrink-0 !text-foreground-secondary">
+                {formatRequirementNumber(requirement.number)}
+              </Text>
+              <ComparedText text={requirement.text} other={previous?.text ?? ''} side={side} bold />
+            </Group>
+            {requirement.acceptanceCriteria.map((criterion) => {
+              const previousCriterion = previous?.acceptanceCriteria.find(
+                ({ id }) => id === criterion.id
+              )
+              return (
+                <Stack key={criterion.id} gap={2} pl="sm">
+                  <Group gap="xs" align="baseline" wrap="nowrap">
+                    <Text size="xs" fw={600} className="shrink-0 !text-foreground-secondary">
+                      {formatCriterionNumber(criterion.number)}
+                    </Text>
+                    <ComparedText
+                      text={criterion.text}
+                      other={previousCriterion?.text ?? ''}
+                      side={side}
+                    />
+                  </Group>
+                  {criterion.sources.length > 0 && (
+                    <SourceLinks
+                      sources={criterion.sources}
+                      conversations={conversations}
+                      onSource={onSource}
+                    />
+                  )}
+                </Stack>
+              )
+            })}
             <SourceLinks
               sources={requirement.sources}
               conversations={conversations}
@@ -181,16 +178,6 @@ function RevisionContent(props: RevisionProps): React.JSX.Element {
         onSource={onSource}
       />
     </Stack>
-  )
-}
-
-function ComparisonLegend(): React.JSX.Element {
-  return (
-    <Text size="xs" className="!text-foreground-secondary">
-      Removed: <span className="bg-danger/40 !text-foreground">red</span> · Added:{' '}
-      <span className="bg-kanban-done/40 !text-foreground">green</span> · Edited:{' '}
-      <span className="bg-kanban-planning/40 !text-foreground">yellow</span>
-    </Text>
   )
 }
 

@@ -32,6 +32,8 @@ export function createConversationService(
     },
     claimRun: () => {},
     releaseRun: () => {},
+    describeRun: () => {},
+    activeWorkChanged: () => {},
     emit: () => {},
     emitStream: () => {},
     emitSkills: () => {},

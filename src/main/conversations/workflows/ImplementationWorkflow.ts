@@ -15,8 +15,18 @@ import {
 } from '../../../shared/workItems/planning.ts'
 import type { WorkItemData } from '../../../shared/projects.ts'
 import { emptySkillMethod } from '../../../shared/skillMethods.ts'
-import { currentBranch, headCommit } from '../../repository/git.ts'
 import {
+  getCurrentWorkItemTimeline,
+  type WorkItemTimelineEntry
+} from '../../../shared/workItems/workItemTimeline.ts'
+import {
+  commitMessageOf,
+  currentBranch,
+  hasCommitsSince,
+  headCommit
+} from '../../repository/git.ts'
+import {
+  filesInTreeDiff,
   hasUncommittedChanges,
   repositoryChanges,
   snapshotTree,
@@ -105,8 +115,11 @@ export class ImplementationWorkflow {
   }
 
   /** Continues the latest Run after its Turn failed or was interrupted. */
-  async retry(conversationId: string): Promise<OpenConversationReply> {
-    const { sessions, diffs } = this.context
+  async retry(
+    conversationId: string,
+    expectedTurnId?: string | null
+  ): Promise<OpenConversationReply> {
+    const { sessions, diffs, savedVersions } = this.context
     return sessions.change(
       conversationId,
       'Implementation is changing. Retry this action.',
@@ -114,9 +127,14 @@ export class ImplementationWorkflow {
         const session = sessions.get(conversationId)
         if (session?.active) throw new UserFacingError('A Conversation Turn is already active.')
         await diffs.settled(conversationId)
-        const status = session?.projection().turns.at(-1)?.status
-        if (!session || (status !== 'failed' && status !== 'interrupted'))
+        const workItemId = session?.projection().workItemId
+        if (workItemId) await savedVersions.settled(workItemId)
+        const latest = session?.projection().turns.at(-1)
+        const status = latest?.status
+        if (!session || !latest || (status !== 'failed' && status !== 'interrupted'))
           throw new UserFacingError('Implementation cannot be retried now.')
+        if (expectedTurnId !== undefined && latest.id !== expectedTurnId)
+          throw new UserFacingError('Implementation already continued in another window.')
         return this.continueLatestRun(session, retryPrompt)
       }
     )
@@ -133,24 +151,36 @@ export class ImplementationWorkflow {
 
   async status(conversationId: string): Promise<ConversationReply<'implementationStatus'>> {
     const id = this.implementationItem(conversationId)
-    const cwd = await this.context.dependencies.workItemDirectory(id)
-    const hasChanges = await hasUncommittedChanges(cwd)
+    const [cwd, item] = await Promise.all([
+      this.context.dependencies.workItemDirectory(id),
+      this.context.store.item(id)
+    ])
+    const [hasUnsavedChanges, head, hasNewCommits] = await Promise.all([
+      hasUncommittedChanges(cwd),
+      headCommit(cwd),
+      hasCommitsSince(cwd, lastAcceptedCommit(item))
+    ])
+    const hasChanges = hasUnsavedChanges || hasNewCommits
     // A clean worktree can still have commits to inspect from an earlier review.
-    const hasDiff =
-      hasChanges ||
-      (await headCommit(cwd)) !== (await this.context.store.item(id)).workspace!.baseCommit
-    return { ok: true, hasChanges, hasDiff }
+    const hasDiff = hasChanges || head !== item.workspace!.baseCommit
+    return { ok: true, hasChanges, hasDiff, hasUnsavedChanges }
   }
 
   async changes(conversationId: string): Promise<ConversationReply<'implementationChanges'>> {
     const id = this.implementationItem(conversationId)
-    const cwd = await this.context.dependencies.workItemDirectory(id)
-    const item = await this.context.store.item(id)
-    const changes = await repositoryChanges(cwd, item.workspace!.baseCommit)
+    const [cwd, item] = await Promise.all([
+      this.context.dependencies.workItemDirectory(id),
+      this.context.store.item(id)
+    ])
+    const [changes, hasUncommitted, hasNewCommits] = await Promise.all([
+      repositoryChanges(cwd, item.workspace!.baseCommit),
+      hasUncommittedChanges(cwd),
+      hasCommitsSince(cwd, lastAcceptedCommit(item))
+    ])
     return {
       ok: true,
       diff: [changes.committedDiff, changes.workingTreeDiff].filter(Boolean).join('\n'),
-      hasChanges: changes.workingTreeDiff !== ''
+      hasChanges: hasUncommitted || hasNewCommits
     }
   }
 
@@ -274,10 +304,11 @@ export class ImplementationWorkflow {
     run: Run,
     proposalId: string
   ): Promise<OpenConversationReply> {
-    const { store, models, methods, runs, diffs, dependencies } = this.context
+    const { store, models, methods, runs, diffs, savedVersions, dependencies } = this.context
     const { target } = run.profile
     models.require(target)
     await diffs.settled(implementation.id)
+    await savedVersions.settled(workItemId)
     const prepare = async (): Promise<void> => {
       await methods.prepare(planning, {
         cwd: await dependencies.prepareWorkItemDirectory(workItemId),
@@ -371,11 +402,12 @@ export class ImplementationWorkflow {
     session: RuntimeConversation,
     prompt: string
   ): Promise<OpenConversationReply> {
-    const { sessions, models, runs, diffs } = this.context
+    const { sessions, models, runs, diffs, savedVersions } = this.context
     const { workItemId, implementationRun: run } = await sessions.describe(session.projection())
     if (!workItemId || !run) throw new UserFacingError('Implementation cannot be retried now.')
     models.require(run.profile.target)
     await diffs.settled(session.id)
+    await savedVersions.settled(workItemId)
     return runs.continue(session, workItemId, run, () =>
       this.sendAgain(session, workItemId, run, prompt)
     )
@@ -400,7 +432,8 @@ export class ImplementationWorkflow {
     run: Run,
     prompt: string
   ): Promise<void> {
-    const { models, methods, diffs, dependencies } = this.context
+    const { models, methods, runs, diffs, dependencies } = this.context
+    runs.describe(run.id, () => session.work('implementing', run.profile.target.providerId))
     const capabilities = models.find(run.profile.target)?.capabilities
     const readSkills = methods.skillsReader(session, cwd, run.profile.target)
     const method = await methods.prepare(session, {
@@ -432,7 +465,7 @@ export class ImplementationWorkflow {
     session: RuntimeConversation,
     requestedTarget?: ConversationModelTarget
   ): Promise<OpenConversationReply> {
-    const { sessions, store, models, runs, diffs, dependencies } = this.context
+    const { sessions, store, models, runs, diffs, savedVersions, dependencies } = this.context
     await diffs.settled(session.id)
     const conversation = await sessions.describe(session.projection())
     const { workItemId } = conversation
@@ -446,31 +479,51 @@ export class ImplementationWorkflow {
     const run = conversation.implementationRun
     if (!run || conversation.turns.at(-1)?.runId !== run.id)
       throw new UserFacingError('Implementation Run cannot be finished now.')
-    const item = await store.item(workItemId)
-    const project = await store.project(item.projectId)
-    if (!item.workspace) throw new UserFacingError('Work Item Workspace is unavailable.')
-    const cwd = await dependencies.workItemDirectory(workItemId)
-    if ((await currentBranch(cwd)) !== item.workspace.branch)
-      throw new UserFacingError('Return to the implementation primary branch before accepting.')
-    if (!(await hasUncommittedChanges(cwd)))
-      throw new UserFacingError('There are no changes to accept.')
-    runs.claim(run.id)
-    let message: string
-    try {
-      message = await commitWorkspace({
-        cwd,
-        project,
-        target: models.commitMessages ?? run.profile.target,
-        dependencies,
-        subject: 'implementation changes',
-        retry: 'Review the changes and accept again.'
-      })
-    } finally {
-      runs.release(run.id)
-    }
-    const commit = await headCommit(cwd)
-    const changes = await acceptedChanges(cwd, item.workspace.baseCommit, commit)
-    await this.recordAcceptance(workItemId, conversation, run, { commit, message }, changes)
+    await savedVersions.runExclusive(workItemId, async () => {
+      const item = await store.item(workItemId)
+      const project = await store.project(item.projectId)
+      if (!item.workspace) throw new UserFacingError('Work Item Workspace is unavailable.')
+      const cwd = await dependencies.workItemDirectory(workItemId)
+      if ((await currentBranch(cwd)) !== item.workspace.branch)
+        throw new UserFacingError('Return to the implementation primary branch before accepting.')
+      const [hasUncommitted, hasNewCommits] = await Promise.all([
+        hasUncommittedChanges(cwd),
+        hasCommitsSince(cwd, lastAcceptedCommit(item))
+      ])
+      const uncommittedFiles = hasUncommitted
+        ? await filesInTreeDiff(cwd, await snapshotTree(cwd))
+        : []
+      if (!uncommittedFiles.length && !hasNewCommits)
+        throw new UserFacingError('There are no changes to accept.')
+      let commit: string
+      let message: string
+      if (uncommittedFiles.length) {
+        const target = models.commitMessages ?? run.profile.target
+        runs.claim(run.id)
+        runs.describe(run.id, () => session.work('committing', target.providerId))
+        try {
+          const committed = await commitWorkspace({
+            cwd,
+            project,
+            target,
+            dependencies,
+            subject: 'implementation changes',
+            retry: 'Review the changes and accept again.',
+            beforeSave: dependencies.beforeSave
+          })
+          commit = committed.commit
+          message = committed.message
+        } finally {
+          runs.release(run.id)
+        }
+      } else {
+        commit = await headCommit(cwd)
+        const headMessage = await commitMessageOf(cwd, commit)
+        message = headMessage ? headMessage.slice(0, 10_000) : 'Implementation accepted.'
+      }
+      const changes = await acceptedChanges(cwd, item.workspace.baseCommit, commit)
+      await this.recordAcceptance(workItemId, conversation, run, { commit, message }, changes)
+    })
     await sessions.announce(session)
     return sessions.reply(await this.review.start(conversation, reviewTarget))
   }
@@ -504,6 +557,19 @@ export class ImplementationWorkflow {
       )
     )
   }
+}
+
+function lastAcceptedCommit(item: WorkItemData): string {
+  const current = getCurrentWorkItemTimeline(item.timeline)
+  const accepted = current.findLast(
+    (
+      entry
+    ): entry is Extract<
+      WorkItemTimelineEntry,
+      { type: 'implementation_accepted' | 'review_prepared' }
+    > => entry.type === 'implementation_accepted' || entry.type === 'review_prepared'
+  )
+  return accepted?.payload?.commit ?? item.workspace!.baseCommit
 }
 
 function proposalProblem(

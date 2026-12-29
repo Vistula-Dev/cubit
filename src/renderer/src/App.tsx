@@ -1,12 +1,16 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { useConversationDetails } from './components/conversations/useConversationDetails'
 import type { Conversation } from '../../shared/conversations'
+import type { ContextChip } from '../../shared/contextChips'
 import { ConversationNavigationContext } from './components/conversations/conversationNavigationContext'
+import { ContextSourceNavigationContext } from './components/conversations/contextSourceNavigation'
+import { workbenchCommands } from './components/workbench/WorkbenchCommands'
 import { useReportDiagnosticContext } from './components/diagnostics/useReportDiagnosticContext'
 import { DismissibleErrorNotice } from './components/GlobalNoticeStack'
 import { ModelRecommendationPrompt } from './components/settings/ModelRecommendationPrompt'
 import { OpenPlaceProvider } from './components/navigation/OpenPlaceProvider'
+import { useOpenPlace, type OpenPlace } from './components/navigation/placeContext'
 import { NewProjectModal } from './components/projects/NewProjectModal'
 import type { SupportingPanelSection } from './components/workbench/supportingPanelContext'
 import {
@@ -19,6 +23,7 @@ import {
   type Workbench
 } from './app/useWorkbench'
 import { useEntityCommands } from './app/useEntityCommands'
+import { useReportWindowViews } from './app/useWindowList'
 import { useTabCommands } from './components/workbench/useTabCommands'
 import { useWorkbenchTabKeyboard } from './components/workbench/useWorkbenchTabKeyboard'
 import { WorkbenchLayout } from './app/WorkbenchLayout'
@@ -26,11 +31,90 @@ import { WorkbenchEditors } from './components/workbench/WorkbenchEditors'
 import { WorkbenchNavigation } from './app/WorkbenchNavigation'
 import { workbenchSupportingSections } from './app/workbenchSupportingSections'
 import { WorkbenchTabContent } from './app/WorkbenchTabContent'
+import { TransferNotices } from './components/workbench/TransferNotice'
 import { UnsavedTabModal } from './components/workbench/UnsavedTabModal'
 import { GitHubProjectSync } from './integrations/github/GitHubProjectSync'
 import { TaskSourceNotices } from './integrations/taskSources/TaskSourceNotices'
 import { TaskSourceContext } from './integrations/taskSources/taskSourceContext'
+import type { WorkbenchTabs } from './components/workbench/useWorkbenchTabs'
 import { activeTabId } from './models/workbenchTabs'
+
+function openContextSourceTab(tabs: WorkbenchTabs, openPlace: OpenPlace, chip: ContextChip): void {
+  const fromTab = activeTabId(tabs.getSession()) ?? undefined
+  const { source } = chip
+  if (chip.kind === 'terminal') {
+    const terminalCommand = workbenchCommands.getSnapshot('view.terminal')
+    if (terminalCommand?.enabled) {
+      if (!terminalCommand.checked) workbenchCommands.execute('view.terminal')
+      return
+    }
+    if (source.workItemId)
+      tabs.open({ kind: 'workItem', entityId: source.workItemId }, true, fromTab)
+    else if (source.projectId)
+      tabs.open({ kind: 'project', entityId: source.projectId }, true, fromTab)
+    requestAnimationFrame(() => {
+      if (!workbenchCommands.getSnapshot('view.terminal')?.checked)
+        workbenchCommands.execute('view.terminal')
+    })
+    return
+  }
+  if (source.conversationId && source.turnId && source.messageId) {
+    void openPlace({
+      kind: 'message',
+      conversationId: source.conversationId,
+      turnId: source.turnId,
+      messageId: source.messageId
+    })
+    return
+  }
+  if (chip.kind === 'codeComment' && source.projectId && chip.parts[0]?.path) {
+    void openPlace({
+      kind: 'fileLine',
+      projectId: source.projectId,
+      workItemId: source.workItemId ?? null,
+      path: chip.parts[0].path,
+      line: chip.parts[0].startLine ?? null
+    })
+    return
+  }
+  if (source.conversationId) {
+    tabs.open(
+      {
+        kind: 'conversation',
+        entityId: source.conversationId,
+        projectId: source.projectId ?? null
+      },
+      true,
+      fromTab
+    )
+    return
+  }
+  if (source.workItemId) tabs.open({ kind: 'workItem', entityId: source.workItemId }, true, fromTab)
+  else if (source.projectId)
+    tabs.open({ kind: 'project', entityId: source.projectId }, true, fromTab)
+}
+
+function ContextSourceProvider({
+  tabs,
+  children
+}: {
+  tabs: WorkbenchTabs
+  children: ReactNode
+}): React.JSX.Element {
+  const openPlace = useOpenPlace()
+  const latest = useRef({ tabs, openPlace })
+  useLayoutEffect(() => {
+    latest.current = { tabs, openPlace }
+  }, [tabs, openPlace])
+  const openContextSource = useCallback((chip: ContextChip): void => {
+    openContextSourceTab(latest.current.tabs, latest.current.openPlace, chip)
+  }, [])
+  return (
+    <ContextSourceNavigationContext.Provider value={openContextSource}>
+      {children}
+    </ContextSourceNavigationContext.Provider>
+  )
+}
 
 function TabLayout({
   workbench,
@@ -77,6 +161,7 @@ function TabLayout({
     >
       {ready && (
         <WorkbenchEditors
+          key={workbench.viewsRevision}
           tabs={tabs}
           title={(entry) => tabTitle(entry, workbench)}
           iconColor={(entry) => tabIconColor(entry, workbench)}
@@ -103,6 +188,7 @@ function WorkbenchNotices({ workbench }: { workbench: Workbench }): React.JSX.El
         message={workbench.projects.error ?? workbench.conversations.error ?? workbench.tabs.error}
         dismissLabel="Dismiss workbench error"
       />
+      <TransferNotices tabs={workbench.tabs} title={(tab) => tabTitle(tab, workbench)} />
       <TaskSourceContext.Provider value="clickup">
         <TaskSourceNotices />
       </TaskSourceContext.Provider>
@@ -121,6 +207,7 @@ export default function App(): React.JSX.Element {
   useWorkbenchTabKeyboard(tabs)
   useTabCommands(tabs)
   useEntityCommands(workbench, openNewProject)
+  useReportWindowViews(workbench)
   const latest = useRef({ conversations, tabs })
   useLayoutEffect(() => {
     latest.current = { conversations, tabs }
@@ -139,11 +226,13 @@ export default function App(): React.JSX.Element {
     <>
       <ConversationNavigationContext.Provider value={openConversation}>
         <OpenPlaceProvider tabs={tabs} openConversation={openConversation}>
-          <TabLayout
-            workbench={workbench}
-            newProjectOpen={newProjectOpen}
-            onNewProject={openNewProject}
-          />
+          <ContextSourceProvider tabs={tabs}>
+            <TabLayout
+              workbench={workbench}
+              newProjectOpen={newProjectOpen}
+              onNewProject={openNewProject}
+            />
+          </ContextSourceProvider>
         </OpenPlaceProvider>
       </ConversationNavigationContext.Provider>
       <NewProjectModal

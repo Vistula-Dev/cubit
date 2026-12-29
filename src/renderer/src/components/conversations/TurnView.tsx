@@ -8,6 +8,7 @@ import {
   type ConversationTurn,
   type PermissionDecision
 } from '../../../../shared/conversations'
+import type { ContextChip as ContextChipData } from '../../../../shared/contextChips'
 import { getPlanningMessage } from '../../../../shared/workItems/planning'
 import { getReviewMessage } from '../../../../shared/workItems/review'
 import { splitGitDiffSections, summarizeGitDiff } from '../../utils/diffExpansion'
@@ -19,8 +20,38 @@ import { buttonClass } from '../controlClasses'
 import { DiffCounts } from '../DiffCounts'
 import { usePlaceRequest } from '../navigation/placeContext'
 import { usePlaceTarget } from '../navigation/usePlaceTarget'
+import {
+  ContextChipIcon,
+  ContextChipModal,
+  ContextChipSourceLink
+} from '../richTextEditor/ContextChip'
+import { hasContextSourceLink } from './contextSourceNavigation'
 import { ConversationActivityTimeline, type ActivityOwner } from './ConversationActivityTimeline'
 import { ConversationMethod } from './ConversationMethod'
+import { TurnEnding, TurnEndingLabel } from './TurnEnding'
+
+function SentContextChip({ chip }: { chip: ContextChipData }): React.JSX.Element {
+  const [opened, setOpened] = useState(false)
+  const navigable = hasContextSourceLink(chip)
+  return (
+    <span
+      data-sent-context-chip={chip.id}
+      className="inline-flex max-w-full items-center gap-1 rounded border border-foreground-secondary/30 bg-background-secondary px-2 py-0.5 text-xs text-foreground"
+    >
+      <button
+        type="button"
+        title={chip.source.title}
+        className="inline-flex min-w-0 cursor-pointer items-center gap-1 bg-transparent p-0 text-xs text-foreground hover:underline"
+        onClick={() => setOpened(true)}
+      >
+        <ContextChipIcon kind={chip.kind} />
+        <span className="truncate">{chip.label}</span>
+      </button>
+      {navigable && <ContextChipSourceLink chip={chip} compact />}
+      <ContextChipModal chip={chip} opened={opened} onClose={() => setOpened(false)} />
+    </span>
+  )
+}
 
 function TurnPrompt({ turn }: { turn: ConversationTurn }): React.JSX.Element {
   if (turn.promptOrigin === 'user')
@@ -180,17 +211,19 @@ function useRequestedActivity({ conversationId, turnId }: ActivityOwner): string
 }
 
 function CompletedTurnActivity({
+  turn,
   activities,
   owner,
   requestedId,
   elapsedLabel,
   onPermission
 }: {
-  owner: ActivityOwner
+  turn: ConversationTurn
+  owner?: ActivityOwner
   requestedId?: string
   activities: ConversationTurn['activities']
   elapsedLabel: string
-  onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
+  onPermission?: (activityId: string, decision: PermissionDecision) => Promise<void>
 }): React.JSX.Element {
   const [expanded, setExpanded] = useState(false)
   const details = useRef<HTMLDetailsElement>(null)
@@ -205,7 +238,9 @@ function CompletedTurnActivity({
       className="my-2 text-sm text-foreground-secondary"
       onToggle={(event) => setExpanded(event.currentTarget.open)}
     >
-      <summary className="cursor-pointer">Worked for {elapsedLabel}</summary>
+      <summary className="cursor-pointer">
+        <TurnEndingLabel turn={turn} elapsedLabel={elapsedLabel} />
+      </summary>
       {expanded &&
         (activities.length > 0 ? (
           <ConversationActivityTimeline
@@ -225,13 +260,15 @@ function TurnActivity({
   conversationId,
   active,
   startedAt,
-  onPermission
+  onPermission,
+  readOnly = false
 }: {
   turn: ConversationTurn
   conversationId: string
   active: boolean
   startedAt: string
-  onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
+  onPermission?: (activityId: string, decision: PermissionDecision) => Promise<void>
+  readOnly?: boolean
 }): React.JSX.Element {
   const activities = turn.activities
     .filter(({ type }) => type !== 'reasoning')
@@ -249,18 +286,19 @@ function TurnActivity({
   const section = usePlaceTarget<HTMLDivElement>({
     kind: 'activity',
     ...owner,
-    activityId: hiddenId ?? ''
+    activityId: readOnly ? '' : (hiddenId ?? '')
   })
   if (!active) {
     const { label } = formatElapsed(startedAt, Date.parse(turn.updatedAt))
     return (
       <div ref={section}>
         <CompletedTurnActivity
+          turn={turn}
           activities={shown}
-          owner={owner}
-          requestedId={requestedId}
+          owner={readOnly ? undefined : owner}
+          requestedId={readOnly ? undefined : requestedId}
           elapsedLabel={label}
-          onPermission={onPermission}
+          onPermission={readOnly ? undefined : onPermission}
         />
       </div>
     )
@@ -294,8 +332,10 @@ function TurnAssistantContent({
   active: boolean
   turn: ConversationTurn
 }): React.JSX.Element | null {
-  if (!assistantText)
-    return active ? null : <Text>{turn.status === 'failed' ? 'Turn failed.' : 'No response.'}</Text>
+  if (!assistantText) {
+    if (turn.status === 'failed') return <Text>Turn failed.</Text>
+    return turn.status === 'completed' ? <Text>No response.</Text> : null
+  }
   return active ? (
     <StreamingMarkdown content={assistantText} citations={turn.citations} />
   ) : (
@@ -335,6 +375,7 @@ function TurnResponse({
   return (
     <>
       <TurnAssistantContent active={active} assistantText={assistantText} turn={turn} />
+      {!active && <TurnEnding turn={turn} />}
       {!active && turn.diff && <TurnDiff diff={turn.diff} onOpen={onOpenDiff} />}
       {turn.error && <Text role="alert">{turn.error}</Text>}
       {!active && assistantText && (
@@ -355,10 +396,12 @@ function TurnResponse({
 function useMessageTarget(
   conversationId: string,
   turn: ConversationTurn,
-  role: 'user' | 'assistant'
+  role: 'user' | 'assistant',
+  enabled = true
 ): RefObject<HTMLDivElement | null> {
   const place = usePlaceRequest(
     (place) =>
+      enabled &&
       place.kind === 'message' &&
       place.conversationId === conversationId &&
       place.turnId === turn.id &&
@@ -368,7 +411,7 @@ function useMessageTarget(
     kind: 'message',
     conversationId,
     turnId: turn.id,
-    messageId: place?.kind === 'message' ? place.messageId : ''
+    messageId: enabled && place?.kind === 'message' ? place.messageId : ''
   })
 }
 
@@ -383,10 +426,11 @@ export const TurnView = memo(function TurnView({
   hasWorkItem,
   conversationId,
   streamRevision,
-  onSaveFinding
+  onSaveFinding,
+  readOnly = false
 }: {
   onSaveFinding?: (turn: ConversationTurn) => void
-  onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
+  onPermission?: (activityId: string, decision: PermissionDecision) => Promise<void>
   onOpenDiff: (diff: string, file?: string) => void
   /** Missing until the attachments are saved with the Turn. */
   onOpenAttachment?: (turnId: string, index: number, name: string) => void
@@ -397,10 +441,13 @@ export const TurnView = memo(function TurnView({
   streamRevision: number
   purpose?: Conversation['purpose']
   hasWorkItem: boolean
+  readOnly?: boolean
 }): React.JSX.Element {
   const active = isConversationTurnActive(turn)
-  const prompt = useMessageTarget(conversationId, turn, 'user')
-  const response = useMessageTarget(conversationId, turn, 'assistant')
+  const prompt = useMessageTarget(conversationId, turn, 'user', !readOnly)
+  const response = useMessageTarget(conversationId, turn, 'assistant', !readOnly)
+  const userMessage = turn.messages.find(({ role }) => role === 'user')
+  const contextChips = userMessage?.context ?? []
   const startedAt = (turn.status === 'starting' && sentAt) || turn.createdAt
   return (
     <Stack gap="md">
@@ -408,6 +455,13 @@ export const TurnView = memo(function TurnView({
         <div ref={prompt} className="rounded-xl surface-secondary px-4 py-3 text-left">
           <TurnPrompt turn={turn} />
         </div>
+        {contextChips.length > 0 && (
+          <Group gap="xs" justify="flex-end" mt="xs">
+            {contextChips.map((chip) => (
+              <SentContextChip key={chip.id} chip={chip} />
+            ))}
+          </Group>
+        )}
         {turn.attachmentNames.length > 0 && (
           <Group gap="xs" justify="flex-end" mt="xs">
             {turn.attachmentNames.map((name, index) => (
@@ -441,17 +495,18 @@ export const TurnView = memo(function TurnView({
         <TurnActivity
           active={active}
           startedAt={startedAt}
-          onPermission={onPermission}
+          onPermission={readOnly ? undefined : onPermission}
+          readOnly={readOnly}
           turn={turn}
           conversationId={conversationId}
         />
         <TurnResponse
-          onSaveFinding={onSaveFinding}
+          onSaveFinding={readOnly ? undefined : onSaveFinding}
           turn={turn}
           purpose={purpose}
           hasWorkItem={hasWorkItem}
           conversationId={conversationId}
-          streamRevision={streamRevision}
+          streamRevision={readOnly ? 0 : streamRevision}
           onOpenDiff={onOpenDiff}
         />
       </div>

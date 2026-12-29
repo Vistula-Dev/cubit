@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { promptTasks } from '../../src/main/conversations/prompts/promptTasks.ts'
 import { reviewConversationInstructions } from '../../src/main/conversations/prompts/reviewConversationPrompt.ts'
@@ -53,10 +53,13 @@ function skillReference(name: string): string {
 
 /** A Turn that starts with a skill must name each skill natively and in its text. */
 function acceptTurn({ prompt, params }: FakeTurn): void {
+  writeFileSync(join(home, 'last-turn-input.json'), JSON.stringify(params.input))
   const slowStart = /^SLOW_START (\d+)/.exec(prompt)
   // Blocking keeps the client waiting for the answer to its request.
   if (slowStart) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(slowStart[1]))
-  if (prompt === 'FAIL_START' || prompt.endsWith('THEN_FAIL')) throw new FakeRefusal('Turn refused')
+  const firstLine = prompt.split('\n', 1)[0]
+  if (prompt === 'FAIL_START' || prompt.endsWith('THEN_FAIL') || firstLine.endsWith('THEN_FAIL'))
+    throw new FakeRefusal('Turn refused')
   if (!prompt.startsWith('$review')) return
   const names = prompt.includes('$docs') ? ['review', 'docs'] : ['review']
   const [review, ...others] = names.map(skillReference)
@@ -118,6 +121,15 @@ let workspace = ''
 let reviewing = false
 const running = new Map<string, { turn: FakeTurn; timers: NodeJS.Timeout[] }>()
 
+function reviewChangesEvidence(
+  prompt: string
+): { review: Array<{ messages: Array<{ content: string }> }> } | null {
+  if (!prompt.startsWith(promptTasks.reviewChanges)) return null
+  const match = prompt.match(/full review context at (".*?")/)
+  if (!match) return null
+  return JSON.parse(readFileSync(JSON.parse(match[1]) as string, 'utf8'))
+}
+
 function reply(prompt: string): string {
   if (prompt === 'WEB_CITATIONS') return citationAnswer
   // The fence stays open, as it does while a code block is still streaming.
@@ -127,6 +139,8 @@ function reply(prompt: string): string {
   if (prompt.startsWith(promptTasks.commitMessage)) return 'Implement the scoped change'
   const generated = ideaReply(prompt)
   if (generated) return generated
+  if (prompt.startsWith(promptTasks.reviewChanges))
+    return 'Drafted from review findings: fix the timezone conversion.'
   if (prompt.startsWith('Generate concise pull-request summaries'))
     return JSON.stringify({ implementation: 'Adds the example.', review: 'No Review ran.' })
   if (!reviewing) return 'Retained response'
@@ -136,7 +150,16 @@ function reply(prompt: string): string {
 
 /** When the answer and the end of a Turn arrive, in milliseconds after it starts. */
 function timing(prompt: string): { answer: number; end: number } {
+  if (prompt.startsWith(promptTasks.commitMessage) && existsSync(join(home, 'slow-commit-message')))
+    return { answer: 2000, end: 2500 }
   if (prompt.includes('MENU_WAIT')) return { answer: 500, end: 60_000 }
+  const reviewDraft = reviewChangesEvidence(prompt)
+  if (
+    reviewDraft?.review.some(({ messages }) =>
+      messages.some((message) => message.content.includes('SLOW_CHANGE_DRAFT'))
+    )
+  )
+    return { answer: 15_000, end: 60_000 }
   if (prompt.startsWith(promptTasks.implementation)) return { answer: 1000, end: 2000 }
   const slowDraft = evidenceFor(promptTasks.specification, prompt)?.title === 'Discussed color'
   return slowDraft ? { answer: 2500, end: 2700 } : { answer: 500, end: 700 }
@@ -163,6 +186,8 @@ function implement(turn: FakeTurn): NodeJS.Timeout {
 
 function runTurn(turn: FakeTurn): void {
   const { prompt } = turn
+  if (prompt.startsWith(promptTasks.commitMessage) && existsSync(join(home, 'slow-commit-message')))
+    writeFileSync(join(home, 'commit-message-started'), '')
   if (prompt === 'STREAM_PROBE') {
     const timers = [
       setTimeout(() => turn.delta('**First**'), 100),
@@ -173,6 +198,11 @@ function runTurn(turn: FakeTurn): void {
       }, 2000)
     ]
     running.set(turn.id, { turn, timers })
+    return
+  }
+  if (prompt === 'CHANGE_AND_WAIT') {
+    writeFileSync(join(workspace, 'partial.txt'), 'partial')
+    running.set(turn.id, { turn, timers: [setTimeout(() => turn.delta('Partial answer'), 100)] })
     return
   }
   if (prompt === 'PERMISSION_STREAM') {

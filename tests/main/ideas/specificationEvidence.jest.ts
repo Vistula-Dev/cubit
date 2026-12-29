@@ -163,7 +163,12 @@ const stagedDraft = {
   nonGoals: '',
   sources: ['S1'],
   requirements: [
-    { existingId: null, text: 'Requirement', acceptanceCriteria: ['Criterion'], sources: ['S1'] }
+    {
+      existingId: null,
+      text: 'Requirement',
+      acceptanceCriteria: [{ existingId: null, text: 'Criterion', sources: ['S1'] }],
+      sources: ['S1']
+    }
   ]
 }
 
@@ -312,10 +317,17 @@ test('does not treat an output-token limit as an input overflow', async () => {
   expect(prompts).toHaveLength(1)
 })
 
-test('keeps the current specification and every requirement ID when redrafting in stages', async () => {
-  const requirements = Array.from({ length: 30 }, (_, index) => ({
+test('keeps the current specification and every requirement and criterion ID when redrafting in stages', async () => {
+  const requirements = Array.from({ length: 20 }, (_, index) => ({
     id: randomUUID(),
-    text: `Requirement ${index}`
+    number: index + 1,
+    text: `Requirement ${index}`,
+    acceptanceCriteria: [
+      { id: randomUUID(), number: index + 1, text: `Criterion ${index}`, sources: [] }
+    ],
+    sources: [],
+    decisionIds: [],
+    questionIds: []
   }))
   const input = longDiscussion(1, 10_000)
   const idea = {
@@ -339,7 +351,10 @@ test('keeps the current specification and every requirement ID when redrafting i
   })
   await generateSpecification({ ...input, idea, contextTokens: 16_000, connect })
   expect(prompts.at(-1)).toContain('Existing constraint')
-  for (const { id } of requirements) expect(prompts.at(-1)).toContain(id)
+  for (const requirement of requirements) {
+    expect(prompts.at(-1)).toContain(requirement.id)
+    expect(prompts.at(-1)).toContain(requirement.acceptanceCriteria[0].id)
+  }
 })
 
 test('asks again after invalid citations on the direct drafting path', async () => {
@@ -349,7 +364,13 @@ test('asks again after invalid citations on the direct drafting path', async () 
   const draft = (cited: typeof source): unknown => ({
     ...stagedDraft,
     sources: [cited],
-    requirements: [{ ...stagedDraft.requirements[0], sources: [cited] }]
+    requirements: [
+      {
+        ...stagedDraft.requirements[0],
+        acceptanceCriteria: [{ existingId: null, text: 'Criterion', sources: [cited] }],
+        sources: [cited]
+      }
+    ]
   })
   const replies = [draft({ ...source, messageId: randomUUID() }), draft(source)]
   const { connect, prompts } = startIdeaRuntime(() => replies.shift())

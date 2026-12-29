@@ -1,6 +1,10 @@
-import { matchSearchContent } from '../../shared/search.ts'
+import { matchSearchContent, type SearchFragment } from '../../shared/search.ts'
+import { renderContextChips } from '../../shared/contextChips.ts'
 import { summarizeConversation, type ConversationSummary } from '../../shared/conversations.ts'
 import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
+import type { ActiveWork, ActiveWorkActivity } from '../../shared/activeWork.ts'
+import type { ProviderId } from '../../shared/providers.ts'
+import type { RunWork } from '../AgentRunSlot.ts'
 import { UserFacingError, reportUnexpectedError, userMessage } from '../UserFacingError.ts'
 import { executionInputContext } from '../../shared/ideas/executionInput.ts'
 import { randomUUID } from 'node:crypto'
@@ -14,11 +18,14 @@ import {
   isConversationTurnActive,
   type ConversationActivity,
   type Conversation,
+  type ConversationEarlierAttemptRecord,
   type ConversationRecord,
+  type ConversationTurn,
   type ConversationTurnRecord,
   type ConversationPermission,
   type ConversationStreamEvent,
-  type PermissionDecision
+  type PermissionDecision,
+  type TurnEnd
 } from '../../shared/conversations.ts'
 import { runtimeMessageSchema, type FinishedTurnStatus } from '../providers/runtimeMessages.ts'
 import type {
@@ -85,10 +92,37 @@ const agentOutputSchema = z.union([
   })
 ])
 
+type HistoryReplayReason = 'lostSession' | 'rewound'
+
+export type ConversationRewindMode = 'native' | 'newSession' | 'noop'
+
+export type ConversationRewindCheck =
+  | {
+      ok: true
+      mode: ConversationRewindMode
+      movedTurnCount: number
+    }
+  | {
+      ok: false
+      reason: string
+    }
+
+export interface ConversationRewindOptions {
+  /** Whether another operation is already changing this Conversation. */
+  changing?: boolean
+  /** Live runtime process, when checking or using a verified native thread rewind. */
+  process?: AgentRuntimeProcess
+}
+
+export interface ConversationSearchMatch {
+  snippet?: SearchFragment[]
+  earlierAttempt?: boolean
+}
+
 interface OpenThread {
   connection: RuntimeConnection
   threadId: string
-  restored: boolean
+  replay: HistoryReplayReason | null
   existing: boolean
   context: ThreadContext
   waited: boolean
@@ -137,6 +171,7 @@ export class RuntimeConversation {
   private unsubscribe?: () => void
   private compactionWatcher?: BackgroundCompactionWatcher
   private sending = false
+  private rewinding = false
   private changeQueue: Promise<void> = Promise.resolve()
   private checkpointTimer?: ReturnType<typeof setTimeout>
   private pendingChange?: { kind: Change; done: Promise<void> }
@@ -164,6 +199,7 @@ export class RuntimeConversation {
       title: 'New Conversation',
       titleIsCustom: false,
       turns: [],
+      earlierAttempts: [],
       selectedTurnId: null,
       status: 'idle',
       error: null,
@@ -200,6 +236,50 @@ export class RuntimeConversation {
     return this.turn?.lastFailureKind ?? null
   }
 
+  /** Whether this Conversation has run a Turn in the current process rather than only being loaded from disk. */
+  get ranInCurrentProcess(): boolean {
+    return this.turn !== undefined
+  }
+
+  /** Whether in-memory Allow for Run approvals from this process currently apply to `runId`. */
+  hasRunApprovalsFor(runId: string): boolean {
+    return this.permissionRunId === runId && this.runPermissions.size > 0
+  }
+
+  /** An activity that belongs to this Conversation, as the list of active work shows it. */
+  work(
+    activity: ActiveWorkActivity,
+    providerId: ProviderId | null = this.record.target?.providerId ?? null
+  ): RunWork {
+    return {
+      activity,
+      waiting: this.active && !!this.turn?.pendingPermissions.size,
+      projectId: this.projectId,
+      workItemId: this.record.workItemId,
+      ideaId: this.record.sourceIdeaId ?? null,
+      conversationId: this.id,
+      providerId,
+      sessionId: null
+    }
+  }
+
+  /** The active Turn as active work, unless it belongs to a Run, which is listed by its place. */
+  ordinaryTurnWork(): ActiveWork | null {
+    const turn = this.record.turns.at(-1)
+    if (!turn || !this.active || turn.runId) return null
+    const activity = this.record.sourceIdeaId
+      ? 'generating'
+      : this.record.purpose === 'planning'
+        ? 'planning'
+        : 'answering'
+    return {
+      ...this.work(activity),
+      id: turn.id,
+      usesRunPlace: false,
+      startedAt: turn.createdAt
+    }
+  }
+
   whenFinished(): Promise<void> {
     return this.turn?.finished.promise ?? Promise.resolve()
   }
@@ -207,6 +287,8 @@ export class RuntimeConversation {
   async setTurnDiff(turnId: string, diff: string): Promise<void> {
     const turn = this.record.turns.find(({ id }) => id === turnId)
     if (!turn || isConversationTurnActive(turn)) return
+    // Only a Turn that did not finish says that no files changed.
+    if (!diff && turn.status === 'completed') return
     turn.diff = diff
     this.record.updatedAt = new Date().toISOString()
     await this.changed()
@@ -243,13 +325,19 @@ export class RuntimeConversation {
     }
     return pending
   }
-  search(query: string, fuzzy: boolean): ReturnType<typeof matchSearchContent> {
-    return matchSearchContent(
+  search(query: string, fuzzy: boolean): ConversationSearchMatch | null {
+    const activeMatch = matchSearchContent(
       this.record.title,
       this.record.turns.flatMap((turn) => turn.messages.map((message) => message.content)),
       query,
       fuzzy
     )
+    if (activeMatch) return activeMatch
+    const earlierMessages = this.record.earlierAttempts.flatMap((attempt) =>
+      attempt.turns.flatMap((turn) => turn.messages.map((message) => message.content))
+    )
+    const earlierMatch = matchSearchContent('', earlierMessages, query, fuzzy)
+    return earlierMatch ? { ...earlierMatch, earlierAttempt: true } : null
   }
   projection(): Conversation {
     // A snapshot must never include text that a later revision will append again.
@@ -257,21 +345,136 @@ export class RuntimeConversation {
     return {
       ...this.record,
       streamRevision: this.streamRevision,
-      turns: this.record.turns.map((turn) => ({
-        ...turn,
-        messages: turn.messages.map((message) => ({ ...message })),
-        activities: turn.activities.map((activity) => ({ ...activity })),
-        prompt: turn.messages.find(({ role }) => role === 'user')?.content ?? '',
-        assistantText: turn.messages
-          .filter(({ role }) => role === 'assistant')
-          .map(({ content }) => content)
-          .join('')
+      turns: this.record.turns.map(projectTurn),
+      earlierAttempts: this.record.earlierAttempts.map((attempt) => ({
+        ...attempt,
+        turns: attempt.turns.map(projectTurn)
       }))
     }
   }
 
-  async send(request: TurnRequest): Promise<void> {
+  /** Checks whether rewinding to `turnId` is allowed and which provider session strategy applies. */
+  canRewind(turnId: string, options: ConversationRewindOptions = {}): ConversationRewindCheck {
     if (this.active || this.sending)
+      return { ok: false, reason: 'Cannot rewind while a Conversation Turn is active.' }
+    if (this.rewinding || options.changing)
+      return { ok: false, reason: 'Cannot rewind while the Conversation is changing.' }
+    const index = this.record.turns.findIndex(({ id }) => id === turnId)
+    if (index === -1) return { ok: false, reason: 'Turn was not found in the active Conversation.' }
+    const movedTurnCount = this.record.turns.length - index - 1
+    if (movedTurnCount === 0) return { ok: true, mode: 'noop', movedTurnCount: 0 }
+    const canUseNative = Boolean(
+      options.process?.running &&
+      typeof options.process.rewindThread === 'function' &&
+      this.record.provider.threadId &&
+      !this.record.provider.replayHistory
+    )
+    return {
+      ok: true,
+      mode: canUseNative ? 'native' : 'newSession',
+      movedTurnCount
+    }
+  }
+
+  /** Moves all active Turns after `turnId` into a new earlier attempt. */
+  async rewind(
+    turnId: string,
+    options: ConversationRewindOptions = {}
+  ): Promise<ConversationEarlierAttemptRecord | null> {
+    const check = this.canRewind(turnId, options)
+    if (!check.ok) throw new UserFacingError(check.reason)
+    if (check.mode === 'noop') return null
+    this.rewinding = true
+    try {
+      const index = this.record.turns.findIndex(({ id }) => id === turnId)
+      const keepTurnCount = index + 1
+      if (check.mode === 'native') {
+        await options.process!.rewindThread!({
+          threadId: this.record.provider.threadId!,
+          keepTurnCount
+        })
+      }
+      const now = new Date().toISOString()
+      const attempt: ConversationEarlierAttemptRecord = {
+        id: randomUUID(),
+        createdAt: now,
+        afterTurnId: turnId,
+        turns: this.record.turns.slice(keepTurnCount)
+      }
+      this.record.turns = this.record.turns.slice(0, keepTurnCount)
+      this.record.earlierAttempts.push(attempt)
+      this.applyActiveTurnState(now, check.mode === 'native')
+      await this.changed()
+      return attempt
+    } finally {
+      this.rewinding = false
+    }
+  }
+
+  /** Checks whether restoring an earlier attempt is allowed and which session strategy applies. */
+  canRestoreAttempt(
+    attemptId: string,
+    options: ConversationRewindOptions = {}
+  ): ConversationRewindCheck {
+    if (this.active || this.sending)
+      return { ok: false, reason: 'Cannot restore an earlier attempt while a Turn is active.' }
+    if (this.rewinding || options.changing)
+      return {
+        ok: false,
+        reason: 'Cannot restore an earlier attempt while the Conversation is changing.'
+      }
+    const resolved = this.resolveAttemptRestore(attemptId)
+    if (!resolved) return { ok: false, reason: 'Earlier attempt was not found.' }
+    const movedTurnCount =
+      resolved.activeReplaced.length +
+      resolved.intermediateReplaced.reduce((sum, entry) => sum + entry.turns.length, 0)
+    return { ok: true, mode: 'newSession', movedTurnCount }
+  }
+
+  /** Makes an earlier attempt active again and preserves any replaced Turns as new attempts. */
+  async restoreAttempt(
+    attemptId: string,
+    options: ConversationRewindOptions = {}
+  ): Promise<ConversationEarlierAttemptRecord[]> {
+    const check = this.canRestoreAttempt(attemptId, options)
+    if (!check.ok) throw new UserFacingError(check.reason)
+    this.rewinding = true
+    try {
+      const resolved = this.resolveAttemptRestore(attemptId)
+      if (!resolved) throw new UserFacingError('Earlier attempt was not found.')
+      const now = new Date().toISOString()
+      const created: ConversationEarlierAttemptRecord[] = []
+      if (resolved.activeReplaced.length > 0) {
+        created.push({
+          id: randomUUID(),
+          createdAt: now,
+          afterTurnId: resolved.activeCutAfterTurnId,
+          turns: resolved.activeReplaced
+        })
+      }
+      for (const replaced of resolved.intermediateReplaced) {
+        created.push({
+          id: randomUUID(),
+          createdAt: now,
+          afterTurnId: replaced.afterTurnId,
+          turns: replaced.turns
+        })
+      }
+      this.record.turns = [...resolved.activePrefix, ...resolved.restoredTurns]
+      this.record.earlierAttempts = [
+        ...this.record.earlierAttempts.filter(({ id }) => !resolved.consumedIds.has(id)),
+        ...created
+      ]
+      this.applyActiveTurnState(now, false)
+      await this.changed()
+      return created
+    } finally {
+      this.rewinding = false
+    }
+  }
+
+  async send(request: TurnRequest): Promise<void> {
+    if (this.active || this.sending || this.rewinding)
       throw new UserFacingError('A Conversation Turn is already active.')
     this.sending = true
     try {
@@ -310,28 +513,38 @@ export class RuntimeConversation {
   async rename(title: string): Promise<void> {
     this.record.title = title
     this.record.titleIsCustom = true
-    this.touch()
+    this.touchRecord()
     await this.changed()
   }
 
   async selectTarget(target: ConversationModelTarget): Promise<void> {
-    if (this.active || this.sending)
+    if (this.active || this.sending || this.rewinding)
       throw new UserFacingError('Model Target cannot change during an active Turn.')
     if (this.record.target?.providerId !== target.providerId) {
-      this.record.provider = { threadId: null, turnId: null }
+      this.record.provider = {
+        threadId: null,
+        turnId: null,
+        ...(this.record.provider.replayHistory ? { replayHistory: true } : {})
+      }
       this.clearWatcher(true)
     } else if (!sameModelTarget(this.record.target, target)) {
       this.coordinator.invalidatePrepared()
     }
     this.record.target = target
-    this.touch()
+    this.touchRecord()
     await this.changed()
   }
 
-  async stop(error?: unknown): Promise<void> {
+  /** Names what ends the active Turn, before the provider that runs it is stopped. */
+  expectEnd(endedBy: TurnEnd): void {
+    if (this.turn && this.active) this.turn.stop ??= { endedBy }
+  }
+
+  /** Stops the active Turn. With an error the Turn has failed. */
+  async stop(endedBy?: TurnEnd, error?: unknown): Promise<void> {
     const turn = this.turn
     if (!turn || !this.active) return
-    turn.stop = { error }
+    turn.stop = { endedBy: turn.stop?.endedBy ?? endedBy, error }
     turn.startup?.abort()
     turn.recoveryController?.abort()
     try {
@@ -403,7 +616,7 @@ export class RuntimeConversation {
     this.coordinator.processStopped()
     if (!this.active) return Promise.resolve()
     if (this.turn) {
-      this.turn.stop ??= { error: undefined }
+      this.turn.stop ??= {}
       this.turn.startup?.abort()
       this.turn.recoveryController?.abort()
     }
@@ -450,6 +663,7 @@ export class RuntimeConversation {
     this.record.provider.turnId = null
     if (request.newAttempt || (run && this.record.turns.at(-2)?.runId !== run.id)) {
       this.record.provider.threadId = null
+      delete this.record.provider.replayHistory
       this.clearWatcher(true)
     }
     if (this.permissionRunId !== run?.id) this.runPermissions.clear()
@@ -499,14 +713,16 @@ export class RuntimeConversation {
     target: ConversationModelTarget | null,
     signal: AbortSignal
   ): Promise<OpenThread> {
-    let restored = false
+    const needsRewindReplay = Boolean(this.record.provider.replayHistory)
+    let replay: HistoryReplayReason | null =
+      needsRewindReplay && this.record.turns.length > 1 ? 'rewound' : null
     for (let attempt = 0; ; attempt++) {
       try {
         this.checkActive(turn, signal)
         const connection = await request.connect(request.run?.target ?? this.record.target, signal)
         this.checkActive(turn, signal)
         this.attachProcess(connection.process)
-        const prevId = this.record.provider.threadId
+        const prevId = needsRewindReplay ? null : this.record.provider.threadId
         let waited = false
         const waitNative = async (id: string): Promise<void> => {
           if (!this.coordinator.isNativeCompacting(id)) return
@@ -545,7 +761,7 @@ export class RuntimeConversation {
         this.record.provider.threadId = thread.id
         await this.changed()
         await waitNative(thread.id)
-        const same = !restored && !changed && prevId !== null
+        const same = replay === null && !changed && prevId !== null
         const context =
           preCtx &&
           same &&
@@ -556,7 +772,7 @@ export class RuntimeConversation {
         return {
           connection,
           threadId: thread.id,
-          restored,
+          replay,
           existing: same && (this.record.turns.length > 1 || context.used.status === 'measured'),
           context,
           waited,
@@ -575,7 +791,7 @@ export class RuntimeConversation {
         if (this.record.provider.threadId) {
           this.record.provider.threadId = null
           this.coordinator.resetSession()
-          restored = true
+          replay ??= 'lostSession'
         }
       }
     }
@@ -589,9 +805,15 @@ export class RuntimeConversation {
     attachments: { inputs: RuntimeInput[]; paths: string[] },
     signal: AbortSignal
   ): Promise<void> {
-    const { connection, threadId, restored, existing } = opened
-    const current = request.prompt + executionInputContext(turn.record.executionInput)
-    const prompt = restored ? promptWithHistory(this.record.turns.slice(0, -1), current) : current
+    const { connection, threadId, replay, existing } = opened
+    const quotedContext = renderContextChips(request.context ?? [])
+    const current =
+      request.prompt +
+      (quotedContext ? `\n\n${quotedContext}` : '') +
+      executionInputContext(turn.record.executionInput)
+    const priorTurns = this.record.turns.slice(0, -1)
+    const prompt =
+      replay && priorTurns.length > 0 ? promptWithHistory(priorTurns, current, replay) : current
     const skills = request.method ? requestedSkills(request.method) : (request.skills ?? [])
     const listing = attachments.paths.length
       ? `\n\nAttached files:\n${attachments.paths.join('\n')}`
@@ -648,6 +870,7 @@ export class RuntimeConversation {
 
     const started = await this.dispatchStartTurn(turn, state, signal)
     this.record.provider.turnId = started.id
+    delete this.record.provider.replayHistory
     if (turn.record.method) turn.record.method.dispatched = skills.map(({ id }) => id)
     if (started.status === 'inProgress' && turn.record.status === 'starting') {
       turn.record.status = 'active'
@@ -1029,7 +1252,8 @@ export class RuntimeConversation {
     { status, error }: Pick<StartedTurn, 'status' | 'error'>
   ): void {
     if (status === 'inProgress') return
-    if (turn.stop?.error !== undefined) {
+    // A provider that is stopped can report the end of its Turn as a failure.
+    if (turn.stop?.error !== undefined || (status === 'failed' && turn.stop?.endedBy)) {
       void this.finishStop(turn).catch(reportUnexpectedError)
       return
     }
@@ -1102,7 +1326,7 @@ export class RuntimeConversation {
     const firstMessage = !turn.hasAssistantMessage
     const update = turn.writeAssistantText(itemId, text, append)
     if (!update) {
-      void this.stop('Assistant output exceeded the maximum length.').catch(() => {})
+      void this.stop(undefined, 'Assistant output exceeded the maximum length.').catch(() => {})
       return
     }
     // Announce the first assistant message so a mounted Turn can show the stream.
@@ -1153,6 +1377,7 @@ export class RuntimeConversation {
       this.closePendingActivity(turn, reported)
       const previousProcess = this.process
       const threadId = this.record.provider.threadId
+      const couldWrite = turn.permission !== 'restricted' && !!turn.dispatchState
       this.unsubscribe?.()
       this.unsubscribe = undefined
       this.process = undefined
@@ -1172,6 +1397,10 @@ export class RuntimeConversation {
       }
       turn.record.status = status
       turn.record.error = error
+      if (status !== 'completed') {
+        turn.record.endedBy = turn.stop?.endedBy
+        if (!couldWrite) turn.record.diff = ''
+      }
       this.record.status = status
       this.record.error = error
       if (turn.attachmentDirectory)
@@ -1205,7 +1434,7 @@ export class RuntimeConversation {
   }
 
   private stopOnSaveError(error: unknown): void {
-    if (this.active) void this.stop(error).catch(() => {})
+    if (this.active) void this.stop(undefined, error).catch(() => {})
   }
 
   /** Keep at most one waiting write behind the one in progress. Snapshot only when it runs. */
@@ -1252,10 +1481,104 @@ export class RuntimeConversation {
     this.checkpointTimer.unref()
   }
 
-  private touch(at = new Date().toISOString()): void {
+  /** Notes a change of the Conversation that does not belong to its latest Turn. */
+  private touchRecord(at = new Date().toISOString()): void {
     this.record.updatedAt = at
+  }
+
+  private touch(at = new Date().toISOString()): void {
+    this.touchRecord(at)
     const turn = this.record.turns.at(-1)
     if (turn) turn.updatedAt = at
+  }
+
+  private applyActiveTurnState(now: string, keepSession: boolean): void {
+    const latest = this.record.turns.at(-1)
+    this.record.selectedTurnId = latest?.id ?? null
+    this.record.status = latest ? latest.status : 'idle'
+    this.record.error = latest ? latest.error : null
+    if (!this.record.titleIsCustom) {
+      const firstPrompt = this.record.turns[0]?.messages.find(
+        ({ role }) => role === 'user'
+      )?.content
+      this.record.title = firstPrompt
+        ? conversationTitleFromPrompt(firstPrompt)
+        : 'New Conversation'
+    }
+    this.turn = undefined
+    const latestRunId = latest?.runId ?? undefined
+    if (this.permissionRunId !== latestRunId) {
+      this.runPermissions.clear()
+      this.permissionRunId = latestRunId
+    }
+    if (keepSession) {
+      this.record.provider = {
+        threadId: this.record.provider.threadId,
+        turnId: null
+      }
+      this.coordinator.invalidatePrepared()
+    } else {
+      this.clearWatcher(true)
+      this.record.provider = {
+        threadId: null,
+        turnId: null,
+        ...(this.record.turns.length > 0 ? { replayHistory: true } : {})
+      }
+    }
+    this.record.updatedAt = now
+  }
+
+  private resolveAttemptRestore(attemptId: string): {
+    activePrefix: ConversationTurnRecord[]
+    activeReplaced: ConversationTurnRecord[]
+    activeCutAfterTurnId: string | null
+    consumedIds: Set<string>
+    intermediateReplaced: Array<{ afterTurnId: string; turns: ConversationTurnRecord[] }>
+    restoredTurns: ConversationTurnRecord[]
+  } | null {
+    const initial = this.record.earlierAttempts.find(({ id }) => id === attemptId)
+    if (!initial) return null
+    let current: ConversationEarlierAttemptRecord = initial
+    const consumedIds = new Set<string>([current.id])
+    const segments: ConversationTurnRecord[][] = [current.turns]
+    const intermediateReplaced: Array<{ afterTurnId: string; turns: ConversationTurnRecord[] }> = []
+
+    for (;;) {
+      const anchor: string | null = current.afterTurnId
+      if (anchor === null) {
+        return {
+          activePrefix: [],
+          activeReplaced: this.record.turns.slice(),
+          activeCutAfterTurnId: null,
+          consumedIds,
+          intermediateReplaced,
+          restoredTurns: segments.flat()
+        }
+      }
+      const activeIndex = this.record.turns.findIndex(({ id }) => id === anchor)
+      if (activeIndex !== -1) {
+        return {
+          activePrefix: this.record.turns.slice(0, activeIndex + 1),
+          activeReplaced: this.record.turns.slice(activeIndex + 1),
+          activeCutAfterTurnId: anchor,
+          consumedIds,
+          intermediateReplaced,
+          restoredTurns: segments.flat()
+        }
+      }
+      const parent: ConversationEarlierAttemptRecord | undefined = this.record.earlierAttempts.find(
+        (candidate) =>
+          !consumedIds.has(candidate.id) && candidate.turns.some(({ id }) => id === anchor)
+      )
+      if (!parent) return null
+      const parentIndex = parent.turns.findIndex(({ id }) => id === anchor)
+      consumedIds.add(parent.id)
+      const parentSuffix = parent.turns.slice(parentIndex + 1)
+      if (parentSuffix.length > 0)
+        intermediateReplaced.push({ afterTurnId: anchor, turns: parentSuffix })
+      segments.unshift(parent.turns.slice(0, parentIndex + 1))
+      current = parent
+    }
   }
 
   /** The current Turn if a message with this provider Turn id belongs to it. */
@@ -1313,12 +1636,43 @@ function isAgentOutput(value: unknown): boolean {
   return agentOutputSchema.safeParse(value).success
 }
 
-function promptWithHistory(turns: ConversationTurnRecord[], request: string): string {
+function projectTurn(turn: ConversationTurnRecord): ConversationTurn {
+  return {
+    ...turn,
+    messages: turn.messages.map((message) => ({
+      ...message,
+      ...(message.context ? { context: structuredClone(message.context) } : {})
+    })),
+    activities: turn.activities.map((activity) => ({ ...activity })),
+    prompt: turn.messages.find(({ role }) => role === 'user')?.content ?? '',
+    assistantText: turn.messages
+      .filter(({ role }) => role === 'assistant')
+      .map(({ content }) => content)
+      .join('')
+  }
+}
+
+function promptWithHistory(
+  turns: ConversationTurnRecord[],
+  request: string,
+  reason: HistoryReplayReason
+): string {
   const history = turns
-    .map(({ messages }) => messages.map(({ role, content }) => `${role}: ${content}`).join('\n'))
+    .map(({ messages }) =>
+      messages
+        .map(({ role, content, context }) => {
+          const quotedContext = context?.length ? `\n${renderContextChips(context)}` : ''
+          return `${role}: ${content}${quotedContext}`
+        })
+        .join('\n')
+    )
     .join('\n\n')
     .slice(-100_000)
-  return `The provider session was lost. Continue using this retained conversation history, preserving existing work.\n\n${history}\n\nCurrent request:\n${request}`
+  const intro =
+    reason === 'rewound'
+      ? 'The conversation returned to an earlier Turn. Continue using this retained conversation history.'
+      : 'The provider session was lost. Continue using this retained conversation history, preserving existing work.'
+  return `${intro}\n\n${history}\n\nCurrent request:\n${request}`
 }
 
 /** Whether every action of a command is understood and reads only inside the workspace. */

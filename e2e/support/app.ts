@@ -33,9 +33,11 @@ function launchEnvironment(): Record<string, string> {
 }
 
 export async function launchApp(): Promise<void> {
+  const executablePath = process.env.CUBIT_TEST_EXECUTABLE
   app = await electron.launch({
+    executablePath,
     args: [
-      join(process.cwd(), 'out/main/index.js'),
+      ...(executablePath ? [] : [join(process.cwd(), 'out/main/index.js')]),
       '--disable-gpu',
       `--user-data-dir=${userData}`
     ],

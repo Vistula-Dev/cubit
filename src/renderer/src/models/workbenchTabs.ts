@@ -171,11 +171,14 @@ export function openTab(
   newId: string,
   {
     permanent = false,
-    sourceId
+    sourceId,
+    keep
   }: {
     permanent?: boolean
     /** The tab from which the content was opened, which stays open. */
     sourceId?: string
+    /** Tabs that the content must not replace, even if they are previews. */
+    keep?: ReadonlySet<string>
   } = {}
 ): WorkbenchSession {
   const { layout, groupId } = unlockedGroup(current, newId)
@@ -199,7 +202,9 @@ export function openTab(
       existing.id
     )
   const tab: WorkbenchTab = { id: newId, groupId, content, temporary: !permanent, values: {} }
-  const temporary = session.tabs.findIndex((tab) => tab.temporary && tab.groupId === groupId)
+  const temporary = session.tabs.findIndex(
+    (tab) => tab.temporary && tab.groupId === groupId && !keep?.has(tab.id)
+  )
   const tabs = [...session.tabs]
   if (!permanent && temporary >= 0) tabs.splice(temporary, 1, tab)
   else tabs.push(tab)

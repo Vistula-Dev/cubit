@@ -1,3 +1,4 @@
+import type { WorkItemData } from '../../shared/projects.ts'
 import type { AppServices } from '../AppServices.ts'
 import type { ConnectRuntime } from '../providers/RuntimeConnection.ts'
 import { ConversationSubscriptions } from './ConversationSubscriptions.ts'
@@ -6,8 +7,17 @@ import { runRestrictedPrompt } from './runRestrictedPrompt.ts'
 import { ConversationService } from './ConversationService.ts'
 
 export async function registerConversations(
-  { ipc, persistence, projects, providers, settings, runs }: Omit<AppServices, 'directory'>,
-  onChanged?: () => void
+  {
+    ipc,
+    persistence,
+    projects,
+    providers,
+    settings,
+    runs,
+    activeWork
+  }: Omit<AppServices, 'directory'>,
+  onChanged?: () => void,
+  hasPullRequestConflict?: (item: WorkItemData) => Promise<boolean>
 ): Promise<ConversationService> {
   const subscriptions = new ConversationSubscriptions(ipc)
   const connect: ConnectRuntime = (target, signal) => providers.connectConversation(target, signal)
@@ -42,15 +52,19 @@ export async function registerConversations(
       ),
     claimRun: (runId) => runs.claim(runId),
     releaseRun: (runId) => runs.release(runId),
+    describeRun: (runId, read) => runs.describe(runId, read),
+    activeWorkChanged: () => activeWork.changed(),
     emit: (event) => {
       subscriptions.emit(event)
       onChanged?.()
     },
     emitStream: (event) => subscriptions.stream(event),
     emitSkills: (event) => ipc.broadcast('conversations:skills', event),
-    emitPublicationChanged: () => ipc.broadcast('integrations:github-changed')
+    emitPublicationChanged: () => ipc.broadcast('integrations:github-changed'),
+    hasPullRequestConflict
   })
   await conversations.load()
+  activeWork.addSource(() => conversations.activeWork())
   ipc.handle('conversations:request', (input) => conversations.request(input))
   return conversations
 }

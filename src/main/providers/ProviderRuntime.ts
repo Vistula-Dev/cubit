@@ -14,6 +14,8 @@ export interface ProviderRuntime {
   controller?: AbortController
   /** The check or update in progress. */
   operation?: Promise<void>
+  /** When the CLI update in progress started. */
+  updateStartedAt?: string
 }
 
 export function newProviderRuntime(id: ProviderId): ProviderRuntime {
