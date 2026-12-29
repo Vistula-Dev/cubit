@@ -168,6 +168,7 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
   z
     .object({
       action: z.literal('create'),
+      id: id.optional(),
       title: ideaSchema.shape.title.optional(),
       objective: text,
       projectId: id.optional()
@@ -243,7 +244,9 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
 export type IdeaRequest = z.infer<typeof ideaRequestSchema>
 const ideaReplies = {
   success: {},
-  failure: {},
+  failure: {
+    projectUnavailable: z.literal(true).optional()
+  },
   actions: {
     state: { ideas: z.array(ideaSchema) },
     saveSpecification: { revision: specificationRevisionSchema },

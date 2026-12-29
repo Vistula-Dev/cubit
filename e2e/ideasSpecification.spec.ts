@@ -5,10 +5,10 @@ import { expect } from '@playwright/test'
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
 import {
   createAndOpenProject,
+  createIdea,
   createProject,
   editIdeaSpecification,
-  openIdeaSpecification,
-  openIdeas
+  openIdeaSpecification
 } from './support/steps'
 
 async function specificationMenuAction(name: string): Promise<void> {
@@ -18,11 +18,7 @@ async function specificationMenuAction(name: string): Promise<void> {
 
 test('Idea discussion supplies findings, questions, answers, summaries and research without retyping', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
-  await page.getByRole('button', { name: 'All Ideas', exact: true }).click()
-  await page
-    .getByRole('textbox', { name: 'Objective', exact: true })
-    .fill('Explore task persistence')
-  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await createIdea('Explore task persistence')
   await expect(
     page.getByRole('heading', { name: 'Explore task persistence', exact: true })
   ).toBeVisible()
@@ -85,11 +81,7 @@ test('Idea discussion supplies findings, questions, answers, summaries and resea
 
 test('specification saves require changes and reverting edits restores the unchanged state', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
-  await openIdeas()
-  await page
-    .getByRole('textbox', { name: 'Objective', exact: true })
-    .fill('Avoid duplicate specifications')
-  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await createIdea('Avoid duplicate specifications')
   await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Use indigo')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await openIdeaSpecification()
@@ -144,9 +136,7 @@ test('specification saves require changes and reverting edits restores the uncha
 
 test('an unedited Idea proposal follows new choices in the discussion', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
-  await openIdeas()
-  await page.getByRole('textbox', { name: 'Objective', exact: true }).fill('Choose an action color')
-  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await createIdea('Choose an action color')
   const message = page.getByRole('textbox', { name: 'Message', exact: true })
   await message.fill('Compare possible primary colors')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
@@ -202,10 +192,7 @@ test('an unedited Idea proposal follows new choices in the discussion', async ()
 
 test('Idea specification drafts directly from discussion without manually saving findings', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
-  await openIdeas()
-  await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Discussed color')
-  await page.getByRole('textbox', { name: 'Objective', exact: true }).fill('Choose an action color')
-  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await createIdea('Choose an action color', 'Discussed color')
   await page
     .getByRole('textbox', { name: 'Message', exact: true })
     .fill('Use indigo for primary actions')
@@ -274,12 +261,7 @@ test('Idea specification drafts directly from discussion without manually saving
 test('Idea discovery retains personal history, focused decisions and exact reviewed revisions after restart', async () => {
   test.setTimeout(90_000)
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
-  await page.getByRole('button', { name: 'All Ideas', exact: true }).click()
-  await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Offline discovery')
-  await page
-    .getByRole('textbox', { name: 'Objective', exact: true })
-    .fill('Retain research before choosing a repository')
-  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await createIdea('Retain research before choosing a repository', 'Offline discovery')
   await expect(page.getByRole('heading', { name: 'Offline discovery', exact: true })).toBeVisible()
   const center = page.getByRole('tabpanel', { name: 'Offline discovery', exact: true })
   const right = page.getByRole('complementary', { name: 'Supporting panel', exact: true })

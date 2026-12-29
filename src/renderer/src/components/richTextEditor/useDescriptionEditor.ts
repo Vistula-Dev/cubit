@@ -18,6 +18,8 @@ export interface DescriptionEditorHandle {
 
 export interface DescriptionEditorOptions {
   editorRef?: Ref<DescriptionEditorHandle>
+  autoFocus?: boolean
+  onAutoFocused?: () => void
   description: string
   onDescriptionChange?: (description: string) => void
   onDocumentChange?: (editor: Editor) => void
@@ -49,6 +51,8 @@ export function isEditorBlank(editor: Editor): boolean {
 /** The editor of one description, kept in step with the text its owner holds. */
 export function useDescriptionEditor({
   editorRef,
+  autoFocus = false,
+  onAutoFocused,
   description,
   onDescriptionChange,
   onDocumentChange,
@@ -101,6 +105,16 @@ export function useDescriptionEditor({
   useEffect(() => {
     if (parseMarkdownPaste) void loadMarkdownPaste()
   }, [parseMarkdownPaste])
+
+  useEffect(() => {
+    if (!autoFocus || !editor || editor.isDestroyed) return
+    const frame = requestAnimationFrame(() => {
+      if (editor.isDestroyed) return
+      editor.commands.focus('end')
+      onAutoFocused?.()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [autoFocus, editor, onAutoFocused])
 
   useEffect(() => (editor ? registerRichEditor(editor) : undefined), [editor])
 

@@ -17,7 +17,7 @@ import type {
 } from '../src/shared/conversations'
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
 import { createRepository } from './support/repository'
-import { createAndOpenProject, createProject, createWorkItem, openIdeas } from './support/steps'
+import { createAndOpenProject, createIdea, createProject, createWorkItem } from './support/steps'
 
 async function expectTabIcon(name: string): Promise<void> {
   const tab = page.getByRole('tab', { name, exact: true })
@@ -813,10 +813,7 @@ test('a message that could not be sent returns to the composer before newer text
 })
 
 test('an Idea discussion shows that the agent is starting', async () => {
-  await openIdeas()
-  await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Slow idea')
-  await page.getByRole('textbox', { name: 'Objective', exact: true }).fill('Check slow starts')
-  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await createIdea('Check slow starts', 'Slow idea')
   const message = page.getByRole('textbox', { name: 'Message', exact: true })
   await message.fill('SLOW_START 3000')
   await message.press('Enter')

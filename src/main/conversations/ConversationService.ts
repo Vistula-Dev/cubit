@@ -219,6 +219,11 @@ export class ConversationService {
     this.catalog.refresh(record.id)
   }
 
+  /** Opens a saved record only if it is not already open. */
+  async ensureOpen(record: ConversationRecord): Promise<void> {
+    if (!this.context.sessions.get(record.id)) await this.open(record)
+  }
+
   flushIdle(ids: string[], busyMessage: string): Promise<void> {
     return this.context.sessions.flushIdle(ids, busyMessage)
   }

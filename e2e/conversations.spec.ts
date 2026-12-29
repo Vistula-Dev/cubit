@@ -6,7 +6,12 @@ import { expect } from '@playwright/test'
 import { restoreProjectConversation } from './support/restoreProjectConversation'
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
 import { openPlace } from './support/openPlace'
-import { createAndOpenProject, createProject, openIdeas, openProjectSection } from './support/steps'
+import {
+  createAndOpenProject,
+  createIdea,
+  createProject,
+  openProjectSection
+} from './support/steps'
 
 test('Codex search citations resolve, persist, and recover from retained thread history', async () => {
   const iconRequests: string[] = []
@@ -19,10 +24,7 @@ test('Codex search citations resolve, persist, and recover from retained thread 
   const origin = `http://127.0.0.1:${(iconServer.address() as { port: number }).port}`
   await writeFile(join(userData, 'citation-icon-origin'), origin)
   try {
-    await openIdeas()
-    await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Citation check')
-    await page.getByRole('textbox', { name: 'Objective', exact: true }).fill('Verify source links')
-    await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+    await createIdea('Verify source links', 'Citation check')
     await page.getByRole('textbox', { name: 'Message', exact: true }).fill('WEB_CITATIONS')
     await page.getByRole('button', { name: 'Send', exact: true }).click()
     const messages = page.getByRole('region', { name: 'Conversation messages' })

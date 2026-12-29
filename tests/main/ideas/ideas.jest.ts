@@ -1123,3 +1123,79 @@ test.each(['Valid breakdown', 'Cyclic breakdown'])(
     }
   }
 )
+
+test('a repeated ID creates one Idea and retries opening its first discussion without duplicates', async () => {
+  const repeatedId = randomUUID()
+  const first = await ideas.request({
+    action: 'create',
+    id: repeatedId,
+    objective: 'Compare provider usage'
+  })
+  expect(first).toEqual({ ok: true, ideaId: repeatedId })
+  const second = await ideas.request({
+    action: 'create',
+    id: repeatedId,
+    objective: 'Compare provider usage'
+  })
+  expect(second).toEqual({ ok: true, ideaId: repeatedId })
+  const afterRepeat = await persistence.load()
+  expect(afterRepeat.ok && afterRepeat.value.ideas).toHaveLength(1)
+  expect(afterRepeat.ok && afterRepeat.value.conversations).toHaveLength(1)
+
+  const recoveredId = randomUUID()
+  const openSpy = jest.spyOn(conversations, 'open')
+  openSpy.mockRejectedValueOnce(new Error('Discussion open failed'))
+  const failed = await ideas.request({
+    action: 'create',
+    id: recoveredId,
+    objective: 'Recover discussion opening'
+  })
+  expect(failed).toMatchObject({ ok: false })
+  const retried = await ideas.request({
+    action: 'create',
+    id: recoveredId,
+    objective: 'Recover discussion opening'
+  })
+  expect(retried).toEqual({ ok: true, ideaId: recoveredId })
+  const afterRecover = await persistence.load()
+  if (!afterRecover.ok) throw new Error(afterRecover.error.message)
+  expect(afterRecover.value.ideas).toHaveLength(2)
+  expect(afterRecover.value.conversations).toHaveLength(2)
+  const recovered = afterRecover.value.ideas.find((idea) => idea.id === recoveredId)!
+  expect(
+    await conversations.request({ action: 'read', conversationId: recovered.conversationIds[0] })
+  ).toMatchObject({ ok: true, conversation: { id: recovered.conversationIds[0] } })
+})
+
+test('creating an Idea for an unavailable Project reports projectUnavailable without saving', async () => {
+  const repoDir = join(directory, 'payments-repo')
+  await mkdir(repoDir)
+  await promisify(execFile)('git', ['init', repoDir], { windowsHide: true })
+  const projects = new ProjectService(persistence)
+  conversations = createConversationService({
+    executionDirectory: (id) => projects.executionDirectory(id),
+    connect: async () => {
+      throw new Error('No runtime needed for creation.')
+    },
+    persistence
+  })
+  ideas = new IdeaService(persistence, projects, conversations)
+  const created = await projects.request({
+    action: 'create',
+    name: 'Payments',
+    description: '',
+    color: 'theme',
+    repositoryLocation: repoDir
+  })
+  if (!created.ok) throw new Error(created.error)
+  await rm(repoDir, { recursive: true, force: true })
+
+  const reply = await ideas.request({
+    action: 'create',
+    id: randomUUID(),
+    objective: 'Investigate billing retries',
+    projectId: created.project.id
+  })
+  expect(reply).toMatchObject({ ok: false, projectUnavailable: true })
+  expect(await savedIdeas()).toHaveLength(0)
+})

@@ -1,10 +1,11 @@
 import { Button, Divider, Group, Modal, Stack, Text, Title, UnstyledButton } from '@mantine/core'
-import { ArrowRightIcon } from '@phosphor-icons/react'
+import { ArrowRightIcon, PlusIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
 import type { Idea } from '../../../shared/ideas/ideas'
 import type { Project } from '../../../shared/projects'
 import type { IdeaState } from '../components/ideas/useIdeas'
-import { IdeaForm } from '../components/ideas/IdeaForm'
+import { useCaptureIdea } from '../components/ideas/capture/useCaptureIdea'
+import { buttonClass } from '../components/controlClasses'
 
 interface IdeasViewProps {
   state: IdeaState
@@ -106,12 +107,21 @@ function ArchivedIdeas({ state, projects, onOpen }: IdeasViewProps): React.JSX.E
 }
 
 export default function IdeasView({ state, projects, onOpen }: IdeasViewProps): React.JSX.Element {
+  const captureIdea = useCaptureIdea()
   return (
-    <main className="mx-auto max-w-3xl overflow-y-auto p-3">
+    <main className="mx-auto max-w-3xl p-3">
       <Stack>
-        <Title order={1}>Ideas</Title>
+        <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+          <Title order={1}>Ideas</Title>
+          <Button
+            className={buttonClass}
+            leftSection={<PlusIcon aria-hidden size={16} />}
+            onClick={() => captureIdea()}
+          >
+            New Idea
+          </Button>
+        </Group>
         <Text>Explore an objective, gather evidence, and review a specification.</Text>
-        <IdeaForm state={state} projects={projects} onSaved={onOpen} />
         <Divider className="!border-foreground-secondary/20" />
         <Title order={2}>Your Ideas</Title>
         <IdeaList

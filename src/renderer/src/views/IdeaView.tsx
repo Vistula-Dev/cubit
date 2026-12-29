@@ -32,6 +32,7 @@ import { useOpenPlace } from '../components/navigation/placeContext'
 import { IdeaOverview, IdeaDecisions } from '../components/ideas/IdeaSidebar'
 import { IdeaDialogs } from '../components/ideas/IdeaDialogs'
 import { useTabValue } from '../components/workbench/tabContext'
+import { savedFlag } from '../utils/savedValues'
 import { IdeaSpecification } from '../components/ideas/IdeaSpecification'
 import { IdeaSpecificationActions } from '../components/ideas/IdeaSpecificationActions'
 import ConversationView from './ConversationView'
@@ -70,6 +71,8 @@ function useIdeaPanels(onSections: IdeaViewProps['onSections']): HTMLDivElement[
 
 interface DiscussionProps extends Pick<IdeaWorkspaceProps, 'idea' | 'conversations'> {
   conversationId: string
+  focusComposer?: boolean
+  onComposerFocused?: () => void
   onSelect: (id: string) => void
   onFinding: (turn: ConversationTurn) => void
   onResearch: () => void
@@ -212,6 +215,8 @@ function Discussion(props: DiscussionProps): React.JSX.Element {
           conversationId={props.conversationId}
           advisory
           disabled={props.idea.archived}
+          focusComposer={props.focusComposer}
+          onComposerFocused={props.onComposerFocused}
           onConversationChange={() => {}}
           onOpenWorkItem={() => {}}
           onSaveFinding={props.onFinding}
@@ -396,6 +401,7 @@ export default function IdeaView(props: IdeaViewProps): React.JSX.Element {
   const panels = useIdeaPanels(props.onSections)
   const { idea, state, projects } = props
   const workspace = useIdeaWorkspace(props)
+  const [focusComposer, setFocusComposer] = useTabValue(ideaTabKeys.focusComposer, savedFlag, false)
   const { conversations, conversationId, discovery, onSource, onDialog } = workspace
   const onSpecification = (): void => workspace.setMode('specification')
   return (
@@ -423,6 +429,8 @@ export default function IdeaView(props: IdeaViewProps): React.JSX.Element {
         discussion={
           <Discussion
             {...{ idea, conversations, conversationId, onSpecification }}
+            focusComposer={focusComposer && workspace.mode === 'discussion'}
+            onComposerFocused={() => setFocusComposer(false)}
             onSelect={workspace.onSelect}
             onFinding={workspace.onFinding}
             onResearch={() => workspace.onResearch()}

@@ -91,7 +91,9 @@ test('runtime performance telemetry and core user interactions stay within budge
     .click()
   await restoreProjectConversation(page)
   await openIdeas()
-  await expect(page.getByRole('textbox', { name: 'Idea title', exact: true })).toBeVisible()
+  await expect(
+    page.getByRole('main').getByRole('button', { name: 'New Idea', exact: true })
+  ).toBeVisible()
   const fontResults = await page.evaluate(async () => {
     const families = ['Atkinson Hyperlegible', 'Inter', 'JetBrains Mono', 'Joan']
     const loaded = await Promise.all(
@@ -269,9 +271,10 @@ test('inactive Project tabs catch up and retain the other tab draft', async () =
     .getByRole('button', { name: 'E2E project', exact: true })
     .dblclick()
   const projectTab = page.getByRole('tab', { name: 'E2E project', exact: true })
-  await openIdeas()
-  const title = page.getByRole('textbox', { name: 'Idea title', exact: true })
-  await title.fill('Draft survives switching')
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  const editTab = page.getByRole('tab', { name: 'Edit E2E project', exact: true })
+  const description = page.getByRole('textbox', { name: 'Description', exact: true })
+  await description.fill('Draft survives switching')
   const created = await page.evaluate(async () => {
     const state = await window.api.projects.request({ action: 'state' })
     if (!state.ok) throw new Error(state.error)
@@ -289,6 +292,6 @@ test('inactive Project tabs catch up and retain the other tab draft', async () =
   await expect(
     page.getByRole('main').getByText('Arrived while inactive', { exact: true })
   ).toBeVisible()
-  await page.getByRole('tab', { name: 'Ideas', exact: true }).click()
-  await expect(title).toHaveValue('Draft survives switching')
+  await editTab.click()
+  await expect(description).toHaveValue('Draft survives switching')
 })

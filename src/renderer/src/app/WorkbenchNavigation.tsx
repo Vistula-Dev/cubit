@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import type { ConversationSummary } from '../../../shared/conversations'
 import { ConfirmationModal } from '../components/ConfirmationModal'
 import { RenameConversationModal } from '../components/conversations/RenameConversationModal'
+import { useCaptureIdea } from '../components/ideas/capture/useCaptureIdea'
 import { Sidebar } from '../components/sidebar/Sidebar'
 import { activeContext, type Workbench } from './useWorkbench'
 
@@ -19,6 +20,7 @@ export function WorkbenchNavigation({
 }: WorkbenchNavigationProps): React.JSX.Element {
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<ConversationSummary | null>(null)
+  const captureIdea = useCaptureIdea()
   const { projects, ideas, tabs } = workbench
   const { conversations, rename, remove } = workbench.conversations
   const ideaConversations = useMemo(
@@ -50,6 +52,7 @@ export function WorkbenchNavigation({
         inboxSelected={content?.kind === 'inbox'}
         newProjectSelected={newProjectOpen}
         onNewProject={onNewProject}
+        onNewIdea={() => captureIdea()}
         onOpenIdeas={() => tabs.open({ kind: 'ideas', entityId: 'all' }, true)}
         onOpenIdea={({ id }, permanent) => tabs.open({ kind: 'idea', entityId: id }, permanent)}
         onOpenConversation={({ id, projectId }, permanent) =>

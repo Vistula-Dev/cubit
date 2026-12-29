@@ -1,20 +1,18 @@
-import { Button, Checkbox, Select, Stack, Textarea, TextInput } from '@mantine/core'
+import { Button, Checkbox, Stack, Textarea, TextInput } from '@mantine/core'
 import type { Idea } from '../../../../shared/ideas/ideas'
-import type { Project } from '../../../../shared/projects'
 import type { IdeaState } from './useIdeas'
 import { buttonClass, inputClasses } from '../controlClasses'
 
-function IdeaFields({ idea, projects }: { idea?: Idea; projects: Project[] }): React.JSX.Element {
+function IdeaFields({ idea }: { idea: Idea }): React.JSX.Element {
   return (
     <Stack gap="xs">
       <TextInput
         classNames={inputClasses}
         label="Idea title"
         name="title"
-        description={!idea ? 'Optional: a title is taken from your description.' : undefined}
-        required={Boolean(idea)}
+        required
         maxLength={200}
-        defaultValue={idea?.title}
+        defaultValue={idea.title}
       />
       <Textarea
         classNames={inputClasses}
@@ -22,20 +20,11 @@ function IdeaFields({ idea, projects }: { idea?: Idea; projects: Project[] }): R
         name="objective"
         required
         maxLength={100_000}
-        defaultValue={idea?.objective}
+        defaultValue={idea.objective}
         autosize
       />
-      {!idea && (
-        <Select
-          classNames={inputClasses}
-          label="Project (optional)"
-          name="projectId"
-          clearable
-          data={projects.map((project) => ({ value: project.id, label: project.name }))}
-        />
-      )}
-      <Button className={buttonClass} type="submit" disabled={idea?.archived}>
-        {idea ? 'Save Idea' : 'Create Idea'}
+      <Button className={buttonClass} type="submit" disabled={idea.archived}>
+        Save Idea
       </Button>
     </Stack>
   )
@@ -43,41 +32,28 @@ function IdeaFields({ idea, projects }: { idea?: Idea; projects: Project[] }): R
 
 export function IdeaForm({
   state,
-  projects,
   idea,
   onSaved
 }: {
   state: IdeaState
-  projects: Project[]
-  idea?: Idea
+  idea: Idea
   onSaved?: (id: string) => void
 }): React.JSX.Element {
   return (
     <form
       onSubmit={async (event) => {
         event.preventDefault()
-        const form = event.currentTarget
-        const data = new FormData(form)
-        const fields = {
+        const data = new FormData(event.currentTarget)
+        const saved = await state.request({
+          action: 'edit',
+          ideaId: idea.id,
           title: String(data.get('title')),
           objective: String(data.get('objective'))
-        }
-        const saved = idea
-          ? await state.request({ action: 'edit', ideaId: idea.id, ...fields })
-          : await state.request({
-              action: 'create',
-              objective: fields.objective,
-              ...(fields.title.trim() ? { title: fields.title } : {}),
-              ...(data.get('projectId') ? { projectId: String(data.get('projectId')) } : {})
-            })
-        if (saved) {
-          const id = 'ideaId' in saved ? saved.ideaId : idea!.id
-          if (typeof id === 'string') onSaved?.(id)
-          if (!idea) form.reset()
-        }
+        })
+        if (saved) onSaved?.(idea.id)
       }}
     >
-      <IdeaFields idea={idea} projects={projects} />
+      <IdeaFields idea={idea} />
     </form>
   )
 }

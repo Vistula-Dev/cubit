@@ -6,7 +6,11 @@ import type { IdeaDiscussionState } from './useIdeaDiscussion'
 import type { CreateProject } from '../projects/NewProjectModal'
 
 /** The tab values that hold which discussion and which view of an Idea are open. */
-export const ideaTabKeys = { conversation: 'idea-conversation', view: 'idea-view' }
+export const ideaTabKeys = {
+  conversation: 'idea-conversation',
+  view: 'idea-view',
+  focusComposer: 'idea-focus-composer'
+}
 
 export interface IdeaWorkspaceProps {
   idea: Idea
