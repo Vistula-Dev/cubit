@@ -2,6 +2,7 @@ import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
 import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { z } from 'zod'
 import { RuntimeConversation } from '../conversations/RuntimeConversation.ts'
+import { classifyTurnError, type TurnFailureKind } from '../conversations/CompactionPolicy.ts'
 import type { ConnectRuntime } from '../providers/RuntimeConnection.ts'
 import type { ActiveGeneration } from './ActiveGeneration.ts'
 import type { ConversationRecord } from '../../shared/conversations.ts'
@@ -91,6 +92,16 @@ export const ideaPromptRetryReserveBytes = 512
 /** A response the provider can correct; thrown inside the retry loop to request another attempt. */
 export class InvalidIdeaResponse extends Error {}
 
+/** A request that failed. Its kind is read before the message names the stage, which may hold numbers. */
+export class IdeaRequestError extends UserFacingError {
+  readonly kind: TurnFailureKind
+
+  constructor(stage: string, cause: unknown) {
+    super(`${stage}: ${userMessage(cause, 'The provider request failed.')}`)
+    this.kind = classifyTurnError(cause)
+  }
+}
+
 export interface IdeaPrompt<Result> {
   prompt: string
   /** Names the step in messages. */
@@ -143,7 +154,10 @@ async function runIdeaPromptOnce<T extends z.ZodType>(
   schema: T,
   { prompt, stage, final, retrievalDirectory }: Omit<IdeaPrompt<z.output<T>>, 'validate'>
 ): Promise<z.output<T>> {
-  const timeoutSeconds = retrievalDirectory ? 600 : 90
+  // Larger requests take longer to read; 100 KB is about the size that fits in 90 seconds.
+  const timeoutSeconds = retrievalDirectory
+    ? 600
+    : 90 * Math.ceil(Buffer.byteLength(prompt) / 100_000)
   const kept = final ? input.generator : undefined
   const generator = kept ?? new RuntimeConversation(null, () => {}, undefined, input.target)
   input.active?.assertActive()
@@ -207,7 +221,7 @@ async function runIdeaPromptOnce<T extends z.ZodType>(
   } catch (error) {
     input.active?.assertActive()
     if (error instanceof InvalidIdeaResponse) throw error
-    throw new UserFacingError(`${stage}: ${userMessage(error, 'The provider request failed.')}`)
+    throw new IdeaRequestError(stage, error)
   } finally {
     clearTimeout(timer)
     if (input.active) input.active.generator = undefined

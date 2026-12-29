@@ -4,21 +4,22 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { reportUnexpectedError } from '../UserFacingError.ts'
-import { classifyTurnError } from '../conversations/CompactionPolicy.ts'
 import {
   discussionMessages,
   ideaPrompt,
+  IdeaRequestError,
   InvalidIdeaResponse,
   runIdeaPrompt,
   type IdeaGenerationInput
 } from './generateIdeaContent.ts'
-import { ideaRecords, sourceLabels } from './ideaRecords.ts'
+import { ideaRecords } from './ideaRecords.ts'
 import {
   evidenceEntrySchema,
   fragments,
   jsonBytes,
-  messageLabeller,
   qualifyEntries,
+  sourceKey,
+  sourceLabels,
   type SpecificationEvidence
 } from './specificationEvidence.ts'
 
@@ -63,14 +64,17 @@ async function writeEvidence(
   { idea, conversations }: IdeaGenerationInput
 ): Promise<EvidenceFiles> {
   const messages = discussionMessages(conversations)
-  const label = messageLabeller(messages)
   const sources = messages.map(({ source }) => source)
+  const labels = sourceLabels(sources)
   const revision = idea.revisions.at(-1)
   const messageFiles = pages(
-    fragments(messages).map((message) => ({ ...message, source: label(message) }))
+    fragments(messages).map((message) => ({
+      ...message,
+      source: labels.get(sourceKey(message.source))
+    }))
   )
   const ideaFiles = pages([
-    ...fragments(ideaRecords(idea, sourceLabels(sources))),
+    ...fragments(ideaRecords(idea, labels)),
     ...(revision?.content.requirements ?? []).flatMap(({ id, text, acceptanceCriteria }) =>
       fragments([
         { kind: 'requirement', id, text },
@@ -130,7 +134,8 @@ export async function retrieveSpecificationEvidence(
         const returned = new Set(response.receipts)
         if (receipts.some((receipt) => !returned.has(receipt)))
           throw new InvalidIdeaResponse('Not every message file was read.')
-        const labels = new Set(sources.map((_, index) => `S${index + 1}`))
+        if (!response.entries.length) throw new InvalidIdeaResponse('No evidence was returned.')
+        const labels = new Set(sourceLabels(sources).values())
         if (response.entries.some((entry) => entry.sources.some((source) => !labels.has(source))))
           throw new InvalidIdeaResponse('An entry cites a message that does not exist.')
       }
@@ -139,7 +144,8 @@ export async function retrieveSpecificationEvidence(
   } catch (error) {
     input.active?.assertActive()
     // Reading in chunks would only meet the same refusal again.
-    if (['quota', 'authentication'].includes(classifyTurnError(error))) throw error
+    if (error instanceof IdeaRequestError && ['quota', 'authentication'].includes(error.kind))
+      throw error
     return null
   } finally {
     // On Windows the directory stays busy until the agent's process has ended.

@@ -1,4 +1,5 @@
-import type { Idea, IdeaSource } from '../../shared/ideas/ideas.ts'
+import type { Idea } from '../../shared/ideas/ideas.ts'
+import { sourceKey } from './specificationEvidence.ts'
 
 /** One saved fact of an Idea outside its discussion. */
 export interface IdeaRecord {
@@ -37,13 +38,4 @@ export function ideaRecords(idea: Idea, labels: ReadonlyMap<string, string>): Id
       answered: answer !== null
     }))
   ]
-}
-
-export function sourceKey({ conversationId, turnId, messageId }: IdeaSource): string {
-  return `${conversationId}/${turnId}/${messageId}`
-}
-
-/** The label of each message by its source key, in the order of the sources. */
-export function sourceLabels(sources: readonly IdeaSource[]): Map<string, string> {
-  return new Map(sources.map((source, index) => [sourceKey(source), `S${index + 1}`]))
 }

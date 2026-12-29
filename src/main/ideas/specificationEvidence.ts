@@ -1,10 +1,10 @@
 import { UserFacingError } from '../UserFacingError.ts'
 import { z } from 'zod'
-import { isContextOverflowError } from '../conversations/CompactionPolicy.ts'
 import {
   discussionMessages,
   ideaPromptRetryReserveBytes,
   ideaPromptStart,
+  IdeaRequestError,
   InvalidIdeaResponse,
   runIdeaPrompt,
   type DiscussionMessage,
@@ -17,6 +17,15 @@ export const evidenceLabelSchema = z.string().regex(/^S[1-9]\d*$/)
 
 export function evidenceLabelIndex(label: string): number {
   return Number(label.slice(1)) - 1
+}
+
+export function sourceKey({ conversationId, turnId, messageId }: IdeaSource): string {
+  return `${conversationId}/${turnId}/${messageId}`
+}
+
+/** The label of each source by its key, in the order of the sources. */
+export function sourceLabels(sources: readonly IdeaSource[]): Map<string, string> {
+  return new Map(sources.map((source, index) => [sourceKey(source), `S${index + 1}`]))
 }
 
 export const evidenceEntrySchema = z
@@ -81,6 +90,10 @@ export function requireBudget(prompt: string, budget: number, stage: string): vo
     )
 }
 
+function isContextOverflow(error: unknown): boolean {
+  return error instanceof IdeaRequestError && error.kind === 'context_overflow'
+}
+
 /** Runs an operation again with half the request size while the provider rejects its requests as too large. */
 export async function withinContext<T>(
   budget: number,
@@ -90,7 +103,7 @@ export async function withinContext<T>(
     try {
       return { value: await operation(budget), budget }
     } catch (error) {
-      if (!isContextOverflowError(error) || budget / 2 < minRequestBytes) throw error
+      if (!isContextOverflow(error) || budget / 2 < minRequestBytes) throw error
     }
   }
 }
@@ -110,7 +123,7 @@ export async function runDirectPrompt<T extends z.ZodType>(
   try {
     return { result: await runIdeaPrompt(input, schema, { ...request, final: true }) }
   } catch (error) {
-    if (!isContextOverflowError(error)) throw error
+    if (!isContextOverflow(error)) throw error
     return { stagedBudget: Math.floor(budget / 2) }
   }
 }
@@ -207,16 +220,6 @@ export function qualifyEntries(
   )
 }
 
-export type LabelledMessage = Omit<DiscussionMessage, 'source'> & { source: string }
-
-/** Names each message with a short label, which fragments of the message share. */
-export function messageLabeller(
-  messages: DiscussionMessage[]
-): (message: Pick<DiscussionMessage, 'source'>) => string {
-  const labels = new Map(messages.map(({ source }, index) => [source, `S${index + 1}`]))
-  return ({ source }) => labels.get(source)!
-}
-
 /** Reads the discussion in chunks, each in a request of its own. */
 export async function extractSpecificationEvidence(
   input: IdeaGenerationInput,
@@ -225,11 +228,9 @@ export async function extractSpecificationEvidence(
   const originals = discussionMessages(input.conversations)
   if (!originals.length)
     throw new UserFacingError('Discuss your Idea before drafting a specification.')
-  const label = messageLabeller(originals)
-  const labelled = (message: DiscussionMessage): LabelledMessage => ({
-    ...message,
-    source: label(message)
-  })
+  const labels = sourceLabels(originals.map(({ source }) => source))
+  const label = ({ source }: DiscussionMessage): string => labels.get(sourceKey(source))!
+  const labelled = (message: DiscussionMessage): object => ({ ...message, source: label(message) })
   const start = ideaPromptStart(ledgerSchema, 'Update decision evidence', extractionInstructions)
   const build = (view: LedgerViewEntry[], messages: DiscussionMessage[]): string =>
     `${start}${JSON.stringify({ ledger: view, messages: messages.map(labelled) })}`

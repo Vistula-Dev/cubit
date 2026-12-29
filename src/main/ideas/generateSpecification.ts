@@ -1,6 +1,5 @@
 import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { randomUUID } from 'node:crypto'
-import type { z } from 'zod'
 import {
   ideaContext,
   ideaPrompt,
@@ -14,7 +13,8 @@ import {
   type IdeaSource
 } from '../../shared/ideas/ideas.ts'
 import { highestSpecificationCounters } from '../../shared/ideas/specificationIds.ts'
-import { draftFromEvidence, generatedContentSchema } from './draftFromEvidence.ts'
+import { draftFromEvidence } from './draftFromEvidence.ts'
+import { generatedContentSchema, type GeneratedContent } from './specificationDraft.ts'
 import { runDirectPrompt, specificationBudget } from './specificationEvidence.ts'
 import { promptTasks } from '../conversations/prompts/promptTasks.ts'
 
@@ -29,7 +29,7 @@ export async function generateSpecification(
   if (!context.messages.length)
     throw new UserFacingError('Discuss your Idea before drafting a specification.')
   const budget = specificationBudget(input)
-  const cited = (content: z.output<typeof generatedContentSchema>): IdeaSource[] => [
+  const cited = (content: GeneratedContent): IdeaSource[] => [
     ...content.sources,
     ...content.requirements.flatMap(({ sources, acceptanceCriteria }) => [
       ...sources,
