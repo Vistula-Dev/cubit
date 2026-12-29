@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url'
 import { gitRaw, parseNullSeparatedPaths } from './hook-utils.ts'
 
 const OPT_OUT_LABEL = 'no-visual-change'
-const IMAGE = /!\[[^\]]*\]\([^)\s]+|<img\s[^>]*src=/i
+const IMAGE = /!\[([^\]]*)\]\([^)\s]+|<img\s[^>]*>/gi
 const TEST_STEPS = /^#{1,6}[ \t]+How to test\b[^\n]*\n\s*(?!\s|#{1,6}\s)\S/im
 
 interface PullRequest {
@@ -23,7 +23,12 @@ export function findMissingParts(
   // Comments are invisible to the reader.
   const visibleBody = (body ?? '').replaceAll(/<!--[\s\S]*?-->/g, '')
   const missing: string[] = []
-  if (!IMAGE.test(visibleBody)) missing.push('a screenshot (publish it with pnpm pr:screenshots)')
+  const names = [...visibleBody.matchAll(IMAGE)].map(
+    ([tag, markdownAlt]) => markdownAlt ?? /\balt="([^"]*)"/i.exec(tag)?.[1] ?? ''
+  )
+  for (const moment of ['before', 'after'])
+    if (!names.some((name) => new RegExp(`\\b${moment}\\b`, 'i').test(name)))
+      missing.push(`a screenshot with "${moment}" in its image name, as in ![panel ${moment}](...)`)
   if (!TEST_STEPS.test(visibleBody)) missing.push('a "How to test" heading with steps under it')
   return missing
 }

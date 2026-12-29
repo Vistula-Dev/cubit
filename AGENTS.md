@@ -64,7 +64,7 @@ This list may be updated as the project develops, but the foundations will stay 
 - When asked to fix an issue, with or without prior diagnosis, only apply the changes needed to address that issue, without touching unrelated or superfluous functionality.
 - Only run tests whose outcome may plausibly have changed.
 - When a pull request changes anything the user can see, its description **MUST** have both of these sections. See [Pull requests with visible changes](docs/development.md#pull-requests-with-visible-changes).
-  - **Screenshots** shows the result. When changing an existing view, show it before and after.
+  - **Screenshots** shows the same view before and after the change. Capture the before image first, while the base branch is still built. For something new, before is the same place without it.
   - **How to test** gives numbered steps for trying the change by hand, without reading code: how to start the app, what to open and click, and what should appear.
 
 ## Agent skills
