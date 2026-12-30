@@ -6,14 +6,14 @@ import { replyError } from '../../../../shared/actionReply'
 import type {
   CreateWorkItemRequest,
   Project,
+  ProjectChanges,
   ProjectReply,
-  ProjectRequest
+  ProjectRequest,
+  WorkItemChanges
 } from '../../../../shared/projects'
 import { kanbanColumns, type KanbanColumnId, type KanbanItemOrder } from '../../models/kanban'
 import { ownedConversations } from '../conversations/ownedConversations'
 import { toWorkItem, type WorkItem } from '../../models/WorkItem'
-import type { ProjectDraft } from './useProjectEditor'
-import type { WorkItemDraft } from '../workItems/useWorkItemEditor'
 import type { CreateProject } from './NewProjectModal'
 
 export interface ProjectsState {
@@ -21,8 +21,16 @@ export interface ProjectsState {
   createWorkItem: (request: CreateWorkItemRequest) => Promise<string | null>
   deleteProject: (project: Project) => Promise<void>
   deleteWorkItem: (workItem: WorkItem) => Promise<void>
-  editProject: (project: Project, draft: ProjectDraft) => Promise<string | null>
-  editWorkItem: (workItem: WorkItem, changes: Partial<WorkItemDraft>) => Promise<string | null>
+  editProject: (
+    project: Project,
+    changes: ProjectChanges,
+    base: ProjectChanges
+  ) => Promise<ProjectReply<'edit'>>
+  editWorkItem: (
+    workItem: WorkItem,
+    changes: WorkItemChanges,
+    base: WorkItemChanges
+  ) => Promise<ProjectReply<'editWorkItem'>>
   moveWorkItem: (
     workItemId: string,
     columnId: KanbanColumnId,
@@ -86,14 +94,14 @@ export function useProjects(): ProjectsState {
     createProject: async (request, onCreated) => {
       const reply = await submit(request)
       if (reply.ok) onCreated?.(reply.project.id)
-      return replyError(reply)
+      return reply.ok ? null : reply
     },
-    editProject: (project, draft) =>
-      submit({ action: 'edit', projectId: project.id, ...draft }).then(replyError),
+    editProject: (project, changes, base) =>
+      submit({ action: 'edit', projectId: project.id, ...changes, base }),
     deleteProject: (project) => run({ action: 'delete', projectId: project.id }),
     createWorkItem: (request) => submit(request).then(replyError),
-    editWorkItem: (workItem, changes) =>
-      submit({ action: 'editWorkItem', workItemId: workItem.id, ...changes }).then(replyError),
+    editWorkItem: (workItem, changes, base) =>
+      submit({ action: 'editWorkItem', workItemId: workItem.id, ...changes, base }),
     deleteWorkItem: (workItem) => run({ action: 'deleteWorkItem', workItemId: workItem.id }),
     moveWorkItem: async (workItemId, columnId, itemOrder) => {
       const column = kanbanColumns.find(({ id }) => id === columnId)

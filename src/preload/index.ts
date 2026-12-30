@@ -55,7 +55,8 @@ const api: AppApi = {
     },
     github: {
       request: (request) => ipc.invoke('integrations:github', request),
-      onChanged: (listener) => listen('integrations:github-changed', () => listener())
+      onChanged: (listener) => listen('integrations:github-changed', () => listener()),
+      onPushesChanged: (listener) => listen('integrations:github-pushes', listener)
     }
   },
   operations: {

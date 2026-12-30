@@ -72,6 +72,14 @@ The model catalog holds what is known before a Thread exists: `maxContextTokens`
 `opencode models --verbose`, and `configuredContextTokens` from the Codex configuration. Both also
 set the request size for Idea specifications.
 
+An Idea discussion that does not fit in one such request is first condensed into decisions with their
+sources. If the opened session reports `automatic: 'supported'` compaction, one read-only agent reads
+the discussion from files in a temporary directory, which is its working directory, and returns the
+receipt at the end of each file. Otherwise, or if a receipt is missing, Cubit sends the discussion in
+chunks. Decisions that are still too large for one request are drafted into the specification part by
+part. Without a known context size, requests hold at most 90,000 bytes, and are halved when the
+provider rejects them as too large.
+
 Readings belong to one runtime process, and so to one installation and account. They are dropped
 when the model changes, when a session is opened or resumed, when the Thread closes, and when the
 provider process exits. Pass the model of the next Turn to `readContext`; a size measured with
@@ -241,6 +249,15 @@ shell commands, web fetches and access outside the directory all ask first, and 
 requests through the same sandbox and approval rules as the other runtimes. See
 `docs/specs/opencode-provider.md` for the full mapping.
 
+## Attached files
+
+Cubit saves each attached file in `attachments/<conversation>/<turn>` of its application data and
+deletes the folder with the Conversation. The agent gets the path of that copy, so it can read the
+file again in later Turns. Each Turn passes the files of all Turns of its Conversation to the Agent
+Runtime as `readableFiles`. The Claude Code, OpenCode and Antigravity adapters allow reading exactly
+these files at every permission. Other files in the folder and any write to it are not allowed this
+way. The sandboxes of Codex can read every file, so Codex does not need the list.
+
 ## Difficulty estimate flow
 
 A difficulty estimate uses a temporary read-only Thread of the selected provider's runtime.
@@ -264,7 +281,8 @@ For the Electron integration, one Codex app-server subprocess lives in the main 
 Project Conversations start with `thread/start`, continue with `thread/resume`, and send prompts
 with `turn/start`. The main process derives the Project directory. It fixes Idea and
 Planning Turns to read-only with no approvals; other Project Conversations use the permission chosen
-for each Turn, in the Project checkout. `turn/interrupt` stops a turn, and app shutdown terminates the
+for each Turn, in the Project checkout. `turn/steer` adds a message to a running Turn; a Codex without
+it, or a Turn that takes no input, leaves the message in the queue. `turn/interrupt` stops a turn, and app shutdown terminates the
 app-server process tree through `OwnedProcess`.
 
 Open a Project to use its Conversation. The Conversation header lists verified

@@ -39,6 +39,8 @@ export interface StartTurnRequest {
   /** The workspace that a writing Turn may change. */
   cwd: string
   input: RuntimeInput[]
+  /** Files outside the workspace that the agent may read, but not change, without asking. */
+  readableFiles?: readonly string[]
   /** Replaces the sandbox with which the Thread was opened. */
   sandbox?: RuntimeSandbox
   approvalPolicy?: RuntimeApprovalPolicy
@@ -53,6 +55,16 @@ export interface StartedTurn {
   status: FinishedTurnStatus | 'inProgress'
   error?: { message: string } | null
 }
+
+export interface SteerTurnRequest {
+  threadId: string
+  /** The Turn that must still be running. */
+  turnId: string
+  input: RuntimeInput[]
+}
+
+/** What a runtime did with input for a running Turn. Only accepted input reaches the agent. */
+export type SteerOutcome = 'accepted' | 'unsupported' | 'turnEnded'
 
 export interface RewindThreadRequest {
   threadId: string
@@ -77,6 +89,8 @@ export interface AgentRuntimeProcess extends ProviderProcess {
   onMessage: (listener: RuntimeMessageListener) => () => void
   openThread: (request: OpenThreadRequest, signal?: AbortSignal) => Promise<OpenedThread>
   startTurn: (request: StartTurnRequest, signal?: AbortSignal) => Promise<StartedTurn>
+  /** Adds input to a running Turn without stopping it. */
+  steerTurn: (request: SteerTurnRequest) => Promise<SteerOutcome>
   interruptTurn: (threadId: string, turnId: string) => Promise<void>
   closeThread: (threadId: string) => Promise<void>
   /** Reads how full the context of an open Thread is, without a model request. */

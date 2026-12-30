@@ -173,6 +173,7 @@ test('badge counts live permission requests, ignores unread messages, updates ev
   await page.getByRole('menuitem', { name: 'Copy into New Window', exact: true }).click()
   const floating = await openedWindow
   await floating.waitForLoadState('domcontentloaded')
+  await floating.getByRole('button', { name: 'Show left side bar (Ctrl+B)' }).click()
 
   await startPermissionConversation(projectId)
   await startPermissionConversation(projectId)

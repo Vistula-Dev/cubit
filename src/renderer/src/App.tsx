@@ -24,6 +24,7 @@ import {
   type Workbench
 } from './app/useWorkbench'
 import { useEntityCommands } from './app/useEntityCommands'
+import { useWindowFocus } from './app/useWindowFocus'
 import { useReportWindowViews } from './app/useWindowList'
 import { useTabCommands } from './components/workbench/useTabCommands'
 import { useWorkbenchTabKeyboard } from './components/workbench/useWorkbenchTabKeyboard'
@@ -153,6 +154,8 @@ function TabLayout({
       supportingContextKey={viewId ?? 'empty'}
       supportingSections={sections}
       hasContent={ready && !!tabs.session.tabs.length}
+      windowState={tabs}
+      restored={tabs.loaded || !!tabs.error}
       navigation={
         <WorkbenchNavigation
           workbench={workbench}
@@ -209,6 +212,7 @@ export default function App(): React.JSX.Element {
   useWorkbenchTabKeyboard(tabs)
   useTabCommands(tabs)
   useReportWindowViews(workbench)
+  useWindowFocus(workbench.ready, tabs)
   const latest = useRef({ conversations, tabs })
   useLayoutEffect(() => {
     latest.current = { conversations, tabs }
@@ -241,7 +245,12 @@ export default function App(): React.JSX.Element {
       <NewProjectModal
         opened={newProjectOpen}
         onClose={() => setNewProjectOpen(false)}
-        onCreateProject={projects.createProject}
+        onCreateProject={(request) =>
+          projects.createProject(request, (entityId) => {
+            // Its board says what a new repository still needs.
+            if (request.newRepositoryName) tabs.open({ kind: 'project', entityId }, true)
+          })
+        }
       />
       <UnsavedTabModal tabs={tabs} />
       <WorkbenchNotices workbench={workbench} />

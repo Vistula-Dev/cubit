@@ -16,6 +16,7 @@ export function createConversationService(
   const targets = dependencies.targets ?? (() => [])
   return new ConversationService({
     workItemDirectory,
+    locateWorkItemDirectory: workItemDirectory,
     prepareWorkItemDirectory: workItemDirectory,
     prepareWorkItemForExecution: async () => {},
     targets,

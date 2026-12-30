@@ -1,4 +1,4 @@
-import { Button, Group, Modal, Stack, Text } from '@mantine/core'
+import { Button, Group, Modal, Stack, Text, type ModalProps } from '@mantine/core'
 import type { ReactNode } from 'react'
 import { buttonClass } from './controlClasses'
 
@@ -7,6 +7,7 @@ export interface DialogFrameProps {
   onClose: () => void
   locked?: boolean
   returnFocus?: boolean
+  size?: ModalProps['size']
   children: ReactNode
 }
 
@@ -16,6 +17,7 @@ export function DialogFrame({
   onClose,
   locked = false,
   returnFocus = true,
+  size,
   children
 }: DialogFrameProps): React.JSX.Element {
   return (
@@ -26,6 +28,7 @@ export function DialogFrame({
       }}
       title={title}
       centered
+      size={size}
       closeOnEscape={!locked}
       closeOnClickOutside={!locked}
       withCloseButton={!locked}

@@ -1,7 +1,11 @@
 import { Badge, Button, Divider, Group, Stack, Text } from '@mantine/core'
 import { CpuIcon, FoldersIcon, GitDiffIcon, PaperclipIcon, type Icon } from '@phosphor-icons/react'
 import { lazy, Suspense, useEffect, useState } from 'react'
-import type { Conversation, ConversationReply } from '../../../../shared/conversations'
+import {
+  steeredMessages,
+  type Conversation,
+  type ConversationReply
+} from '../../../../shared/conversations'
 import { providerNames } from '../../../../shared/providers'
 import type { Project } from '../../../../shared/projects'
 import type { WorkItem } from '../../models/WorkItem'
@@ -230,7 +234,9 @@ function AttachmentList({ conversation }: { conversation?: Conversation }): Reac
   const { show } = useSupportingPanel()
   const attachments =
     conversation?.turns.flatMap((turn) =>
-      turn.attachmentNames.map((name, index) => ({ turnId: turn.id, name, index }))
+      [turn, ...steeredMessages(turn)].flatMap(({ id, attachmentNames = [] }) =>
+        attachmentNames.map((name, index) => ({ turnId: id, name, index }))
+      )
     ) ?? []
   return (
     <Stack gap="xs">

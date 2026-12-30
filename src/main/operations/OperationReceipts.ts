@@ -6,6 +6,7 @@ import {
   operationRemoteSchema,
   type OperationFilter,
   type OperationKind,
+  type OperationPush,
   type OperationReceipt,
   type OperationRemote
 } from '../../shared/operationReceipt.ts'
@@ -29,7 +30,7 @@ const confirmedRetentionMs = 30 * 24 * 60 * 60 * 1000
 
 export type OperationInput = Pick<
   OperationReceipt,
-  'kind' | 'effect' | 'projectId' | 'workItemId' | 'destination'
+  'kind' | 'effect' | 'projectId' | 'workItemId' | 'destination' | 'push'
 >
 
 /** How a write ended. A timeout or a lost answer after sending is `unknown`, never `failed`. */
@@ -160,15 +161,19 @@ export class OperationReceipts {
     return receipt
   }
 
-  /** Call right before sending. Refuses while an earlier request may have done the same. */
-  requested(id: string): Promise<OperationReceipt> {
+  /**
+   * Call right before sending. Refuses while an earlier request may have done the same. `push`
+   * replaces what is known about a push.
+   */
+  requested(id: string, push?: OperationPush): Promise<OperationReceipt> {
     return this.change(id, (receipt) => {
       assertSendable(receipt)
       return {
         ...receipt,
         state: 'requested',
         requestedAt: new Date().toISOString(),
-        error: null
+        error: null,
+        ...(push ? { push } : {})
       }
     })
   }

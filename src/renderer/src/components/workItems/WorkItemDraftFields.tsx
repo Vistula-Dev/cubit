@@ -3,11 +3,21 @@ import { useSyncExternalStore } from 'react'
 import type { WorkItem } from '../../models/WorkItem'
 import { savedFlag, savedText } from '../../utils/savedValues'
 import { secondaryClass } from '../controlClasses'
+import { SavedRecordComparison } from '../SavedRecordComparison'
+import { workItemStore } from '../workbench/entityStores'
+import { useEntity } from '../workbench/useEntityStore'
 import { saveOnBlur } from '../workbench/autosave'
 import type { SharedDraft } from '../workbench/SharedDraft'
 import { useTabGuard } from '../workbench/tabContext'
 import { useSharedDraft } from '../workbench/useSharedDraft'
-import { describeWorkItemDraft, useWorkItemUnsaved, type WorkItemEditor } from './useWorkItemEditor'
+import {
+  describeWorkItemDraft,
+  unsavedChanges,
+  useWorkItemUnsaved,
+  workItemFieldDefinitions,
+  type WorkItemDraft,
+  type WorkItemEditor
+} from './useWorkItemEditor'
 import { WorkItemAssistanceToggle } from './WorkItemAssistanceToggle'
 import { WorkItemDescriptionField } from './WorkItemContentFields'
 import { WorkItemNameInput } from './WorkItemNameInput'
@@ -81,6 +91,20 @@ export function WorkItemUnsavedLabel({
       · Unsaved changes
     </Text>
   ) : null
+}
+
+/** Compares the draft with a version saved elsewhere, and follows that version while it is open. */
+export function WorkItemComparison({ workItem, editor }: DraftFieldProps): React.JSX.Element {
+  const saved = useEntity(workItemStore, workItem.id) ?? workItem
+  return (
+    <SavedRecordComparison
+      comparison={editor.comparison}
+      name={saved.name}
+      saved={(field) => saved[field as keyof WorkItemDraft]}
+      definitions={workItemFieldDefinitions}
+      drafted={editor.comparison.mine ? unsavedChanges(editor.draft, saved) : {}}
+    />
+  )
 }
 
 function plainText(html: string): string {
