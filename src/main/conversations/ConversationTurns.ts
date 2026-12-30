@@ -469,9 +469,7 @@ export class ConversationTurns {
           latestTimelineEntry(item.timeline, 'planning_started')?.payload.difficulty === 'absurd',
         context: request.context,
         attachments: request.attachments,
-        attachmentPolicy,
-        saveAttachments: (turnId, attachments) =>
-          dependencies.persistence.saveAttachments(session.id, turnId, attachments)
+        attachmentPolicy
       }
       if (subject.kind === 'run')
         await runs.continue(session, subject.item.id, subject.run, () => {

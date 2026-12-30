@@ -475,9 +475,7 @@ export class ReviewWorkflow {
         contextTokens: capabilities?.configuredContextTokens ?? capabilities?.maxContextTokens,
         context: request?.context,
         attachments: request?.attachments,
-        attachmentPolicy: getAttachmentPolicy(capabilities),
-        saveAttachments: (turnId, attachments) =>
-          dependencies.persistence.saveAttachments(session.id, turnId, attachments)
+        attachmentPolicy: getAttachmentPolicy(capabilities)
       })
       void session.whenFinished().finally(discard).catch(reportUnexpectedError)
     } catch (error) {

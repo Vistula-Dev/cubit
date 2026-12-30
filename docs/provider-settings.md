@@ -241,6 +241,15 @@ shell commands, web fetches and access outside the directory all ask first, and 
 requests through the same sandbox and approval rules as the other runtimes. See
 `docs/specs/opencode-provider.md` for the full mapping.
 
+## Attached files
+
+Cubit saves each attached file in `attachments/<conversation>/<turn>` of its application data and
+deletes the folder with the Conversation. The agent gets the path of that copy, so it can read the
+file again in later Turns. Each Turn passes the files of all Turns of its Conversation to the Agent
+Runtime as `readableFiles`. The Claude Code, OpenCode and Antigravity adapters allow reading exactly
+these files at every permission. Other files in the folder and any write to it are not allowed this
+way. The sandboxes of Codex can read every file, so Codex does not need the list.
+
 ## Difficulty estimate flow
 
 A difficulty estimate uses a temporary read-only Thread of the selected provider's runtime.
