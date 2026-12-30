@@ -43,6 +43,13 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     update({ sessionUpdate: 'tool_call_update', toolCallId: 't1', title: 'a.txt', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'hi' } }] })
     if (mode === 'hang') return
     if (mode === 'exit') process.exit(1)
+    if (process.env.EXTERNAL_TOOL) {
+      const { name, kind, path } = JSON.parse(process.env.EXTERNAL_TOOL)
+      update({ sessionUpdate: 'tool_call', toolCallId: 't2', title: name, kind, status: 'pending', rawInput: {} })
+      update({ sessionUpdate: 'tool_call_update', toolCallId: 't2', title: name, kind, status: 'in_progress', rawInput: name === 'grep' ? { path, pattern: 'x' } : { filePath: path } })
+      write({ id: 0, method: 'session/request_permission', params: { sessionId: 's1', toolCall: { toolCallId: 't2', title: 'external_directory', kind: 'other', rawInput: { filepath: path }, locations: [] }, options: [{ optionId: 'once', kind: 'allow_once' }, { optionId: 'always', kind: 'allow_always' }, { optionId: 'reject', kind: 'reject_once' }] } })
+      return
+    }
     update({ sessionUpdate: 'tool_call', toolCallId: 't2', title: 'write', kind: 'edit', status: 'pending', rawInput: {} })
     update({ sessionUpdate: 'tool_call_update', toolCallId: 't2', title: 'write', kind: 'edit', status: 'in_progress', rawInput: { filePath: file, content: 'x' } })
     write({ id: 0, method: 'session/request_permission', params: { sessionId: 's1', toolCall: { toolCallId: 't2', kind: 'edit', rawInput: { filepath: file } }, options: [{ optionId: 'once', kind: 'allow_once' }, { optionId: 'always', kind: 'allow_always' }, { optionId: 'reject', kind: 'reject_once' }] } })
@@ -66,7 +73,9 @@ interface Recorded {
 
 async function runTurn(
   mode: 'allow' | 'deny' | 'outside' | 'hang' | 'exit',
-  sandbox: RuntimeSandbox = 'workspace-write'
+  sandbox: RuntimeSandbox = 'workspace-write',
+  tool?: { name: string; kind: string; path: string },
+  readableFiles?: string[]
 ): Promise<Recorded[]> {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-opencode-test-'))
   const script = join(directory, 'opencode.cjs')
@@ -74,7 +83,7 @@ async function runTurn(
   const runtime = new OpenCodeProcess({
     executable: process.execPath,
     args: [script, mode],
-    env: process.env
+    env: { ...process.env, ...(tool ? { EXTERNAL_TOOL: JSON.stringify(tool) } : {}) }
   })
   try {
     const messages: Recorded[] = []
@@ -105,7 +114,8 @@ async function runTurn(
       cwd: directory,
       input: [{ type: 'text', text: 'Go' }],
       model: 'opencode/big-pickle',
-      outputSchema: { type: 'object' }
+      outputSchema: { type: 'object' },
+      readableFiles
     })
     assert.equal(runtime.busy, true)
     await completed
@@ -165,6 +175,41 @@ test('OpenCode tool calls become Codex command and file-change items', async () 
   assert.equal(write?.type, 'fileChange')
   assert.equal(write?.status, 'completed')
   assert.deepEqual(write?.changes, [{ path: 'inside.txt', kind: { type: 'add' }, diff: '+x' }])
+})
+
+test('OpenCode reads exactly the attached files without asking', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-opencode-attached-'))
+  const attached = join(directory, '0-startup.log')
+  const neighbor = join(directory, '1-other.log')
+  await writeFile(attached, 'error')
+  await writeFile(neighbor, 'secret')
+  const attempt = async (
+    name: string,
+    kind: string,
+    path: string
+  ): Promise<{ asked: boolean; status: unknown }> => {
+    const messages = await runTurn('deny', 'read-only', { name, kind, path }, [attached])
+    return {
+      asked: messages.some(({ method }) => method.endsWith('/requestApproval')),
+      status: completedItems(messages).find(({ id }) => id === 't2')?.status
+    }
+  }
+  try {
+    const [read, search, folder, other, write] = await Promise.all([
+      attempt('read', 'read', attached),
+      attempt('grep', 'search', attached),
+      attempt('grep', 'search', directory),
+      attempt('read', 'read', neighbor),
+      attempt('write', 'edit', attached)
+    ])
+    assert.deepEqual(read, { asked: false, status: 'completed' })
+    assert.deepEqual(search, { asked: false, status: 'completed' })
+    assert.deepEqual(folder, { asked: true, status: 'declined' })
+    assert.deepEqual(other, { asked: true, status: 'declined' })
+    assert.equal(write.status, 'declined')
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 })
 
 test('OpenCode edit approvals are forwarded and declines are reported', async () => {

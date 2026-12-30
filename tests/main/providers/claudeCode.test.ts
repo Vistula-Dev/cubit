@@ -38,8 +38,9 @@ lines.on('line', (line) => {
     write({ type: 'assistant', parent_tool_use_id: 'task', message: { id: 'sub', content: [{ type: 'text', text: 'subagent' }] } })
     if (mode === 'hang') return
     const file = mode === 'outside' ? '../outside.txt' : 'inside.txt'
-    write({ type: 'assistant', parent_tool_use_id: null, message: { id: 'm1', content: [{ type: 'tool_use', id: 't1', name: 'Write', input: { file_path: file, content: 'x' } }] } })
-    write({ type: 'control_request', request_id: 'r1', request: { subtype: 'can_use_tool', tool_name: 'Write', input: { file_path: file, content: 'x' }, tool_use_id: 't1' } })
+    const { name, input } = process.argv[3] ? JSON.parse(process.argv[3]) : { name: 'Write', input: { file_path: file, content: 'x' } }
+    write({ type: 'assistant', parent_tool_use_id: null, message: { id: 'm1', content: [{ type: 'tool_use', id: 't1', name, input }] } })
+    write({ type: 'control_request', request_id: 'r1', request: { subtype: 'can_use_tool', tool_name: name, input, tool_use_id: 't1' } })
     return
   }
   if (message.type === 'control_response') {
@@ -62,7 +63,9 @@ interface Recorded {
 
 async function runTurn(
   mode: 'allow' | 'deny' | 'outside' | 'hang',
-  sandbox: RuntimeSandbox = 'workspace-write'
+  sandbox: RuntimeSandbox = 'workspace-write',
+  tool?: { name: string; input: Record<string, string> },
+  readableFiles?: string[]
 ): Promise<Recorded[]> {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-claude-test-'))
   try {
@@ -73,12 +76,13 @@ async function runTurn(
     await new Promise<void>((resolve) => {
       turn = new ClaudeCodeTurn({
         executable: process.execPath,
-        args: [script, mode === 'deny' ? 'allow' : mode],
+        args: [script, mode === 'deny' ? 'allow' : mode, ...(tool ? [JSON.stringify(tool)] : [])],
         env: process.env,
         cwd: directory,
         threadId: 'thread',
         turnId: 'turn',
         sandbox,
+        readableFiles,
         content: [{ type: 'text', text: 'Go' }],
         structuredOutput: true,
         emit: (message) => {
@@ -144,6 +148,40 @@ test('Workspace-write Turns deny edits outside the working directory without ask
   const messages = await runTurn('outside')
   assert.ok(!messages.some(({ method }) => method.endsWith('/requestApproval')))
   assert.equal(completed(messages).find(({ id }) => id === 't1')?.status, 'declined')
+})
+
+test('Claude Code reads exactly the attached files without asking', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-claude-attached-'))
+  const attached = join(directory, '0-startup.log')
+  const neighbor = join(directory, '1-other.log')
+  await writeFile(attached, 'error')
+  await writeFile(neighbor, 'secret')
+  const attempt = async (
+    name: string,
+    input: Record<string, string>
+  ): Promise<{ asked: boolean; status: unknown }> => {
+    const messages = await runTurn('deny', 'read-only', { name, input }, [attached])
+    return {
+      asked: messages.some(({ method }) => method.endsWith('/requestApproval')),
+      status: completed(messages).find(({ id }) => id === 't1')?.status
+    }
+  }
+  try {
+    const [read, search, folder, other, write] = await Promise.all([
+      attempt('Read', { file_path: attached }),
+      attempt('Grep', { pattern: 'error', path: attached }),
+      attempt('Grep', { pattern: 'error', path: directory }),
+      attempt('Read', { file_path: neighbor }),
+      attempt('Write', { file_path: attached, content: 'x' })
+    ])
+    assert.deepEqual(read, { asked: false, status: 'completed' })
+    assert.deepEqual(search, { asked: false, status: 'completed' })
+    assert.deepEqual(folder, { asked: true, status: 'declined' })
+    assert.deepEqual(other, { asked: true, status: 'declined' })
+    assert.deepEqual(write, { asked: false, status: 'declined' })
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 })
 
 test('Interrupted Claude Code Turns finish as interrupted', async () => {

@@ -44,7 +44,6 @@ export interface TurnRequest {
   context?: ContextChip[]
   attachments?: ConversationAttachment[]
   attachmentPolicy?: AttachmentPolicy
-  saveAttachments?: (turnId: string, attachments: ConversationAttachment[]) => Promise<void>
 }
 
 type SkillInput = ConversationSkill & { path: string }
