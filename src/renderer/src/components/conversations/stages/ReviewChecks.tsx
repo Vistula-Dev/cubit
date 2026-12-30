@@ -54,6 +54,11 @@ function ChecksSummary({ checks }: { checks: ReviewCheck[] }): React.JSX.Element
   return (
     <Group gap="sm">
       <Text fw={600}>Automated checks</Text>
+      {checks.some((check) => check.status === 'running') && (
+        <Text size="xs">
+          Each check has a ten-minute limit. Checks do not count toward agent time.
+        </Text>
+      )}
       {(['pending', 'running', 'successful', 'failed'] as const).map((status) => (
         <Group key={status} gap={4}>
           <CheckStatus

@@ -26,6 +26,7 @@ interface RunHooks {
 /** The part of a Conversation that a Run needs in order to stop its Turn. */
 interface RunSession {
   readonly active: boolean
+  readonly turnElapsedMs?: number
   stop: (error?: unknown) => Promise<void>
 }
 
@@ -64,15 +65,23 @@ export class WorkItemRuns {
     this.hooks.release(runId)
   }
 
-  /** Stops a Turn that is still running when the wall-clock limit of its Run passes. */
+  /** Recheck elapsed work after each wake-up, including delayed callbacks after sleep. */
   startDeadline(session: RunSession, workItemId: string, run: Run): void {
     clearTimeout(this.deadlines.get(run.id))
-    const timer = setTimeout(
-      () => void this.expire(session, workItemId, run.id).catch(reportUnexpectedError),
-      run.profile.executionLimits.wallClockMinutes * 60_000
-    )
-    timer.unref()
-    this.deadlines.set(run.id, timer)
+    const startedAt = Date.now()
+    const limit = run.profile.executionLimits.wallClockMinutes * 60_000
+    const check = (): void => {
+      // The deadline is armed before send, so startup can fail without a Turn.
+      const remaining = limit - (session.turnElapsedMs ?? Date.now() - startedAt)
+      if (remaining <= 0) {
+        void this.expire(session, workItemId, run.id).catch(reportUnexpectedError)
+        return
+      }
+      const timer = setTimeout(check, Math.min(1000, remaining))
+      timer.unref()
+      this.deadlines.set(run.id, timer)
+    }
+    check()
   }
 
   /**

@@ -1,3 +1,4 @@
+import { elapsedWork } from '../../shared/turnTiming.ts'
 import {
   isConversationTurnActive,
   type Conversation,
@@ -19,7 +20,20 @@ export function recoverRecord(record: ConversationRecord): ConversationRecord {
     ...record,
     turns: record.turns.map((candidate) =>
       candidate.id === turn.id
-        ? { ...candidate, status: 'interrupted', error, updatedAt }
+        ? {
+            ...candidate,
+            ...(candidate.timing
+              ? {
+                  timing: {
+                    elapsedMs: elapsedWork(candidate.timing, Date.parse(candidate.updatedAt)),
+                    runningSince: null
+                  }
+                }
+              : {}),
+            status: 'interrupted',
+            error,
+            updatedAt
+          }
         : candidate
     ),
     status: 'interrupted',
@@ -62,6 +76,7 @@ export function toRecord(conversation: Conversation): ConversationRecord {
       promptOrigin: turn.promptOrigin,
       attachmentNames: turn.attachmentNames,
       attachmentMimeTypes: turn.attachmentMimeTypes,
+      ...(turn.timing ? { timing: turn.timing } : {}),
       runId: turn.runId,
       status: turn.status,
       error: turn.error,

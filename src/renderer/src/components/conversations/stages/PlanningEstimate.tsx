@@ -1,5 +1,6 @@
 import { Button, Group, Stack, Text } from '@mantine/core'
 import { ArrowClockwiseIcon, CaretRightIcon } from '@phosphor-icons/react'
+import { TurnTime } from '../TurnTime'
 import { useState } from 'react'
 import type { WorkItemData } from '../../../../../shared/projects'
 import {
@@ -42,6 +43,9 @@ function EstimateStatus({
           </Button>
         )}
       </Group>
+      {request && !message && (
+        <TurnTime timing={{ elapsedMs: 0, runningSince: Date.parse(request.timestamp) }} />
+      )}
       <Text
         className={message ? 'text-danger' : 'animate-pulse text-foreground-secondary'}
         role={message ? 'alert' : 'status'}

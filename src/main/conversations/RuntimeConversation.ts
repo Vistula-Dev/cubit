@@ -125,6 +125,10 @@ export class RuntimeConversation {
     return isConversationTurnActive(this.record.turns.at(-1))
   }
 
+  get turnElapsedMs(): number | undefined {
+    return this.active ? this.turn?.clock.elapsed() : undefined
+  }
+
   get finalAssistantText(): string {
     return this.turn?.finalAssistantText ?? ''
   }
@@ -147,6 +151,7 @@ export class RuntimeConversation {
       streamRevision: this.streamRevision,
       turns: this.record.turns.map((turn) => ({
         ...turn,
+        ...(turn.timing ? { timing: { ...turn.timing } } : {}),
         messages: turn.messages.map((message) => ({ ...message })),
         activities: turn.activities.map((activity) => ({ ...activity })),
         prompt: turn.messages.find(({ role }) => role === 'user')?.content ?? '',
@@ -241,6 +246,7 @@ export class RuntimeConversation {
     else this.process.approve(pending.requestId)
     if (decision === 'allowForRun') this.runPermissions.add(pending.key)
     this.turn?.pendingPermissions.delete(activityId)
+    this.turn?.clock.setPending(this.turn.pendingPermissions.size)
     activity.status = decision === 'deny' ? 'declined' : 'completed'
     activity.title = `${activity.title} · ${decision === 'deny' ? 'Denied' : decision === 'allowForRun' ? 'Allowed for Run' : 'Allowed once'}`
     activity.updatedAt = new Date().toISOString()
@@ -544,6 +550,7 @@ export class RuntimeConversation {
       })
     else if (decision === 'decline') this.process?.decline(message.id)
     else this.process?.approve(message.id)
+    turn.clock.setPending(turn.pendingPermissions.size)
     this.saveProgress()
   }
 
@@ -595,6 +602,7 @@ export class RuntimeConversation {
   ): Promise<void> {
     try {
       await turn.ready.promise
+      turn.clock.stop()
       this.closePendingActivity(turn, reported)
       await this.changeQueue
       const planError =

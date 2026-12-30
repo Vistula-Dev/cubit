@@ -1,3 +1,4 @@
+import { turnTimingSchema } from './turnTiming.ts'
 import { conversationModelTargetSchema } from './modelTargets.ts'
 import { replySchemaFor, type ActionReply, type ReplyContract } from './actionReply.ts'
 import { z } from 'zod'
@@ -117,6 +118,7 @@ export const conversationTurnRecordSchema = z
     executionInput: executionInputSchema.optional(),
     createdAt: timestamp,
     updatedAt: timestamp,
+    timing: turnTimingSchema.optional(),
     runId: id.nullable().default(null)
   })
   .strict()
