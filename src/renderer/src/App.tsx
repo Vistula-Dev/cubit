@@ -213,6 +213,10 @@ function WorkbenchNotices({ workbench }: { workbench: Workbench }): React.JSX.El
 }
 
 type ProjectDialog = 'new' | 'import' | ProjectCreationDraft | null
+function isNewProjectOpen(dialog: ProjectDialog): boolean {
+  return dialog !== null && dialog !== 'import'
+}
+
 function ProjectDialogs({
   dialog,
   setDialog,
@@ -227,9 +231,8 @@ function ProjectDialogs({
   const draft = dialog && typeof dialog === 'object' ? dialog : undefined
   return (
     <>
-      {' '}
       <NewProjectModal
-        opened={dialog !== null && dialog !== 'import'}
+        opened={isNewProjectOpen(dialog)}
         onClose={close}
         draft={draft}
         onImport={openImport}
@@ -256,7 +259,7 @@ function ProjectDialogs({
 export default function App(): React.JSX.Element {
   const workbench = useWorkbench()
   const [dialog, setDialog] = useState<ProjectDialog>(null)
-  const newProjectOpen = dialog !== null && dialog !== 'import'
+  const newProjectOpen = isNewProjectOpen(dialog)
   const openNewProject = (): void => setDialog('new')
   const openImport = (): void => setDialog('import')
   const { tabs, conversations, projects } = workbench

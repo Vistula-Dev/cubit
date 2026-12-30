@@ -19,7 +19,7 @@ export function ImportButton({ onClick }: { onClick: () => void }): React.JSX.El
   )
 }
 
-function useHistory() {
+function useHistory(): { result: HistoryResult | undefined; processed: number; error: string } {
   const [result, setResult] = useState<HistoryResult>()
   const [processed, setProcessed] = useState(0)
   const [error, setError] = useState('')
@@ -83,7 +83,14 @@ function Candidate({
   )
 }
 
-function useImport({ projects, onClose, onChoose }: Props) {
+interface ImportActions {
+  busy: boolean
+  errors: string[]
+  existing: Set<string>
+  submit: (selected: Repository[]) => Promise<void>
+  choose: () => Promise<void>
+}
+function useImport({ projects, onClose, onChoose }: Props): ImportActions {
   const [busy, setBusy] = useState(false)
   const [errors, setErrors] = useState<string[]>([])
   const existing = new Set(projects.projects.map((p) => p.repositoryLocation))
@@ -115,12 +122,23 @@ function useImport({ projects, onClose, onChoose }: Props) {
   return { busy, errors, existing, submit, choose }
 }
 
+function EmptyHistory({ choose }: { choose: () => Promise<void> }): React.JSX.Element {
+  return (
+    <>
+      <Text>No recent projects found.</Text>
+      <Button className={buttonClass} onClick={choose}>
+        Choose folder
+      </Button>
+    </>
+  )
+}
+
 function Results({
   result,
   actions
 }: {
   result: HistoryResult
-  actions: ReturnType<typeof useImport>
+  actions: ImportActions
 }): React.JSX.Element {
   const [selection, setSelection] = useState<string[]>([])
   function toggle(folder: string): void {
@@ -138,12 +156,7 @@ function Results({
         {result.invalid} missing or non-Git folders · {result.skipped} skipped files
       </Text>
       {result.repositories.length === 0 ? (
-        <>
-          <Text>No recent projects found.</Text>
-          <Button className={buttonClass} onClick={choose}>
-            Choose folder
-          </Button>
-        </>
+        <EmptyHistory choose={choose} />
       ) : (
         <>
           {result.repositories.map((repo) => (

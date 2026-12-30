@@ -13,14 +13,19 @@ interface Sources {
 }
 type Repository = HistoryResult['repositories'][number]
 
+function insideWorkspace(workspace: string, path: string): boolean {
+  const rel = relative(workspace, path)
+  return !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)
+}
+
 async function mainCheckout(
   cwd: string,
   workspace: string,
   signal: AbortSignal
 ): Promise<string | null> {
+  if (insideWorkspace(workspace, cwd)) return null
   const path = await realpath(cwd)
-  const rel = relative(workspace, path)
-  if (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)) return null
+  if (insideWorkspace(workspace, path)) return null
   const output = await git(path, ['worktree', 'list', '--porcelain', '-z'], {
     signal,
     timeout: 5000

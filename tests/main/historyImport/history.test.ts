@@ -43,6 +43,7 @@ test('groups recent provider sessions by main checkout without modifying history
     ['two', linked],
     ['three', other],
     ['own', repo],
+    ['deleted', join(home, 'workspaces', 'deleted')],
     ['missing', join(home, 'gone')]
   ]) {
     await writeFile(
