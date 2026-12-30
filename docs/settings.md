@@ -29,6 +29,11 @@ within this application instance. It defaults to 4 and accepts integers from 1 t
 does not interrupt active Runs; new Runs are rejected until capacity is available. Project and Idea
 Conversations do not count toward the limit.
 
+`conversation.whileActive` decides what a message does that is sent while the agent works. `steer`,
+the default, adds it to the running Turn, and `queue` sends it after the Turn ends. Ctrl+Shift+Enter
+(Cmd+Shift+Enter on macOS) does the opposite for one message. A provider that cannot take messages
+during a Turn always queues them.
+
 Provider configuration contains `enabled`, `executable`, `home`, `model`,
 and `effort`. The home directory applies to Codex, Claude Code, and
 Antigravity. Choose default models and efforts from each provider's
@@ -42,6 +47,11 @@ manual entry remain available. Google Fonts require network access; otherwise
 installed fonts and the configured fallbacks apply. Interface and code fonts
 default to JetBrains Mono, chat defaults to Inter, and the terminal independently
 defaults to monospace.
+
+**Terminal → Ask before pasting several lines** (`terminal.askBeforeMultilinePaste`) is on by default.
+When a shell would run pasted lines immediately, review the text and choose **Paste**,
+**Paste as one line** (replace line breaks with spaces), or **Cancel**. **Do not ask again**
+turns off the same preference. Shells using bracketed paste handle review themselves.
 
 ## Recommended models
 
@@ -74,10 +84,18 @@ a new Git repository** to choose a parent location and folder name at the end of
 the form. The name follows the project name in kebab case until edited manually.
 The parent location defaults to the **Default repository location** preference;
 `~` resolves to the current user's home directory on Windows, macOS, and Linux.
-Missing parent directories are created. Existing destination paths are rejected.
-Creation runs only `git init`, with no initial commit or remote. Git must be
-available on PATH. If initialization fails, the folder is retained and the error
-explains how to retry.
+Missing parent directories are created. Creation runs only `git init`, with no
+initial commit or remote. Git must be available on PATH.
+
+When the destination already exists, nothing is changed until the user chooses
+**Use this repository** for a Git repository or **Create the repository here** for a
+folder without one, whose files stay untouched. The same choice follows a failed
+initialization and a Project that could not be saved.
+
+Agents need a commit to start from. The board of a Project without one offers
+**Make first commit…**, which shows the folder, the branch and the files that are not
+ignored. The commit is empty unless the files are included. Cubit never changes the
+Git configuration; without a name and address it shows Git's own instruction.
 
 Use ordinary JSON without comments or trailing commas. Omitted preferences use
 application defaults. Settings that this version does not know, at the top level or

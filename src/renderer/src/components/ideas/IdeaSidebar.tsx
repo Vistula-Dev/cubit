@@ -29,6 +29,7 @@ import {
   type QuestionAnswerDraft
 } from './answerEditorModel'
 import { SourceLinks } from './IdeaSources'
+import { FindingSources } from './ResearchBaseline'
 import { IconButton } from '../IconButton'
 import { IdeaProjectCreator } from './IdeaProjectCreator'
 import {
@@ -623,7 +624,7 @@ function FindingCard({
       <Text className="whitespace-pre-wrap" size="sm">
         {finding.text}
       </Text>
-      <SourceLinks sources={finding.sources} conversations={conversations} onSource={onSource} />
+      <FindingSources sources={finding.sources} conversations={conversations} onSource={onSource} />
       <FindingActions finding={finding} idea={idea} state={state} />
     </Stack>
   )

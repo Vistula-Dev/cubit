@@ -76,6 +76,7 @@ async function fixture(agentStarts = true, directory = tmpdir()): Promise<Fixtur
     },
     openThread: async () => ({ id: 'thread' }),
     startTurn: async () => ({ id: 'turn', status: 'inProgress' }),
+    steerTurn: async () => 'unsupported',
     interruptTurn: async () => {},
     closeThread: async () => {},
     readContext: async () => {

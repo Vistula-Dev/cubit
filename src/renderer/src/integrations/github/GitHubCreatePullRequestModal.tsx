@@ -3,7 +3,9 @@ import type { GitHubPreview } from '../../../../shared/integrations/github/contr
 import { useState } from 'react'
 import { GitHubActionModal, type GitHubPublicationModalProps } from './GitHubActionModal'
 import { GitHubPullRequestTarget } from './GitHubPullRequestTarget'
+import { PushProgress } from './PushProgress'
 import { useGitHubAction, useGitHubResource } from './useGitHub'
+import { useGitHubPush } from './useGitHubPush'
 import { buttonClass, inputClasses, secondaryClass } from '../../components/controlClasses'
 
 function PullRequestFields({ preview }: { preview: GitHubPreview }): React.JSX.Element {
@@ -140,6 +142,12 @@ function PullRequestForm({ preview, ...props }: PullRequestFormProps): React.JSX
     remote: preview.approval.binding.remote
   })
   const action = usePullRequestCreation({ ...props, preview })
+  const push = useGitHubPush(props.workItemId)
+  const { headCommit } = preview.approval
+  const unknown =
+    push?.receipt?.state === 'unknown' &&
+    push.receipt.push?.commit === headCommit &&
+    props.publishedCommit !== headCommit
   const targets = resource.reply?.ok
     ? resource.reply.branches.filter((branch) => branch !== preview.approval.branch)
     : []
@@ -160,17 +168,18 @@ function PullRequestForm({ preview, ...props }: PullRequestFormProps): React.JSX
             request.
           </Text>
         )}
+        {(push?.step || unknown) && <PushProgress push={push} onChecked={props.onPublished} />}
         <Button
           type="submit"
           className={buttonClass}
-          disabled={!targets.length || action.busy}
+          disabled={!targets.length || action.busy || unknown}
           loading={action.busy}
         >
           {props.publishedCommit !== preview.approval.headCommit
             ? 'Push changes and create pull request'
             : 'Create pull request'}
         </Button>
-        {action.error && <Text role="alert">{action.error}</Text>}
+        {action.error && !unknown && <Text role="alert">{action.error}</Text>}
       </Stack>
     </form>
   )

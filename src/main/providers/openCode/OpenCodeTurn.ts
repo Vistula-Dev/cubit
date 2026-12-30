@@ -1,5 +1,5 @@
 import { UserFacingError, reportUnexpectedError, userMessage } from '../../UserFacingError.ts'
-import { isInsideWorkspace } from '../../repository/isInsideWorkspace.ts'
+import { areAllowedFiles, isInsideWorkspace } from '../../repository/isInsideWorkspace.ts'
 import type { AcpClient } from '../acp/AcpClient.ts'
 import { acpPermissionOutcome } from '../acp/acpPermissionOutcome.ts'
 import { extractJsonText } from '../acp/acpPrompt.ts'
@@ -12,6 +12,7 @@ import type {
 import {
   commandActions,
   mergeTool,
+  readFilePaths,
   toolFilePaths,
   toolItem,
   toolKind,
@@ -33,6 +34,7 @@ export interface OpenCodeTurnOptions {
   turnId: string
   cwd: string
   sandbox: RuntimeSandbox
+  readableFiles?: readonly string[]
   prompt: object[]
   structuredOutput: boolean
   /** Returns whether a listener handled the message, mirroring the Codex app-server contract. */
@@ -135,6 +137,8 @@ export class OpenCodeTurn {
     this.tools.set(tool.id, tool)
     if (this.finished || this.interruptRequested || this.violatesSandbox(tool))
       return this.answer(pending, false)
+    if (areAllowedFiles(this.options.cwd, readFilePaths(tool), this.options.readableFiles ?? []))
+      return this.answer(pending, true)
     // Cubit judges a file change by the paths of the announced tool.
     this.start(tool)
     const id = `opencode:${this.id}:${++this.permissionSequence}`

@@ -164,6 +164,11 @@ export const preferenceFields: PreferenceField[] = [
     description: 'Terminal text size in pixels.'
   },
   {
+    key: 'terminal.askBeforeMultilinePaste',
+    label: 'Ask before pasting several lines',
+    description: 'Show a preview when the shell would run pasted lines immediately.'
+  },
+  {
     key: 'terminal.cursorBlink',
     label: 'Terminal cursor blinking',
     description: 'Blink the cursor in open terminals.'
@@ -178,5 +183,15 @@ export const preferenceFields: PreferenceField[] = [
     label: 'Default conversation provider',
     description:
       'New conversations use this provider’s default model and reasoning effort. Existing selections are retained.'
+  },
+  {
+    key: 'conversation.whileActive',
+    label: 'While the agent works',
+    description:
+      'Steer adds a new message to the running Turn. Queue sends it after the Turn ends.',
+    options: [
+      { value: 'steer', label: 'Steer' },
+      { value: 'queue', label: 'Queue' }
+    ]
   }
 ]

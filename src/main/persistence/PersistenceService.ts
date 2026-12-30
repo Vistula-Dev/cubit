@@ -1,7 +1,7 @@
 import { SkillCaptures } from './SkillCaptures.ts'
-import { join } from 'node:path'
+import { join, parse } from 'node:path'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import type { ZodType } from 'zod'
 import {
   conversationRecordSchema,
@@ -22,6 +22,7 @@ import {
   type PersistedAppState
 } from './schemas.ts'
 import { PersistenceWorkerClient } from './PersistenceWorkerClient.ts'
+import { errorCode } from '../errorCode.ts'
 import { reportUnexpectedError } from '../UserFacingError.ts'
 import type { PerformanceTracker } from '../performance/PerformanceTracker.ts'
 
@@ -45,6 +46,13 @@ type FlushWaiter = (result: PersistenceResult<void>) => void
 
 const DEFAULT_COALESCE_MS = 150
 const DEFAULT_RETRY_MS = 5_000
+
+/** A name that every platform accepts in a path, with its file type and at most 248 bytes. */
+function pathSafeName(value: string): string {
+  const { name, ext } = parse(value.replace(/[<>:"/\\|?*\p{Cc}]/gu, '_'))
+  const shortened = [...name].slice(0, 50).join('') + [...ext].slice(0, 12).join('')
+  return shortened.replace(/[. ]+$/, '')
+}
 
 export class PersistenceService {
   readonly captures: SkillCaptures
@@ -97,6 +105,7 @@ export class PersistenceService {
     return join(this.userDataPath, 'attachments', conversationId)
   }
 
+  /** Saves each file under its number and its own name, so that agents see its type. */
   async saveAttachments(
     conversationId: string,
     turnId: string,
@@ -105,20 +114,40 @@ export class PersistenceService {
     const directory = join(this.attachmentDirectory(conversationId), turnId)
     await mkdir(directory, { recursive: true })
     await Promise.all(
-      attachments.map((attachment, index) =>
-        writeFile(join(directory, String(index)), Buffer.from(attachment.data, 'base64'))
+      attachments.map(({ name, data }, index) =>
+        writeFile(join(directory, `${index}-${pathSafeName(name)}`), Buffer.from(data, 'base64'))
       )
     )
   }
 
+  /** The saved files of a Turn by their number. A file that no longer exists leaves a gap. */
+  async attachmentPaths(
+    conversationId: string,
+    turnId: string
+  ): Promise<Array<string | undefined>> {
+    const directory = join(this.attachmentDirectory(conversationId), turnId)
+    const files = await readdir(directory).catch((error: unknown) => {
+      if (errorCode(error) === 'ENOENT') return []
+      throw error
+    })
+    const paths: Array<string | undefined> = []
+    for (const file of files) paths[Number.parseInt(file)] = join(directory, file)
+    return paths
+  }
+
   async readAttachment(conversationId: string, turnId: string, index: number): Promise<string> {
-    return (
-      await readFile(join(this.attachmentDirectory(conversationId), turnId, String(index)))
-    ).toString('base64')
+    const path = (await this.attachmentPaths(conversationId, turnId))[index]
+    if (!path) throw new Error('The saved attachment does not exist.')
+    return (await readFile(path)).toString('base64')
   }
 
   async deleteAttachments(conversationId: string): Promise<void> {
-    await rm(this.attachmentDirectory(conversationId), { recursive: true, force: true })
+    // Windows cannot delete a file while an agent reads it.
+    await rm(this.attachmentDirectory(conversationId), {
+      recursive: true,
+      force: true,
+      maxRetries: 5
+    })
   }
 
   async deleteTurnAttachments(conversationId: string, turnId: string): Promise<void> {

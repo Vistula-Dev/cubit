@@ -9,6 +9,8 @@ import {
 
 async function openConversation(page: Page): Promise<WorkbenchSession> {
   const saved = await page.evaluate(async () => {
+    // Writes what the app still holds back, which would otherwise replace the injected session on reload.
+    window.dispatchEvent(new Event('pagehide'))
     const database = await new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open('workspace')
       request.onsuccess = () => resolve(request.result)

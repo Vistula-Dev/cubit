@@ -1,4 +1,5 @@
 import { SettleTimer } from './SettleTimer.ts'
+import { defaultWindowState, type WindowState } from '../../models/windowState.ts'
 import { emptyWorkbench, type WorkbenchSession } from '../../models/workbenchTabs.ts'
 
 type SessionChange = WorkbenchSession | ((current: WorkbenchSession) => WorkbenchSession)
@@ -70,6 +71,17 @@ export class WorkbenchSessionStore {
     if (next === this.current) return
     this.beforeRestore?.push(change)
     this.update(next, false)
+  }
+  getWindowState = (): WindowState => this.current.windowState ?? defaultWindowState
+  /** Notifies only value subscribers, so panels and focus never redraw the editors. */
+  setWindowState = (update: (current: WindowState) => WindowState): void => {
+    const change = (session: WorkbenchSession): WorkbenchSession => {
+      const current = session.windowState ?? defaultWindowState
+      const next = update(current)
+      return next === current ? session : { ...session, windowState: next }
+    }
+    this.beforeRestore?.push(change)
+    this.update(change(this.current), false)
   }
   queueValue = (id: string, inner: boolean, key: string, value: unknown): void => {
     this.pendingValues.set(JSON.stringify([id, inner, key]), { id, inner, key, value })

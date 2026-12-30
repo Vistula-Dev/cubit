@@ -8,6 +8,7 @@ import { PencilSimpleIcon } from '@phosphor-icons/react'
 import { WorkItemCreationMenu } from '../integrations/WorkItemCreationMenu'
 import { CreateWorkItemModal } from '../components/workItems/CreateWorkItemModal'
 import { ArchivedWorkItems } from '../components/workItems/ArchivedWorkItems'
+import { RepositoryNotice } from '../components/projects/RepositoryNotice'
 import { KanbanBoard } from '../components/workItems/KanbanBoard'
 import type { KanbanColumnId, KanbanItemOrder } from '../models/kanban'
 import type { Project } from '../../../shared/projects'
@@ -119,6 +120,7 @@ function KanbanView({
     <main className="mx-auto w-full max-w-7xl">
       <ProjectHeader onEdit={onEditProject} project={project} />
       <Box mt="md" pt="sm" style={{ borderTop: `2px solid ${project.color}` }}>
+        <RepositoryNotice key={project.id} projectId={project.id} />
         <KanbanActions projectId={project.id} onCreate={() => setCreatingWorkItem(true)}>
           <ArchivedWorkItems
             items={workItems.filter((item) => item.archivedAt)}

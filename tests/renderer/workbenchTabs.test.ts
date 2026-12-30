@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { defaultWindowState } from '../../src/renderer/src/models/windowState.ts'
 import {
   activeTabId,
   focusTab,
@@ -253,4 +254,39 @@ test('project editor tabs are distinct from Kanban, deduplicated and restored wi
   assert.equal(session.tabs[0].temporary, false)
   assert.equal(activeTabId(session), 'editor')
   assert.deepEqual(restoreWorkbench(JSON.parse(JSON.stringify(session))), session)
+})
+
+test('restoration keeps panels, focus and the active group, and repairs missing targets', () => {
+  const session = moveTab(threeTabs(), 'w', { groupId: 'main', side: 'right' }, 'right')
+  session.tabs[0].innerView = { direction: 'horizontal', values: {} }
+  session.innerFocusedId = session.tabs[0].id
+  session.windowState = {
+    panels: {
+      ...defaultWindowState.panels,
+      navigation: { open: false, size: 300 },
+      terminalMaximized: true
+    },
+    selectedShells: { p: 'pwsh' },
+    focus: { region: 'support', name: 'Changes', index: 1 }
+  }
+  const saved = JSON.parse(JSON.stringify(session))
+  assert.deepEqual(restoreWorkbench(saved), session)
+
+  const damaged = restoreWorkbench({
+    ...saved,
+    activeGroupId: 'missing',
+    innerFocusedId: 'missing',
+    windowState: {
+      panels: { navigation: { open: 'no', size: 300 }, support: null },
+      selectedShells: 1,
+      focus: { region: 'elsewhere', name: 'Changes' }
+    }
+  })
+  assert.equal(damaged.activeGroupId, 'main')
+  assert.equal(damaged.innerFocusedId, undefined)
+  assert.deepEqual(damaged.windowState, {
+    ...defaultWindowState,
+    panels: { ...defaultWindowState.panels, navigation: { open: true, size: 300 } },
+    focus: undefined
+  })
 })

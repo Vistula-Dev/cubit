@@ -1,3 +1,4 @@
+import { assertUnchanged } from '../EditConflict.ts'
 import { UserFacingError } from '../UserFacingError.ts'
 import { randomUUID } from 'node:crypto'
 import { isConversationTurnActive } from '../../shared/conversations.ts'
@@ -158,6 +159,12 @@ function editWorkItem(
     if (item.externalTask)
       throw new UserFacingError('Edit shared content through the external task controls.')
   }
+  const { assistanceMode } = command
+  assertUnchanged(
+    { name: item.name, description: item.description, assistanceMode: item.assistanceMode },
+    { name, description, assistanceMode },
+    command.base
+  )
   return replaceItem(state, {
     ...item,
     name,

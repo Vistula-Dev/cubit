@@ -1,5 +1,6 @@
 import { ActionIcon, Menu, Tooltip } from '@mantine/core'
 import {
+  ArchiveIcon,
   CheckIcon,
   CircleIcon,
   FunnelIcon,
@@ -7,18 +8,11 @@ import {
   WarningCircleIcon,
   XIcon
 } from '@phosphor-icons/react'
-import type { ReactNode } from 'react'
 import {
   conversationFilterOrder,
   conversationStateLabels,
   type ConversationFilter
 } from './sidebarState'
-
-export interface ConversationFilterOption<T extends string = ConversationFilter> {
-  value: T
-  label: string
-  icon: ReactNode
-}
 
 export function ConversationStateIcon({
   kind,
@@ -33,6 +27,9 @@ export function ConversationStateIcon({
   if (kind === 'failed') {
     return <WarningCircleIcon aria-hidden className="text-danger" size={size} />
   }
+  if (kind === 'archived') {
+    return <ArchiveIcon aria-hidden className="text-foreground" size={size} />
+  }
   return (
     <CircleIcon
       aria-hidden
@@ -43,44 +40,26 @@ export function ConversationStateIcon({
   )
 }
 
-const defaultConversationFilterOptions: readonly ConversationFilterOption[] =
-  conversationFilterOrder.map((value) => ({
-    value,
-    label: conversationStateLabels[value],
-    icon: <ConversationStateIcon kind={value} size={14} />
-  }))
-
-export interface SidebarConversationFilterProps<T extends string = ConversationFilter> {
-  filter: T | null
-  onChange: (filter: T | null) => void
-  options?: readonly ConversationFilterOption<T>[]
+export interface SidebarConversationFilterProps {
+  filter: ConversationFilter | null
+  onChange: (filter: ConversationFilter | null) => void
 }
 
-function FilterMenuItems<T extends string>({
-  active,
-  filter,
-  items,
-  onChange
-}: {
-  active: boolean
-  filter: T | null
-  items: readonly ConversationFilterOption<T>[]
-  onChange: (filter: T | null) => void
-}): React.JSX.Element {
+function FilterMenuItems({ filter, onChange }: SidebarConversationFilterProps): React.JSX.Element {
   return (
     <>
-      {items.map((option) => (
+      {conversationFilterOrder.map((value) => (
         <Menu.Item
-          key={option.value}
+          key={value}
           className="sidebar-button"
-          leftSection={option.icon}
-          rightSection={filter === option.value ? <CheckIcon aria-hidden size={14} /> : undefined}
-          onClick={() => onChange(filter === option.value ? null : option.value)}
+          leftSection={<ConversationStateIcon kind={value} size={14} />}
+          rightSection={filter === value ? <CheckIcon aria-hidden size={14} /> : undefined}
+          onClick={() => onChange(filter === value ? null : value)}
         >
-          {option.label}
+          {conversationStateLabels[value]}
         </Menu.Item>
       ))}
-      {active && (
+      {filter && (
         <>
           <Menu.Divider className="!border-foreground-secondary/20" />
           <Menu.Item
@@ -96,29 +75,27 @@ function FilterMenuItems<T extends string>({
   )
 }
 
-/** Filter menu for the Conversations heading; accepts custom options so Archived can be added. */
-export function SidebarConversationFilter<T extends string = ConversationFilter>({
+/** Filter menu for the Conversations heading. */
+export function SidebarConversationFilter({
   filter,
-  onChange,
-  options
-}: SidebarConversationFilterProps<T>): React.JSX.Element {
-  const items = (options ??
-    defaultConversationFilterOptions) as readonly ConversationFilterOption<T>[]
-  const active = items.find((option) => option.value === filter)
-  const label = active ? `Filter conversations: ${active.label}` : 'Filter conversations'
+  onChange
+}: SidebarConversationFilterProps): React.JSX.Element {
+  const label = filter
+    ? `Filter conversations: ${conversationStateLabels[filter]}`
+    : 'Filter conversations'
   return (
     <Menu position="bottom-end" withinPortal>
       <Tooltip label={label} multiline maw={320} events={{ hover: true, focus: true, touch: true }}>
         <Menu.Target>
           <ActionIcon
             aria-label={label}
-            aria-pressed={Boolean(active)}
+            aria-pressed={Boolean(filter)}
             className="sidebar-button relative"
             size="sm"
             variant="subtle"
           >
-            <FunnelIcon aria-hidden size={15} weight={active ? 'fill' : 'regular'} />
-            {active && (
+            <FunnelIcon aria-hidden size={15} weight={filter ? 'fill' : 'regular'} />
+            {filter && (
               <span
                 aria-hidden
                 className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-foreground"
@@ -128,12 +105,7 @@ export function SidebarConversationFilter<T extends string = ConversationFilter>
         </Menu.Target>
       </Tooltip>
       <Menu.Dropdown className="!border-foreground-secondary/20 !bg-background-secondary !text-foreground">
-        <FilterMenuItems
-          active={Boolean(active)}
-          filter={filter}
-          items={items}
-          onChange={onChange}
-        />
+        <FilterMenuItems filter={filter} onChange={onChange} />
       </Menu.Dropdown>
     </Menu>
   )

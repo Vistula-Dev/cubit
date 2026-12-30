@@ -473,13 +473,11 @@ test('ClickUp drafts survive a failed upload on closing and follow a mapped stag
     if (!state.ok) throw new Error(state.error)
     const [{ id }] = state.workItems
     // An assisted Work Item moves only through its stages.
-    const { name, description } = state.workItems[0]
     await window.api.projects.request({
       action: 'editWorkItem',
       workItemId: id,
-      name,
-      description,
-      assistanceMode: false
+      assistanceMode: false,
+      base: { assistanceMode: true }
     })
     const moved = await window.api.projects.request({
       action: 'moveWorkItem',

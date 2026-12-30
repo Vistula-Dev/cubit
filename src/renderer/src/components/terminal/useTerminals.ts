@@ -12,6 +12,7 @@ import { terminalOptions } from '../../models/terminalOptions'
 import type { TerminateSessionQuestionProps } from './TerminateSessionQuestion'
 import type { TerminalSessionInfo, TerminalScope } from '../../../../shared/terminal'
 import { TerminalInstance } from './TerminalInstance'
+import type { WindowStateAccess } from '../workbench/useWorkbenchTabs'
 import { useSettings } from '../workbench/useSettings'
 import { useTerminalShells, type TerminalShells } from './useTerminalShells'
 
@@ -34,7 +35,8 @@ export interface Terminals extends TerminalShells {
 export function useTerminals(
   scope: TerminalScope | undefined,
   open: boolean,
-  onClose: () => void
+  onClose: () => void,
+  { getWindowState, setWindowState }: WindowStateAccess
 ): Terminals {
   const shells = useTerminalShells()
   const sessions = useRef<TerminalSessionInfo[]>([])
@@ -109,15 +111,21 @@ export function useTerminals(
       setTerminating((current) => (current?.instance === instance ? undefined : current))
       instance.dispose()
       instances.current.delete(instance)
+      const { projectId } = instance.scope
       if (
         hideEmpty &&
-        currentProject.current === instance.scope.projectId &&
-        ![...instances.current].some((other) => other.scope.projectId === instance.scope.projectId)
-      )
-        onClose()
+        ![...instances.current].some((other) => other.scope.projectId === projectId)
+      ) {
+        setWindowState((current) => {
+          const selectedShells = { ...current.selectedShells }
+          delete selectedShells[projectId]
+          return { ...current, selectedShells }
+        })
+        if (currentProject.current === projectId) onClose()
+      }
       setLayout((current) => removePane(current, instance.id))
     },
-    [onClose]
+    [onClose, setWindowState]
   )
 
   const create = async (
@@ -154,12 +162,26 @@ export function useTerminals(
   const previousContext = useRef<string | undefined>(undefined)
   const context = open && scope ? `${scope.projectId}:${scope.workItemId ?? ''}` : undefined
   const missing = !!context && !projectGroups.length && !!shells.shells.length && !busy
-  const createFirst = useEffectEvent(() => void create())
+  const createFirst = useEffectEvent(() => {
+    // After a restart, the first terminal of a Project uses the shell that was selected there.
+    const saved = scope && getWindowState().selectedShells[scope.projectId]
+    void create(false, shells.shells.find(({ id }) => id === saved)?.id)
+  })
   useEffect(() => {
     const changed = previousContext.current !== context
     previousContext.current = context
     if (missing && (!error || changed)) createFirst()
   }, [context, missing, error])
+
+  const activeProjectId = active?.scope.projectId
+  const activeShellId = active?.shell.id
+  useEffect(() => {
+    if (!activeProjectId || !activeShellId) return
+    setWindowState((current) => ({
+      ...current,
+      selectedShells: { ...current.selectedShells, [activeProjectId]: activeShellId }
+    }))
+  }, [activeProjectId, activeShellId, setWindowState])
 
   const select = (id: string): void => {
     if (scope) setLayout((current) => selectGroup(current, scope.projectId, id))
