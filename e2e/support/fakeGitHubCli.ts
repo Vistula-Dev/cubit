@@ -60,6 +60,45 @@ function createPullRequest(state: FakeGitHubState): PullRequest {
   return created
 }
 
+/** Answers the GraphQL queries that the tests need. */
+function graphqlAnswer(state: FakeGitHubState): Record<string, unknown> {
+  const input = JSON.parse(readFileSync(0, 'utf8')) as {
+    query?: string
+    variables?: { number?: number }
+  }
+  if (input.query?.includes('statusCheckRollup')) {
+    const pr = state.pullRequests.find(({ number }) => number === input.variables?.number)
+    return {
+      data: {
+        repository: {
+          pullRequest: pr
+            ? {
+                isDraft: pr.draft,
+                mergeable: 'MERGEABLE',
+                mergeStateStatus: 'CLEAN',
+                reviewDecision: null,
+                checksUrl: `${pr.html_url}/checks`,
+                baseRef: { refUpdateRule: null, rules: { nodes: [] } },
+                latestOpinionatedReviews: { nodes: [] },
+                statusCheckRollup: null
+              }
+            : null
+        }
+      }
+    }
+  }
+  return {
+    data: {
+      repository: Object.fromEntries(
+        state.pullRequests.map(({ number, state: prState, merged_at }) => [
+          `pr${number}`,
+          { number, state: merged_at ? 'MERGED' : prState.toUpperCase() }
+        ])
+      )
+    }
+  }
+}
+
 /** The API response, or undefined when GitHub has no such resource. */
 function answer(state: FakeGitHubState, method: string, url: URL): unknown {
   const { repository } = state
@@ -67,6 +106,7 @@ function answer(state: FakeGitHubState, method: string, url: URL): unknown {
     return { id: 7, login: 'alex', avatar_url: 'https://github.com/alex.png' }
   if (url.pathname === '/search/issues')
     return { total_count: state.issues.length, incomplete_results: false, items: state.issues }
+  if (url.pathname === '/graphql') return graphqlAnswer(state)
   const root = [
     `/repos/${repository.owner.login}/${repository.name}`,
     `/repositories/${repository.id}`
@@ -116,7 +156,8 @@ if (isGitHubCli) {
       process.stderr.write(`gh: Not Found: ${method} ${path} (HTTP 404)\n`)
       process.exit(1)
     }
-    if (method !== 'GET') writeFileSync(statePath, JSON.stringify(state))
+    // A query changes nothing, and writing its state back could undo a newer change.
+    if (method !== 'GET' && path !== 'graphql') writeFileSync(statePath, JSON.stringify(state))
     writeFileSync(1, JSON.stringify(args.includes('--slurp') ? [result] : result))
   }
   process.exit(0)

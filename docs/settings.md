@@ -1,6 +1,6 @@
 # Local application settings
 
-Open **Settings** using the sidebar gear. Search for a preference, edit its value,
+Open **Settings** using the sidebar gear, **File → Settings…**, or Ctrl+, (Cmd+, on macOS). Search for a preference, edit its value,
 then select **Save**, or use **Reset to default**. Provider controls remain in the
 same screen, including model discovery, default models, reasoning effort, and
 encrypted credential management. The **Providers** tab has a separate card for
@@ -8,7 +8,10 @@ each provider, health indicators, remaining-quota bars with reset times, and
 expandable connection and credential details. Bars are omitted when a provider
 does not report usage.
 
-The **JSON** tab edits the same `settings.json` used by the UI. **Open Settings
+Settings groups sections under **Preferences**, **Agents**, **Connections** and **Cubit**.
+In **Connections → Git & GitHub**, choose the default pull request target, configure branch publishing and remove agent credits. Follow the link to **Agents** to choose the commit message and pull request summary models.
+
+**Cubit → Advanced** contains **Reset all saved data** below the JSON editor. The editor uses the same `settings.json` used by the UI. **Open Settings
 JSON** opens that file in the operating system's associated editor. The Settings
 screen displays its actual location inside Electron's application user-data
 directory. Settings are local to this installation, with no account synchronization.
@@ -21,10 +24,19 @@ allowed values, and
 and description, which the Settings screen shows. The `providers` key holds the configuration of each
 provider.
 
-Provider configuration contains `enabled`, `executable`, `home`, `port`, `model`,
+`agents.maxConcurrentRuns` limits concurrent Work Item Planning, Implementation, and Review Runs
+within this application instance. It defaults to 4 and accepts integers from 1 to 16. Lowering it
+does not interrupt active Runs; new Runs are rejected until capacity is available. Project and Idea
+Conversations do not count toward the limit.
+
+`conversation.whileActive` decides what a message does that is sent while the agent works. `steer`,
+the default, adds it to the running Turn, and `queue` sends it after the Turn ends. Ctrl+Shift+Enter
+(Cmd+Shift+Enter on macOS) does the opposite for one message. A provider that cannot take messages
+during a Turn always queues them.
+
+Provider configuration contains `enabled`, `executable`, `home`, `model`,
 and `effort`. The home directory applies to Codex, Claude Code, and
-Antigravity; local server ports apply to
-Ollama and LM Studio. Choose default models and efforts from each provider's
+Antigravity. Choose default models and efforts from each provider's
 reported catalog. Existing conversations retain their selected Model Target.
 
 The **Fonts** section groups interface, chat, code, and terminal font preferences.
@@ -35,6 +47,11 @@ manual entry remain available. Google Fonts require network access; otherwise
 installed fonts and the configured fallbacks apply. Interface and code fonts
 default to JetBrains Mono, chat defaults to Inter, and the terminal independently
 defaults to monospace.
+
+**Terminal → Ask before pasting several lines** (`terminal.askBeforeMultilinePaste`) is on by default.
+When a shell would run pasted lines immediately, review the text and choose **Paste**,
+**Paste as one line** (replace line breaks with spaces), or **Cancel**. **Do not ask again**
+turns off the same preference. Shells using bracketed paste handle review themselves.
 
 ## Recommended models
 
@@ -51,7 +68,7 @@ Ideas) from the connected Claude Code and Codex providers. It reads each plan fr
 Codex always uses the model it marks as its default, because its model names do not
 show a size. Only the reasoning effort scales. With both providers, Claude Code takes the
 heavy and Idea steps, while Codex takes review, so a different model checks Claude's work,
-and the light steps, which spares Claude limits. OpenCode and local models are never
+and the light steps, which spares Claude limits. OpenCode models are never
 recommended.
 
 When the set of connected providers or plans changes, a **Recommended models** dialog
@@ -67,14 +84,26 @@ a new Git repository** to choose a parent location and folder name at the end of
 the form. The name follows the project name in kebab case until edited manually.
 The parent location defaults to the **Default repository location** preference;
 `~` resolves to the current user's home directory on Windows, macOS, and Linux.
-Missing parent directories are created. Existing destination paths are rejected.
-Creation runs only `git init`, with no initial commit or remote. Git must be
-available on PATH. If initialization fails, the folder is retained and the error
-explains how to retry.
+Missing parent directories are created. Creation runs only `git init`, with no
+initial commit or remote. Git must be available on PATH.
+
+When the destination already exists, nothing is changed until the user chooses
+**Use this repository** for a Git repository or **Create the repository here** for a
+folder without one, whose files stay untouched. The same choice follows a failed
+initialization and a Project that could not be saved.
+
+Agents need a commit to start from. The board of a Project without one offers
+**Make first commit…**, which shows the folder, the branch and the files that are not
+ignored. The commit is empty unless the files are included. Cubit never changes the
+Git configuration; without a name and address it shows Git's own instruction.
 
 Use ordinary JSON without comments or trailing commas. Omitted preferences use
-application defaults. Unknown keys and invalid values produce an error; the app
-retains the last accepted settings until the file is repaired. At startup, an
+application defaults. Settings that this version does not know, at the top level or
+inside `providers`, are ignored. They stay in the file when Cubit saves another
+change, never set another setting, and are listed in the **JSON** tab. A window can
+save only known settings through the Settings controls. An invalid value of a known
+setting produces an error for the whole file; the app retains the last accepted
+settings until the file is repaired. At startup, an
 invalid file uses application defaults and displays an error without overwriting
 the file. The JSON editor checks for intervening changes before saving. Reload
 the JSON after an external edit, copying any unsaved edits first.

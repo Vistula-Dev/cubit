@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from 'react'
+import { useVisibleQuery } from '../../utils/useVisibleQuery'
 import type { WorkspaceToolReply, WorkspaceToolRequest } from '../../../../shared/workspaceTools'
 
 export type WorkspaceScope = Pick<WorkspaceToolRequest, 'projectId' | 'workItemId'>
@@ -10,36 +10,18 @@ export type WorkspaceScope = Pick<WorkspaceToolRequest, 'projectId' | 'workItemI
 export function useWorkspaceQuery<Request extends WorkspaceToolRequest>(
   request: Request,
   revision = 0,
-  intervalMs?: number
+  intervalMs?: number,
+  enabled = true
 ): WorkspaceToolReply<Request['action']> | null {
   type Reply = WorkspaceToolReply<Request['action']>
   const key = JSON.stringify([request, revision])
-  const [result, setResult] = useState<{ key: string; reply: Reply } | null>(null)
-  const read = useEffectEvent((): Promise<Reply> =>
-    window.api.workspaceTools
-      .request(request)
-      .catch(() => ({ ok: false, error: 'Could not load workspace content.' }))
+  return useVisibleQuery<Reply>(
+    key,
+    () =>
+      window.api.workspaceTools
+        .request(request)
+        .catch(() => ({ ok: false, error: 'Could not load workspace content.' })),
+    enabled,
+    intervalMs
   )
-  useEffect(() => {
-    let current = true
-    let pending = false
-    const refresh = async (): Promise<void> => {
-      if (pending) return
-      pending = true
-      const reply = await read()
-      pending = false
-      if (current) setResult({ key, reply })
-    }
-    void refresh()
-    const timer =
-      intervalMs &&
-      window.setInterval(() => {
-        if (!document.hidden) void refresh()
-      }, intervalMs)
-    return () => {
-      current = false
-      if (timer) window.clearInterval(timer)
-    }
-  }, [key, intervalMs])
-  return result?.key === key ? result.reply : null
 }

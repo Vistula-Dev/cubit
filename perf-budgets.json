@@ -1,0 +1,72 @@
+{
+  "$comment": "Growth limits compare emitted bytes to the base build. Empty policies report only.",
+  "bundles": {
+    "mainStartupJs": {
+      "warnBytes": 25000,
+      "blockBytes": 100000
+    },
+    "rendererEntryJs": {
+      "warnBytes": 25000,
+      "blockBytes": 100000
+    },
+    "rendererStartupJs": {
+      "warnBytes": 50000,
+      "blockBytes": 150000
+    },
+    "rendererEntryCss": {
+      "warnBytes": 15000,
+      "blockBytes": 50000
+    },
+    "preloadJs": {
+      "maxBytes": 5120
+    },
+    "persistenceWorkerJs": {
+      "maxBytes": 10000
+    },
+    "rendererLazyJs": {},
+    "totalJs": {}
+  },
+  "reactCompiler": {
+    "maxBailouts": 0,
+    "targetBailouts": 0,
+    "targetIssue": "#106",
+    "description": "Maximum allowed babel-plugin-react-compiler CompileError bailouts across src/renderer/src"
+  },
+  "runtime": {
+    "slowThresholdsMs": {
+      "ipc": 50,
+      "persistence": 40,
+      "git": 150,
+      "provider": 500,
+      "rendererCommit": 16,
+      "rendererLongTask": 50
+    },
+    "e2eBudgets": {
+      "coldStartupMs": {
+        "maxMs": 12000,
+        "targetMs": 2500,
+        "targetIssue": "#96"
+      },
+      "tabSwitchMs": {
+        "maxMs": 2500,
+        "targetMs": 100,
+        "targetIssue": "#104"
+      },
+      "typingP95Ms": {
+        "maxMs": 100,
+        "targetMs": 32,
+        "targetIssue": "#102"
+      },
+      "streamingFirstTokenMs": {
+        "maxMs": 2000,
+        "targetMs": 500,
+        "targetIssue": "#98"
+      },
+      "streamingCompleteMs": {
+        "maxMs": 6000,
+        "targetMs": 2500,
+        "targetIssue": "#105"
+      }
+    }
+  }
+}

@@ -41,6 +41,8 @@ export function pullRequestTimelineEntries(
     })
   }
   const last = recorded.at(-1)?.payload
+  // A merge is final, so a later answer that says otherwise is out of date.
+  if (last?.state === 'merged') return []
   const changed =
     last?.state !== pullRequest.state ||
     (pullRequest.state === 'open' && last.draft !== pullRequest.draft)

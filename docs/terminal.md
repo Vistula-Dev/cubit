@@ -21,6 +21,7 @@ Hiding the panel keeps shells and scrollback alive. Switching Projects restores 
 | Scroll one page                 | Shift+PageUp / Shift+PageDown    |
 | Scroll to top/bottom            | Ctrl+Shift+Home / Ctrl+Shift+End |
 | Previous/next command           | Ctrl+Shift+Up / Ctrl+Shift+Down  |
+| Open link in system browser     | Ctrl+click (Cmd+click on macOS)  |
 
 Terminal-specific shortcuts apply while focus is in the panel. New terminal and maximize also work from the editor while a Project is selected. On macOS, Command also works in place of Ctrl for these panel actions. Normal shell editing, completion, history and interrupt shortcuts pass through to the shell.
 

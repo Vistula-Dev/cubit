@@ -1,7 +1,17 @@
-import { savedFlag, savedText } from '../../utils/savedValues'
-import { useLayoutEffect, useRef, useState } from 'react'
-import { useTabGuard, useTabValue } from '../workbench/tabContext'
+import { useCallback, useState, useSyncExternalStore } from 'react'
+import type { JsonValue } from '../../../../shared/drafts'
+import type { ProjectReply, WorkItemChanges } from '../../../../shared/projects'
 import type { WorkItem } from '../../models/WorkItem'
+import type { ComparedFieldDefinition, FieldValues } from '../CompareVersions'
+import {
+  useVersionComparison,
+  type VersionComparison,
+  type WriteResult
+} from '../useVersionComparison'
+import { projectStore, workItemStore } from '../workbench/entityStores'
+import type { DraftDescription } from '../workbench/tabContext'
+import type { SharedDraft } from '../workbench/SharedDraft'
+import { sharedDraft } from '../workbench/useSharedDraft'
 
 export interface WorkItemDraft {
   name: string
@@ -9,101 +19,124 @@ export interface WorkItemDraft {
   assistanceMode: boolean
 }
 
-export interface WorkItemEditor extends WorkItemDraft {
-  setName: (name: string) => void
-  setDescription: (description: string) => void
-  setAssistanceMode: (assistanceMode: boolean) => void
+export type EditWorkItem = (
+  changes: WorkItemChanges,
+  base: WorkItemChanges
+) => Promise<ProjectReply<'editWorkItem'>>
+
+export interface WorkItemEditor {
+  draft: SharedDraft
+  comparison: VersionComparison
   error: string | null
   save: () => Promise<string | null>
+  discard: () => void
 }
 
-export function useWorkItemEditor(
-  workItem: WorkItem,
-  onEdit: (draft: WorkItemDraft) => Promise<string | null>
-): WorkItemEditor {
-  const [name, setNameValue] = useTabValue('work-item-name', savedText, workItem.name)
-  const [description, setDescriptionValue] = useTabValue(
-    'work-item-description',
-    savedText,
-    workItem.description
+/** The tracker owns the name and description of a linked Work Item. */
+function draftedFields(workItem: WorkItem): (keyof WorkItemDraft)[] {
+  return workItem.externalTask ? ['assistanceMode'] : ['name', 'description', 'assistanceMode']
+}
+
+/** The drafted values that differ from the saved Work Item, as a save stores them. */
+export function unsavedChanges(draft: SharedDraft, workItem: WorkItem): Partial<WorkItemDraft> {
+  return Object.fromEntries(
+    draftedFields(workItem).flatMap((field) => {
+      const value = draft.read(field)
+      const stored = field === 'name' && typeof value === 'string' ? value.trim() : value
+      return stored === undefined || stored === workItem[field] ? [] : [[field, stored]]
+    })
   )
-  const [assistanceMode, setAssistanceModeValue] = useTabValue(
-    'work-item-assistance',
-    savedFlag,
-    workItem.assistanceMode
-  )
-  const [error, setError] = useState<string | null>(null)
-  const draft = useRef<WorkItemDraft>({ name, description, assistanceMode })
-  useLayoutEffect(() => {
-    draft.current = { name, description, assistanceMode }
-  }, [name, description, assistanceMode])
-  const setName = (name: string): void => {
-    draft.current.name = name
-    setNameValue(name)
-  }
-  const setDescription = (description: string): void => {
-    draft.current.description = description
-    setDescriptionValue(description)
-  }
-  const setAssistanceMode = (assistanceMode: boolean): void => {
-    draft.current.assistanceMode = assistanceMode
-    setAssistanceModeValue(assistanceMode)
-  }
-  const queue = useRef<Promise<string | null> | null>(null)
-  const save = (): Promise<string | null> => {
-    const originalName = workItem.externalTask ? workItem.name : draft.current.name
-    const next = {
-      ...draft.current,
-      name: originalName.trim(),
-      description: workItem.externalTask ? workItem.description : draft.current.description
-    }
-    if (
-      !queue.current &&
-      next.name === workItem.name &&
-      next.description === workItem.description &&
-      next.assistanceMode === workItem.assistanceMode
-    ) {
-      setError(null)
-      if (originalName !== next.name) setName(next.name)
-      return Promise.resolve(null)
-    }
-    const result: Promise<string | null> = (queue.current ?? Promise.resolve(null))
-      .then(async () => {
-        if (!next.name) return 'Work item name is required'
-        return onEdit(next)
-      })
-      .then((message) => {
-        setError(message)
-        if (!message && draft.current.name === originalName) setName(next.name)
-        return message
-      })
-      .finally(() => {
-        if (queue.current === result) queue.current = null
-      })
-    queue.current = result
-    return result
-  }
-  useTabGuard('work-item-edit', {
-    dirty:
-      (!workItem.externalTask &&
-        (name !== workItem.name || description !== workItem.description)) ||
-      assistanceMode !== workItem.assistanceMode,
-    save,
-    discard: () => {
-      setName(workItem.name)
-      setDescription(workItem.description)
-      setAssistanceMode(workItem.assistanceMode)
-      setError(null)
-    }
-  })
+}
+
+export const workItemFieldDefinitions: Record<keyof WorkItemDraft, ComparedFieldDefinition> = {
+  name: { label: 'Title', text: 'line' },
+  description: { label: 'Description', text: 'rich' },
+  assistanceMode: { label: 'Assistance mode', format: (value) => (value ? 'On' : 'Off') }
+}
+
+/** What any view of the Work Item has changed, for asking whether to keep it. */
+export function describeWorkItemDraft(draft: SharedDraft, workItem: WorkItem): DraftDescription {
+  const current = workItemStore.get(workItem.id) ?? workItem
+  const changes = unsavedChanges(draft, current)
+  const name = changes.name ?? draft.refusedValue('name')
+  const description = changes.description ?? draft.refusedValue('description')
   return {
-    name,
-    setName,
-    description,
-    setDescription,
-    assistanceMode,
-    setAssistanceMode,
-    error,
-    save
+    id: `work-item:${current.id}`,
+    name: current.name,
+    type: 'Work Item',
+    project: projectStore.get(current.projectId)?.name,
+    changes: [
+      ...(name === undefined ? [] : [{ label: workItemFieldDefinitions.name.label }]),
+      ...(description === undefined
+        ? []
+        : [
+            {
+              label: workItemFieldDefinitions.description.label,
+              text: { saved: current.description, edited: description, html: true }
+            }
+          ]),
+      ...(changes.assistanceMode === undefined
+        ? []
+        : [{ label: workItemFieldDefinitions.assistanceMode.label }])
+    ]
   }
+}
+
+/** Whether any view of the Work Item holds edits. Redraws only when the answer changes. */
+export function useWorkItemUnsaved(draft: SharedDraft, workItem: WorkItem): boolean {
+  return useSyncExternalStore(
+    draft.subscribe,
+    () =>
+      draft.refusedFields().length > 0 || Object.keys(unsavedChanges(draft, workItem)).length > 0
+  )
+}
+
+/** Saves and discards the shared draft. It does not read the text, so typing never redraws it. */
+export function useWorkItemEditor(workItem: WorkItem, onEdit: EditWorkItem): WorkItemEditor {
+  const draft = sharedDraft({ kind: 'workItem', id: workItem.id })
+  const [error, setError] = useState<string | null>(null)
+  const comparison = useVersionComparison(async (resolution) => {
+    const result: WriteResult = { error: null }
+    result.error = await draft.save(async () => {
+      await draft.flush()
+      if (draft.refusedFields().length)
+        return 'Use or discard your refused text before saving this Work Item.'
+      // A hidden view can hold an older record than the one other views saved.
+      const current = workItemStore.get(workItem.id) ?? workItem
+      const changes = { ...unsavedChanges(draft, current), ...resolution?.values }
+      if (changes.name?.trim() === '') return 'Work item name is required'
+      const collect = (read: (field: string) => JsonValue | undefined): FieldValues =>
+        Object.fromEntries(
+          draftedFields(current).flatMap((field) => {
+            const value = read(field)
+            return value === undefined ? [] : [[field, value]]
+          })
+        )
+      const submitted = { ...collect((field) => draft.read(field)), ...resolution?.mine }
+      if (Object.keys(changes).length) {
+        const base = { ...collect((field) => draft.base(field)), ...resolution?.base }
+        const reply = await onEdit(changes, base)
+        if (!reply.ok) {
+          if (reply.conflict)
+            result.refused = Object.fromEntries(
+              reply.conflict.map((field) => [field, submitted[field]])
+            )
+          return reply.error
+        }
+      }
+      if (Object.keys(submitted).length) await draft.saved(submitted)
+      return null
+    })
+    return result
+  })
+  const save = async (): Promise<string | null> => {
+    const message = await comparison.save()
+    setError(message)
+    return message
+  }
+  const discard = useCallback(() => {
+    void draft.discard()
+    setError(null)
+  }, [draft])
+  return { draft, comparison, error, save, discard }
 }

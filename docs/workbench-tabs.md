@@ -2,7 +2,7 @@
 
 ## Arrange tabs and groups
 
-Drag a Project, Work Item, Conversation, or Inbox from the sidebar into the editor area to open a permanent tab. A sidebar drop opens a separate view even when that item is already open. Drag a tab along its strip to reorder it, or into another group to move it. Drop near a view edge to create an equal split. Hold Ctrl while dragging a tab to copy its view. Views of the same item share its saved data and keep their own drafts and scroll positions.
+Drag a Project, Work Item, Conversation, or Inbox from the sidebar into the editor area to open a permanent tab. A sidebar drop opens a separate view even when that item is already open. Drag a tab along its strip to reorder it, or into another group to move it. Drop near a view edge to create an equal split. Hold Ctrl while dragging a tab to copy its view. Views of the same item share its saved data and keep their own scroll positions. Views of one Work Item also share its unsaved edits, as described in [Shared drafts](#shared-drafts). Other views keep their own drafts.
 
 Each group has its own selected tab and preview slot. Resize a divider with the mouse or arrow keys, or double-click it to restore equal sizes. Empty groups collapse automatically. Tab drafts, group selections, and split proportions are restored when the app reopens.
 
@@ -12,11 +12,29 @@ The **Arrange tabs** menu supports keyboard-accessible reordering, splitting, an
 
 Right-click a tab to pin it, close tabs, reopen the last closed tab, split the view, maximize its group, or move or copy it to a floating window. Pinned tabs stay at the front and survive bulk close commands. Ctrl-click to toggle a tab in the selection and Shift-click to select a range. Drag selected tabs together, or use the group handle to drag the whole group. Hover over a tab while dragging to activate it.
 
-Split commands copy the view, including when it is the group's only tab. **Split Editor in Group** shows two independent views inside one tab. Its menu can change their orientation or join them again. Joining protects the secondary view's unsaved draft and leaves the primary draft intact.
+Split commands copy the view, including when it is the group's only tab. **Split Editor in Group** shows two independent views inside one tab. Its menu can change their orientation or join them again. Joining asks about unsaved edits in the secondary view first. For a Work Item, both views show the same edits, so **Discard** removes them from both.
+
+## Shared drafts
+
+Every view of a Work Item edits one draft, including views in floating windows. Typing appears in the other views before it is saved, while each view keeps its own cursor, selection and scroll position. All views show **Unsaved changes** until a save stores the edits. A save clears only what it stored, and a failed save keeps everything.
+
+The main process owns the draft in [LiveDrafts](../src/main/drafts/LiveDrafts.ts) and stores it with the other drafts, so it survives a restart. If two windows change the same field at the same time, the later change is refused. Its view shows the newer text and keeps the refused text in a notice until it is used or discarded.
+
+To share a field of another record, add its kind to `liveDraftDocumentSchema` and read the field with [useSharedDraft](../src/renderer/src/components/workbench/useSharedDraft.ts).
+
+Closing or replacing a view with unsaved edits to one Work Item, Project, Specification, or task breakdown opens a dialog that names the record and its changed fields. **View changes** compares the saved and edited text.
+
+## Open an exact place
+
+`useOpenPlace` opens a [place](../src/shared/place.ts), such as a message, a permission request or a setting, in the current window. It resolves with `opened` once the element is in view, or with `missing` after opening the closest existing parent. To let a place open at an exact element, attach the ref from `usePlaceTarget` to it and list the kind in `kindsWithTarget`. Until then, the place opens only its tab.
 
 ## Floating windows
 
-Drag a tab or group outside the app to detach it, or use the window commands in its menu. Floating windows save their own tabs and drafts, restore their positions after restarting, and receive live Conversation and Project updates. A move saves the destination view before removing the original.
+Drag a tab or group outside the app to detach it, or use the window commands in its menu. Floating windows save their own tabs and drafts, restore their positions after restarting, and receive live Conversation and Project updates.
+
+Every window also remembers its own panel visibility and sizes, terminal maximization, active group and focus in the `windowState` of its stored session. A new floating window starts with its panels hidden. Open them with the title bar toggles, the View menu or their shortcuts. After a restart, the focus returns to the control that had it, or to the active editor if that control is gone. Shells end with Cubit, so an open terminal panel starts a new terminal with the shell that was selected before.
+
+The new window stays hidden until it has restored the views. The original window then sends any edits typed since, and removes moved views only once the new window shows the latest version. A notice names the views and offers **Cancel**. Meanwhile, those views cannot be closed, moved or split, but you can keep typing in them. If the new window fails, crashes or takes longer than 30 seconds, it is removed, the originals stay open and the notice offers **Retry**. [ViewTransfers](../src/main/windows/ViewTransfers.ts) tracks each transfer.
 
 ## Keyboard shortcuts
 
@@ -25,6 +43,7 @@ Ctrl also accepts Cmd where applicable. With a tab active, press Ctrl+Shift+K to
 | Shortcut                                | Action                                        |
 | --------------------------------------- | --------------------------------------------- |
 | Ctrl+P or Ctrl+K                        | Open search                                   |
+| Ctrl+Shift+Y                            | Open Inbox                                    |
 | Ctrl+W or Ctrl+F4                       | Close the current tab                         |
 | Ctrl+Shift+T                            | Reopen the last closed tab                    |
 | Ctrl+Tab / Ctrl+Shift+Tab               | Next / previous tab                           |

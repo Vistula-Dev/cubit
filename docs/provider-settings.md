@@ -1,14 +1,16 @@
 # Provider Settings
 
-Provider Settings configures and inspects local Codex, Claude Code, Antigravity, OpenCode, Ollama, and
-LM Studio installations. It also owns the runtime processes it starts and connects Agent Runtimes
+Provider Settings configures and inspects local Codex, Claude Code, Antigravity, and OpenCode
+installations. It also owns the runtime processes it starts and connects Agent Runtimes
 to Project Conversations and Agent Runs.
 
 ## What is implemented
 
-Codex, Claude Code, Antigravity, OpenCode, Ollama, and LM Studio have independent executable paths, enabled
-states, and provider options. Leaving an executable blank lets the main process search `PATH`
-and common installation locations; the executable picker returns only the selected path.
+Codex, Claude Code, Antigravity, and OpenCode have independent executable paths, enabled
+states, and provider options. Local models run through OpenCode: configure Ollama, LM Studio, or
+another local server in OpenCode, and Cubit lists the models that `opencode models` reports.
+
+Leaving an executable blank lets the main process search `PATH` and common installation locations; the executable picker returns only the selected path.
 On Windows, Cubit resolves Codex npm launchers to the native executable and launches it directly.
 After saving changes, select **Refresh status and models** or **Start / connect**. See
 [Local application settings](settings.md) for provider defaults and configuration storage.
@@ -23,13 +25,121 @@ Each provider reports:
 - the most recent retained diagnostic failure.
 
 An absent allowance means unavailable information. It never means zero remaining
-usage. Ollama reports whether a model supports thinking, but its local API does not
-publish a catalog of effort levels, so the UI leaves reasoning efforts unavailable.
+usage. OpenCode does not report effort levels, so the UI leaves reasoning efforts unavailable.
 Provider diagnostics retain bounded failure messages and exclude raw subprocess output and secrets.
+
+## When a provider is checked
+
+A full check searches for the executable and probes the version, sign-in and models. It runs at
+startup, when the user refreshes or starts a provider, and when a Turn needs a provider that is not
+known to be ready. A Turn starts without a check when the last one succeeded within 15 minutes, it
+listed the requested model and effort, and the provider process still runs. A check
+reuses account limits that were read within the last 15 seconds.
+
+## Context limits and native compaction
+
+An Agent Runtime reports how full the working context of a Thread is through `readContext`, and
+compacts it through `compactThread` where the harness can. Nothing in Cubit calls them yet, and
+the user cannot see them. The types are in `src/main/providers/threadContext.ts`.
+
+A reading keeps the model's maximum, the window configured by the user, the threshold of automatic
+compaction, and the current usage apart. Each is one of:
+
+- `measured`, with the quality `reported` (stated by the harness) or `estimated`;
+- `unknown`: the harness can report it, but has not for this model and session; or
+- `unsupported`: the harness has no way to report it, or it does not apply.
+
+Subscription allowance is never used to derive any of them.
+
+|                      | Codex                                        | Claude Code                   | OpenCode                                          | Antigravity                                                |
+| -------------------- | -------------------------------------------- | ----------------------------- | ------------------------------------------------- | ---------------------------------------------------------- |
+| Source               | `config/read`, `thread/tokenUsage/updated`   | `get_context_usage`           | ACP `usage_update`, session/workspace config      | ACP `usage_update`, `available_commands_update`            |
+| Maximum              | After a Turn, unless a window is configured  | Reported                      | After a Turn                                      | After a Turn                                               |
+| Configured           | `model_context_window`                       | When smaller than the maximum | Unsupported                                       | Unsupported                                                |
+| Threshold            | `model_auto_compact_token_limit`, estimated  | Reported                      | Unsupported                                       | `AGY_CLI_AUTO_COMPACT_OVERRIDE` when set, else unsupported |
+| Usage                | After a Turn                                 | Estimated                     | After a Turn                                      | After a Turn                                               |
+| Automatic compaction | Supported, with events                       | As configured, with events    | As configured from 1.19.6, without events         | Supported from 1.5.1, without events                       |
+| Manual compaction    | `thread/compact/start`, unless Codex refuses | `/compact`                    | `/compact`, from 1.19.6 or when session announces | `/compact`, only when session announces it                 |
+| Background           | Unknown                                      | Unknown                       | Unknown                                           | Unknown                                                    |
+
+The Codex, Claude Code, and OpenCode columns were checked against Codex 0.180.0, Claude Code
+2.1.358, and OpenCode 1.19.6 with a local stand-in for the model. The Antigravity column follows
+the ACP messages in its 1.6.4 executable and was not checked in a session. The Codex maximum is the
+part of the window that Codex uses, which is slightly smaller than the window itself. A Claude Code
+reading starts a short-lived process that makes no model request.
+
+The model catalog holds what is known before a Thread exists: `maxContextTokens` comes from
+`opencode models --verbose`, and `configuredContextTokens` from the Codex configuration. Both also
+set the request size for Idea specifications.
+
+An Idea discussion that does not fit in one such request is first condensed into decisions with their
+sources. If the opened session reports `automatic: 'supported'` compaction, one read-only agent reads
+the discussion from files in a temporary directory, which is its working directory, and returns the
+receipt at the end of each file. Otherwise, or if a receipt is missing, Cubit sends the discussion in
+chunks. Decisions that are still too large for one request are drafted into the specification part by
+part. Without a known context size, requests hold at most 90,000 bytes, and are halved when the
+provider rejects them as too large.
+
+Readings belong to one runtime process, and so to one installation and account. They are dropped
+when the model changes, when a session is opened or resumed, when the Thread closes, and when the
+provider process exits. Pass the model of the next Turn to `readContext`; a size measured with
+another model reads as `unknown`.
+
+`compactThread` costs a model request. It holds the Thread like a Turn, is cancelled through its
+abort signal, and resolves to `completed`, `cancelled`, `failed` with a message, or `unsupported`.
+Opening the Thread again waits for the compaction, and listeners do not see its Turn. OpenCode and
+Antigravity are only asked when they are known to accept the command; Codex is always asked, because
+it refuses a request that it does not have. Codex compacts with the model that the Thread uses. Both requested and
+automatic compactions are announced as `thread/compaction/updated` messages. OpenCode and
+Antigravity end a compaction without emitting compaction lifecycle events, so their `completed` only
+means that the command ended without an error or refusal.
+
+### OpenCode, Antigravity, and ACP negotiation
+
+- **Unsupported and unverified versions.** OpenCode `1.19.6+` handles `/compact` directly inside
+  `opencode acp` (`session.summarize`) even though `available_commands_update` omits `compact` by
+  default, and runs automatic compaction unless `compaction.auto` is `false`. Older or unversioned
+  OpenCode installations (including `1.19.6` prereleases) report `automatic: 'unknown'` and
+  `manual: 'unknown'` unless the session explicitly advertises `compact` in
+  `available_commands_update`. Antigravity rejects installations older than `1.5.1`; verified
+  `1.5.1+` installations report `automatic: 'supported'`, while an unversioned `initialize` response
+  reports `automatic: 'unknown'`.
+- **Command and threshold routing.** Antigravity advertises supported slash commands per session via
+  `available_commands_update`: `compact` present maps to `manual: 'supported'`, a command list
+  without `compact` (for example custom agents without the `context_summary` hook or older builds)
+  maps to `manual: 'unsupported'`, and no announcement yet maps to `manual: 'unknown'`. Later
+  command updates revoke support if `compact` disappears. Cubit only dispatches `/compact` when
+  `manual === 'supported'`, so it never injects `/compact` as ordinary chat. Antigravity `1.5.31+`
+  also advertises `/usage`, but `readContext` does not invoke it because it runs as a
+  `session/prompt` that emits chat text and queries account quota over the network. If
+  `AGY_CLI_AUTO_COMPACT_OVERRIDE` is present in Antigravity's process environment, Cubit resolves
+  token counts, `K`/`M` shorthands, and percentages against the session's reported `maximum` as an
+  `estimated` threshold (reporting `unknown` until `maximum` is known or when the value is invalid).
+- **Cubit-owned session scope and policy.** Cubit never mutates global OpenCode or Antigravity
+  configuration. `openCodeEnvironment()` forwards `OPENCODE_CONFIG` and `OPENCODE_CONFIG_DIR`, and
+  `antigravityEnvironment()` forwards `AGY_CLI_AUTO_COMPACT_OVERRIDE`, so Cubit's capability checks
+  match what the child process enforces. OpenCode automatic compaction checks config sources in
+  precedence order (`OPENCODE_CONFIG_CONTENT`, `OPENCODE_CONFIG`, `<cwd>/opencode.json[c]`,
+  `OPENCODE_CONFIG_DIR/opencode.json[c]`, and the user's `opencode` config directory) to detect
+  `compaction.auto: false`. Incoming ACP `usage_update` and `available_commands_update`
+  notifications are accepted only for Cubit-owned or actively opening sessions; foreign sessions,
+  Antigravity `probe()` sessions, closed threads, and post-exit state are ignored or cleared.
+- **Fallback signals.** Prefer harness-managed automatic compaction when `automatic === 'supported'`
+  and do not run a second compactor alongside native processing. When `maximum`, `used`, or
+  `threshold` is `unknown` or `unsupported` (including ACP `usage_update` packets with `size: 0` or
+  missing fields), callers must not invent percentages or derive capacity from subscription
+  allowances. Readings are invalidated on model switches (via `session/set_model`,
+  `session/set_config_option`, or unsolicited `config_option_update`), on `session/resume` or
+  `session/load` history replay, and after manual compaction (because OpenCode reports the summary
+  request's token count at the end of `/compact`).
+
+To add a runtime, extend `RuntimeAdapter`, implement `readContext` and `manualCompaction`, and call
+`reportCompaction` for what the harness announces. Runtimes that speak ACP can use
+`acp/acpContext.ts`. Override `compactThread` if the harness has no `/compact` command.
 
 ## CLI updates
 
-Codex, Claude Code, and Antigravity CLIs can be updated from their provider card or from **Settings → Updates** (**Update all**). This follows T3 Code's approach: after each health check, Cubit works out how the discovered executable was installed from its resolved path. It looks up the newest release, then offers the command that updates that same installation:
+Codex, Claude Code, and Antigravity CLIs can be updated from their provider card or from **Settings → Updates** (**Update all**). This follows T3 Code's approach: Cubit works out how the discovered executable was installed from its resolved path. In the background, after startup, every 12 hours, and after the user refreshes a provider, it looks up the newest release and offers the command that updates that same installation:
 
 | Installed with               | Latest version from                                  | Update command                                  |
 | ---------------------------- | ---------------------------------------------------- | ----------------------------------------------- |
@@ -53,19 +163,15 @@ flowchart LR
   Main --> Store[ProviderStore]
   Main --> Manager[ProviderManager]
   Manager -->|JSON lines over stdio| Codex[Codex app-server]
-  Manager -->|localhost HTTP| Ollama[Ollama API]
-  Manager -->|localhost HTTP| LM[LM Studio API]
+  Manager -->|print-mode subprocess per Turn| Claude[Claude Code]
+  Manager -->|ACP over stdio| Acp[Antigravity and OpenCode]
   Manager -->|spawn and terminate| Owned[Owned process trees]
   Store -->|encrypted value| Safe[Electron safeStorage]
 ```
 
 The main process owns process creation, stdin, stdout, stderr, timeouts,
 cancellation, process-tree cleanup, and application-shutdown cleanup. Codex uses
-JSON-lines JSON-RPC over stdio. Ollama and LM Studio use HTTP bound to `127.0.0.1`.
-If no server is listening, the main process can start `ollama serve` or
-`lms server start`. Ollama's owned process can be stopped; LM Studio is treated as
-external after startup because the CLI does not provide a verifiable instance
-identity, so Cubit never stops it without proof of ownership.
+JSON-lines JSON-RPC over stdio. Cubit never connects to a model server itself.
 
 Imported Codex API keys are encrypted by Electron `safeStorage` before they are
 written to `providers.json`. A key is decrypted only in the main process for the
@@ -91,6 +197,34 @@ Codex model and effort options therefore follow the installed Codex version and
 account instead of a hard-coded profile. Allowance remains unavailable when the
 server omits it or the account type does not expose it.
 
+## Network access
+
+Codex is the only agent whose network Cubit turns off. It depends on the permission of the Turn:
+
+| Permission | Codex network | Reason                                                              |
+| ---------- | ------------- | ------------------------------------------------------------------- |
+| Restricted | Off           | The Turn is read-only. This includes Ideas, Planning, and estimates |
+| Always ask | On            | Codex asks before it runs a command that it does not trust          |
+| Allow safe | Off           | Codex would go online inside its sandbox without asking             |
+| Allow all  | On            | The user chose not to be asked                                      |
+
+Cubit sets no network block for Claude Code, OpenCode, or Antigravity at any level. Their commands
+follow the same approval rules online and offline.
+
+With the network on, an installed package can run scripts, a web page can contain instructions for
+the agent, and the agent can send any file that it can read. The Codex sandbox still blocks writes
+outside the Workspace.
+
+Package managers normally keep caches in the user's home folder, where the sandbox cannot write.
+Cubit therefore points npm, pnpm, pip, cargo, and the temporary folder to `.cubit-cache` in the
+Workspace. That folder hides itself from Git and can be deleted when no Turn is running.
+
+Two package managers still fail in the Codex sandbox on Windows (Codex 0.180.0):
+
+- pnpm 12 locks a file in `%LOCALAPPDATA%` that no setting can move. pnpm 10 and 11 work.
+- cargo cannot download, because the sandbox cannot use the Windows TLS library (Schannel). The
+  `curl.exe` that comes with Windows fails for the same reason. Node.js can reach HTTPS sites.
+
 ## Antigravity flow
 
 The main process discovers `agy` (`%LOCALAPPDATA%\agy\bin`, `~/.local/bin`, `PATH`), launches
@@ -115,83 +249,57 @@ shell commands, web fetches and access outside the directory all ask first, and 
 requests through the same sandbox and approval rules as the other runtimes. See
 `docs/specs/opencode-provider.md` for the full mapping.
 
-## Ollama flow
+## Attached files
 
-The main process checks `http://127.0.0.1:<port>/api/tags`. If that fails and Start
-was requested, it launches `ollama serve` with local-only settings and retries the
-health check. It fetches details for the returned models to detect thinking
-capability. No cloud Ollama endpoint or renderer-selected URL is accepted.
-**Stop / Cancel** and application shutdown stop app-owned Ollama process trees. An
-existing server is reused and keeps running when disconnected. See the [Ollama local API](https://docs.ollama.com/api/introduction).
-
-## LM Studio flow
-
-The main process checks `http://127.0.0.1:<port>/api/v1/models`, using port `1234` by
-default. If that fails and Start was requested, it runs
-`lms server start --port <port> --bind 127.0.0.1`, then retries the validated model
-request. The adapter does not send a renderer-selected URL and does not expose reasoning-effort
-or allowance values that this endpoint does not report. LM Studio servers configured
-to require an API token are not supported by this adapter yet. Embedding-only models
-are excluded from both local provider model pickers because Codex needs a completion model.
+Cubit saves each attached file in `attachments/<conversation>/<turn>` of its application data and
+deletes the folder with the Conversation. The agent gets the path of that copy, so it can read the
+file again in later Turns. Each Turn passes the files of all Turns of its Conversation to the Agent
+Runtime as `readableFiles`. The Claude Code, OpenCode and Antigravity adapters allow reading exactly
+these files at every permission. Other files in the folder and any write to it are not allowed this
+way. The sandboxes of Codex can read every file, so Codex does not need the list.
 
 ## Difficulty estimate flow
 
-Difficulty estimates route Ollama and LM Studio models through an isolated Codex
-app-server. Each run gets a temporary Codex home and an exact model-catalog entry built from the
-provider's context-window metadata. Apps, plugins, skills, web search, image viewing, user-input,
-and multi-agent tools are disabled, leaving only Codex's shell execution pair. Ollama or LM Studio
-still loads and samples the model; it no longer receives a proposal request directly from Cubit.
+A difficulty estimate uses a temporary read-only Thread of the selected provider's runtime.
 
 The first Turn requires the model to list tracked files and read the source, tests, configuration,
-or documentation relevant to the Work Item. Codex runs in its read-only sandbox; on every host, the
-app automatically accepts only commands that Codex classifies as repository listing, reading, or
+or documentation relevant to the Work Item. The Thread uses the read-only sandbox; on every host, the
+app automatically accepts only commands that the runtime classifies as repository listing, reading, or
 searching (plus a narrow fallback for `git ls-files`, `Get-Content`, `cat`, and `rg`) and declines every
-other approval. The second Turn requests the strict estimate JSON. The main process records the
-`commandExecution` items and rejects the result unless a completed file listing and at least one
-completed read inside the repository occurred. A model that only describes commands or returns
-JSON without inspecting the repository therefore fails the Agent Run. The renderer can leave and
-revisit the Work Item without owning or interrupting the run.
+other approval. Before requesting the strict estimate JSON in a separate Turn, Cubit requires
+completed command evidence of a repository file listing and a read inside the repository. A
+repository with no tracked files requires only a listing.
 
-Codex has built-in `ollama` and `lmstudio` model providers. A direct CLI smoke test is:
-
-```powershell
-codex --oss --local-provider ollama -m qwen3:8b -s read-only -a never exec "Reply with OK"
-codex --oss --local-provider lmstudio -m qwen/qwen3-vl-8b -s read-only -a never exec "Reply with OK"
-```
+For Codex, Cubit checks the command text and working directory of completed commands with exit
+code zero. It recognizes `git ls-files` at the repository root and single-file reads with `cat` or
+`Get-Content`. If that evidence is missing, Cubit repeats the inspection Turn once in the same
+Thread and checks the new Turn's commands. If the retry still lacks evidence, the Run fails before
+the estimate Turn. The renderer can leave and revisit the Work Item without owning or
+interrupting the run.
 
 For the Electron integration, one Codex app-server subprocess lives in the main process.
 Project Conversations start with `thread/start`, continue with `thread/resume`, and send prompts
 with `turn/start`. The main process derives the Project directory. It fixes Idea and
 Planning Turns to read-only with no approvals; other Project Conversations use the permission chosen
-for each Turn, in the Project checkout. `turn/interrupt` stops a turn, and app shutdown terminates the
+for each Turn, in the Project checkout. `turn/steer` adds a message to a running Turn; a Codex without
+it, or a Turn that takes no input, leaves the message in the queue. `turn/interrupt` stops a turn, and app shutdown terminates the
 app-server process tree through `OwnedProcess`.
 
-The provider servers and the Codex app-server have different jobs: Ollama or LM Studio loads and
-samples the model, while Codex owns the agent loop, repository context, tool calls, approvals,
-and turn lifecycle. No translation proxy is required for these two built-in providers.
-
-Open a Project to use its Conversation. The Conversation header lists verified hosted and local
+Open a Project to use its Conversation. The Conversation header lists verified
 Model Targets, retains the selected target and advertised effort per Conversation, and keeps Send
 blocked when that retained target is unavailable.
 
-Model discovery cannot guarantee that a model works with Codex. A completion model must also accept
-Codex's tool definitions and message sequence. On this development machine, Codex 0.153.4
-completed a read-only smoke turn with Ollama `qwen3:8b` and LM Studio
-`qwen/qwen3-vl-8b`; LM Studio `mistralai/ministral-3-3b` rejected the message sequence in its
-Jinja chat template. Treat that as a model/template compatibility failure rather than a failed
-provider connection.
-
 ## Where the code lives
 
-| Path                                                                              | Responsibility                                               |
-| --------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `src/shared/providers.ts`, `src/preload/index.ts`                                 | Validated IPC contract and the narrow renderer bridge        |
-| `src/main/providers/`                                                             | Provider settings, discovery, health, updates, and processes |
-| `src/main/providers/codex/`, `claudeCode/`, `antigravity/`, `openCode/`, `local/` | What is specific to one provider                             |
-| `src/main/conversations/`                                                         | Conversations, Turns, permissions, and difficulty estimates  |
-| `src/renderer/src/components/settings/ProviderSettings.tsx`                       | Provider settings and diagnostics                            |
-| `src/renderer/src/components/conversations/`                                      | Timeline, composer, and the actions of each stage            |
-| `tests/main/providers/`                                                           | Security-boundary, protocol, and process-lifecycle tests     |
+| Path                                                                    | Responsibility                                               |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `src/shared/providers.ts`, `src/preload/index.ts`                       | Validated IPC contract and the narrow renderer bridge        |
+| `src/main/providers/`                                                   | Provider settings, discovery, health, updates, and processes |
+| `src/main/providers/codex/`, `claudeCode/`, `antigravity/`, `openCode/` | What is specific to one provider                             |
+| `src/main/conversations/`                                               | Conversations, Turns, permissions, and difficulty estimates  |
+| `src/renderer/src/components/settings/ProviderSettings.tsx`             | Provider settings and diagnostics                            |
+| `src/renderer/src/components/conversations/`                            | Timeline, composer, and the actions of each stage            |
+| `tests/main/providers/`                                                 | Security-boundary, protocol, and process-lifecycle tests     |
 
 ## How to test it
 
@@ -204,12 +312,9 @@ pnpm check
 The provider tests verify that IPC rejects arbitrary commands and secret fields,
 configuration for each provider persists independently, unsafe credential storage fails closed,
 JSON-lines handles fragmented UTF-8 and invalid or oversized messages, timeouts and
-cancellation work, child processes are terminated, external Ollama servers remain
-running, models stay dynamic, and missing usage is not presented as zero. The difficulty-estimate
-test validates the complete app-server request and JSON result, asserts that relevant list/read
+cancellation work, child processes are terminated, models stay dynamic, and missing
+usage is not presented as zero. The difficulty-estimate test validates the complete app-server request and JSON result, asserts that relevant list/read
 tool calls are retained, and rejects a model response that skipped repository inspection.
-The LM Studio test also validates dynamic `/v1/models` results and verifies that
-disconnecting leaves an existing server running.
 
 For a manual test:
 
@@ -218,24 +323,21 @@ For a manual test:
    is the expected installation.
 3. Select **Refresh status and models** for Codex. Confirm authentication, models,
    effort options, and allowance or the explicit unavailable state.
-4. With Ollama installed, select **Start / connect**. Confirm installed models load.
-5. Select **Stop / Cancel**. Confirm an app-owned server exits. Confirm a server that
-   was running before the app stays running.
-6. With LM Studio installed, repeat discovery and status checks. Its default port is
-   `1234` and its executable is the `lms` CLI; confirm Stop leaves its server running.
-7. Import a disposable test API key file only when testing credentials. Confirm the
+4. Select **Start / connect**, then **Stop**. Confirm the provider's process exits.
+5. With a local model server configured in OpenCode, refresh OpenCode. Confirm its models load
+   and that one completes a Conversation Turn.
+6. Import a disposable test API key file only when testing credentials. Confirm the
    UI shows that a key exists without displaying it, then clear it.
-8. Quit the app while an owned provider is running and confirm its process tree exits.
-9. Add a repository to a project, enable assistance on a Work Item, and generate an
-   difficulty estimate with a Codex-compatible Ollama or LM Studio model. Confirm the result
-   completes; a model that cannot issue Codex tool calls should fail rather than produce an
+7. Quit the app while an owned provider is running and confirm its process tree exits.
+8. Add a repository to a project, enable assistance on a Work Item, and generate a
+   difficulty estimate with a local model through OpenCode. Confirm the result
+   completes; a model that cannot issue tool calls should fail rather than produce an
    ungrounded estimate.
 
 An earlier Electron smoke test also confirmed that the sandboxed renderer has the
 provider API while raw Electron IPC and Node `require` are unavailable. It exercised
-native credential encryption, Codex model/allowance loading, saved selection, and an
-app-owned Ollama server. A fresh smoke attempt on 12 September 2026 stopped before
-application code ran because Chromium's GPU subprocess could not start on the test
+native credential encryption, Codex model/allowance loading, and saved selection. A
+fresh smoke attempt on 12 September 2026 stopped before application code ran because Chromium's GPU subprocess could not start on the test
 host; the automated checks and production build still passed.
 
 ## Known gaps and review findings

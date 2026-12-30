@@ -16,10 +16,11 @@ const changedStyles: Partial<Record<GitDiffLine['kind'], string>> = {
 const lineSigns: Partial<Record<GitDiffLine['kind'], string>> = { addition: '+', deletion: '-' }
 
 function DiffCode({ line }: { line: GitDiffLine }): React.JSX.Element {
-  if (!line.changed) return <code className="pr-2">{line.content || ' '}</code>
+  if (!line.changed)
+    return <code className="flex-1 whitespace-pre pr-2">{line.content || ' '}</code>
   const { start, end } = line.changed
   return (
-    <code className="pr-2">
+    <code className="flex-1 whitespace-pre pr-2">
       {line.content.slice(0, start)}
       <mark className={`rounded-sm text-foreground ${changedStyles[line.kind]}`}>
         {line.content.slice(start, end)}
@@ -32,12 +33,16 @@ function DiffCode({ line }: { line: GitDiffLine }): React.JSX.Element {
 function DiffRow({ line }: { line: GitDiffLine }): React.JSX.Element {
   return (
     <div
-      className={`grid min-w-full w-max grid-cols-[minmax(2rem,max-content)_1.25rem_minmax(max-content,1fr)] ${lineStyles[line.kind]}`}
+      style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 1.25rem' }}
+      className={`flex min-w-full ${lineStyles[line.kind]}`}
     >
-      <span aria-hidden className="select-none px-1 text-right text-foreground-secondary">
+      <span
+        aria-hidden
+        className="w-16 shrink-0 select-none px-1 text-right text-foreground-secondary"
+      >
         {line.newLine ?? line.oldLine}
       </span>
-      <span aria-hidden className="select-none text-center text-foreground-secondary">
+      <span aria-hidden className="w-5 shrink-0 select-none text-center text-foreground-secondary">
         {lineSigns[line.kind]}
       </span>
       <DiffCode line={line} />
@@ -48,7 +53,7 @@ function DiffRow({ line }: { line: GitDiffLine }): React.JSX.Element {
 function DiffLines({ lines }: { lines: GitDiffLine[] }): React.JSX.Element {
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set())
   return (
-    <div className="py-1">
+    <div className="min-w-full w-max py-1">
       {lines.map((line, index) =>
         line.kind === 'skip' ? (
           <Fragment key={index}>
@@ -90,21 +95,31 @@ export function GitDiff({
   diff,
   empty,
   fileName,
-  initiallyOpen = true
+  initiallyOpen = true,
+  open,
+  onOpenChange
 }: {
   diff: string
   empty: string
   fileName: string
   initiallyOpen?: boolean
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }): React.JSX.Element {
-  const [expanded, setExpanded] = useState(initiallyOpen)
+  const [internalOpen, setInternalOpen] = useState(initiallyOpen)
+  const expanded = open ?? internalOpen
   const lines = expanded ? parseGitDiff(diff, true) : []
   return (
     <details
       aria-label={`Git diff for ${fileName}`}
-      className="min-w-0 overflow-hidden rounded-md bg-background text-xs"
+      className={`${expanded ? 'diff-file ' : ''}min-w-0 overflow-hidden rounded-md bg-background text-xs`}
       open={expanded}
-      onToggle={(event) => setExpanded(event.currentTarget.open)}
+      onToggle={(event) => {
+        const next = event.currentTarget.open
+        if (next === expanded) return
+        if (onOpenChange) onOpenChange(next)
+        else setInternalOpen(next)
+      }}
     >
       <summary className="cursor-pointer bg-foreground-secondary/20 px-3 py-1">
         <Text span className="break-all" fw={600} size="sm">

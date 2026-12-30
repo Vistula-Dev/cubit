@@ -235,7 +235,7 @@ function IssueSettings({ projectId }: { projectId: string }): React.JSX.Element 
         Uses the shared GitHub CLI account. Issue repositories are independent of the PR repository.
       </Text>
       <RepositorySelection
-        key={`${projectId}:${JSON.stringify(binding)}`}
+        key={`${projectId}:${JSON.stringify(binding ?? null)}`}
         projectId={projectId}
         controls={controls}
       />

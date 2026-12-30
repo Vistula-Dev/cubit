@@ -7,6 +7,7 @@ import type {
   GitHubPullRequestRequest,
   GitHubReply
 } from '../../../shared/integrations/github/contracts.ts'
+import type { OperationReceipt } from '../../../shared/operationReceipt.ts'
 import type { Preferences } from '../../../shared/settings.ts'
 import { getWorkItemLifecycle } from '../../../shared/workItems/workItemLifecycle.ts'
 import { latestTimelineEntry } from '../../../shared/workItems/workItemTimeline.ts'
@@ -14,6 +15,7 @@ import type { ProjectService } from '../../projects/ProjectService.ts'
 import { gitHubRemotes } from '../../repository/git.ts'
 import { removeAgentCredits } from '../../repository/removeAgentCredits.ts'
 import { userMessage } from '../../UserFacingError.ts'
+import type { BranchPushes } from './BranchPushes.ts'
 import {
   remotePullRequestSchema,
   repositoryPath,
@@ -32,13 +34,32 @@ import {
   type PullRequestSummaryInput
 } from './pullRequestDescription.ts'
 import type { ItemRequest, PullRequestLinks, WorkItemContext } from './PullRequestLinks.ts'
+import type { PullRequestRequirements } from './PullRequestRequirements.ts'
 
 export interface PullRequestOptions {
   workspace: GitHubWorkspace
+  pushes: BranchPushes
   runActive: () => boolean
   pullRequestTarget: () => Preferences['github.pullRequestTarget']
   removeCredits: () => boolean
-  summarize: (input: PullRequestSummaryInput) => Promise<PullRequestSummaries>
+  summarize: (input: PullRequestSummaryInput, workItemId: string) => Promise<PullRequestSummaries>
+}
+
+const pullRequestStatesSchema = z.object({
+  data: z.object({
+    repository: z.record(
+      z.string(),
+      // Null when GitHub no longer has the pull request.
+      z.object({ number: z.number(), state: z.enum(['OPEN', 'CLOSED', 'MERGED']) }).nullable()
+    )
+  })
+})
+
+/** Only a push that GitHub shows is a success. The receipt keeps every other result. */
+function pushReply(receipt: OperationReceipt | null): GitHubReply<'publish'> {
+  return !receipt || receipt.state === 'confirmed'
+    ? { ok: true }
+    : { ok: false, error: receipt.error ?? 'The push did not complete.' }
 }
 
 /** Publishes the accepted work of Work Items and follows their pull requests. */
@@ -48,6 +69,7 @@ export class GitHubPullRequests {
   private readonly connection: GitHubConnection
   private readonly links: PullRequestLinks
   private readonly merging: GitHubMerging
+  private readonly requirements: PullRequestRequirements
   private readonly projects: ProjectService
   private readonly options: PullRequestOptions
   private readonly summaryCache = new Map<
@@ -61,6 +83,7 @@ export class GitHubPullRequests {
     connection: GitHubConnection,
     links: PullRequestLinks,
     merging: GitHubMerging,
+    requirements: PullRequestRequirements,
     projects: ProjectService,
     options: PullRequestOptions
   ) {
@@ -69,21 +92,30 @@ export class GitHubPullRequests {
     this.connection = connection
     this.links = links
     this.merging = merging
+    this.requirements = requirements
     this.projects = projects
     this.options = options
   }
 
   async list(request: ItemRequest): Promise<GitHubReply<'pullRequests'>> {
     const { item, binding } = await this.links.context(request)
-    const pullRequests = await this.client.paginate(
+    const recent = await this.client.api(
       `${repositoryPath(binding)}/pulls?state=all&sort=updated&direction=desc&per_page=100`,
-      remotePullRequestSchema
+      z.array(remotePullRequestSchema)
     )
+    const linkable = (pr: RemotePullRequest): boolean =>
+      pr.head.ref === item.workspace?.branch &&
+      pr.head.repo?.id === binding.repositoryId &&
+      pr.base.repo.id === binding.repositoryId
+    const older =
+      item.workspace && !recent.some(linkable)
+        ? await this.links.find(binding, item.workspace.branch)
+        : null
     if ((await this.client.account()).id !== binding.accountId)
       throw new GitHubError('GitHub account changed. Refresh before searching pull requests again.')
     return {
       ok: true,
-      pullRequests: pullRequests.map((pr) => ({
+      pullRequests: [...(older ? [older] : []), ...recent].map((pr) => ({
         number: pr.number,
         title: pr.title,
         url: pr.html_url,
@@ -91,12 +123,7 @@ export class GitHubPullRequests {
         draft: pr.draft,
         headBranch: pr.head.ref,
         baseBranch: pr.base.ref,
-        linkable: Boolean(
-          item.workspace &&
-          pr.head.ref === item.workspace.branch &&
-          pr.head.repo?.id === binding.repositoryId &&
-          pr.base.repo.id === binding.repositoryId
-        )
+        linkable: linkable(pr)
       }))
     }
   }
@@ -137,20 +164,22 @@ export class GitHubPullRequests {
       if (!number) return { ok: true, connected: true, branch, pullRequest: null }
       const pr = await this.links.read(binding, branch, number)
       const pullRequest = await this.links.save(request, binding, pr)
+      if (pullRequest.state !== 'open') return { ok: true, connected: true, branch, pullRequest }
+      const [mergeOptions, requirements] = await Promise.all([
+        this.connection.mergeOptions(binding),
+        this.requirements.read(binding, pullRequest.number)
+      ])
       return {
         ok: true,
         connected: true,
         branch,
         pullRequest,
-        ...(pullRequest.state === 'open'
-          ? {
-              merge: {
-                ...(await this.connection.mergeOptions(binding)),
-                defaultMethod: binding.mergeMethod,
-                reviewedCommit: reviewEvidence(item, state.conversations).reviewedCommit
-              }
-            }
-          : {})
+        merge: {
+          ...mergeOptions,
+          defaultMethod: binding.mergeMethod,
+          reviewedCommit: reviewEvidence(item, state.conversations).reviewedCommit
+        },
+        requirements
       }
     } catch (error) {
       return {
@@ -159,6 +188,37 @@ export class GitHubPullRequests {
         pullRequest: linked?.cached ?? null
       }
     }
+  }
+
+  /** Finds the pull requests of a Project that were merged, closed or reopened, in one request. */
+  async syncProject(projectId: string, changed: () => void): Promise<GitHubReply<'syncProject'>> {
+    const links = await this.links.unmerged(projectId)
+    if (!links.length) return { ok: true }
+    const binding = await this.connection.binding(projectId)
+    const numbers = new Set(links.map(({ number }) => number))
+    const fields = [...numbers].map(
+      (number) => `pr${number}: pullRequest(number: ${number}) { number state }`
+    )
+    const { data } = await this.client.query(pullRequestStatesSchema, {
+      query: `query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) { ${fields.join(' ')} }
+}`,
+      variables: { owner: binding.owner, name: binding.repository }
+    })
+    const outdated = links.filter(({ number, state }) => {
+      const current = data.repository[`pr${number}`]
+      return current && current.state.toLowerCase() !== state
+    })
+    const replies = await Promise.all(
+      outdated.map(({ workItemId }) => this.sync({ action: 'syncWorkItem', projectId, workItemId }))
+    )
+    // Views check again when told, so an answer that is still out of date must not tell them.
+    if (
+      replies.some((reply, index) => reply.ok && reply.pullRequest?.state !== outdated[index].state)
+    )
+      changed()
+    const failed = replies.find((reply) => !reply.ok)
+    return failed ? { ok: false, error: failed.error } : { ok: true }
   }
 
   /** Refuses to publish anything but the clean, accepted and reviewed state of a branch. */
@@ -261,7 +321,7 @@ export class GitHubPullRequests {
 
   private async description(work: PublishableWork, skipReview: boolean): Promise<string> {
     const { item, review, accepted } = work
-    const summaries = await this.pullRequestSummaries(item.id, summaryInput(work))
+    const summaries = await this.pullRequestSummaries(item.id, await summaryInput(work))
     return buildPullRequestDescription(
       item,
       skipReview
@@ -281,7 +341,7 @@ export class GitHubPullRequests {
     const source = JSON.stringify(input)
     const current = this.summaryCache.get(workItemId)
     if (current?.source === source) return current.summaries
-    const summaries = this.options.summarize(input)
+    const summaries = this.options.summarize(input, workItemId)
     const entry = { source, summaries }
     this.summaryCache.set(workItemId, entry)
     try {
@@ -292,7 +352,8 @@ export class GitHubPullRequests {
     }
   }
 
-  private async validateApproval(request: ItemRequest, approval: GitHubApproval): Promise<void> {
+  /** Refuses an approval that no longer describes what would be published. */
+  async validateApproval(request: ItemRequest, approval: GitHubApproval): Promise<void> {
     // The approval does not contain the description, so none is generated for the comparison.
     const { approval: current } = await this.preview(request, {
       skipReview: approval.skipReview,
@@ -305,7 +366,14 @@ export class GitHubPullRequests {
   async publish(
     request: Extract<GitHubPullRequestRequest, { action: 'publish' }>
   ): Promise<GitHubReply<'publish'>> {
-    return this.pushBranch(request, await this.approvedBinding(request))
+    const { projectId, workItemId, approval } = request
+    return pushReply(
+      await this.options.pushes.push({ projectId, workItemId, approval, createsBranch: false })
+    )
+  }
+
+  async retryPush(request: ItemRequest): Promise<GitHubReply<'retryPush'>> {
+    return pushReply(await this.options.pushes.retry(request))
   }
 
   async create(
@@ -320,13 +388,14 @@ export class GitHubPullRequests {
     const created = await this.createPullRequest(request, binding)
     const pullRequest = await this.links.save(request, binding, created)
     if (!autoMerge) return { ok: true, pullRequest }
+    let merged: RemotePullRequest | undefined
     try {
-      await this.merging.enableAutoMerge(binding, branch, created)
+      ;({ merged } = await this.merging.enableAutoMerge(binding, branch, created))
     } catch (error) {
       const reason = userMessage(error, 'Enable it from the pull request.')
       return { ok: true, pullRequest, message: `Created without auto-merge. ${reason}` }
     }
-    const current = await this.links.read(binding, branch, created.number)
+    const current = merged ?? (await this.links.read(binding, branch, created.number))
     return { ok: true, pullRequest: await this.links.save(request, binding, current) }
   }
 
@@ -347,36 +416,6 @@ export class GitHubPullRequests {
   ): Promise<GitHubBinding> {
     await this.validateApproval(request, request.approval)
     return this.connection.writableBinding(request.projectId)
-  }
-
-  private async pushBranch(
-    request: Extract<GitHubPullRequestRequest, { action: 'publish' }>,
-    binding: GitHubBinding
-  ): Promise<GitHubReply<'publish'>> {
-    const { branch, headCommit } = request.approval
-    await this.options.workspace.push(
-      await this.projects.workspaces.directory(request.workItemId),
-      request.approval
-    )
-    const payload = { repositoryId: binding.repositoryId, branch, commit: headCommit }
-    await this.links.record(request, (item) =>
-      item.timeline.some(
-        (entry) =>
-          entry.type === 'changes_pushed_to_github' &&
-          entry.payload.repositoryId === payload.repositoryId &&
-          entry.payload.branch === branch &&
-          entry.payload.commit === headCommit
-      )
-        ? []
-        : [
-            {
-              type: 'changes_pushed_to_github',
-              description: 'Changes pushed to GitHub.',
-              payload
-            }
-          ]
-    )
-    return { ok: true }
   }
 
   private async createPullRequest(

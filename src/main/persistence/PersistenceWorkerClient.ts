@@ -1,5 +1,5 @@
 import { Worker } from 'node:worker_threads'
-import type { AtomicJsonFile, PersistenceResult } from './AtomicJsonFile.ts'
+import type { AtomicJsonFile, AtomicWriteOptions, PersistenceResult } from './AtomicJsonFile.ts'
 import {
   createAppStateFile,
   type PersistenceWorkerAction,
@@ -56,9 +56,14 @@ export class PersistenceWorkerClient {
     return this.request('read', defaultValue) as Promise<PersistenceResult<AppStateDocument>>
   }
 
-  write(document: AppStateDocument): Promise<PersistenceResult<void>> {
-    if (this.failed) return this.fallbackFile().write(document)
-    return this.request('write', document) as Promise<PersistenceResult<void>>
+  write(
+    document: AppStateDocument,
+    options?: AtomicWriteOptions
+  ): Promise<PersistenceResult<void>> {
+    if (this.failed) return this.fallbackFile().write(document, options)
+    return this.request('write', document, options?.skipValidation) as Promise<
+      PersistenceResult<void>
+    >
   }
 
   private fallbackFile(): AtomicJsonFile<AppStateDocument> {
@@ -68,14 +73,15 @@ export class PersistenceWorkerClient {
 
   private request(
     action: PersistenceWorkerAction,
-    document: AppStateDocument
+    document: AppStateDocument,
+    skipValidation?: boolean
   ): Promise<PersistenceWorkerResult> {
     return new Promise((resolve) => {
       const id = ++this.sequence
       this.pending.set(id, { action, resolve })
       this.worker.ref()
       try {
-        const message: PersistenceWorkerRequest = { id, action, document }
+        const message: PersistenceWorkerRequest = { id, action, document, skipValidation }
         this.worker.postMessage(message)
       } catch {
         this.pending.delete(id)

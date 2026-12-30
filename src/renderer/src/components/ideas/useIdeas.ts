@@ -1,3 +1,5 @@
+import { ideaStore } from '../workbench/entityStores'
+import { useEntityList } from '../workbench/useEntityStore'
 import { unavailableMessage } from '../../utils/useTrackedRequest'
 import { useCallback, useEffect, useState } from 'react'
 import { replyError } from '../../../../shared/actionReply'
@@ -17,7 +19,7 @@ export interface IdeaState {
 }
 
 export function useIdeas(): IdeaState {
-  const [ideas, setIdeas] = useState<Idea[]>([])
+  const ideas = useEntityList(ideaStore)
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const request = useCallback(
@@ -28,15 +30,17 @@ export function useIdeas(): IdeaState {
         .then((reply) => {
           setError(replyError(reply))
           if (!reply.ok) return null
-          setIdeas(reply.ideas)
-          setLoaded(true)
+          if ('ideas' in reply) {
+            ideaStore.replace(reply.ideas)
+            setLoaded(true)
+          }
           return reply as SuccessfulReply<Request>
         }),
     []
   )
   useEffect(() => {
     const unsubscribe = window.api.ideas.onChanged((reply) => {
-      if (reply.ok) setIdeas(reply.ideas)
+      if (reply.ok) ideaStore.replace(reply.ideas)
     })
     void request({ action: 'state' })
     return unsubscribe

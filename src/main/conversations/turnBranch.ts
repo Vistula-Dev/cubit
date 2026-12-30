@@ -3,7 +3,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ConversationGitContext } from '../../shared/conversations.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
-import { currentBranch, descendsFrom, git, localBranches } from '../repository/git.ts'
+import {
+  branchesContaining,
+  currentBranch,
+  descendsFrom,
+  git,
+  localBranches
+} from '../repository/git.ts'
 import { WorkspaceGitError } from '../repository/WorkspaceGitError.ts'
 import { UserFacingError, reportUnexpectedError } from '../UserFacingError.ts'
 import type { SavedState } from '../persistence/SavedState.ts'
@@ -30,17 +36,19 @@ export async function describeBranches(
 ): Promise<ConversationGitContext> {
   const branch = await currentBranch(cwd)
   const primaryBranch = item?.workspace?.branch ?? branch
+  const [names, owned] = await Promise.all([
+    localBranches(cwd),
+    branchesContaining(cwd, ownedBase(primaryBranch, item))
+  ])
   return {
     worktree: cwd,
     worktreeLabel: item?.workspace ? item.name : 'Current checkout',
     currentBranch: branch,
     primaryBranch,
-    branches: await Promise.all(
-      (await localBranches(cwd)).map(async (name) => ({
-        name,
-        owned: await isOwned(cwd, name, primaryBranch, item)
-      }))
-    )
+    branches: names.map((name) => ({
+      name,
+      owned: name === primaryBranch || owned.includes(name)
+    }))
   }
 }
 
@@ -95,10 +103,12 @@ async function isOwned(
   primaryBranch: string,
   item: WorkItemData | undefined
 ): Promise<boolean> {
-  return (
-    branch === primaryBranch ||
-    descendsFrom(cwd, item?.workspace?.baseCommit ?? primaryBranch, branch)
-  )
+  return branch === primaryBranch || descendsFrom(cwd, ownedBase(primaryBranch, item), branch)
+}
+
+/** What a branch has to contain to belong to the current work. */
+function ownedBase(primaryBranch: string, item: WorkItemData | undefined): string {
+  return item?.workspace?.baseCommit ?? primaryBranch
 }
 
 async function checkOutTemporarily(repository: string, branch: string): Promise<TurnDirectory> {

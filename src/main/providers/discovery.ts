@@ -61,22 +61,17 @@ export async function discoverExecutable(
 ): Promise<string | null> {
   const windows = process.platform === 'win32'
   const candidate = expandPath(configured)
-  const executable = id === 'lmstudio' ? 'lms' : id === 'antigravity' ? 'agy' : id
+  const executable = id === 'antigravity' ? 'agy' : id
   const directories = (process.env.PATH ?? '').split(delimiter).filter((path) => isAbsolute(path))
   if (windows) {
     if (process.env.APPDATA) directories.push(join(process.env.APPDATA, 'npm'))
-    if (process.env.LOCALAPPDATA) {
-      directories.push(join(process.env.LOCALAPPDATA, 'Programs', 'Ollama'))
-      // The native Antigravity CLI installer on Windows.
-      directories.push(join(process.env.LOCALAPPDATA, 'agy', 'bin'))
-    }
-    directories.push(join(homedir(), '.lmstudio', 'bin'))
+    // The native Antigravity CLI installer on Windows.
+    if (process.env.LOCALAPPDATA) directories.push(join(process.env.LOCALAPPDATA, 'agy', 'bin'))
     // The native Claude Code installer.
     directories.push(join(homedir(), '.local', 'bin'))
   } else
     directories.push(
       join(homedir(), '.local', 'bin'),
-      join(homedir(), '.lmstudio', 'bin'),
       // The OpenCode install script.
       join(homedir(), '.opencode', 'bin'),
       '/usr/local/bin',
@@ -136,7 +131,7 @@ export function antigravityEnvironment(homeDirectory: string | null): NodeJS.Pro
     ...providerEnvironment(),
     ...Object.fromEntries(
       Object.entries(process.env).filter(([name]) =>
-        /^(gemini_api_key|google_api_key|google_application_credentials|google_cloud_.*|google_genai_use_vertexai|gcloud_project|cloudsdk_core_project|ssh_connection)$/i.test(
+        /^(gemini_api_key|google_api_key|google_application_credentials|google_cloud_.*|google_genai_use_vertexai|gcloud_project|cloudsdk_core_project|ssh_connection|agy_cli_auto_compact_override)$/i.test(
           name
         )
       )
@@ -151,6 +146,11 @@ export function antigravityEnvironment(homeDirectory: string | null): NodeJS.Pro
 export function openCodeEnvironment(): NodeJS.ProcessEnv {
   return {
     ...providerEnvironment(),
+    ...Object.fromEntries(
+      Object.entries(process.env).filter(([name]) =>
+        /^(opencode_config|opencode_config_dir)$/i.test(name)
+      )
+    ),
     OPENCODE_CONFIG_CONTENT: JSON.stringify({
       permission: { edit: 'ask', bash: 'ask', webfetch: 'ask', external_directory: 'ask' }
     })

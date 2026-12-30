@@ -1,11 +1,11 @@
 import { UserFacingError } from '../../UserFacingError.ts'
 import { openCodeEnvironment } from '../discovery.ts'
-import type { HostedProvider, ProviderHost, ProviderInspection } from '../HostedProvider.ts'
+import type { Provider, ProviderHost, ProviderInspection } from '../Provider.ts'
 import { requireExecutable } from '../ProviderRuntime.ts'
 import { OpenCodeProcess } from './OpenCodeProcess.ts'
 import { listOpenCodeModels } from './openCodeModels.ts'
 
-export class OpenCodeProvider implements HostedProvider {
+export class OpenCodeProvider implements Provider {
   readonly signInMessage = 'OpenCode has no models. Run opencode auth login, then refresh.'
   private readonly host: ProviderHost
 

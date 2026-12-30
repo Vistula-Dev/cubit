@@ -1,37 +1,17 @@
-import { planningConversation } from '../tests/support/planningConversation'
-import type { ConversationModelTarget } from '../src/shared/modelTargets'
-import { implementationPlanSections } from '../src/shared/workItems/implementationPlan'
-import { execFileSync } from 'node:child_process'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { randomUUID } from 'node:crypto'
+import { readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import type { Locator, Page } from '@playwright/test'
-import { PERSISTENCE_SCHEMA_VERSION } from '../src/main/persistence/schemas'
-import { createWorkItemTimelineEntry } from '../src/shared/workItems/workItemTimeline'
 import { restoreProjectConversation } from './support/restoreProjectConversation'
-import type {
-  Conversation,
-  ConversationRecord,
-  ConversationMessage,
-  ConversationTurnRecord
-} from '../src/shared/conversations'
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
-import { createRepository } from './support/repository'
+import { openPlace } from './support/openPlace'
 import {
   createAndOpenProject,
+  createIdea,
   createProject,
-  createWorkItem,
-  openIdeas,
   openProjectSection
 } from './support/steps'
-
-async function expectTabIcon(name: string): Promise<void> {
-  const tab = page.getByRole('tab', { name, exact: true })
-  await expect(tab.locator('svg')).toHaveCount(1)
-}
 
 test('Codex search citations resolve, persist, and recover from retained thread history', async () => {
   const iconRequests: string[] = []
@@ -44,10 +24,7 @@ test('Codex search citations resolve, persist, and recover from retained thread 
   const origin = `http://127.0.0.1:${(iconServer.address() as { port: number }).port}`
   await writeFile(join(userData, 'citation-icon-origin'), origin)
   try {
-    await openIdeas()
-    await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Citation check')
-    await page.getByRole('textbox', { name: 'Objective', exact: true }).fill('Verify source links')
-    await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+    await createIdea('Verify source links', 'Citation check')
     await page.getByRole('textbox', { name: 'Message', exact: true }).fill('WEB_CITATIONS')
     await page.getByRole('button', { name: 'Send', exact: true }).click()
     const messages = page.getByRole('region', { name: 'Conversation messages' })
@@ -82,16 +59,16 @@ test('Codex search citations resolve, persist, and recover from retained thread 
         firstSource.locator('span').evaluate((element) => element.scrollWidth > element.clientWidth)
       )
       .toBe(true)
+    const sourceTooltip = page.getByRole('tooltip', {
+      name: 'First source with a very long title that should be truncated in the citation pill',
+      exact: true
+    })
     await firstSource.hover()
-    await expect(page.getByRole('tooltip')).toHaveText(
-      'First source with a very long title that should be truncated in the citation pill'
-    )
+    await expect(sourceTooltip).toBeVisible()
     await page.mouse.move(0, 0)
     await firstSource.focus()
     await expect(firstSource).toBeFocused()
-    await expect(page.getByRole('tooltip')).toHaveText(
-      'First source with a very long title that should be truncated in the citation pill'
-    )
+    await expect(sourceTooltip).toBeVisible()
     await page.screenshot({ path: join(process.cwd(), 'output/playwright/search-citations.png') })
     await expect(
       messages.getByRole('link', {
@@ -222,6 +199,56 @@ test('Conversation displays streamed text before completion and formats the fina
     return animation
   })
   expect(reducedMotionAnimation).toBe('none')
+})
+
+test('code blocks copy their exact code while a response streams', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 1200))
+  await createProject()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await restoreProjectConversation(page)
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true })
+  await composer.fill('CODE_BLOCK MENU_WAIT')
+  await composer.press('Enter')
+  const messages = page.getByRole('region', { name: 'Conversation messages' })
+  const code = messages.locator('pre')
+  // One button for the block and none for the inline code.
+  const copy = messages.getByRole('button', { name: 'Copy code', exact: true })
+  await expect(messages.locator('code')).toHaveCount(2)
+  await expect(copy).toHaveCount(1)
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+
+  await expect(copy).toHaveCSS('opacity', '0')
+  await code.hover()
+  await expect(copy).toHaveCSS('opacity', '1')
+  const before = (await copy.boundingBox())!
+  const codeBox = (await code.boundingBox())!
+  expect(before.x).toBeGreaterThanOrEqual(codeBox.x + codeBox.width)
+  expect(
+    await code.evaluate((element) => {
+      element.scrollLeft = 200
+      return element.scrollLeft
+    })
+  ).toBe(200)
+  expect(await copy.boundingBox()).toEqual(before)
+
+  const source = `if (ready) {\n    start()\n\n\tlog('${'long '.repeat(80)}')\n}`
+  const clipboard = (): Promise<string> =>
+    app!.evaluate(({ clipboard }) => clipboard.readText().replaceAll('\r\n', '\n'))
+  await copy.click()
+  await expect.poll(clipboard).toBe(source)
+
+  await app!.evaluate(({ clipboard }) => clipboard.clear())
+  await composer.focus()
+  await page.mouse.move(0, 0)
+  await expect(copy).toHaveCSS('opacity', '0')
+  await copy.focus()
+  await expect(copy).toHaveCSS('opacity', '1')
+  await page.screenshot({ path: join(process.cwd(), 'output/playwright/copy-code.png') })
+  await copy.press('Enter')
+  await expect.poll(clipboard).toBe(source)
 })
 
 test('Conversation sends with the keyboard', async () => {
@@ -543,1063 +570,142 @@ test('message lists hide the placeholder and Shift+Enter continues or exits the 
   }
 })
 
-test('chat composer stays at the panel bottom while messages scroll and the terminal opens', async () => {
-  await createProject()
-  await page
-    .getByRole('region', { name: 'Projects', exact: true })
-    .getByRole('button', { name: 'E2E project', exact: true })
-    .click()
-  await restoreProjectConversation(page)
-  const main = page.getByRole('main')
-  const composer = page.getByRole('region', { name: 'Message composer', exact: true })
-  const messages = page.getByRole('region', { name: 'Conversation messages', exact: true })
-  const expectAtBottom = async (): Promise<void> => {
-    const mainBox = (await main.boundingBox())!
-    const composerBox = (await composer.boundingBox())!
-    expect(Math.abs(mainBox.y + mainBox.height - composerBox.y - composerBox.height)).toBeLessThan(
-      2
-    )
-    await expect(page.getByRole('combobox', { name: 'Model Target' })).toBeInViewport({ ratio: 1 })
-    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeInViewport({
-      ratio: 1
-    })
-  }
-  await expectAtBottom()
-  const input = page.getByRole('textbox', { name: 'Message', exact: true })
-  await input.fill('A long conversation line.\n'.repeat(80))
-  await expectAtBottom()
-  await input.press('Enter')
-  await expect(page.getByText('Retained response')).toBeVisible({ timeout: 15_000 })
-  expect(await messages.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(
-    true
-  )
-  await messages.evaluate((element) => {
-    element.scrollTop = element.scrollHeight
-  })
-  await expectAtBottom()
-  await messages.evaluate((element) => {
-    element.scrollTop = 0
-  })
-  await expectAtBottom()
-  await page.getByRole('button', { name: 'Show terminal panel (Ctrl+`)' }).click()
-  await expectAtBottom()
-  const composerBox = (await composer.boundingBox())!
-  const terminalBox = (await page.getByRole('region', { name: 'Terminal panel' }).boundingBox())!
-  expect(composerBox.y + composerBox.height).toBeLessThan(terminalBox.y)
-  await messages.evaluate((element) => {
-    element.scrollTop = 160
-  })
-  await expect(page.getByRole('button', { name: 'Scroll to latest message' })).toBeVisible()
-  await expect.poll(() => messages.evaluate((element) => element.scrollTop)).toBe(160)
-  await app!.close()
-  await launchApp()
-  await expect(page.getByText('Retained response')).toBeVisible()
-  await expect
-    .poll(() =>
-      page
-        .getByRole('region', { name: 'Conversation messages', exact: true })
-        .evaluate((element) => element.scrollTop)
-    )
-    .toBe(160)
-})
-
-test('file drag overlays only the composer input without shifting controls or reaching the editor', async () => {
-  await createProject()
-  await page
-    .getByRole('region', { name: 'Projects', exact: true })
-    .getByRole('button', { name: 'E2E project', exact: true })
-    .click()
-  await restoreProjectConversation(page)
-  const composer = page.getByRole('region', { name: 'Message composer', exact: true })
-  const input = page.getByRole('textbox', { name: 'Message', exact: true })
-  const model = page.getByRole('combobox', { name: 'Model Target' })
-  const worktree = page.getByRole('combobox', { name: 'Worktree' })
-  await expect(worktree).not.toHaveValue('')
-  await input.fill('Keep this draft in place.')
-  await input.evaluate((element) => {
-    element.setAttribute('data-file-drag-events', '0')
-    for (const type of ['dragover', 'drop'])
-      element.addEventListener(type, () => {
-        element.setAttribute(
-          'data-file-drag-events',
-          String(Number(element.getAttribute('data-file-drag-events')) + 1)
-        )
-      })
-  })
-  const boxes = await Promise.all(
-    [composer, input, model, worktree].map((element) => element.boundingBox())
-  )
-  const transfer = await page.evaluateHandle(() => {
-    const data = new DataTransfer()
-    data.items.add(new File(['A dropped note'], 'drag-note.txt', { type: 'text/plain' }))
-    return data
-  })
-  await input.dispatchEvent('dragenter', { dataTransfer: transfer })
-  await input.dispatchEvent('dragover', { dataTransfer: transfer })
-  await expect(page.getByText('Drop to attach', { exact: true })).toBeVisible()
-  await expect(page.getByRole('status').filter({ hasText: 'Drop to attach' })).toHaveText(
-    'Drop to attach'
-  )
-  const overlayBox = await page
-    .getByRole('status')
-    .filter({ hasText: 'Drop to attach' })
-    .boundingBox()
-  const modelBox = await model.boundingBox()
-  const worktreeBox = await worktree.boundingBox()
-  if (!overlayBox || !modelBox || !worktreeBox) throw new Error('Missing composer bounds')
-  expect(overlayBox.y + overlayBox.height).toBeLessThanOrEqual(modelBox.y)
-  expect(overlayBox.y + overlayBox.height).toBeLessThanOrEqual(worktreeBox.y)
-  await expect(input).toHaveCSS('pointer-events', 'none')
-  expect(
-    await Promise.all([composer, input, model, worktree].map((element) => element.boundingBox()))
-  ).toEqual(boxes)
-  await expect(input).toHaveText('Keep this draft in place.')
-  await expect(input).toHaveAttribute('data-file-drag-events', '0')
-  await model.dispatchEvent('dragenter', { dataTransfer: transfer })
-  await input.dispatchEvent('dragleave', { dataTransfer: transfer })
-  await expect(page.getByText('Drop to attach', { exact: true })).toBeVisible()
-  await model.dispatchEvent('dragleave', { dataTransfer: transfer })
-  await expect(page.getByText('Drop to attach', { exact: true })).toHaveCount(0)
-  await expect(input).toHaveCSS('pointer-events', 'auto')
-  await worktree.dispatchEvent('dragenter', { dataTransfer: transfer })
-  await worktree.dispatchEvent('drop', { dataTransfer: transfer })
-  await expect(page.getByText('Drop to attach', { exact: true })).toHaveCount(0)
-  await expect(page.getByText('drag-note.txt', { exact: true })).toBeVisible()
-  await expect(page.getByText('Ready to send', { exact: true })).toBeVisible()
-  await expect(input).toHaveText('Keep this draft in place.')
-  await transfer.dispose()
-})
-
-test('model changes retain attachments and enforce capabilities in the UI and backend', async () => {
-  await createProject()
-  await page
-    .getByRole('region', { name: 'Projects', exact: true })
-    .getByRole('button', { name: 'E2E project', exact: true })
-    .click()
-  await restoreProjectConversation(page)
-  await page.locator('input[type="file"]').setInputFiles({
-    name: 'diagram.png',
-    mimeType: 'image/png',
-    buffer: Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==',
-      'base64'
-    )
-  })
-  await expect(page.getByText('Ready to send', { exact: true })).toBeVisible()
-  const send = page.getByRole('button', { name: 'Send', exact: true })
-  await expect(send).toBeEnabled()
-  const picker = page.getByRole('combobox', { name: 'Model Target' })
-  await picker.click()
-  await page.getByRole('option', { name: /Text Only/ }).click()
-  await expect(page.getByRole('alert').filter({ hasText: 'does not support images' })).toBeVisible()
-  await expect(send).toBeDisabled()
-  await expect(page.getByText('diagram.png', { exact: true })).toBeVisible()
-  const rejected = await page.evaluate(async () => {
+test('a place opens its request or message once per call and leaves the view to the user', async () => {
+  await createAndOpenProject()
+  const ids = await page.evaluate(async () => {
     const state = await window.api.projects.request({ action: 'state' })
-    const project = state.ok ? state.projects[0] : undefined
-    if (!project) throw new Error('Missing test project')
-    return window.api.conversations.request({
-      action: 'send',
-      projectId: project.id,
-      target: { providerId: 'codex', modelId: 'text-model', effort: null },
-      prompt: 'Inspect image',
-      attachments: [{ name: 'diagram.png', mimeType: 'image/png', data: 'YQ==' }]
-    })
-  })
-  expect(rejected).toMatchObject({
-    ok: false,
-    error: expect.stringContaining('does not support images')
-  })
-  await picker.click()
-  await page.getByRole('option', { name: /Fake Model/ }).click()
-  await expect(page.getByText('Ready to send', { exact: true })).toBeVisible()
-  await expect(page.getByText('diagram.png', { exact: true })).toBeVisible()
-  await expect(send).toBeEnabled()
-})
-
-test('providers without image or filesystem capabilities disable attachments and reject file drops', async () => {
-  const server = createServer((request, response) => {
-    response.setHeader('Content-Type', 'application/json')
-    response.end(
-      JSON.stringify(
-        request.url === '/v1/models'
-          ? { data: [{ id: 'no-files' }] }
-          : {
-              models: [
-                {
-                  key: 'no-files',
-                  display_name: 'No Attachments',
-                  type: 'llm',
-                  capabilities: { vision: false, trained_for_tool_use: false }
-                }
-              ]
-            }
-      )
-    )
-  })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const address = server.address()
-  if (!address || typeof address === 'string') throw new Error('Missing fixture port')
-  try {
-    await page.evaluate(
-      async ({ port, executable }) => {
-        await window.api.providers.request({
-          action: 'configure',
-          id: 'lmstudio',
-          config: { enabled: true, executable, home: '', port, model: '', effort: '' }
-        })
-        await window.api.providers.request({ action: 'refresh', id: 'lmstudio' })
-      },
-      { port: address.port, executable: process.execPath }
-    )
-    await createProject()
-    await page
-      .getByRole('region', { name: 'Projects', exact: true })
-      .getByRole('button', { name: 'E2E project', exact: true })
-      .click()
-    await restoreProjectConversation(page)
-    await page.getByRole('combobox', { name: 'Model Target' }).click()
-    await page.getByRole('option', { name: /No Attachments/ }).click()
-    await expect(page.getByRole('button', { name: 'Attach files' })).toBeDisabled()
-    const transfer = await page.evaluateHandle(() => {
-      const data = new DataTransfer()
-      data.items.add(new File(['Test file'], 'note.txt', { type: 'text/plain' }))
-      return data
-    })
-    const input = page.getByRole('textbox', { name: 'Message', exact: true })
-    await input.dispatchEvent('dragenter', { dataTransfer: transfer })
-    await expect(page.getByText('Attachments unavailable for this model')).toBeVisible()
-    await input.dispatchEvent('drop', { dataTransfer: transfer })
-    await expect(page.getByRole('alert')).toContainText('filesystem tools')
-    await transfer.dispose()
-    const rejected = await page.evaluate(async () => {
-      const state = await window.api.projects.request({ action: 'state' })
-      if (!state.ok) throw new Error('Missing project')
-      return window.api.conversations.request({
-        action: 'send',
-        projectId: state.projects[0].id,
-        target: { providerId: 'lmstudio', modelId: 'no-files', effort: null },
-        prompt: 'Inspect file',
-        attachments: [{ name: 'note.txt', mimeType: 'text/plain', data: 'YQ==' }]
-      })
-    })
-    expect(rejected).toMatchObject({
-      ok: false,
-      error: expect.stringContaining('filesystem tools')
-    })
-  } finally {
-    server.closeAllConnections()
-    await new Promise<void>((resolve) => server.close(() => resolve()))
-  }
-})
-
-test('app attachment limits apply without provider limits and accepted files survive restart', async () => {
-  await createProject()
-  await page
-    .getByRole('region', { name: 'Projects', exact: true })
-    .getByRole('button', { name: 'E2E project', exact: true })
-    .click()
-  await restoreProjectConversation(page)
-  await page.locator('input[type="file"]').setInputFiles(
-    Array.from({ length: 9 }, (_, index) => ({
-      name: `note-${index}.txt`,
-      mimeType: 'text/plain',
-      buffer: Buffer.from('A note')
-    }))
-  )
-  await expect(page.getByText('Attach at most 8 files.', { exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Remove note-0.txt' })).toHaveCount(0)
-  const rejected = await page.evaluate(async () => {
-    const state = await window.api.projects.request({ action: 'state' })
-    if (!state.ok) throw new Error('Missing project')
-    return window.api.conversations.request({
+    if (!state.ok) throw Error(state.error)
+    const reply = await window.api.conversations.request({
       action: 'send',
       projectId: state.projects[0].id,
-      prompt: 'Inspect files',
-      attachments: Array.from({ length: 9 }, (_, index) => ({
-        name: `note-${index}.txt`,
-        mimeType: 'text/plain',
-        data: 'YQ=='
-      }))
+      newConversationId: crypto.randomUUID(),
+      prompt: 'PERMISSION_STREAM',
+      permission: 'alwaysAsk'
     })
+    if (!reply.ok) throw Error(reply.error)
+    return { conversationId: reply.conversation.id, turnId: reply.conversation.turns[0].id }
   })
-  expect(rejected).toMatchObject({
-    ok: false,
-    error: expect.stringContaining('Invalid Conversation request.')
-  })
-  await page.locator('input[type="file"]').setInputFiles(
-    Array.from({ length: 8 }, (_, index) => ({
-      name: `note-${index}.txt`,
-      mimeType: 'text/plain',
-      buffer: Buffer.from('A note')
-    }))
-  )
-  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled()
-  await expect(page.getByText('Ready to send', { exact: true })).toHaveCount(8)
-  const grid = page.locator('[data-attachment-grid]')
-  const originalWidth = await grid.evaluate((element) => {
-    const container = element.parentElement!
-    const previous = container.style.width
-    container.style.width = '1040px'
-    return previous
-  })
-  await expect
-    .poll(() =>
-      grid.evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length)
-    )
-    .toBe(4)
-  const cardRows = await grid
-    .locator(':scope > *')
-    .evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().top))
-  expect(new Set(cardRows).size).toBe(2)
-  await grid.evaluate((element) => {
-    element.parentElement!.style.width = '680px'
-  })
-  await expect
-    .poll(() =>
-      grid.evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length)
-    )
-    .toBe(2)
-  await grid.evaluate((element, width) => {
-    element.parentElement!.style.width = width
-  }, originalWidth)
-  await page.getByRole('button', { name: 'Send', exact: true }).click()
-  await expect(page.getByText('Retained response')).toBeVisible({ timeout: 15000 })
-  await expect(page.getByRole('button', { name: 'Remove note-0.txt' })).toHaveCount(0)
-  await app!.close()
-  await launchApp()
-  const restored = await page.evaluate(async () => {
-    const state = await window.api.projects.request({ action: 'state' })
-    if (!state.ok) throw new Error('Missing project')
-    const listed = await window.api.conversations.request({
-      action: 'list',
-      projectId: state.projects[0].id
-    })
-    if (!listed.ok) throw new Error(listed.error)
-    const conversation = listed.conversations[0]
-    if (!conversation) throw new Error('Missing conversation')
-    return window.api.conversations.request({
-      action: 'readAttachment',
-      conversationId: conversation.id,
-      turnId: conversation.turns[0].id,
-      index: 7
-    })
-  })
-  expect(restored).toMatchObject({
-    ok: true,
-    attachment: { name: 'note-7.txt', data: Buffer.from('A note').toString('base64') }
-  })
+  const readTurn = (): Promise<{ activityId?: string; messageId?: string }> =>
+    page.evaluate(async ({ conversationId }) => {
+      const reply = await window.api.conversations.request({ action: 'read', conversationId })
+      const turn = reply.ok ? reply.conversation?.turns[0] : undefined
+      return {
+        activityId: turn?.activities.find(({ type }) => type === 'permission')?.id,
+        messageId: turn?.messages.find(({ role }) => role === 'user')?.id
+      }
+    }, ids)
+  await expect.poll(async () => (await readTurn()).activityId).toBeTruthy()
+  const { activityId, messageId } = await readTurn()
+  await expect(page.getByRole('region', { name: 'Conversation messages' })).toHaveCount(0)
+
+  const requestPlace = { kind: 'request', ...ids, activityId: activityId! } as const
+  expect(await openPlace(page, requestPlace)).toBe('opened')
+  const messages = page.getByRole('region', { name: 'Conversation messages' })
+  const request = messages.locator('details:focus')
+  await expect(request.getByRole('button', { name: 'Allow once' })).toBeInViewport()
+  await expect(request).toHaveAttribute('data-place-highlight')
+
+  const scrollTop = (): Promise<number> => messages.evaluate((node) => node.scrollTop)
+  const height = (): Promise<number> => messages.evaluate((node) => node.scrollHeight)
+  await messages.hover()
+  await page.mouse.wheel(0, 700)
+  await expect.poll(scrollTop).toBeGreaterThan(400)
+  await expect(page.locator('[data-place-highlight]')).toHaveCount(0, { timeout: 5000 })
+  const left = await scrollTop()
+  const before = await height()
+  await expect.poll(height).toBeGreaterThan(before + 100)
+  expect(await scrollTop()).toBe(left)
+  await expect(page.locator('[data-place-highlight]')).toHaveCount(0)
+
+  const message = { kind: 'message', ...ids, messageId: messageId! } as const
+  const prompt = messages.locator('div:focus', { hasText: 'PERMISSION_STREAM' })
+  for (let time = 0; time < 2; time++) {
+    expect(await openPlace(page, message)).toBe('opened')
+    await expect(prompt).toBeInViewport()
+    await messages.hover()
+    await page.mouse.wheel(0, 700)
+    await expect(prompt).not.toBeInViewport()
+  }
+
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(messages.getByText(/^Stopped after/)).toBeAttached()
+  await expect(messages.getByText('Activity', { exact: true })).toHaveCount(0)
+  expect(await openPlace(page, requestPlace)).toBe('opened')
+  await expect(messages.locator('details:focus')).toBeInViewport()
+
+  expect(await openPlace(page, { ...message, messageId: crypto.randomUUID() })).toBe('missing')
+  await expect(page.getByRole('status').getByText('This place no longer exists.')).toBeVisible()
+  await expect(messages).toBeVisible()
 })
 
-test('slash skills stay visible while typing a hyphenated name', async () => {
+test('permission requests show the real command, files with proposed change, and missing details', async () => {
   await createProject()
   await page
     .getByRole('region', { name: 'Projects', exact: true })
     .getByRole('button', { name: 'E2E project', exact: true })
     .click()
   await restoreProjectConversation(page)
+
+  const permissionPicker = page.getByRole('combobox', { name: 'Permission level' })
+  await permissionPicker.click()
+  await page.getByRole('option', { name: 'Always ask', exact: true }).click()
+
   const composer = page.getByRole('textbox', { name: 'Message', exact: true })
-  await composer.focus()
-  const option = page.getByRole('option', { name: /\$ask-matt/ })
-  for (const character of '/ask-matt') {
-    await composer.pressSequentially(character)
-    await expect(option).toBeVisible()
-    await expect(option).toBeInViewport({ ratio: 1 })
-    await expect(composer).toBeFocused()
-  }
-  await composer.press('Enter')
-  await expect(composer.locator('[data-skill="ask-matt"]')).toHaveText('$ask-matt · repo')
-})
-
-test('model provider collapse preferences survive an application restart', async () => {
-  await createProject()
-  const openModels = async (): Promise<void> => {
-    await page
-      .getByRole('region', { name: 'Projects', exact: true })
-      .getByRole('button', { name: 'E2E project', exact: true })
-      .click()
-    await restoreProjectConversation(page)
-    await page.getByRole('combobox', { name: 'Model Target' }).click()
-  }
-  await openModels()
-  const header = (): ReturnType<Page['getByRole']> =>
-    page.getByRole('button', { name: 'Codex', exact: true })
-  await expect(header()).toHaveAttribute('aria-expanded', 'true')
-  await header().click()
-  await expect(header()).toHaveAttribute('aria-expanded', 'false')
-  await expect(page.getByRole('option', { name: /Fake Model/ })).toHaveCount(0)
-  await page.getByRole('textbox', { name: 'Search models' }).press('Escape')
-  await page.getByRole('combobox', { name: 'Model Target' }).click()
-  await expect(header()).toHaveAttribute('aria-expanded', 'false')
-  await app!.close()
-  await launchApp()
-  await openModels()
-  await expect(header()).toHaveAttribute('aria-expanded', 'false')
-  await header().focus()
-  await page.keyboard.press('Enter')
-  await expect(header()).toHaveAttribute('aria-expanded', 'true')
-  await expect(page.getByRole('option', { name: /Fake Model/ })).toBeVisible()
-  await app!.close()
-  await launchApp()
-  await openModels()
-  await expect(header()).toHaveAttribute('aria-expanded', 'true')
-})
-
-test('Conversation renders safe GFM, activity, and a visible attachment preview', async () => {
-  await closeApp()
-  const projectId = randomUUID()
-  const conversationId = randomUUID()
-  const turnId = randomUUID()
-  const now = new Date().toISOString()
-  const persistence = join(userData, 'persistence')
-  await mkdir(persistence, { recursive: true })
-  const attachmentDirectory = join(userData, 'attachments', conversationId, turnId)
-  await mkdir(attachmentDirectory, { recursive: true })
-  await writeFile(join(attachmentDirectory, '0'), 'name,note\nAda,hello')
-  await writeFile(
-    join(persistence, 'app-state.json'),
-    JSON.stringify({
-      schemaVersion: PERSISTENCE_SCHEMA_VERSION,
-      ideas: [],
-      projects: [
-        {
-          id: projectId,
-          name: 'Markdown project',
-          description: '',
-          color: 'var(--color-foreground)',
-          repositoryLocation: process.cwd()
-        }
-      ],
-      workItems: [],
-      conversations: [
-        {
-          id: conversationId,
-          projectId,
-          title: 'Safe output',
-          titleIsCustom: false,
-          turns: [
-            {
-              id: turnId,
-              messages: [
-                { id: randomUUID(), role: 'user', content: 'Show Markdown', createdAt: now },
-                {
-                  id: randomUUID(),
-                  role: 'assistant',
-                  content:
-                    '# Level one\n\n## Level two\n\n### Level three\n\n#### Level four\n\n##### Level five\n\n###### Level six\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\n- [x] done\n\n[safe](https://example.com) [unsafe](javascript:alert(1)) [path](src/main.ts)\n\nInline <strong>HTML inline content</strong>\n\n<div onclick="alert(1)">HTML block content</div>\n\n<p><custom-tag>HTML custom tag content</custom-tag></p>\n\n<p><a href="javascript:alert(2)">HTML unsafe link</a></p>\n\n<script>alert(1)</script>' +
-                    '\n\nMore conversation content.\n\n'.repeat(80),
-                  createdAt: now
-                }
-              ],
-              activities: [
-                {
-                  id: randomUUID(),
-                  providerItemId: 'command',
-                  type: 'command',
-                  status: 'completed',
-                  title: 'pnpm test',
-                  detail: 'passing',
-                  createdAt: now,
-                  updatedAt: now
-                }
-              ],
-              attachmentNames: ['notes.csv'],
-              attachmentMimeTypes: ['text/csv'],
-              status: 'completed',
-              error: null,
-              createdAt: now,
-              updatedAt: now
-            }
-          ],
-          selectedTurnId: turnId,
-          status: 'completed',
-          error: null,
-          createdAt: now,
-          updatedAt: now,
-          provider: { threadId: 'thread', turnId: 'turn' }
-        }
-      ]
-    })
-  )
-  await launchApp()
-  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 1200))
-
-  await page
-    .getByRole('region', { name: 'Projects', exact: true })
-    .getByRole('button', { name: 'Markdown project', exact: true })
-    .click()
-  await restoreProjectConversation(page)
-  await page.getByRole('button', { name: 'Recent conversations' }).click()
-  await page.locator('[data-sidebar-row]').filter({ hasText: 'Safe output' }).click()
-  await expect(page.getByRole('heading', { name: 'Safe output' })).toBeVisible()
   const messages = page.getByRole('region', { name: 'Conversation messages' })
-  await expect
-    .poll(() => messages.evaluate((node) => node.scrollHeight - node.clientHeight))
-    .toBeGreaterThan(0)
-  await expect
-    .poll(() => messages.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
-    .toBeLessThan(5)
-  await messages
-    .locator('summary')
-    .filter({ hasText: 'Worked for' })
-    .evaluate((node) => {
-      ;(node.parentElement as HTMLDetailsElement).open = true
-    })
-  await expect
-    .poll(() => messages.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
-    .toBeLessThan(5)
-  await messages
-    .locator('summary')
-    .filter({ hasText: 'Worked for' })
-    .evaluate((node) => {
-      ;(node.parentElement as HTMLDetailsElement).open = false
-    })
-  await messages.hover()
-  await page.mouse.wheel(0, -10000)
-  await expect(page.getByRole('button', { name: 'Scroll to latest message' })).toBeVisible()
-  await page.getByRole('button', { name: 'Scroll to latest message' }).click()
-  await expect
-    .poll(() => messages.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
-    .toBeLessThan(5)
-  const headings = messages.locator('.assistant-markdown :is(h1, h2, h3, h4, h5, h6)')
-  await expect(headings).toHaveText([
-    'Level one',
-    'Level two',
-    'Level three',
-    'Level four',
-    'Level five',
-    'Level six'
-  ])
-  const sizes = await headings.evaluateAll((elements) =>
-    elements.map((element) => parseFloat(getComputedStyle(element).fontSize))
-  )
-  expect(sizes.every((size, index) => index === 0 || size < sizes[index - 1])).toBe(true)
-  await expect(page.getByRole('table')).toBeVisible()
-  await expect(page.getByRole('checkbox')).toBeChecked()
-  await expect(page.getByRole('link', { name: 'safe' })).toHaveAttribute(
-    'href',
-    'https://example.com'
-  )
-  await expect(page.locator('.assistant-markdown a')).toHaveCount(1)
-  await expect(page.getByText(/unsafe path/)).toBeVisible()
-  await expect(page.locator('.assistant-markdown script')).toHaveCount(0)
-  await expect(messages.getByText('HTML block content', { exact: true })).toBeVisible()
-  await expect(messages.locator('strong')).toHaveText('HTML inline content')
-  await expect(messages.getByText('Inline HTML inline content', { exact: true })).toBeVisible()
-  await expect(messages.getByText('HTML custom tag content', { exact: true })).toBeVisible()
-  await expect(messages.getByText('HTML unsafe link', { exact: true })).toBeVisible()
-  await expect(messages.locator('[onclick]')).toHaveCount(0)
-  await expect(page.getByText('alert(1)')).toHaveCount(0)
-  await page.getByRole('heading', { name: 'Level one', exact: true }).scrollIntoViewIfNeeded()
-  await page.screenshot({
-    path: join(process.cwd(), 'output', 'playwright', 'markdown-headings-html.png')
-  })
 
-  await expect(page.getByText('passing')).not.toBeVisible()
-  await page.locator('summary').filter({ hasText: 'Worked for' }).click()
-  await expect(page.getByText('pnpm test')).toBeVisible()
-  await expect(page.getByText('passing')).not.toBeVisible()
-  const conversationWidth = await page
-    .getByRole('main')
-    .locator(':scope > div')
-    .first()
-    .evaluate((element) => element.clientWidth)
-  await page.getByRole('button', { name: 'notes.csv' }).click()
-  const supportingPanel = page.getByRole('complementary', { name: 'Supporting panel' })
-  await expect(supportingPanel).toContainText('notes.csv')
-  await expect(supportingPanel.getByRole('cell', { name: 'Ada' })).toBeVisible()
-  await expect(
-    supportingPanel.getByRole('tab', { name: 'notes.csv', exact: true })
-  ).toHaveAttribute('aria-selected', 'true')
-  await supportingPanel.getByRole('button', { name: 'Close preview' }).click()
-  await supportingPanel.getByRole('tab', { name: 'Files', exact: true }).click()
-  await supportingPanel.getByRole('button', { name: 'notes.csv', exact: true }).click()
-  await expect(supportingPanel.getByRole('cell', { name: 'Ada' })).toBeVisible()
-  await supportingPanel.getByRole('tab', { name: 'Changes', exact: true }).click()
-  await supportingPanel.getByText('Changes by turn', { exact: true }).click()
-  await expect(supportingPanel.getByText('No recorded changes yet.', { exact: true })).toBeVisible()
-  await supportingPanel.getByRole('tab', { name: 'Task context', exact: true }).click()
-  await expect(supportingPanel).toContainText('Markdown project')
-  await expect(
-    supportingPanel.getByRole('button', { name: 'Open Work Item', exact: true })
-  ).toHaveCount(0)
-  expect(
-    await page
-      .getByRole('main')
-      .locator(':scope > div')
-      .first()
-      .evaluate((element) => element.clientWidth)
-  ).toBe(conversationWidth)
-  await page
-    .getByRole('complementary', { name: 'Main navigation' })
-    .getByRole('button', { name: 'Markdown project', exact: true })
-    .last()
-    .click()
-  await expect(supportingPanel.getByRole('tab', { name: 'Files', exact: true })).toHaveCount(0)
-  await expect(supportingPanel.getByRole('tab', { name: 'Turn 1 diff', exact: true })).toHaveCount(
-    0
-  )
-})
-
-const planTarget = { providerId: 'codex', modelId: 'fake-model', effort: 'low' } as const
-const planContent = implementationPlanSections
-  .map(
-    (heading) =>
-      `## ${heading}\n\n${heading === 'Implementation steps' ? '1. Implement and verify the scoped change.\n'.repeat(40) : `Concrete ${heading} details.`}`
-  )
-  .join('\n\n')
-
-/** Opens the planning Conversation of a Work Item, saved with this estimate and these Turns. */
-async function restorePlanning(
-  turns: Array<Pick<ConversationTurnRecord, 'status' | 'error' | 'implementationPlan'>>
-): Promise<string> {
-  const repository = await createRepository()
-  await createWorkItem('Planning sidebar', repository)
-  await expectTabIcon('E2E project')
-  await expectTabIcon('Planning sidebar')
-  await page.getByRole('switch', { name: 'Assistance mode' }).check()
-  await expect
-    .poll(async () => {
-      const state = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
-      return state.ok && state.workItems[0].assistanceMode
-    })
-    .toBe(true)
-  await closeApp()
-  const path = join(userData, 'persistence', 'app-state.json')
-  const document = JSON.parse(await readFile(path, 'utf8'))
-  const [workItem] = document.workItems
-  const conversation = planningConversation(workItem)
-  document.conversations = [conversation]
-  const requestedAt = new Date(Date.now() - 2000).toISOString()
-  const now = new Date().toISOString()
-  const message = (role: ConversationMessage['role'], content: string): ConversationMessage => ({
-    id: randomUUID(),
-    role,
-    content,
-    createdAt: now
-  })
-  workItem.timeline.push(
-    createWorkItemTimelineEntry(
-      {
-        type: 'planning_requested',
-        description: 'Planning requested.',
-        payload: { estimateTarget: planTarget, planningTarget: planTarget }
-      },
-      requestedAt
-    ),
-    createWorkItemTimelineEntry({
-      type: 'planning_started',
-      description: 'Planning started.',
-      payload: {
-        difficulty: 'easy',
-        rationale: 'Scoped repository change.',
-        modelCategory: 'balanced',
-        reasoningEffort: 'low',
-        uncertainty: 'low',
-        missingContext: 'Ask about layout.',
-        executionLimits: { wallClockMinutes: 30 }
-      }
-    }),
-    createWorkItemTimelineEntry({
-      type: 'implementation_plan_accepted',
-      description: 'Previous plan accepted.',
-      payload: {
-        content: `${planContent}\nPrevious version.`,
-        proposalId: randomUUID(),
-        version: 1
-      }
-    })
-  )
-  conversation.turns = turns.map((turn) => ({
-    id: randomUUID(),
-    messages: [
-      message('user', 'Refine this plan.'),
-      ...(turn.implementationPlan ? [message('assistant', 'Implementation plan created.')] : [])
-    ],
-    activities: [],
-    promptOrigin: 'user',
-    attachmentNames: [],
-    attachmentMimeTypes: [],
-    createdAt: now,
-    updatedAt: now,
-    runId: null,
-    ...turn
-  }))
-  const latest = conversation.turns.at(-1)
-  conversation.selectedTurnId = latest?.id ?? null
-  conversation.status = latest?.status ?? 'idle'
-  conversation.target = planTarget
-  document.projects[0].checks = [
-    {
-      id: randomUUID(),
-      name: 'Review output',
-      script: `node -e "console.log('review-check-output')"`
-    },
-    {
-      id: randomUUID(),
-      name: 'Review failure',
-      script: `node -e "console.error('review-check-error'); process.exit(1)"`
-    }
-  ]
-  await writeFile(path, JSON.stringify(document))
-  await launchApp()
-  await page.getByRole('button', { name: 'Recent conversations', exact: true }).click()
-  await page.locator('[data-sidebar-row]').filter({ hasText: 'Planning sidebar' }).click()
-  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible()
-  await expectTabIcon('Planning sidebar')
-  return conversation.id
-}
-
-const proposedTurn = {
-  status: 'completed',
-  error: null,
-  implementationPlan: planContent
-} as const
-
-const planActions = (): Locator =>
-  page.getByRole('group', { name: 'Implementation plan actions', exact: true })
-const implementationTab = (): Locator =>
-  page.getByRole('tab', { name: 'Planning sidebar - Implementation', exact: true })
-
-async function sendPlanResponse(conversationId: string, content: string): Promise<void> {
-  const sent = await page.evaluate(
-    (request) => window.api.conversations.request({ action: 'send', ...request }),
-    { conversationId, prompt: `PLAN_RESPONSE:${content}` }
-  )
-  expect(sent.ok).toBe(true)
-}
-
-async function readConversation(
-  purpose: ConversationRecord['purpose']
-): Promise<Conversation | undefined> {
-  return page.evaluate(async (purpose) => {
+  // 1. Command request shows exact command, directory, and explanation; Allow once runs once and next command asks again.
+  const projectDirectory = await page.evaluate(async () => {
     const state = await window.api.projects.request({ action: 'state' })
     if (!state.ok) throw new Error(state.error)
-    const reply = await window.api.conversations.request({
-      action: 'list',
-      projectId: state.projects[0].id
-    })
-    if (!reply.ok) throw new Error(reply.error)
-    return reply.conversations.find((conversation) => conversation.purpose === purpose)
-  }, purpose)
-}
+    return state.projects[0].repositoryLocation
+  })
+  await composer.fill('PERMISSION_COMMAND')
+  await composer.press('Enter')
+  const firstCard = messages.locator('details[open]', { hasText: 'Run command' })
+  await expect(firstCard).toBeVisible()
+  await expect(firstCard.getByText('pnpm test -- first-launch', { exact: true })).toBeVisible()
+  await expect(firstCard.getByText(projectDirectory, { exact: true })).toBeVisible()
+  await expect(firstCard.getByText("Agent's explanation", { exact: true })).toBeVisible()
+  await expect(firstCard.getByText('Run the unit tests', { exact: true })).toBeVisible()
 
-test('planning proposals, estimate details and saved versions share the conversation sidebar', async () => {
-  test.setTimeout(45_000)
-  const conversationId = await restorePlanning([
-    proposedTurn,
-    {
-      status: 'interrupted',
-      error: 'Conversation Turn interrupted by application restart.'
-    }
-  ])
-  const retry = page.getByRole('button', { name: 'Retry planning', exact: true })
-  await expect(retry).toBeEnabled()
-  await retry.click()
-  await expect(retry).toHaveCount(0)
-  await expect(page.getByText('Retained response', { exact: true })).toBeVisible()
-  const estimateWidget = page.getByRole('region', { name: 'Difficulty estimate', exact: true })
-  const messageViewport = page.getByRole('region', { name: 'Conversation messages', exact: true })
-  const main = page.getByRole('main')
-  const messagesHeight = await messageViewport.evaluate((element) => element.clientHeight)
-  const mainHeight = await main.evaluate((element) => element.clientHeight)
-  expect(messagesHeight).toBeGreaterThan(mainHeight * 0.4)
-  await expect(estimateWidget.getByText('Difficulty', { exact: true })).toBeVisible()
-  await expect(estimateWidget.getByText('Scoped repository change.', { exact: true })).toBeHidden()
-  await estimateWidget.locator('summary').click()
-  await expect(estimateWidget.getByText('Scoped repository change.', { exact: true })).toBeVisible()
-  await expect(planActions().getByRole('button')).toHaveCount(2)
-  await expect(
-    page.getByRole('main').getByRole('heading', { name: 'Scope', exact: true })
-  ).toHaveCount(0)
-  await page.getByRole('button', { name: 'Open implementation plan', exact: true }).click()
-  const supporting = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
-  const viewer = supporting.getByLabel('Implementation plan viewer', { exact: true })
-  await expect(viewer.getByText('Proposal', { exact: true })).toBeVisible()
-  await sendPlanResponse(conversationId, `${planContent}\n\nRegenerated implementation details.`)
-  await expect(
-    viewer.getByText('Regenerated implementation details.', { exact: true })
-  ).toBeVisible()
-  const listSpacing = await viewer.locator('ol').evaluate((list) => {
-    const style = getComputedStyle(list)
-    const canvas = document.createElement('canvas')
-    const context = canvas.getContext('2d')!
-    context.font = style.font
-    return {
-      padding: parseFloat(style.paddingInlineStart),
-      markerWidth: context.measureText(`${list.children.length}. `).width
-    }
-  })
-  expect(listSpacing.padding).toBeGreaterThanOrEqual(listSpacing.markerWidth)
-  const accept = viewer.getByRole('button', { name: 'Accept implementation plan', exact: true })
-  await expect(accept).toBeInViewport()
-  await page.screenshot({
-    path: join(process.cwd(), 'output', 'playwright', 'planning-proposal.png')
-  })
-  await accept.click()
-  const implementationModal = page.getByRole('dialog', {
-    name: 'Start implementation',
-    exact: true
-  })
-  await expect(implementationModal).toBeVisible()
-  await implementationModal.getByRole('button', { name: 'Cancel', exact: true }).click()
-  await expect(viewer.getByText('Proposal', { exact: true })).toBeVisible()
-  await accept.click()
-  await implementationModal
-    .getByRole('button', { name: 'Accept plan and implement', exact: true })
+  await firstCard.getByRole('button', { name: 'Allow once', exact: true }).click()
+
+  const secondCard = messages.locator('details[open]', { hasText: 'Re-run the unit tests' })
+  await expect(secondCard).toBeVisible()
+  await expect(secondCard.getByText('pnpm test -- first-launch', { exact: true })).toBeVisible()
+  await secondCard.getByRole('button', { name: 'Deny', exact: true }).click()
+
+  await expect(messages.getByText('Commands finished', { exact: true })).toBeVisible()
+  await messages
+    .getByText(/^Worked for/)
+    .first()
     .click()
-  await expect(implementationModal).toHaveCount(0)
-  await expect(implementationTab()).toHaveAttribute('aria-selected', 'true')
-  await expectTabIcon('Planning sidebar - Implementation')
-  await page.getByRole('tab', { name: 'Planning sidebar', exact: true }).click()
-  await expect(viewer.getByText('Version 2', { exact: true })).toBeVisible()
-  await expect(
-    viewer.getByRole('button', { name: 'Accept implementation plan', exact: true })
-  ).toHaveCount(0)
-  await expect(
-    page.getByRole('button', { name: 'Open implementation plan', exact: true })
-  ).toHaveCount(0)
-  await supporting.getByRole('tab', { name: 'Implementation plans', exact: true }).click()
-  const plans = supporting.getByRole('region', { name: 'Implementation plans', exact: true })
-  await expect(plans.getByRole('button')).toHaveCount(2)
-  await expect(plans.getByRole('button').first()).toContainText('Version 2')
-  await expect(plans.getByRole('button').last()).toContainText('Version 1')
-  await plans.getByRole('button').last().click()
-  await expect(supporting.getByText('Version 1', { exact: true })).toBeVisible()
-  const state = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
-  expect(state.ok && state.workItems[0].implementationRuns).toHaveLength(1)
-  // The app asks before it quits during a Run.
-  await expect
-    .poll(async () => (await readConversation('implementation'))!.status)
-    .toBe('completed')
-})
+  const historyCard = messages.locator('details details', { hasText: 'Allowed once' })
+  await expect(historyCard).toContainText('Run command')
+  await historyCard.locator('summary').click()
+  await expect(historyCard.getByText('pnpm test -- first-launch', { exact: true })).toBeVisible()
 
-test('an accepted plan is implemented, reviewed with its checks and corrected in the same Conversations', async () => {
-  test.setTimeout(60_000)
-  const conversationId = await restorePlanning([proposedTurn])
-  const reviewFinished = (turns: number): Promise<void> =>
-    expect
-      .poll(async () => {
-        const review = await readConversation('review')
-        return review?.status === 'completed' && review.turns.length
-      })
-      .toBe(turns)
-  await planActions()
-    .getByRole('button', { name: 'Accept implementation plan', exact: true })
-    .click()
-  await page
-    .getByRole('dialog', { name: 'Start implementation', exact: true })
-    .getByRole('button', { name: 'Accept plan and implement', exact: true })
-    .click()
-  await expect(implementationTab()).toHaveAttribute('aria-selected', 'true')
-  await expect(
-    page.getByRole('button', { name: 'Accept implementation', exact: true })
-  ).toBeVisible()
-  await expect(page.getByRole('button', { name: 'View all changes', exact: true })).toBeEnabled()
-  const permissions = page.getByRole('combobox', { name: 'Permission level', exact: true })
-  await permissions.click()
-  await expect(page.getByRole('option', { name: 'Restricted', exact: true })).toHaveCount(0)
-  await page.keyboard.press('Escape')
-  await page.getByRole('button', { name: 'Accept implementation', exact: true }).click()
-  const reviewModal = page.getByRole('dialog', { name: 'Start review', exact: true })
-  await expect(reviewModal).toBeVisible()
-  await reviewModal.getByRole('button', { name: 'Accept and review', exact: true }).click()
-  await expect
-    .poll(async () => {
-      const state = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
-      return state.ok && state.workItems[0].implementationRuns.at(-1)?.status
-    })
-    .toBe('completed')
-  await expect(
-    page.getByRole('tab', { name: 'Planning sidebar - Review', exact: true })
-  ).toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByRole('button', { name: 'Automated checks', exact: false })).toBeVisible()
-  await expect(
-    page.getByRole('button', { name: 'Accept and merge locally', exact: true })
-  ).toBeEnabled()
-  await expect(page.getByRole('combobox', { name: 'Model Target', exact: true })).toBeDisabled()
-  await page
-    .getByRole('textbox', { name: 'Message', exact: true })
-    .fill('Continue the review conversation')
-  await page.getByRole('button', { name: 'Send', exact: true }).click()
-  await reviewFinished(2)
-  await expect(
-    page.getByRole('button', { name: 'Accept and merge locally', exact: true })
-  ).toBeEnabled()
-  const checksWidget = page.getByRole('button', { name: 'Automated checks', exact: false })
-  await expect(checksWidget).toContainText('1 successful')
-  await expect(checksWidget).toContainText('1 failed')
-  await expect(checksWidget.locator('.mantine-Loader-root')).toHaveCount(0)
-  await checksWidget.click()
-  await page.getByRole('button', { name: /Review output/ }).click()
-  await expect(page.getByText('review-check-output', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: /Review failure/ }).click()
-  await expect(page.getByText('review-check-error', { exact: true })).toBeVisible()
-  await checksWidget.scrollIntoViewIfNeeded()
-  await page.screenshot({
-    path: join(process.cwd(), 'output', 'playwright', 'review-conversation.png')
-  })
-  const updateReview = async (prompt: string, count: number): Promise<void> => {
-    await page.getByRole('textbox', { name: 'Message', exact: true }).fill(prompt)
-    await page.getByRole('button', { name: 'Send', exact: true }).click()
-    await reviewFinished(count)
-  }
-  await updateReview('No implementation changes remain', 3)
-  await page.getByRole('button', { name: 'Review options', exact: true }).click()
-  await expect(
-    page.getByRole('menuitem', { name: 'Generate implementation changes', exact: true })
-  ).toHaveCount(0)
-  await page.keyboard.press('Escape')
-  await updateReview('Reopen the selected finding', 4)
-  await page.getByRole('button', { name: 'Review options', exact: true }).click()
-  await page.getByRole('menuitem', { name: 'Generate implementation changes', exact: true }).click()
-  const changeModal = page.getByRole('dialog', {
-    name: 'Post-review implementation changes',
-    exact: true
-  })
-  const changeDraft = changeModal.getByRole('textbox', {
-    name: 'Implementation change prompt',
-    exact: true
-  })
-  await expect(changeDraft).toBeEnabled()
-  await expect(changeDraft).toHaveValue('Retained response')
-  expect((await readConversation('implementation'))!.turns).toHaveLength(1)
-  await changeDraft.fill('Post-review selected corrections: address only the selected finding.')
-  await page.screenshot({
-    path: join(process.cwd(), 'output', 'playwright', 'review-change-prompt.png')
-  })
-  await changeModal.getByRole('button', { name: 'Send to implementation', exact: true }).click()
-  await expect(changeModal).toHaveCount(0)
-  await expect(implementationTab()).toHaveAttribute('aria-selected', 'true')
-  await expect
-    .poll(async () => (await readConversation('implementation'))!.turns.at(-1))
-    .toMatchObject({
-      status: 'completed',
-      prompt: 'Post-review selected corrections: address only the selected finding.'
-    })
-  expect((await readConversation('implementation'))!.turns).toHaveLength(2)
-  await page.getByRole('tab', { name: 'Planning sidebar', exact: true }).click()
-  await sendPlanResponse(conversationId, `${planContent}\n\nFollow-up changes.`)
-  const followUpAccept = planActions().getByRole('button', {
-    name: 'Accept implementation plan',
-    exact: true
-  })
-  await expect(followUpAccept).toBeEnabled()
-  await followUpAccept.click()
-  await expect(implementationTab()).toHaveAttribute('aria-selected', 'true')
-  await expect(implementationTab()).toHaveCount(1)
-  await expect(page.getByRole('dialog', { name: 'Start implementation', exact: true })).toHaveCount(
-    0
-  )
-  await expect
-    .poll(async () => (await readConversation('implementation'))!.turns.at(-1)?.status)
-    .toBe('completed')
-})
+  // 2. File change of two files shows both paths and opens the proposed change diff.
+  await composer.fill('PERMISSION_FILES')
+  await composer.press('Enter')
+  const filesCard = messages.locator('details[open]', { hasText: 'Change files' })
+  await expect(filesCard).toBeVisible()
+  await expect(filesCard.getByRole('button', { name: 'src/first.ts', exact: true })).toBeVisible()
+  await expect(filesCard.getByRole('button', { name: 'src/second.ts', exact: true })).toBeVisible()
+  await expect(filesCard.getByText('Update both modules', { exact: true })).toBeVisible()
+  await filesCard.getByRole('button', { name: 'View proposed change', exact: true }).click()
+  await expect(page.getByText('export const first = 2')).toBeVisible()
+  await expect(page.getByText('export const second = 2')).toBeVisible()
+  await filesCard.getByRole('button', { name: 'Allow once', exact: true }).click()
+  await expect(messages.getByText('Files updated', { exact: true })).toBeVisible()
 
-test('method restart appears when planning is blocked by a changed skill', async () => {
-  const repository = join(userData, 'method-repository')
-  await mkdir(repository)
-  execFileSync('git', ['init', '--initial-branch=main', repository])
-  await createWorkItem('Method recovery', repository)
-  await page.getByRole('switch', { name: 'Assistance mode' }).check()
-  await expect
-    .poll(async () => {
-      const state = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
-      return state.ok && state.workItems[0].assistanceMode
-    })
-    .toBe(true)
-  const path = join(userData, 'persistence', 'app-state.json')
-  await closeApp()
-  const document = JSON.parse(await readFile(path, 'utf8'))
-  document.conversations = [planningConversation(document.workItems[0])]
-  await writeFile(path, JSON.stringify(document))
-  await launchApp()
-  await page.getByRole('button', { name: 'Recent conversations', exact: true }).click()
-  await page.locator('[data-sidebar-row]').filter({ hasText: 'Method recovery' }).click()
-  await expect(page.getByRole('button', { name: 'Restart with current skills' })).toHaveCount(0)
-  await closeApp()
-  const target: ConversationModelTarget = {
-    providerId: 'codex',
-    modelId: 'fake-model',
-    effort: 'low'
-  }
-  document.workItems[0].timeline.push(
-    createWorkItemTimelineEntry({
-      type: 'planning_requested',
-      description: 'Planning requested.',
-      payload: { estimateTarget: target, planningTarget: target }
-    }),
-    createWorkItemTimelineEntry({
-      type: 'planning_failed',
-      description: 'Planning could not complete.',
-      payload: {
-        message: 'Selected skill planning changed. Review the method and start a new attempt.',
-        methodError: true
-      }
-    })
-  )
-  document.conversations[0].target = target
-  await writeFile(path, JSON.stringify(document))
-  await launchApp()
-  await page.getByRole('button', { name: 'Recent conversations', exact: true }).click()
-  await page.locator('[data-sidebar-row]').filter({ hasText: 'Method recovery' }).click()
-  await expect(page.getByRole('button', { name: 'Restart with current skills' })).toBeVisible()
-  await mkdir(join(process.cwd(), 'output', 'playwright'), { recursive: true })
-  await page.screenshot({ path: join(process.cwd(), 'output', 'playwright', 'method-restart.png') })
-})
-
-test('switching to an unowned branch and deleting a Conversation ask first', async () => {
-  const repository = join(userData, 'repository')
-  await mkdir(repository)
-  execFileSync('git', ['init', '--initial-branch=main', repository])
-  execFileSync('git', ['config', 'user.name', 'E2E'], { cwd: repository })
-  execFileSync('git', ['config', 'user.email', 'e2e@example.com'], { cwd: repository })
-  execFileSync('git', ['commit', '--allow-empty', '-m', 'Initial commit'], { cwd: repository })
-  execFileSync('git', ['branch', 'other'], { cwd: repository })
-  // Without this commit the branch would contain all of main and count as owned.
-  execFileSync('git', ['commit', '--allow-empty', '-m', 'Only on main'], { cwd: repository })
-  const currentBranch = (): string =>
-    execFileSync('git', ['branch', '--show-current'], { cwd: repository, encoding: 'utf8' }).trim()
-  await createProject(repository)
-  await page
-    .getByRole('region', { name: 'Projects', exact: true })
-    .getByRole('button', { name: 'E2E project', exact: true })
-    .dblclick()
-  await restoreProjectConversation(page)
-
-  await page.getByRole('combobox', { name: 'Permission level' }).click()
-  await page.getByRole('option', { name: 'Allow all', exact: true }).click()
-  await page.getByRole('combobox', { name: 'Branch', exact: true }).click()
-  await page.getByRole('option', { name: 'other', exact: true }).click()
-  const message = page.getByRole('textbox', { name: 'Message', exact: true })
-  await message.fill('Work on the other branch')
-  const send = page.getByRole('button', { name: 'Send', exact: true })
-  await send.click()
-  const confirmation = page.getByRole('dialog', { name: 'Switch branch', exact: true })
-  await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click()
-  await expect(confirmation).toHaveCount(0)
-  await expect(message).toHaveText('Work on the other branch')
-  expect(currentBranch()).toBe('main')
-  await send.click()
-  await confirmation.getByRole('button', { name: 'Switch and send', exact: true }).click()
-  await expect(message).toHaveText('')
-  await expect.poll(currentBranch).toBe('other')
-  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0)
-
-  await page.getByRole('button', { name: 'Recent conversations', exact: true }).click()
-  const manage = page
-    .getByRole('region', { name: 'Conversations', exact: true })
-    .getByRole('button', { name: /^Manage / })
-  await expect(manage).toHaveCount(1)
-  const deletion = page.getByRole('dialog', { name: 'Delete Conversation', exact: true })
-  await manage.click()
-  await page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
-  await deletion.getByRole('button', { name: 'Cancel', exact: true }).click()
-  await expect(deletion).toHaveCount(0)
-  await expect(manage).toHaveCount(1)
-  await manage.click()
-  await page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
-  await deletion.getByRole('button', { name: 'Delete', exact: true }).click()
-  await expect(manage).toHaveCount(0)
+  // 3. Request without details says so and still shows the explanation as such.
+  await composer.fill('PERMISSION_NO_DETAILS')
+  await composer.press('Enter')
+  const emptyCard = messages.locator('details[open]', { hasText: 'Details are not available' })
+  await expect(emptyCard).toBeVisible()
+  await expect(emptyCard.getByText("Agent's explanation", { exact: true })).toBeVisible()
+  await expect(emptyCard.getByText('Check system health', { exact: true })).toBeVisible()
+  await emptyCard.getByRole('button', { name: 'Deny', exact: true }).click()
+  await expect(messages.getByText('Health check handled', { exact: true })).toBeVisible()
 })

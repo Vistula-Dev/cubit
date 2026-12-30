@@ -11,7 +11,12 @@ test('explicit reset recovers incompatible state and preserves worktrees', async
   try {
     await mkdir(join(directory, 'persistence'))
     await mkdir(join(directory, 'diagnostics'))
-    await writeFile(join(directory, 'diagnostics', 'reports.json'), 'private diagnostic history')
+    await mkdir(join(directory, 'drafts'))
+    await writeFile(join(directory, 'drafts', 'draft.json'), '{"key":"workItem:new"}')
+    await writeFile(
+      join(directory, 'diagnostics', 'reports-index.json'),
+      'private diagnostic history'
+    )
     await mkdir(join(directory, 'workspaces'))
     await mkdir(join(directory, 'integrations', 'github'), { recursive: true })
     await writeFile(join(directory, 'integrations', 'github', 'links.json'), 'repository links')
@@ -29,7 +34,10 @@ test('explicit reset recovers incompatible state and preserves worktrees', async
     if (!before.ok)
       assert.equal(before.error.message, 'Persisted data uses an unsupported schema version.')
     await resetPersistentState(directory)
-    await assert.rejects(readFile(join(directory, 'diagnostics', 'reports.json')), {
+    await assert.rejects(readFile(join(directory, 'diagnostics', 'reports-index.json')), {
+      code: 'ENOENT'
+    })
+    await assert.rejects(readFile(join(directory, 'drafts', 'draft.json')), {
       code: 'ENOENT'
     })
     assert.deepEqual(await persistence.load(), {

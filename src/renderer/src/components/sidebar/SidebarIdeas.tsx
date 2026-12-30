@@ -10,7 +10,7 @@ import {
   PlusIcon
 } from '@phosphor-icons/react'
 import { useMemo } from 'react'
-import type { Conversation } from '../../../../shared/conversations'
+import type { ConversationSummary } from '../../../../shared/conversations'
 import type { Idea } from '../../../../shared/ideas/ideas'
 import type { Project } from '../../../../shared/projects'
 import { useSavedState } from '../../utils/useSavedState'
@@ -24,10 +24,11 @@ import {
 
 export interface SidebarIdeasProps {
   ideas: Idea[]
-  ideaConversations: Conversation[]
+  ideaConversations: ConversationSummary[]
   projects: Project[]
   currentIdeaId: string | null
   ideasSelected: boolean
+  onNewIdea: () => void
   onOpenIdea: (idea: Idea, permanent?: boolean) => void
   onOpenIdeas: () => void
 }
@@ -115,7 +116,7 @@ function IdeasHeading({
         <IconButton
           label="New Idea"
           icon={<PlusIcon aria-hidden size={16} />}
-          onClick={props.onOpenIdeas}
+          onClick={props.onNewIdea}
         />
       </Group>
     </Group>

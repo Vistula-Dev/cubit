@@ -64,7 +64,7 @@ export function reconcileTask(item: LinkedItem, task: RemoteTask): LinkedItem {
         ? 'This task moved to another List. Review the destination before continuing.'
         : item.externalTask.availability === 'conflict'
           ? item.externalTask.notice
-          : assigned || acknowledged || item.externalTask.archived
+          : assigned || acknowledged || item.archivedAt
             ? null
             : 'This task is no longer assigned to you. Keep working or stop and archive locally.'
     }

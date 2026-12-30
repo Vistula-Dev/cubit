@@ -166,6 +166,189 @@ test('work item edits autosave, reserve controls, stack in narrow panes and conf
   await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible()
 })
 
+test('deleting a Work Item removes its Conversation from the sidebar and its open tab', async () => {
+  await createWorkItem('Delete with conversation')
+  await closeApp()
+  const path = join(userData, 'persistence', 'app-state.json')
+  const document = JSON.parse(await readFile(path, 'utf8'))
+  const conversation = {
+    ...planningConversation(document.workItems[0]),
+    title: 'Orphaned conversation'
+  }
+  document.conversations = [conversation]
+  await writeFile(path, JSON.stringify(document))
+  await launchApp()
+  const sidebar = page
+    .getByRole('complementary', { name: 'Main navigation' })
+    .getByRole('region', { name: 'Conversations', exact: true })
+  await sidebar.getByRole('button', { name: 'Recent conversations', exact: true }).click()
+  const row = sidebar.locator('[data-sidebar-row]', { hasText: conversation.title })
+  const tab = page.getByRole('tab', { name: conversation.title, exact: true })
+  await row.dblclick()
+  await expect(tab).toBeVisible()
+  const reply = await page.evaluate(
+    (workItemId) => window.api.projects.request({ action: 'deleteWorkItem', workItemId }),
+    document.workItems[0].id
+  )
+  expect(reply.ok).toBe(true)
+  await expect(row).toHaveCount(0)
+  await expect(tab).toHaveCount(0)
+})
+
+interface EditedText {
+  name?: string
+  description?: string
+}
+
+/** Saves an edit the way another window does, from the latest saved values. */
+async function saveElsewhere(record: 'workItem' | 'project', changes: EditedText): Promise<void> {
+  await page.evaluate(
+    async ({ record, changes }) => {
+      const state = await window.api.projects.request({ action: 'state' })
+      if (!state.ok) throw new Error(state.error)
+      const { id, name, description } = (record === 'project' ? state.projects : state.workItems)[0]
+      const edit = { ...changes, base: { name, description } }
+      const reply = await window.api.projects.request(
+        record === 'project'
+          ? { action: 'edit', projectId: id, ...edit }
+          : { action: 'editWorkItem', workItemId: id, ...edit }
+      )
+      if (!reply.ok) throw new Error(reply.error)
+    },
+    { record, changes }
+  )
+}
+
+async function savedText(record: 'workItem' | 'project'): Promise<Required<EditedText>> {
+  return page.evaluate(async (record) => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const { name, description } = (record === 'project' ? state.projects : state.workItems)[0]
+    return { name, description }
+  }, record)
+}
+
+test('a description changed elsewhere is compared and combined instead of overwritten', async () => {
+  await createWorkItem('Compare versions')
+  const details = page.getByRole('region', { name: 'Work item details', exact: true })
+  const name = details.getByRole('textbox', { name: 'Name', exact: true })
+  const description = details.getByRole('textbox', { name: 'Description', exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Compare versions', exact: true })
+  const save = dialog.getByRole('button', { name: 'Save', exact: true })
+
+  // Changes of different fields are combined without a question.
+  await description.fill('My first text')
+  await saveElsewhere('workItem', { name: 'Renamed elsewhere' })
+  await expect(name).toHaveValue('Renamed elsewhere')
+  await name.focus()
+  await expect
+    .poll(() => savedText('workItem'))
+    .toEqual({ name: 'Renamed elsewhere', description: '<p>My first text</p>' })
+  await expect(dialog).toHaveCount(0)
+
+  await description.fill('My text')
+  await saveElsewhere('workItem', { description: '<p>Their text</p>' })
+  await name.focus()
+  await expect(dialog).toContainText('Their text')
+  await expect(dialog).toContainText('My text')
+  await expect(save).toBeDisabled()
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(description).toHaveText('My text')
+  expect((await savedText('workItem')).description).toBe('<p>Their text</p>')
+  await expect(details.getByRole('alert')).toContainText('Your draft is kept')
+
+  await description.focus()
+  await name.focus()
+  await dialog.getByRole('radio', { name: 'Combine', exact: true }).check()
+  const combined = dialog.getByRole('textbox', { name: 'Combined description', exact: true })
+  const result = dialog.getByRole('region', { name: 'Resulting description', exact: true })
+  await expect(combined).toContainText('My text')
+  await expect(combined).toContainText('Their text')
+  await combined.press('ControlOrMeta+End')
+  await combined.pressSequentially(' and more')
+  await expect(result).toContainText('My text')
+  await expect(result).toContainText('Their text and more')
+  await mkdir(join(process.cwd(), 'output', 'playwright'), { recursive: true })
+  await page.screenshot({
+    animations: 'disabled',
+    path: join(process.cwd(), 'output', 'playwright', 'compare-versions.png')
+  })
+
+  await saveElsewhere('workItem', { description: '<p>Newer text</p>' })
+  await expect(dialog.getByRole('status')).toContainText('changed again')
+  await expect(dialog).toContainText('Newer text')
+  await expect(result).toContainText('Their text and more')
+  expect((await savedText('workItem')).description).toBe('<p>Newer text</p>')
+  await save.click()
+  await expect(dialog).toHaveCount(0)
+  await expect
+    .poll(async () => (await savedText('workItem')).description)
+    .toBe('<p>My text</p><p>Their text and more</p>')
+  await expect(description).toContainText('My text')
+  await expect(details.getByRole('alert')).toHaveCount(0)
+  await expect(details.getByText('Unsaved changes')).toHaveCount(0)
+
+  // The next edit starts from the combined text.
+  await description.fill('Final text')
+  await name.focus()
+  await expect.poll(async () => (await savedText('workItem')).description).toBe('<p>Final text</p>')
+  await expect(dialog).toHaveCount(0)
+})
+
+test('a Project draft combines with other fields and is compared for the same field', async () => {
+  await createWorkItem('Project versions')
+  await page
+    .getByRole('region', { name: 'Work item details', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  const details = page.getByRole('region', { name: 'Project details', exact: true })
+  const name = details.getByRole('textbox', { name: 'Name', exact: true })
+  const description = details.getByRole('textbox', { name: 'Description', exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Compare versions', exact: true })
+  await description.fill('My text')
+  await saveElsewhere('project', { name: 'Renamed elsewhere' })
+  await expect(name).toHaveValue('Renamed elsewhere')
+  await name.focus()
+  await expect
+    .poll(() => savedText('project'))
+    .toEqual({ name: 'Renamed elsewhere', description: '<p>My text</p>' })
+
+  await name.fill('My name')
+  await saveElsewhere('project', { name: 'Their name' })
+  await description.focus()
+  await dialog.getByRole('radio', { name: 'Use the other version', exact: true }).check()
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(name).toHaveValue('Their name')
+
+  // Text typed while the refused save was on its way is compared too, not dropped.
+  await saveElsewhere('project', { name: 'Newest name' })
+  await name.fill('First try')
+  await saveElsewhere('project', { name: 'Newer than the draft' })
+  await name.evaluate((input) => {
+    const type = (text: string): void => {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!.call(input, text)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    input.focus()
+    input.blur()
+    input.focus()
+    type('Second try')
+    input.blur()
+  })
+  await expect(dialog).toContainText('Second try')
+  await dialog.getByRole('radio', { name: 'Keep mine', exact: true }).check()
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect.poll(async () => (await savedText('project')).name).toBe('Second try')
+  await name.fill('Final name')
+  await description.focus()
+  await expect.poll(async () => (await savedText('project')).name).toBe('Final name')
+  await expect(dialog).toHaveCount(0)
+})
+
 test('work item timeline filters levels and keeps details collapsed', async () => {
   await createWorkItem('Timeline levels')
   await closeApp()
@@ -315,4 +498,37 @@ test('project Kanban counts and collapses columns without widening their neighbo
   })
   await planning.getByRole('button', { name: 'Expand Planning column' }).click()
   await expect(planning.getByRole('button', { name: 'Collapse Planning column' })).toBeVisible()
+  // A change right before the page closes is saved too.
+  await page.evaluate(() => {
+    document.querySelector<HTMLElement>('[aria-label="Collapse Planning column"]')!.click()
+    setTimeout(() => location.reload(), 30)
+  })
+  await page.waitForEvent('load')
+  await expect(planning.getByRole('button', { name: 'Expand Planning column' })).toBeVisible()
+})
+
+test('archive, undo and restore a Work Item from the board', async () => {
+  await createWorkItem('Keep history')
+  const details = page.getByRole('region', { name: 'Work item details', exact: true })
+  await details.getByRole('button', { name: 'Archive', exact: true }).click()
+  await expect(details.getByRole('button', { name: 'Restore', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(details.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
+    'Keep history'
+  )
+  await details.getByRole('button', { name: 'E2E project', exact: true }).click()
+  const backlog = page.getByRole('region', { name: 'Backlog column' })
+  const archive = page.getByRole('menuitem', { name: 'Archive', exact: true })
+  await backlog.getByRole('button', { name: 'Work Item actions', exact: true }).click()
+  await expect(archive).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(archive).toHaveCount(0)
+  await backlog.getByText('Keep history', { exact: true }).click({ button: 'right' })
+  await archive.click()
+  await expect(backlog).not.toContainText('Keep history')
+  await page.getByRole('button', { name: 'Archived (1)' }).click()
+  const list = page.getByRole('dialog', { name: 'Archived Work Items' })
+  await expect(list).toContainText('Backlog')
+  await list.getByRole('button', { name: 'Restore' }).click()
+  await expect(backlog).toContainText('Keep history')
 })

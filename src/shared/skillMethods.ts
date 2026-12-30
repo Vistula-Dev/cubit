@@ -24,15 +24,16 @@ export type InstalledSkill = z.infer<typeof installedSkillSchema>
 
 export const capturedSkillSchema = installedSkillSchema
   .extend({
-    digest: z.string().regex(/^[a-f0-9]{64}$/),
-    files: z
-      .array(z.object({ path: z.string().max(4096), content: z.string().max(262144) }).strict())
-      .min(1)
-      .max(32)
+    digest: z.string().regex(/^[a-f0-9]{64}$/)
   })
   .strict()
 export type CapturedSkill = z.infer<typeof capturedSkillSchema>
 
+export const skillFilesSchema = z
+  .array(z.object({ path: z.string().max(4096), content: z.string().max(262144) }).strict())
+  .min(1)
+  .max(32)
+export type SkillFiles = z.infer<typeof skillFilesSchema>
 export const skillMethodSchema = z
   .object({
     presetRevision: z.number().int().positive().nullable(),
@@ -147,6 +148,7 @@ export const skillAdaptations = [
   'Superpowers execution uses the accepted Cubit plan and existing workspace. Review the actual workspace diff against that plan; do not require Superpowers plan directories or review-package scripts. Run the repository checks and report findings in the conversation.',
   'Give builder-check and review agents the proposal text directly. Visual discussions stay in the conversation; do not start companion servers.',
   'Implementation edits and tests only in its Work Item Workspace. Agents never commit; human acceptance creates the application commit.',
+  'Implementation agents continue useful work within existing permissions and workspace rules until no further progress is possible. If a real blocker, including a reached time limit, prevents further progress, report partial completion by identifying the blocker and distinguishing completed work from remaining work.',
   'Human Stage acceptance and Publication Approval remain required. A skill cannot advance Stages or publish.',
   'Missing helpers, undeclared replacement contracts, and unsupported tool/delegation requirements block execution.',
   'Preset changes apply to future attempts. Selected methods and content are pinned per attempt; changed packages require review/restart.',

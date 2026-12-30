@@ -1,6 +1,6 @@
 # OpenCode provider
 
-Adds OpenCode as a fifth provider, alongside Codex, Claude Code, Ollama and LM Studio. With it,
+Adds OpenCode as a provider, alongside Codex, Claude Code and Antigravity. With it,
 Conversations, implementation runs, difficulty estimates, implementation plans and generated
 text (commit messages, PR summaries) work on any model that the user's OpenCode installation
 can reach.
@@ -62,12 +62,12 @@ src/main/providers/acp/
   acpPrompt.ts           Prompt blocks and structured replies.
   acpPermissionOutcome.ts  Answers a permission request once.
 src/main/providers/openCode/
-  OpenCodeProvider.ts    implements HostedProvider: environment, health check and models.
+  OpenCodeProvider.ts    implements Provider: environment, health check and models.
   OpenCodeProcess.ts     extends RuntimeAdapter. Owns one `opencode acp` process and its sessions.
   OpenCodeTurn.ts        one session/prompt. Translates its updates and permission requests into
                          the notifications that Cubit reads from every runtime.
   openCodeItems.ts       ACP tool_call → activity item.
-  openCodeModels.ts      Reads `opencode models`.
+  openCodeModels.ts      Reads `opencode models --verbose`.
   openCodeProtocol.ts    Zod schemas for the ACP messages listed above.
 ```
 
@@ -86,8 +86,8 @@ Mapping:
 | process exit during a Turn  | `turn/completed` with status `failed`.                                                                                                           |
 
 `OpenCodeProvider.inspect()` is the health check. It starts the ACP process, takes the
-version from `initialize`, and reads model ids from `opencode models`, which prints one
-`provider/model` per line. A `session/new` would also list models, but every check would then
+version from `initialize`, and reads the models from `opencode models --verbose`, which prints one
+`provider/model` per line, each followed by its details as JSON. A `session/new` would also list models, but every check would then
 leave an empty session in the user's OpenCode history. OpenCode has many credential
 sources, so the model list decides whether it counts as signed in. A check with zero models reports "OpenCode has no
 models. Run opencode auth login, then refresh."
@@ -108,7 +108,7 @@ work.
 Renderer: `opencode` is added to `providerIds` and `providerNames` and gets a settings default.
 Its icon is `OpenCodeIcon`, which draws OpenCode's square logo mark (`assets/opencode-logo.svg`,
 from opencode.ai/brand) as a CSS mask in the current text colour, so it follows the theme. It
-is a hosted provider without a home directory setting (`hasProviderHome`).
+is a provider without a home directory setting (`hasProviderHome`).
 
 ## Out of scope (v1)
 

@@ -74,15 +74,15 @@ function ScopeProposal({
   const revision = idea.revisions.find(({ id }) => id === proposal.acceptedRevisionId)
   const dismiss = async (): Promise<void> => {
     setPending(true)
-    try {
+    return await (async () => {
       await state.request({
         action: 'dismissScopeProposal',
         ideaId: idea.id,
         proposalId: proposal.id
       })
-    } finally {
+    })().finally(() => {
       setPending(false)
-    }
+    })
   }
   return (
     <Stack gap="xs" className="rounded border border-foreground-secondary/40 p-3">
@@ -93,7 +93,7 @@ function ScopeProposal({
           Open ClickUp task
         </Anchor>
       </Text>
-      <div className="max-h-48 overflow-auto rounded bg-background-secondary p-3 text-sm break-words">
+      <div className="max-h-48 overflow-auto rounded surface-secondary p-3 text-sm break-words">
         <AssistantMarkdown content={proposal.content || 'No description.'} />
       </div>
       <Button

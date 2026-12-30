@@ -1,32 +1,34 @@
 import { Group, Select, Text, Tooltip } from '@mantine/core'
-import {
-  LockSimpleIcon,
-  LockSimpleOpenIcon,
-  QuestionIcon,
-  ShieldCheckIcon,
-  WarningIcon
-} from '@phosphor-icons/react'
+import { LockSimpleIcon, WarningIcon } from '@phosphor-icons/react'
 import type { ConversationPermission } from '../../../../../shared/conversations'
 import {
   conversationSelectAppearance,
   conversationSelectWidth
 } from '../../modelTargets/conversationSelectAppearance'
-
-const permissions = {
-  restricted: { label: 'Restricted', icon: LockSimpleIcon },
-  alwaysAsk: { label: 'Always ask', icon: QuestionIcon },
-  allowSafe: { label: 'Allow safe', icon: ShieldCheckIcon },
-  allowAll: { label: 'Allow all', icon: LockSimpleOpenIcon }
-} satisfies Record<ConversationPermission, unknown>
+import { permissions } from './permissions'
 
 const permissionLevels = Object.keys(permissions) as ConversationPermission[]
 
-export function ReadOnlyLabel(): React.JSX.Element {
-  return (
-    <Group gap={4}>
+export function ReadOnlyLabel({ tooltip }: { tooltip?: string }): React.JSX.Element {
+  const label = (
+    <Group
+      gap={4}
+      tabIndex={tooltip ? 0 : undefined}
+      className={
+        tooltip
+          ? 'cursor-help rounded-sm focus-visible:ring-2 focus-visible:ring-foreground-secondary/50 focus-visible:outline-none'
+          : undefined
+      }
+    >
       <LockSimpleIcon aria-hidden size={14} />
       <Text size="xs">Read-only</Text>
     </Group>
+  )
+  if (!tooltip) return label
+  return (
+    <Tooltip label={tooltip} multiline maw={320} events={{ hover: true, focus: true, touch: true }}>
+      {label}
+    </Tooltip>
   )
 }
 

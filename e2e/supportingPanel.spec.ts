@@ -10,6 +10,42 @@ import { restoreProjectConversation } from './support/restoreProjectConversation
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
 import { createProject } from './support/steps'
 
+test('only visible Changes panels poll and provider state stays event driven', async () => {
+  await createProject()
+  await page
+    .getByRole('complementary', { name: 'Main navigation' })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .last()
+    .click()
+  await restoreProjectConversation(page)
+  const right = page.getByRole('complementary', { name: 'Supporting panel' })
+  const counts = (): Promise<{ diff: number; providers: number }> =>
+    page.evaluate(async () => {
+      const reply = await window.api.performance.request({ action: 'snapshot' })
+      if (!reply.ok) throw new Error(reply.error)
+      const { counters } = reply.snapshot.main
+      return {
+        diff: counters['ipc.request.workspace-tools:request.diff'] ?? 0,
+        providers: counters['ipc.request.providers:request.state'] ?? 0
+      }
+    })
+  const idle = async (): Promise<void> => {
+    const before = await counts()
+    await page.waitForTimeout(3300)
+    expect(await counts()).toEqual(before)
+  }
+  await right.getByRole('tab', { name: 'Files', exact: true }).click()
+  await idle()
+  const before = await counts()
+  await right.getByRole('tab', { name: 'Changes', exact: true }).click()
+  await expect.poll(async () => (await counts()).diff).toBeGreaterThan(before.diff)
+  await page.getByRole('button', { name: 'Hide right side bar (Ctrl+Alt+B)' }).click()
+  await idle()
+  const closed = await counts()
+  await page.getByRole('button', { name: 'Show right side bar (Ctrl+Alt+B)' }).click()
+  await expect.poll(async () => (await counts()).diff).toBeGreaterThan(closed.diff)
+})
+
 test('right sidebar tabs can be reordered without changing the active panel', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
   await createProject()

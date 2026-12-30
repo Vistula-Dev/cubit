@@ -57,5 +57,6 @@ export const diagnosticReplySchema = replySchemaFor(diagnosticReplies, { action:
 /** The saved reports, also when a request or an earlier capture failed. */
 export type DiagnosticReply = ActionReply<typeof diagnosticReplies, DiagnosticRequest['action']>
 export interface DiagnosticAPI {
+  onChanged: (listener: (reply: DiagnosticReply) => void) => () => void
   request: (request: DiagnosticRequest) => Promise<DiagnosticReply>
 }

@@ -1,12 +1,14 @@
+import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { restoreProjectConversation } from './support/restoreProjectConversation'
 import { app, launchApp, page, test } from './support/app'
 import {
   createAndOpenProject,
+  createIdea,
   createProject,
   createWorkItem,
   openIdeaSpecification,
-  openIdeas
+  openInboxMenu
 } from './support/steps'
 
 async function activateArrangeAction(name: string, groupIndex = 0): Promise<void> {
@@ -26,6 +28,8 @@ for (const [side, panelName, minimumSize, shortcut, inwardKey, outwardKey] of [
   ['bottom', 'Terminal panel', 120, 'Control+Backquote', 'ArrowUp', 'ArrowDown']
 ] as const) {
   test(`${side} panel snaps at half its minimum and reopens during the same drag`, async () => {
+    await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1100, 750))
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1100)
     if (side === 'bottom') await createAndOpenProject()
     if (side === 'bottom')
       await page.getByRole('button', { name: 'Show terminal panel (Ctrl+`)' }).click()
@@ -35,7 +39,7 @@ for (const [side, panelName, minimumSize, shortcut, inwardKey, outwardKey] of [
     const handle = page.getByRole('separator', {
       name: side === 'bottom' ? 'Resize terminal panel' : `Resize ${side} side bar`
     })
-    const panelBox = (await sidebar.boundingBox())!
+    let panelBox = (await sidebar.boundingBox())!
     const box = (await handle.boundingBox())!
     const x = box.x + box.width / 2
     const y = box.y + box.height / 2
@@ -46,8 +50,23 @@ for (const [side, panelName, minimumSize, shortcut, inwardKey, outwardKey] of [
             side === 'left' ? panelBox.x + size : panelBox.x + panelBox.width - size,
             y
           )
-    await page.mouse.move(x, y)
-    await page.mouse.down()
+    const startDrag = async (): Promise<void> => {
+      await handle.hover()
+      await page.mouse.down()
+    }
+    await startDrag()
+    await move(360)
+    await page.mouse.up()
+    await expect(handle).toHaveAttribute('aria-valuenow', '360')
+    await startDrag()
+    await move(minimumSize / 2 - 1)
+    await expect(page.getByText('Release to hide')).toBeVisible()
+    await move(minimumSize)
+    await expect(page.getByText('Release to hide')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await expect(handle).toHaveAttribute('aria-valuenow', '360')
+    await startDrag()
     for (const size of [minimumSize, minimumSize - 1, minimumSize / 2]) {
       await move(size)
       await expect(handle).toHaveAttribute('aria-valuenow', String(minimumSize))
@@ -61,6 +80,25 @@ for (const [side, panelName, minimumSize, shortcut, inwardKey, outwardKey] of [
     await expect(handle).toHaveAttribute('aria-valuenow', String(minimumSize))
     await move(minimumSize / 2 - 1)
     await page.mouse.up()
+    await expect(sidebar).toHaveCount(0)
+    await page.keyboard.press(shortcut)
+    await expect(handle).toHaveAttribute('aria-valuenow', '360')
+    if (side === 'right') {
+      for (const width of [800, 1200]) {
+        await app!.evaluate(
+          ({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setSize(width, 750),
+          width
+        )
+        await expect(handle).toHaveAttribute('aria-valuenow', width === 800 ? '240' : '360')
+      }
+    }
+    panelBox = (await sidebar.boundingBox())!
+    await handle.dblclick()
+    await expect(handle).toHaveAttribute(
+      'aria-valuenow',
+      String(side === 'left' ? 224 : side === 'right' ? 288 : 192)
+    )
+    await page.keyboard.press(shortcut)
     await expect(sidebar).toHaveCount(0)
     const edgeBox = (await handle.boundingBox())!
     await page.mouse.move(edgeBox.x + edgeBox.width / 2, edgeBox.y + edgeBox.height / 2)
@@ -181,9 +219,20 @@ test('a Project creates a Conversation and reopens its tab from the sidebar', as
 
 test('workspace tabs replace previews, deduplicate entities and support keyboard and middle-click closing', async () => {
   await createProject()
-  const project = page
-    .getByRole('region', { name: 'Projects', exact: true })
-    .getByRole('button', { name: 'E2E project', exact: true })
+  await page.evaluate(async (repositoryLocation) => {
+    const reply = await window.api.projects.request({
+      action: 'create',
+      name: 'Preview project',
+      description: '',
+      color: 'var(--color-foreground)',
+      repositoryLocation
+    })
+    if (!reply.ok) throw new Error(reply.error)
+  }, process.cwd())
+  const projectsRegion = page.getByRole('region', { name: 'Projects', exact: true })
+  const project = projectsRegion.getByRole('button', { name: 'E2E project', exact: true })
+  const otherProject = projectsRegion.getByRole('button', { name: 'Preview project', exact: true })
+  await expect(otherProject).toBeVisible()
   const strip = page.getByRole('tablist', { name: 'Workspace tabs' })
   await project.click()
   await expect(strip.getByRole('tab')).toHaveCount(1)
@@ -191,15 +240,15 @@ test('workspace tabs replace previews, deduplicate entities and support keyboard
     'font-style',
     'italic'
   )
-  await page.getByRole('button', { name: 'Inbox', exact: true }).click()
+  await otherProject.click()
   await expect(strip.getByRole('tab')).toHaveCount(1)
-  await expect(strip.getByRole('tab', { name: 'Inbox' })).toBeVisible()
+  await expect(strip.getByRole('tab', { name: 'Preview project', exact: true })).toBeVisible()
   await project.dblclick()
   await expect(strip.getByRole('tab', { name: 'E2E project', exact: true })).not.toHaveClass(
     /italic/
   )
   await expect(strip.getByRole('tab')).toHaveCount(1)
-  await page.getByRole('button', { name: 'Inbox', exact: true }).press('Space')
+  await openInboxMenu()
   await expect(strip.getByRole('tab')).toHaveCount(2)
   await project.focus()
   await project.press('ArrowUp')
@@ -219,12 +268,10 @@ test('workspace tabs replace previews, deduplicate entities and support keyboard
   )
   await strip.getByRole('tab', { name: 'Inbox' }).click({ button: 'middle' })
   await expect(strip.getByRole('tab')).toHaveCount(1)
-  const before = await page.getByRole('region', { name: 'Projects', exact: true }).boundingBox()
+  const before = await projectsRegion.boundingBox()
   await page.keyboard.press('Control+F4')
   await expect(strip).not.toBeVisible()
-  expect(await page.getByRole('region', { name: 'Projects', exact: true }).boundingBox()).toEqual(
-    before
-  )
+  expect(await projectsRegion.boundingBox()).toEqual(before)
   await app!.close()
   await launchApp()
   await expect(page.getByRole('tablist', { name: 'Workspace tabs' })).not.toBeVisible()
@@ -244,7 +291,7 @@ test('work item tabs protect invalid unsaved edits with save, discard and cancel
   await dialog.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(dialog.getByRole('alert')).toContainText('name is required')
   await expect(strip.getByRole('tab', { name: 'Original item', exact: true })).toBeVisible()
-  await dialog.getByRole('button', { name: 'Discard', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Discard changes', exact: true }).click()
   await page.getByRole('button', { name: 'Expand E2E project', exact: true }).click()
   await page
     .getByRole('region', { name: 'Projects', exact: true })
@@ -256,6 +303,56 @@ test('work item tabs protect invalid unsaved edits with save, discard and cancel
   await expect(strip.getByRole('tab', { name: 'Saved item', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Close Saved item', exact: true }).click()
   await expect(dialog).toHaveCount(0)
+})
+
+test('closing an edited work item names it, compares its description and discards the edits', async () => {
+  await createWorkItem('Authentication')
+  const name = page.getByRole('textbox', { name: 'Name', exact: true })
+  const description = page.getByRole('textbox', { name: 'Description', exact: true })
+  await description.fill('Sign in with a password')
+  await name.focus()
+  const saved = (): Promise<string[]> =>
+    page.evaluate(async () => {
+      const reply = await window.api.projects.request({ action: 'state' })
+      if (!reply.ok) throw new Error(reply.error)
+      return reply.workItems.map(({ name, description }) => `${name} ${description}`)
+    })
+  const original = ['Authentication <p>Sign in with a password</p>']
+  await expect.poll(saved).toEqual(original)
+  await description.fill('Sign in with a passkey')
+  const dialog = page.getByRole('dialog', { name: 'Unsaved changes', exact: true })
+  await page.keyboard.press('Control+w')
+  await expect(dialog).toContainText('Discarding restores the last saved description.')
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(description).toBeFocused()
+  expect(await saved()).toEqual(original)
+  await description.fill('Sign in with a password')
+  // Autosave refuses an empty name, so both fields stay unsaved.
+  await name.fill('')
+  await description.fill('Sign in with a passkey')
+  await page.keyboard.press('Control+w')
+  for (const text of ['Authentication', 'Title', 'Description'])
+    await expect(dialog.getByText(text, { exact: true })).toBeVisible()
+  await expect(dialog).toContainText('Work Item · E2E project')
+  await expect(dialog).toContainText('Discarding restores the last saved title and description.')
+  await dialog.getByRole('button', { name: 'View changes', exact: true }).click()
+  const changes = dialog.getByRole('region', { name: 'Description', exact: true })
+  await expect(changes).toContainText('Sign in with a password')
+  await expect(changes).toContainText('Sign in with a passkey')
+  await page.screenshot({ path: join(process.cwd(), 'output/playwright/unsaved-changes.png') })
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(name).toHaveValue('')
+  await expect(description).toHaveText('Sign in with a passkey')
+  await page.keyboard.press('Control+w')
+  await dialog.getByRole('button', { name: 'Discard changes', exact: true }).click()
+  await expect(page.getByRole('tab', { name: 'Authentication', exact: true })).toHaveCount(0)
+  await expect(dialog).toHaveCount(0)
+  await page.keyboard.press('Control+Shift+t')
+  await expect(name).toHaveValue('Authentication')
+  await expect(description).toHaveText('Sign in with a password')
+  expect(await saved()).toEqual(original)
 })
 
 test('sidebar drops open tabs in an empty workspace and tab dragging reorders them', async () => {
@@ -378,7 +475,7 @@ test('arrange controls reorder, split and move tabs using the keyboard', async (
     .getByRole('region', { name: 'Projects', exact: true })
     .getByRole('button', { name: 'E2E project', exact: true })
   await project.press('Enter')
-  await page.getByRole('button', { name: 'Inbox', exact: true }).press('Enter')
+  await openInboxMenu()
   await activateArrangeAction('Move tab left')
   await expect(page.getByRole('tablist', { name: 'Workspace tabs' }).getByRole('tab')).toHaveText([
     'Inbox',
@@ -398,7 +495,7 @@ test('tab context controls pin tabs, preserve them on bulk close, reopen, and pr
   await page.getByRole('menuitem', { name: 'Pin Tab', exact: true }).click()
   await expect(page.getByRole('menu')).toHaveCount(0)
   await expect(project.locator('..').locator('[aria-label="Pinned tab"]')).toBeVisible()
-  await page.getByRole('button', { name: 'Inbox', exact: true }).press('Enter')
+  await openInboxMenu()
   await page.getByRole('tab', { name: 'Inbox', exact: true }).click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Close Others', exact: true }).click()
   await expect(page.getByRole('tablist', { name: 'Workspace tabs' }).getByRole('tab')).toHaveText([
@@ -417,7 +514,7 @@ test('tab context controls pin tabs, preserve them on bulk close, reopen, and pr
   )
   await page.getByRole('tab', { name: 'Menu item', exact: true }).click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Close All', exact: true }).click()
-  await page.getByRole('button', { name: 'Discard', exact: true }).click()
+  await page.getByRole('button', { name: 'Discard changes', exact: true }).click()
   await expect(page.getByRole('tablist', { name: 'Workspace tabs' }).getByRole('tab')).toHaveText([
     'E2E project'
   ])
@@ -425,12 +522,7 @@ test('tab context controls pin tabs, preserve them on bulk close, reopen, and pr
 
 test('Idea sidebar follows the focused inner editor and survives joining', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
-  await openIdeas()
-  await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Split discovery')
-  await page
-    .getByRole('textbox', { name: 'Objective', exact: true })
-    .fill('Keep each editor context')
-  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await createIdea('Keep each editor context', 'Split discovery')
   await page.evaluate(async () => {
     const state = await window.api.ideas.request({ action: 'state' })
     if (!state.ok) throw new Error(state.error)
@@ -448,9 +540,19 @@ test('Idea sidebar follows the focused inner editor and survives joining', async
         requirements: [
           {
             id: crypto.randomUUID(),
+            number: 1,
             text: 'Keep each editor independent',
-            acceptanceCriteria: ['Each view opens its own document'],
-            sources: []
+            acceptanceCriteria: [
+              {
+                id: crypto.randomUUID(),
+                number: 1,
+                text: 'Each view opens its own document',
+                sources: []
+              }
+            ],
+            sources: [],
+            decisionIds: [],
+            questionIds: []
           }
         ]
       }
@@ -497,12 +599,13 @@ test('split commands copy sole tabs, layouts preserve mounted drafts, and inner 
   const names = page.getByRole('textbox', { name: 'Name', exact: true })
   await expect(names).toHaveCount(2)
   await names.last().fill('')
+  await expect(names.first()).toHaveValue('')
   await item.click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Join Editor in Group', exact: true }).click()
   await expect(page.getByRole('dialog', { name: 'Unsaved changes' })).toBeVisible()
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
   await page.reload()
-  await expect(names.first()).toHaveValue('Primary draft')
+  await expect(names.first()).toHaveValue('')
   await expect(names.last()).toHaveValue('')
   await item.click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Split Right', exact: true }).click()
@@ -514,20 +617,20 @@ test('split commands copy sole tabs, layouts preserve mounted drafts, and inner 
   await page.getByRole('button', { name: 'Arrange tabs', exact: true }).click()
   await page.getByRole('menuitem', { name: 'Restore Group Sizes', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Editor group', exact: true })).toHaveCount(2)
-  await expect(names.first()).toHaveValue('Primary draft')
+  await expect(names.first()).toHaveValue('')
   await page
     .getByRole('tab', { name: /Inner item|Primary draft/ })
     .first()
     .click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Join Editor in Group', exact: true }).click()
-  await page.getByRole('button', { name: 'Discard', exact: true }).click()
+  await page.getByRole('button', { name: 'Discard changes', exact: true }).click()
   await expect(names.first()).toHaveValue('Primary draft')
   await expect(names).toHaveCount(2)
 })
 
 test('multi-selection drags tabs together, group handles move whole groups, and hovering activates a tab', async () => {
   await createWorkItem('Multi item')
-  await page.getByRole('button', { name: 'Inbox', exact: true }).press('Enter')
+  await openInboxMenu()
   const project = page.getByRole('tab', { name: 'E2E project', exact: true })
   await project.click()
   await page.getByRole('tab', { name: 'Multi item', exact: true }).click({ modifiers: ['Shift'] })
@@ -558,356 +661,4 @@ test('multi-selection drags tabs together, group handles move whole groups, and 
   )
   await page.evaluate(() => window.dispatchEvent(new Event('dragend')))
   await data.dispose()
-})
-
-test('floating windows move drafts, share project changes, restore sessions and protect closing', async () => {
-  await createWorkItem('Floating item')
-  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Floating draft')
-  await page.getByRole('tab', { name: 'Floating item', exact: true }).click({ button: 'right' })
-  const opened = app!.waitForEvent('window')
-  await page.getByRole('menuitem', { name: 'Move into New Window', exact: true }).click()
-  const floating = await opened
-  await floating.waitForLoadState('domcontentloaded')
-  await expect(floating.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
-    'Floating draft'
-  )
-  await expect(page.getByRole('tab', { name: 'Floating item', exact: true })).toHaveCount(0)
-  await floating.getByRole('textbox', { name: 'Name', exact: true }).focus()
-  await floating.getByRole('textbox', { name: 'Name', exact: true }).blur()
-  await expect(page.getByText('Floating draft', { exact: true }).first()).toBeVisible()
-  await floating.getByRole('tab', { name: 'Floating draft', exact: true }).click()
-  await floating.getByRole('textbox', { name: 'Name', exact: true }).fill('Restored floating draft')
-  await app!.close()
-  await launchApp()
-  await expect.poll(() => app!.windows().length).toBe(2)
-  const restored = app!.windows().find((window) => window.url().includes('#workspace='))!
-  await expect(restored.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
-    'Restored floating draft'
-  )
-  await app!.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()
-      .find((window) => window.webContents.getURL().includes('#workspace='))!
-      .close()
-  )
-  await expect(restored.getByRole('dialog', { name: 'Unsaved changes' })).toBeVisible()
-  await restored.getByRole('button', { name: 'Cancel', exact: true }).click()
-  expect(app!.windows().length).toBe(2)
-  await app!.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()
-      .find((window) => window.webContents.getURL().includes('#workspace='))!
-      .close()
-  )
-  const sessionId = new URL(restored.url()).hash.slice('#workspace='.length)
-  await restored.getByRole('button', { name: 'Discard', exact: true }).click()
-  await expect.poll(() => app!.windows().length).toBe(1)
-  const savedName = await page.evaluate(async (id) => {
-    const database = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('workspace', 1)
-      request.onsuccess = () => resolve(request.result)
-      request.onerror = () => reject(request.error)
-    })
-    try {
-      return await new Promise<unknown>((resolve, reject) => {
-        const request = database.transaction('session').objectStore('session').get(id)
-        request.onsuccess = () =>
-          resolve(
-            request.result.tabs.find((tab) => tab.content.kind === 'workItem')?.values[
-              'work-item-name'
-            ]
-          )
-        request.onerror = () => reject(request.error)
-      })
-    } finally {
-      database.close()
-    }
-  }, sessionId)
-  expect(savedName).toBe('Floating draft')
-})
-
-test('floating transfers wait for attachments before moving the conversation draft', async () => {
-  await createProject()
-  await page
-    .getByRole('region', { name: 'Projects', exact: true })
-    .getByRole('button', { name: 'E2E project', exact: true })
-    .dblclick()
-  await restoreProjectConversation(page)
-  await page
-    .getByRole('textbox', { name: 'Message', exact: true })
-    .fill('Keep the pending attachment')
-  await page.evaluate(() => {
-    const read = FileReader.prototype.readAsDataURL
-    FileReader.prototype.readAsDataURL = function (blob): void {
-      Object.assign(window, { finishAttachmentRead: () => read.call(this, blob) })
-    }
-  })
-  await page.locator('input[type=file]').setInputFiles({
-    name: 'pending.txt',
-    mimeType: 'text/plain',
-    buffer: Buffer.from('Do not lose this attachment')
-  })
-  await expect(page.getByText('pending.txt', { exact: true })).toBeVisible()
-  const tab = page.getByRole('tab', { name: /New conversation/ })
-  await tab.click({ button: 'right' })
-  await page.getByRole('menuitem', { name: 'Move into New Window', exact: true }).click()
-  await expect(page.getByRole('alert')).toContainText('Wait for attachments to finish reading')
-  expect(app!.windows()).toHaveLength(1)
-  await expect(tab).toBeVisible()
-  await page.evaluate(() => {
-    ;(window as unknown as { finishAttachmentRead: () => void }).finishAttachmentRead()
-  })
-  await expect(page.getByText('Ready to send', { exact: true })).toBeVisible()
-  await tab.click({ button: 'right' })
-  const opened = app!.waitForEvent('window')
-  await page.getByRole('menuitem', { name: 'Move into New Window', exact: true }).click()
-  const floating = await opened
-  await expect(floating.getByText('pending.txt', { exact: true })).toBeVisible()
-  await expect(floating.getByRole('textbox', { name: 'Message', exact: true })).toContainText(
-    'Keep the pending attachment'
-  )
-  await expect(tab).toHaveCount(0)
-})
-
-test('workspace keyboard controls reorder, split, focus groups, maximize, pin and reopen views', async () => {
-  await createProject()
-  await expect(page.getByRole('dialog')).toHaveCount(0)
-  await page
-    .getByRole('region', { name: 'Projects', exact: true })
-    .getByRole('button', { name: 'E2E project', exact: true })
-    .press('Enter')
-  await page.getByRole('button', { name: 'Inbox', exact: true }).press('Enter')
-  await expect(page.getByRole('tab', { name: 'Inbox', exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true'
-  )
-  await page.keyboard.press('Control+k')
-  await expect(page.getByRole('dialog', { name: 'Search' }).getByRole('textbox')).toBeFocused()
-  await page.keyboard.press('Escape')
-  await expect(page.getByRole('dialog')).toHaveCount(0)
-  await page.keyboard.press('Control+PageUp')
-  await expect(page.getByRole('tab', { name: 'E2E project', exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true'
-  )
-  await page.keyboard.press('Control+Shift+PageDown')
-  await expect(page.getByRole('tablist', { name: 'Workspace tabs' }).getByRole('tab')).toHaveText([
-    'Inbox',
-    'E2E project'
-  ])
-  await page.keyboard.press('Control+Backslash')
-  await expect(page.getByRole('tablist', { name: 'Workspace tabs' })).toHaveCount(2)
-  await expect(page.getByRole('tab', { name: 'E2E project', exact: true })).toHaveCount(2)
-  await page.keyboard.press('Control+Alt+ArrowLeft')
-  await expect(page.getByRole('region', { name: 'Editor group', exact: true }).first()).toHaveClass(
-    /ring-1/
-  )
-  await page.keyboard.press('Control+Shift+k')
-  await page.keyboard.press('Control+ArrowRight')
-  await expect(
-    page.getByRole('tablist', { name: 'Workspace tabs' }).first().getByRole('tab')
-  ).toHaveText(['Inbox'])
-  await page.keyboard.press('Control+Shift+k')
-  await page.keyboard.press('m')
-  await expect(page.getByRole('tablist', { name: 'Workspace tabs' })).toHaveCount(1)
-  await page.keyboard.press('Control+Shift+k')
-  await page.keyboard.press('m')
-  await expect(page.getByRole('tablist', { name: 'Workspace tabs' })).toHaveCount(2)
-  await page.keyboard.press('Control+Shift+k')
-  await page.keyboard.press('Shift+Enter')
-  await expect(page.locator('[aria-label="Pinned tab"]')).toHaveCount(1)
-  await page.keyboard.press('Control+w')
-  await page.keyboard.press('Control+Shift+t')
-  await expect(page.getByRole('tab', { name: 'E2E project', exact: true })).toHaveCount(2)
-  await page.keyboard.press('Control+Shift+k')
-  await page.keyboard.press('Control+Shift+Backslash')
-  await expect(page.getByRole('tabpanel', { name: 'E2E project', exact: true })).toHaveCount(2)
-  await page.keyboard.press('Control+Shift+k')
-  await page.keyboard.press('ArrowRight')
-  await expect(page.locator('[id$="-inner"][role="tabpanel"]')).toBeFocused()
-})
-
-test('workspace restores tab order, selection, work item drafts, scroll and panel preferences', async () => {
-  await createWorkItem('Restore item')
-  const strip = page.getByRole('tablist', { name: 'Workspace tabs' })
-  await strip.getByRole('tab', { name: /Restore item|Retained draft/ }).dblclick()
-  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Retained draft')
-  const description = page.getByRole('textbox', { name: 'Description', exact: true })
-  await description.fill(Array.from({ length: 35 }, (_, index) => `Draft line ${index}`).join('\n'))
-  const pane = page
-    .getByRole('tabpanel')
-    .filter({ has: page.getByRole('region', { name: 'Work item details', exact: true }) })
-  await pane.evaluate((element) => {
-    element.scrollTop = 180
-  })
-  await expect.poll(() => pane.evaluate((element) => element.scrollTop)).toBeGreaterThan(100)
-  const scroll = await pane.evaluate((element) => element.scrollTop)
-  await page.getByRole('button', { name: 'Inbox', exact: true }).press('Enter')
-  await page.getByRole('button', { name: 'Expand E2E project', exact: true }).click()
-  const resize = page.getByRole('separator', { name: 'Resize left side bar' })
-  await resize.press('ArrowRight')
-  const width = await resize.getAttribute('aria-valuenow')
-  await page.keyboard.press('Control+Alt+b')
-  await expect(
-    page.getByRole('button', { name: 'Show terminal panel (Ctrl+`)', exact: true })
-  ).toBeDisabled()
-  await strip.getByRole('tab', { name: /Restore item|Retained draft/ }).click()
-  await page.keyboard.press('Control+j')
-  await expect(page.getByRole('region', { name: 'Terminal panel' })).toBeVisible()
-  await app!.close()
-  await launchApp()
-  const restoredStrip = page.getByRole('tablist', { name: 'Workspace tabs' })
-  await expect(restoredStrip.getByRole('tab')).toHaveText([
-    'E2E project',
-    'Retained draft',
-    'Inbox'
-  ])
-  await expect(
-    restoredStrip.getByRole('tab', { name: /Restore item|Retained draft/ })
-  ).toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
-    'Retained draft'
-  )
-  await expect(page.getByRole('textbox', { name: 'Description', exact: true })).toContainText(
-    'Draft line 34'
-  )
-  await expect(page.getByRole('separator', { name: 'Resize left side bar' })).toHaveAttribute(
-    'aria-valuenow',
-    width!
-  )
-  await expect(page.getByRole('complementary', { name: 'Supporting panel' })).toHaveCount(0)
-  await expect(page.getByRole('region', { name: 'Terminal panel' })).toBeVisible()
-  await expect(
-    page.getByRole('button', { name: 'Collapse E2E project', exact: true })
-  ).toBeVisible()
-  const restoredPane = page
-    .getByRole('tabpanel')
-    .filter({ has: page.getByRole('region', { name: 'Work item details', exact: true }) })
-  await expect.poll(() => restoredPane.evaluate((element) => element.scrollTop)).toBe(scroll)
-})
-
-test('conversation drafts and attachments survive restart and offer discard without sending on Save', async () => {
-  await createProject()
-  await page
-    .getByRole('region', { name: 'Projects', exact: true })
-    .getByRole('button', { name: 'E2E project', exact: true })
-    .dblclick()
-  await restoreProjectConversation(page)
-  const message = page.getByRole('textbox', { name: 'Message', exact: true })
-  await message.fill('Keep this draft')
-  await page.locator('input[type=file]').setInputFiles({
-    name: 'draft.txt',
-    mimeType: 'text/plain',
-    buffer: Buffer.from('retained attachment')
-  })
-  await expect(page.getByText('draft.txt', { exact: true })).toBeVisible()
-  await app!.close()
-  await launchApp()
-  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toContainText(
-    'Keep this draft'
-  )
-  await expect(page.getByText('draft.txt', { exact: true })).toBeVisible()
-  const strip = page.getByRole('tablist', { name: 'Workspace tabs' })
-  await expect(strip.getByRole('tab')).toHaveCount(2)
-  await expect(strip.getByRole('tab', { name: /New conversation/ })).toHaveCSS(
-    'font-style',
-    'italic'
-  )
-  await page.getByRole('button', { name: 'Inbox', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Unsaved changes' })
-  await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0)
-  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
-  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toContainText(
-    'Keep this draft'
-  )
-  await page
-    .getByRole('button', { name: 'Close New conversation · E2E project', exact: true })
-    .click()
-  await dialog.getByRole('button', { name: 'Discard', exact: true }).click()
-  await expect(strip.getByRole('tab')).toHaveCount(1)
-})
-
-test('restoration removes tabs for deleted entities and preserves the remaining selection', async () => {
-  await createWorkItem('Deleted item')
-  await page
-    .getByRole('tablist', { name: 'Workspace tabs' })
-    .getByRole('tab', { name: 'Deleted item', exact: true })
-    .dblclick()
-  await page.getByRole('button', { name: 'Inbox', exact: true }).press('Enter')
-  await page.evaluate(async () => {
-    const state = await window.api.projects.request({ action: 'state' })
-    if (!state.ok) throw new Error(state.error)
-    const item = state.workItems.find(({ name }) => name === 'Deleted item')!
-    const reply = await window.api.projects.request({
-      action: 'deleteWorkItem',
-      workItemId: item.id
-    })
-    if (!reply.ok) throw new Error(reply.error)
-  })
-  await app!.close()
-  await launchApp()
-  const tabs = page.getByRole('tablist', { name: 'Workspace tabs' })
-  await expect(tabs.getByRole('tab')).toHaveText(['E2E project', 'Inbox'])
-  await expect(tabs.getByRole('tab', { name: 'Inbox' })).toHaveAttribute('aria-selected', 'true')
-})
-
-test('main-view navigation promotes the source preview before opening or focusing its destination', async () => {
-  await createWorkItem('Navigation source')
-  const tabs = page.getByRole('tablist', { name: 'Workspace tabs' })
-  await expect(tabs.getByRole('tab')).toHaveText(['E2E project', 'Navigation source'])
-  await expect(tabs.getByRole('tab', { name: 'E2E project', exact: true })).toHaveCSS(
-    'font-style',
-    'normal'
-  )
-  await expect(tabs.getByRole('tab', { name: /Navigation source|Keep this draft/ })).toHaveCSS(
-    'font-style',
-    'italic'
-  )
-  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Keep this draft')
-  await page
-    .getByRole('region', { name: 'Work item details', exact: true })
-    .getByRole('button', { name: 'E2E project', exact: true })
-    .click()
-  await expect(tabs.getByRole('tab', { name: /Navigation source|Keep this draft/ })).toHaveCSS(
-    'font-style',
-    'normal'
-  )
-  await expect(tabs.getByRole('tab', { name: 'E2E project', exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true'
-  )
-  await expect(page.getByRole('dialog', { name: 'Unsaved changes' })).toHaveCount(0)
-  await tabs.getByRole('tab', { name: /Navigation source|Keep this draft/ }).click()
-  await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
-    'Keep this draft'
-  )
-  await tabs.getByRole('tab', { name: 'E2E project', exact: true }).click()
-  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
-  await expect(tabs.getByRole('tab')).toHaveCount(3)
-  await expect(tabs.getByRole('tab', { name: 'Edit E2E project', exact: true })).toHaveCSS(
-    'font-style',
-    'italic'
-  )
-})
-
-test('locked groups route navigation elsewhere and layout presets retain empty destinations', async () => {
-  await createProject()
-  await page
-    .getByRole('region', { name: 'Projects', exact: true })
-    .getByRole('button', { name: 'E2E project', exact: true })
-    .press('Enter')
-  await page.getByRole('button', { name: 'Arrange tabs', exact: true }).click()
-  await page.getByRole('menuitem', { name: 'Lock Group', exact: true }).click()
-  await page.getByRole('button', { name: 'Inbox', exact: true }).press('Enter')
-  await expect(page.getByRole('tablist', { name: 'Workspace tabs' })).toHaveCount(2)
-  await expect(
-    page.getByRole('tablist', { name: 'Workspace tabs' }).first().getByRole('tab')
-  ).toHaveText(['E2E project'])
-  await expect(
-    page.getByRole('tablist', { name: 'Workspace tabs' }).last().getByRole('tab')
-  ).toHaveText(['Inbox'])
-  await page.getByRole('button', { name: 'Arrange tabs', exact: true }).last().click()
-  await page.getByRole('menuitem', { name: 'Grid (2 × 2)', exact: true }).click()
-  await expect(page.getByRole('tablist', { name: 'Workspace tabs' })).toHaveCount(4)
-  await page.reload()
-  await expect(page.getByRole('tablist', { name: 'Workspace tabs' })).toHaveCount(4)
-  await expect(page.locator('[aria-label="Locked group"]')).toHaveCount(1)
 })

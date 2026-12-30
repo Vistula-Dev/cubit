@@ -1,7 +1,7 @@
-import { providerNames, type HostedProviderId } from '../../shared/providers.ts'
+import { providerNames, type ProviderId } from '../../shared/providers.ts'
 import type { AgentRuntimeProcess } from './AgentRuntimeProcess.ts'
 import { mergeAllowance, rateLimitsUpdatedSchema } from './allowance.ts'
-import type { HostedProvider } from './HostedProvider.ts'
+import type { Provider } from './Provider.ts'
 import type { ProviderRuntime } from './ProviderRuntime.ts'
 
 const refreshMs = 15000
@@ -13,8 +13,8 @@ export function wasAllowanceReadRecently({ status }: ProviderRuntime): boolean {
 
 /** A failed read keeps the last known limits; their read time shows how old they are. */
 export async function readAllowance(
-  id: HostedProviderId,
-  provider: HostedProvider,
+  id: ProviderId,
+  provider: Provider,
   { status }: ProviderRuntime,
   signal: AbortSignal
 ): Promise<void> {
@@ -34,9 +34,10 @@ export async function readAllowance(
 
 /** Applies the limit changes that a runtime reports as it works. */
 export function trackAllowance(
-  id: HostedProviderId,
+  id: ProviderId,
   { status }: ProviderRuntime,
-  process: AgentRuntimeProcess
+  process: AgentRuntimeProcess,
+  changed?: () => void
 ): void {
   process.onMessage((message) => {
     const update = rateLimitsUpdatedSchema.safeParse(message)
@@ -44,5 +45,6 @@ export function trackAllowance(
     status.allowance = mergeAllowance(status.allowance, update.data.params.rateLimits, id)
     status.allowanceFailure = null
     status.allowanceCheckedAt = new Date().toISOString()
+    changed?.()
   })
 }

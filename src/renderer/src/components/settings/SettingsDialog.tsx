@@ -1,33 +1,10 @@
 import { GearIcon } from '@phosphor-icons/react'
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
+import { usePlaceRequest } from '../navigation/placeContext'
 import { IconButton } from '../IconButton'
-import { useProviderStatuses } from '../modelTargets/useProviderStatuses'
 import { useWorkbenchCommands } from '../workbench/useWorkbenchCommands'
-import { ProviderCards } from './ProviderSettings'
-import { SettingsContent } from './SettingsContent'
-import { UpdatesContent } from './UpdatesContent'
 
-function SettingsDialogContent({
-  onClose,
-  initialTab
-}: {
-  onClose: () => void
-  initialTab: 'general' | 'diagnostics'
-}): React.JSX.Element {
-  const [search, setSearch] = useState('')
-  const { statuses, error, send } = useProviderStatuses()
-  return (
-    <SettingsContent
-      initialTab={initialTab}
-      onClose={onClose}
-      search={search}
-      onSearch={setSearch}
-      statuses={statuses}
-      providers={<ProviderCards statuses={statuses} error={error} search={search} send={send} />}
-      updates={<UpdatesContent statuses={statuses} send={send} />}
-    />
-  )
-}
+const SettingsDialogContent = lazy(() => import('./SettingsDialogContent'))
 
 interface SettingsDialogState {
   opened: boolean
@@ -40,6 +17,8 @@ function useSettingsDialog(): SettingsDialogState {
   const [opened, setOpened] = useState(false)
   const [section, setSection] = useState<'general' | 'diagnostics'>('general')
   const open = (): void => setOpened(true)
+  const requested = usePlaceRequest(({ kind }) => kind === 'setting')
+  if (requested && !opened) setOpened(true)
   useWorkbenchCommands([
     { id: 'file.settings', run: open },
     { id: 'view.appearance', run: open }
@@ -96,7 +75,9 @@ export function SettingsDialog(): React.JSX.Element {
         onClick={dialog.open}
       />
       {dialog.opened && (
-        <SettingsDialogContent initialTab={dialog.section} onClose={dialog.close} />
+        <Suspense fallback={<div role="status">Loading settings...</div>}>
+          <SettingsDialogContent initialTab={dialog.section} onClose={dialog.close} />
+        </Suspense>
       )}
     </>
   )

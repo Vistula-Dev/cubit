@@ -2,11 +2,11 @@ import { homedir } from 'node:os'
 import type { Allowance } from '../../../shared/providers.ts'
 import { UserFacingError } from '../../UserFacingError.ts'
 import { providerEnvironment } from '../discovery.ts'
-import type { HostedProvider, ProviderHost, ProviderInspection } from '../HostedProvider.ts'
+import type { Provider, ProviderHost, ProviderInspection } from '../Provider.ts'
 import { requireExecutable } from '../ProviderRuntime.ts'
 import { CodexProcess } from './CodexProcess.ts'
 
-export class CodexProvider implements HostedProvider {
+export class CodexProvider implements Provider {
   readonly signInMessage =
     'Codex is not signed in. Run codex login for this Codex home, then refresh, or import an API key.'
   private readonly host: ProviderHost

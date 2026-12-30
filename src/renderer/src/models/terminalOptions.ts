@@ -1,7 +1,14 @@
+import type { MantineColorScheme } from '@mantine/core'
 import type { ITerminalOptions } from '@xterm/xterm'
 import type { AppSettings } from '../../../shared/settings'
 
-export function terminalOptions(settings: AppSettings): ITerminalOptions {
+export function terminalOptions(
+  settings: Pick<
+    AppSettings,
+    'terminal.fontFamily' | 'terminal.fontSize' | 'terminal.cursorBlink' | 'terminal.scrollback'
+  >,
+  scheme: MantineColorScheme
+): ITerminalOptions {
   const style = getComputedStyle(document.documentElement)
   const color = (name: string): string => style.getPropertyValue(`--color-${name}`).trim()
   const palette = {
@@ -32,7 +39,8 @@ export function terminalOptions(settings: AppSettings): ITerminalOptions {
       background: palette.black,
       foreground: palette.white,
       cursor: palette.white,
-      selectionBackground: color('background-secondary')
+      selectionBackground:
+        scheme === 'light' ? color('kanban-running') + '40' : color('background-secondary')
     }
   }
 }

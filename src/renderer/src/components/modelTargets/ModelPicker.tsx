@@ -15,24 +15,14 @@ import {
   CaretDownIcon,
   CaretRightIcon,
   CheckIcon,
-  AsteriskIcon,
-  CpuIcon,
-  GoogleLogoIcon,
-  MagnifyingGlassIcon,
-  OpenAiLogoIcon,
-  type Icon
+  MagnifyingGlassIcon
 } from '@phosphor-icons/react'
 import { memo, useCallback, useState } from 'react'
-import {
-  isHostedProvider,
-  providerIds,
-  providerNames,
-  type ProviderId
-} from '../../../../shared/providers'
+import { providerIds, providerNames, type ProviderId } from '../../../../shared/providers'
 import { modelTargetName } from './modelTargetName'
 import { useSavedState } from '../../utils/useSavedState'
 import { conversationSelectOpenClassName } from './conversationSelectAppearance'
-import { OpenCodeIcon } from './OpenCodeIcon'
+import { providerIcons } from './providerIcons'
 
 const savedProvidersSchema = z.array(providerIdSchema)
 
@@ -46,23 +36,12 @@ interface ModelPickerProps {
   onSelect: (target: ConversationModelTarget) => void
 }
 
-// Phosphor icons and the OpenCode mark share these props.
-const providerIcons: Record<ProviderId, Icon | typeof OpenCodeIcon> = {
-  codex: OpenAiLogoIcon,
-  claude: AsteriskIcon,
-  antigravity: GoogleLogoIcon,
-  opencode: OpenCodeIcon,
-  ollama: CpuIcon,
-  lmstudio: CpuIcon
-}
-
 function targetValue(target: Pick<ConversationModelTarget, 'providerId' | 'modelId'>): string {
   return `${target.providerId}:${target.modelId}`
 }
 
-// Only hosted runtimes carry a brand mark on the closed picker.
 function selectedIcon(target: ConversationModelTarget | null | undefined): React.ReactNode {
-  if (!target || !isHostedProvider(target.providerId)) return undefined
+  if (!target) return undefined
   const Icon = providerIcons[target.providerId]
   return <Icon size={18} />
 }

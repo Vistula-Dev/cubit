@@ -1,3 +1,4 @@
+import { useMantineColorScheme } from '@mantine/core'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
@@ -13,11 +14,17 @@ export function useGitHubSignInTerminal(onFinished: () => void): {
   const {
     reply: { settings }
   } = useSettings()
-  const options = useEffectEvent(() => terminalOptions(settings))
+  const { colorScheme } = useMantineColorScheme()
+  const active = useRef<Terminal | null>(null)
+  const options = useEffectEvent(() => terminalOptions(settings, colorScheme))
+  useEffect(() => {
+    if (active.current) active.current.options = terminalOptions(settings, colorScheme)
+  }, [settings, colorScheme])
   const finished = useEffectEvent(onFinished)
   useEffect(() => {
     if (!host.current) return
     const terminal = new Terminal({ ...options(), cols: 80, rows: 16 })
+    active.current = terminal
     terminal.open(host.current)
     let sessionId: string | undefined
     let disposed = false
@@ -45,6 +52,7 @@ export function useGitHubSignInTerminal(onFinished: () => void): {
         2,
         Math.min(1000, Math.floor(host.current.clientWidth / (screen.width / terminal.cols)))
       )
+      if (columns === terminal.cols) return
       terminal.resize(columns, 16)
       if (sessionId)
         void request({ action: 'resize', sessionId, columns, rows: 16 }).catch(() => undefined)
@@ -79,6 +87,7 @@ export function useGitHubSignInTerminal(onFinished: () => void): {
       unsubscribe()
       input.dispose()
       if (sessionId) void request({ action: 'close', sessionId }).catch(() => undefined)
+      active.current = null
       terminal.dispose()
     }
   }, [])

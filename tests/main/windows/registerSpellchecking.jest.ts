@@ -245,3 +245,64 @@ test('guest menus go to their owner while actions target the originating guest',
   contents.emit('before-mouse-event', {}, { type: 'mouseDown' })
   expect(owner.send).toHaveBeenLastCalledWith('editing:context-menu', null)
 })
+
+test('configures spellchecking once per shared Session across multiple windows and webviews', () => {
+  const sharedSession = {
+    availableSpellCheckerLanguages: ['en-US', 'es', 'fr'],
+    setSpellCheckerEnabled: jest.fn(),
+    setSpellCheckerLanguages: jest.fn(),
+    isPersistent: () => true,
+    addWordToSpellCheckerDictionary: jest.fn(() => true)
+  }
+  const makeContents = (id: number): EventEmitter & { send: jest.Mock } =>
+    Object.assign(new EventEmitter(), {
+      session: sharedSession,
+      insertText: jest.fn(),
+      isDestroyed: jest.fn(() => false),
+      getURL: jest.fn(() => 'app://cubit'),
+      send: jest.fn(),
+      focus: jest.fn(),
+      copy: jest.fn(),
+      undo: jest.fn(),
+      redo: jest.fn(),
+      cut: jest.fn(),
+      paste: jest.fn(),
+      selectAll: jest.fn(),
+      id
+    })
+
+  const first = makeContents(1)
+  const second = makeContents(2)
+  const guest = makeContents(3)
+  registerSpellchecking(first as unknown as WebContents)
+  registerSpellchecking(second as unknown as WebContents)
+  registerSpellchecking(guest as unknown as WebContents, second as unknown as WebContents)
+
+  expect(sharedSession.setSpellCheckerEnabled).toHaveBeenCalledTimes(1)
+  expect(sharedSession.setSpellCheckerLanguages).toHaveBeenCalledTimes(1)
+
+  second.emit(
+    'context-menu',
+    {},
+    {
+      isEditable: false,
+      x: 5,
+      y: 10,
+      selectionText: 'hello',
+      misspelledWord: '',
+      dictionarySuggestions: [],
+      editFlags: {
+        canUndo: false,
+        canRedo: false,
+        canCut: false,
+        canCopy: true,
+        canPaste: false,
+        canSelectAll: false
+      }
+    }
+  )
+  expect(second.send).toHaveBeenCalledWith(
+    'editing:context-menu',
+    expect.objectContaining({ items: [{ type: 'action', label: 'Copy', enabled: true }] })
+  )
+})

@@ -9,9 +9,10 @@ import { statusLabel } from './statusLabel'
 import { inputClasses } from '../../components/controlClasses'
 import type { TaskSourceControls } from './useTaskSourceControls'
 import type { TaskSourceEditor } from './useTaskSourceEditor'
-import { useTaskOptions } from './useTaskOptions'
+import type { useTaskOptions } from './useTaskOptions'
 
 interface MetadataProps {
+  source: TaskOptions
   item: TaskItem
   controls: TaskSourceControls
   statusLocked: boolean
@@ -180,6 +181,7 @@ function IssueLabels({
   return (
     <MultiSelect
       label="Issue labels"
+      aria-label="Issue labels"
       classNames={inputClasses}
       searchable
       data={[...new Set([...(list?.statuses ?? []), ...editor.metadata.labels])]}
@@ -193,8 +195,9 @@ function IssueLabels({
 export function TaskMetadataFields(props: MetadataProps): React.JSX.Element {
   const { label } = useTaskSource()
   const editor = props.editor
-  const source = useTaskOptions(props.item)
-  const disabled = props.controls.busy || editor.uploading || Boolean(props.item.task.pendingEdit)
+  const source = props.source
+  const disabled =
+    props.controls.busy || editor.uploading || Boolean(props.item.task.pendingEdit?.mappingEvent)
   return (
     <Stack gap="xs">
       <Stack
@@ -211,7 +214,7 @@ export function TaskMetadataFields(props: MetadataProps): React.JSX.Element {
             source={source}
             disabled={disabled}
           />
-          <AssigneeField {...props} editor={editor} source={source} disabled={disabled} />
+          <AssigneeField {...props} editor={editor} disabled={disabled} />
         </Group>
         {props.item.task.vendor === 'github' ? (
           <IssueLabels {...props} disabled={disabled} />

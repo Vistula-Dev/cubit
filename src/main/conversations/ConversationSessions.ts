@@ -1,14 +1,27 @@
+import { isConversationTurnActive } from '../../shared/conversations.ts'
 import type {
   Conversation,
+  ConversationEarlierAttemptRecord,
   ConversationRecord,
+  ConversationSummary,
   OpenConversationReply
 } from '../../shared/conversations.ts'
 import type { Project, WorkItemData } from '../../shared/projects.ts'
 import { UserFacingError, reportUnexpectedError } from '../UserFacingError.ts'
+import type { PersistenceUpdateOptions } from '../persistence/PersistenceService.ts'
 import { type SavedState } from '../persistence/SavedState.ts'
 import type { ConversationDependencies } from './ConversationDependencies.ts'
 import { replaceRecord, toRecord } from './conversationRecords.ts'
-import { RuntimeConversation } from './RuntimeConversation.ts'
+import {
+  RuntimeConversation,
+  type ConversationRewindCheck,
+  type ConversationRewindOptions
+} from './RuntimeConversation.ts'
+
+type SessionDependencies = Pick<
+  ConversationDependencies,
+  'activeWorkChanged' | 'defaultTarget' | 'emit' | 'emitStream' | 'persistence'
+>
 
 export interface SessionHooks {
   /** Runs after a changed Conversation is saved and before it is announced. */
@@ -24,11 +37,11 @@ export interface SessionHooks {
 export class ConversationSessions {
   private readonly sessions = new Map<string, RuntimeConversation>()
   private readonly changing = new Set<string>()
-  private readonly dependencies: ConversationDependencies
+  private readonly dependencies: SessionDependencies
   private readonly store: SavedState
   private readonly hooks: SessionHooks
 
-  constructor(dependencies: ConversationDependencies, store: SavedState, hooks: SessionHooks) {
+  constructor(dependencies: SessionDependencies, store: SavedState, hooks: SessionHooks) {
     this.dependencies = dependencies
     this.store = store
     this.hooks = hooks
@@ -59,10 +72,10 @@ export class ConversationSessions {
     })
   }
 
-  recent(projectId?: string): Conversation[] {
+  recent(projectId?: string): ConversationSummary[] {
     return this.all()
       .filter((session) => !projectId || session.projectId === projectId)
-      .map((session) => session.projection())
+      .map((session) => session.summary())
       .sort(
         (left, right) =>
           right.updatedAt.localeCompare(left.updatedAt) || right.id.localeCompare(left.id)
@@ -73,18 +86,27 @@ export class ConversationSessions {
   create(
     projectId: string | null,
     saved?: ConversationRecord,
-    target: Conversation['target'] = this.dependencies.defaultTarget()
+    target: Conversation['target'] = this.dependencies.defaultTarget(),
+    newId?: string
   ): RuntimeConversation {
     return new RuntimeConversation(
       projectId,
-      async (conversation) => {
-        await this.save(conversation)
-        await this.hooks.changed(conversation)
+      async (conversation, change) => {
+        // A Turn also ends when its result cannot be saved.
+        this.dependencies.activeWorkChanged()
+        if (change !== 'activity') {
+          if (change === 'checkpoint') await this.save(conversation, { coalesce: true })
+          else await this.save(conversation)
+        }
+        if (change === 'checkpoint') return
+        if (change !== 'activity') await this.hooks.changed(conversation)
         await this.emit(conversation)
       },
       saved,
       target,
-      this.dependencies.emitStream
+      this.dependencies.emitStream,
+      newId,
+      { attachmentStore: this.dependencies.persistence }
     )
   }
 
@@ -131,7 +153,7 @@ export class ConversationSessions {
     await this.dependencies.persistence.deleteAttachments(id)
   }
 
-  async save(conversation: Conversation): Promise<void> {
+  async save(conversation: Conversation, options?: PersistenceUpdateOptions): Promise<void> {
     const { id, workItemId, projectId } = conversation
     await this.store.update((state) => {
       if (workItemId && !state.workItems.some((item) => item.id === workItemId)) {
@@ -146,7 +168,7 @@ export class ConversationSessions {
         ...state,
         conversations: replaceRecord(state.conversations, toRecord(conversation))
       }
-    })
+    }, options)
   }
 
   /** Adds the current Run and method state, which are stored with the Work Item. */
@@ -162,11 +184,13 @@ export class ConversationSessions {
         : conversation
     return {
       ...described,
-      methodRestartAvailable: await this.hooks.methodRestartAvailable(
-        described,
-        item,
-        state.projects.find(({ id }) => id === item?.projectId)
-      )
+      methodRestartAvailable:
+        !isConversationTurnActive(conversation.turns.at(-1)) &&
+        (await this.hooks.methodRestartAvailable(
+          described,
+          item,
+          state.projects.find(({ id }) => id === item?.projectId)
+        ))
     }
   }
 
@@ -200,7 +224,14 @@ export class ConversationSessions {
   /** Opens a saved record, replacing the Conversation that was open before it changed. */
   async open(record: ConversationRecord): Promise<void> {
     this.sessions.get(record.id)?.dispose()
-    await this.announce(this.add(this.create(record.projectId, record)))
+    const session = this.add(this.create(record.projectId, record))
+    try {
+      await this.announce(session)
+    } catch (error) {
+      this.sessions.delete(record.id)
+      session.dispose()
+      throw error
+    }
   }
 
   /** Waits until everything said in idle Conversations is saved. */
@@ -224,6 +255,50 @@ export class ConversationSessions {
   private assertIdle(ids: string[], busyMessage: string): void {
     if (ids.some((id) => this.changing.has(id) || this.sessions.get(id)?.active))
       throw new UserFacingError(busyMessage)
+  }
+
+  canRewind(
+    id: string,
+    turnId: string,
+    options: Omit<ConversationRewindOptions, 'changing'> = {}
+  ): ConversationRewindCheck {
+    const session = this.sessions.get(id)
+    if (!session) return { ok: false, reason: 'Conversation was not found.' }
+    return session.canRewind(turnId, { ...options, changing: this.changing.has(id) })
+  }
+
+  async rewind(
+    id: string,
+    turnId: string,
+    options: Omit<ConversationRewindOptions, 'changing'> = {}
+  ): Promise<ConversationEarlierAttemptRecord | null> {
+    const session = this.require(id)
+    return this.change(id, 'Cannot rewind while the Conversation is changing.', () =>
+      session.rewind(turnId, options)
+    )
+  }
+
+  canRestoreAttempt(
+    id: string,
+    attemptId: string,
+    options: Omit<ConversationRewindOptions, 'changing'> = {}
+  ): ConversationRewindCheck {
+    const session = this.sessions.get(id)
+    if (!session) return { ok: false, reason: 'Conversation was not found.' }
+    return session.canRestoreAttempt(attemptId, { ...options, changing: this.changing.has(id) })
+  }
+
+  async restoreAttempt(
+    id: string,
+    attemptId: string,
+    options: Omit<ConversationRewindOptions, 'changing'> = {}
+  ): Promise<ConversationEarlierAttemptRecord[]> {
+    const session = this.require(id)
+    return this.change(
+      id,
+      'Cannot restore an earlier attempt while the Conversation is changing.',
+      () => session.restoreAttempt(attemptId, options)
+    )
   }
 
   isChanging(id: string): boolean {

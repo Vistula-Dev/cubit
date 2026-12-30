@@ -1,9 +1,11 @@
 import { conversationModelTargetSchema } from '../modelTargets.ts'
+import { taskSourceVendorSchema, taskSyncEvents } from '../integrations/taskSources/externalTask.ts'
 import { z } from 'zod'
 import { checkResultSchema, projectCheckSchema } from './checks.ts'
 import { difficultyEstimateSchema } from './difficultyEstimate.ts'
 import { executionLimitsSchema } from './difficultyEstimate.ts'
 import { implementationPlanSchema } from './implementationPlan.ts'
+import { savedVersionSchema } from './savedVersions.ts'
 
 export const timelineEntryLevels = [
   'fate',
@@ -26,6 +28,57 @@ const baseEntry = {
     .max(300)
     .refine((value) => !/[\r\n]/.test(value))
 }
+
+const taskUpdateReferenceSchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string().min(1),
+    url: z.url()
+  })
+  .strict()
+export type TaskUpdateReference = z.infer<typeof taskUpdateReferenceSchema>
+
+const taskUpdateAutoRetrySchema = z.enum(['none', 'scheduled', 'attempted'])
+export type TaskUpdateAutoRetry = z.infer<typeof taskUpdateAutoRetrySchema>
+
+export const taskProgressUpdateEntrySchema = z
+  .object({
+    ...baseEntry,
+    type: z.literal('task_progress_updated'),
+    payload: z
+      .object({
+        service: taskSourceVendorSchema,
+        task: taskUpdateReferenceSchema,
+        field: z.enum(['status', 'labels']),
+        stage: z.enum(taskSyncEvents),
+        previousValue: z.string().nullable(),
+        nextValue: z.string().min(1),
+        result: z.enum(['sent', 'skipped', 'failed']),
+        reason: z.string().min(1).max(500).nullable(),
+        retryAt: z.iso.datetime().nullable().optional(),
+        autoRetry: taskUpdateAutoRetrySchema.optional()
+      })
+      .strict()
+  })
+  .strict()
+
+export const taskPullRequestCommentEntrySchema = z
+  .object({
+    ...baseEntry,
+    type: z.literal('task_pull_request_comment'),
+    payload: z
+      .object({
+        service: taskSourceVendorSchema,
+        task: taskUpdateReferenceSchema,
+        pullRequestUrl: z.url(),
+        result: z.enum(['posted', 'not_posted', 'not_confirmed']),
+        reason: z.string().min(1).max(500).nullable(),
+        retryAt: z.iso.datetime().nullable().optional(),
+        autoRetry: taskUpdateAutoRetrySchema.optional()
+      })
+      .strict()
+  })
+  .strict()
 
 const entryWithoutPayloadSchema = z
   .object({
@@ -217,6 +270,13 @@ export const workItemTimelineEntrySchema = z.discriminatedUnion('type', [
   z
     .object({
       ...baseEntry,
+      type: z.literal('version_saved'),
+      payload: savedVersionSchema
+    })
+    .strict(),
+  z
+    .object({
+      ...baseEntry,
       type: z.literal('implementation_accepted'),
       payload: z
         .object({
@@ -259,10 +319,27 @@ export const workItemTimelineEntrySchema = z.discriminatedUnion('type', [
         })
         .strict()
     })
-    .strict()
+    .strict(),
+  taskProgressUpdateEntrySchema,
+  taskPullRequestCommentEntrySchema
 ])
 
 export type WorkItemTimelineEntry = z.infer<typeof workItemTimelineEntrySchema>
+export type TaskProgressUpdateEntry = Extract<
+  WorkItemTimelineEntry,
+  { type: 'task_progress_updated' }
+>
+export type TaskPullRequestCommentEntry = Extract<
+  WorkItemTimelineEntry,
+  { type: 'task_pull_request_comment' }
+>
+export type TaskUpdateTimelineEntry = TaskProgressUpdateEntry | TaskPullRequestCommentEntry
+
+export function isTaskUpdateTimelineEntry(
+  entry: WorkItemTimelineEntry
+): entry is TaskUpdateTimelineEntry {
+  return entry.type === 'task_progress_updated' || entry.type === 'task_pull_request_comment'
+}
 
 export const workItemTimelineEntryCatalog = {
   planning_requested: { label: 'Planning Requested', level: 'decision' },
@@ -280,6 +357,7 @@ export const workItemTimelineEntryCatalog = {
   implementation_plan_rejected: { label: 'Implementation Plan Rejected', level: 'decision' },
   git_worktree_created: { label: 'Git Worktree Created', level: 'info' },
   implementation_started: { label: 'Implementation Started', level: 'decision' },
+  version_saved: { label: 'Version Saved', level: 'info' },
   implementation_accepted: { label: 'Implementation Accepted', level: 'decision' },
   changes_pushed_to_github: { label: 'Changes Pushed to GitHub', level: 'decision' },
   pull_request_created: { label: 'Pull Request Created', level: 'decision' },
@@ -304,11 +382,24 @@ export const workItemTimelineEntryCatalog = {
   moved_to_planning: { label: 'Moved to Planning', level: 'decision' },
   moved_to_implementing: { label: 'Moved to Implementing', level: 'decision' },
   moved_to_review: { label: 'Moved to Review', level: 'decision' },
-  moved_to_complete: { label: 'Moved to Complete', level: 'decision' }
+  moved_to_complete: { label: 'Moved to Complete', level: 'decision' },
+  task_progress_updated: { label: 'Task Progress Update', level: 'info' },
+  task_pull_request_comment: { label: 'Pull Request Comment', level: 'info' }
 } as const satisfies Record<
   WorkItemTimelineEntry['type'],
   { label: string; level: TimelineEntryLevel }
 >
+
+export function getTimelineEntryLevel(entry: WorkItemTimelineEntry): TimelineEntryLevel {
+  if (entry.type === 'task_progress_updated')
+    return entry.payload.result === 'failed' ? 'error' : 'info'
+  if (entry.type === 'task_pull_request_comment') {
+    if (entry.payload.result === 'not_posted') return 'error'
+    if (entry.payload.result === 'not_confirmed') return 'warning'
+    return 'info'
+  }
+  return workItemTimelineEntryCatalog[entry.type].level
+}
 
 type WithoutTimelineIdentity<Entry> = Entry extends unknown
   ? Omit<Entry, 'id' | 'timestamp'>

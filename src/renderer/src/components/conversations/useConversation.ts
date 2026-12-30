@@ -1,3 +1,5 @@
+import { preserveUnchangedTurns } from '../../utils/preserveUnchangedTurns'
+import { watchConversation } from './useConversationDetails'
 import {
   type ConversationModelTarget,
   conversationModelTargetSchema
@@ -11,13 +13,27 @@ import {
   type ConversationAttachment,
   type ConversationPermission,
   type ConversationRequest,
+  type ConversationTurn,
   type PermissionDecision
 } from '../../../../shared/conversations'
-import { useTabValue } from '../workbench/tabContext'
+import type { ContextChip } from '../../../../shared/contextChips'
+import { useTabActive, useTabValue } from '../workbench/tabContext'
 
 type OpenConversationRequest = Extract<
   ConversationRequest,
-  { action: 'read' | 'send' | 'stop' | 'selectTarget' | 'respondToPermission' | 'restartMethod' }
+  {
+    action:
+      | 'read'
+      | 'send'
+      | 'stop'
+      | 'selectPermission'
+      | 'removeQueuedMessage'
+      | 'resumeQueue'
+      | 'selectTarget'
+      | 'respondToPermission'
+      | 'retryPlanning'
+      | 'restartMethod'
+  }
 >
 
 const savedTargetSchema = conversationModelTargetSchema.nullable()
@@ -31,23 +47,71 @@ export interface ConversationSelection {
 export type SendMessage = (
   prompt: string,
   options: {
+    /** Adds the message to a running Turn instead of queueing it. */
+    steer: boolean
     permission: ConversationPermission
     branch?: string
     confirmUnownedBranch?: boolean
     attachments: ConversationAttachment[]
+    context?: ContextChip[]
   }
 ) => Promise<string | null>
+
+/** Shows why something in the open Conversation failed, or clears the last failure with null. */
+export type ReportError = (message: string | null) => void
+
+/** A message that was sent but has no answer yet, shown as a Turn until the real one arrives. */
+interface StartingMessage {
+  turn: ConversationTurn
+  previousTurnId: string | undefined
+}
 
 export interface ConversationController {
   active: boolean
   conversation: Conversation | null
+  /** The Turns to show, including a message whose Turn does not exist yet. */
+  turns: ConversationTurn[]
+  /** When the message that is still being sent left the composer. */
+  sentAt: string | undefined
   error: string | null
+  reportError: ReportError
   target: ConversationModelTarget | null
   respondToPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
+  selectPermission: (permission: ConversationPermission) => Promise<void>
   selectTarget: (target: ConversationModelTarget) => Promise<void>
   send: SendMessage
   stop: () => Promise<void>
-  restartMethod: () => Promise<void>
+  removeQueuedMessage: (messageId: string) => Promise<void>
+  resumeQueue: (confirmReopenImplementation?: boolean) => Promise<void>
+  retryPlanning: (expectedTurnId?: string | null) => Promise<void>
+  restartMethod: (expectedTurnId?: string | null) => Promise<void>
+}
+
+function startingTurn(
+  prompt: string,
+  attachments: ConversationAttachment[],
+  permission: ConversationPermission,
+  context?: ContextChip[]
+): ConversationTurn {
+  const now = new Date().toISOString()
+  return {
+    id: crypto.randomUUID(),
+    messages: context?.length
+      ? [{ id: crypto.randomUUID(), role: 'user', content: prompt, context, createdAt: now }]
+      : [],
+    activities: [],
+    promptOrigin: 'user',
+    permission,
+    attachmentNames: attachments.map(({ name }) => name),
+    attachmentMimeTypes: attachments.map(({ mimeType }) => mimeType),
+    status: 'starting',
+    error: null,
+    createdAt: now,
+    updatedAt: now,
+    runId: null,
+    prompt,
+    assistantText: ''
+  }
 }
 
 /** The open Conversation, the requests it accepts, and why the last of them failed. */
@@ -57,55 +121,69 @@ export function useConversation(
   onConversationChange: (selection: ConversationSelection) => void
 ): ConversationController {
   const [conversation, setConversation] = useState<Conversation | null>(null)
+  const [starting, setStarting] = useState<StartingMessage | null>(null)
   const [openId, setOpenId] = useState(conversationId)
   if (openId !== conversationId) {
     setOpenId(conversationId)
-    if (conversation?.id !== conversationId) setConversation(null)
+    if (conversation?.id !== conversationId) {
+      setConversation(null)
+      setStarting(null)
+    }
   }
-  const currentConversation = useRef(conversation)
   const selectionChanged = useRef(onConversationChange)
   useEffect(() => {
-    currentConversation.current = conversation
     selectionChanged.current = onConversationChange
-  }, [conversation, onConversationChange])
-  const [error, setError] = useState<string | null>(null)
+  }, [onConversationChange])
+  const latestTurnId = conversation?.turns.at(-1)?.id
+  // An error belongs to the Turn that was the latest when its request began. A newer Turn hides it,
+  // because that Turn either started successfully or shows its own error.
+  const [failure, setFailure] = useState<{ message: string; turnId?: string } | null>(null)
+  const reportError = useCallback<ReportError>(
+    (message) => setFailure(message === null ? null : { message, turnId: latestTurnId }),
+    [latestTurnId]
+  )
   const [draftTarget, setDraftTarget] = useTabValue('conversation-target', savedTargetSchema, null)
-  const creatingRef = useRef(false)
-
-  const request = useCallback(async (input: OpenConversationRequest): Promise<string | null> => {
-    setError(null)
-    try {
-      const reply = await window.api.conversations.request(input)
-      setError(replyError(reply))
-      if (!reply.ok) return reply.error
-      if (reply.conversation) {
-        setConversation(reply.conversation)
-        if (input.action === 'send')
-          selectionChanged.current({
-            conversationId: reply.conversation.id,
-            projectId: reply.conversation.projectId
-          })
+  const request = useCallback(
+    async (input: OpenConversationRequest): Promise<string | null> => {
+      reportError(null)
+      try {
+        const reply = await window.api.conversations.request(input)
+        reportError(replyError(reply))
+        if (!reply.ok) return reply.error
+        if (reply.conversation) {
+          setConversation((previous) => preserveUnchangedTurns(previous, reply.conversation))
+          if (input.action === 'send')
+            selectionChanged.current({
+              conversationId: reply.conversation.id,
+              projectId: reply.conversation.projectId
+            })
+        }
+        return null
+      } catch {
+        reportError(unavailableMessage)
+        return unavailableMessage
       }
-      return null
-    } catch {
-      const failure = unavailableMessage
-      setError(failure)
-      return failure
-    }
-  }, [])
+    },
+    [reportError]
+  )
 
+  const visible = useTabActive()
   useEffect(() => {
-    const unsubscribe = window.api.conversations.onEvent(({ conversation: next }) => {
-      if (next.id === conversationId || (next.projectId === projectId && creatingRef.current))
-        setConversation(next)
+    if (!conversationId || !visible) return
+    return watchConversation(conversationId, (reply) => {
+      if (reply.ok)
+        setConversation((previous) => preserveUnchangedTurns(previous, reply.conversation))
+      else setFailure({ message: reply.error })
     })
-    if (conversationId && currentConversation.current?.id !== conversationId)
-      void request({ action: 'read', conversationId })
-    return unsubscribe
-  }, [conversationId, projectId, request])
+  }, [conversationId, visible])
 
+  const permissionRequest = useRef({ conversation, request })
+  useEffect(() => {
+    permissionRequest.current = { conversation, request }
+  }, [conversation, request])
   const respondToPermission = useCallback(
     async (activityId: string, decision: PermissionDecision): Promise<void> => {
+      const { conversation, request } = permissionRequest.current
       if (conversation)
         await request({
           action: 'respondToPermission',
@@ -114,44 +192,106 @@ export function useConversation(
           decision
         })
     },
-    [conversation, request]
+    []
   )
 
+  const turns = conversation?.turns ?? []
+  const active = isConversationTurnActive(conversation?.turns.at(-1))
+
   return {
-    active: isConversationTurnActive(conversation?.turns.at(-1)),
+    active,
     conversation,
-    error,
+    turns: starting && starting.previousTurnId === latestTurnId ? [...turns, starting.turn] : turns,
+    sentAt: starting?.turn.createdAt,
+    error: failure && failure.turnId === latestTurnId ? failure.message : null,
+    reportError,
     target: conversation?.target ?? draftTarget,
     respondToPermission,
+    selectPermission: async (permission) => {
+      if (conversation)
+        await request({ action: 'selectPermission', conversationId: conversation.id, permission })
+    },
     selectTarget: async (target) => {
       if (conversation)
         await request({ action: 'selectTarget', conversationId: conversation.id, target })
       else setDraftTarget(target)
     },
-    send: (prompt, options) => {
-      if (!projectId && !conversationId)
-        return Promise.resolve('Select a Project before sending a message.')
+    send: (prompt, { steer, ...options }) => {
+      if (!projectId && !conversationId) {
+        const message = 'Select a Project before sending a message.'
+        reportError(message)
+        return Promise.resolve(message)
+      }
       const selectedId = conversationId ?? conversation?.id
-      creatingRef.current = !selectedId
+      const newConversationId = crypto.randomUUID()
+      // A new Conversation is shown from its first event, so that it can be stopped while its Turn
+      // starts, and so that a retry continues it if the start fails.
+      let adopted = false
+      const unwatch = selectedId
+        ? undefined
+        : watchConversation(newConversationId, (reply) => {
+            if (adopted || !reply.ok || !reply.conversation) return
+            adopted = true
+            const { id, projectId } = reply.conversation
+            setConversation((previous) => preserveUnchangedTurns(previous, reply.conversation))
+            selectionChanged.current({ conversationId: id, projectId })
+          })
+      if (!active) {
+        setStarting({
+          turn: startingTurn(prompt, options.attachments, options.permission, options.context),
+          previousTurnId: latestTurnId
+        })
+      }
       return request(
         selectedId
-          ? { action: 'send', conversationId: selectedId, prompt, ...options }
+          ? { action: 'send', conversationId: selectedId, prompt, steer, ...options }
           : {
               action: 'send',
               projectId: projectId!,
+              newConversationId,
               prompt,
               target: draftTarget ?? undefined,
               ...options
             }
       ).finally(() => {
-        creatingRef.current = false
+        unwatch?.()
+        if (!active) setStarting(null)
       })
     },
-    restartMethod: async () => {
-      if (conversation) await request({ action: 'restartMethod', conversationId: conversation.id })
+    retryPlanning: async (expectedTurnId) => {
+      if (conversation)
+        await request({
+          action: 'retryPlanning',
+          conversationId: conversation.id,
+          ...(expectedTurnId === undefined ? {} : { expectedTurnId })
+        })
+    },
+    restartMethod: async (expectedTurnId) => {
+      if (conversation)
+        await request({
+          action: 'restartMethod',
+          conversationId: conversation.id,
+          ...(expectedTurnId === undefined ? {} : { expectedTurnId })
+        })
     },
     stop: async () => {
       if (conversation) await request({ action: 'stop', conversationId: conversation.id })
+    },
+    removeQueuedMessage: async (messageId) => {
+      if (conversation)
+        await request({
+          action: 'removeQueuedMessage',
+          conversationId: conversation.id,
+          messageId
+        })
+    },
+    resumeQueue: async (confirmReopenImplementation) => {
+      if (conversation)
+        await request({
+          action: 'resumeQueue',
+          conversationId: conversation.id,
+          ...(confirmReopenImplementation ? { confirmReopenImplementation: true } : {})
+        })
     }
   }
 }

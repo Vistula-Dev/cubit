@@ -1,13 +1,14 @@
-@import url('https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400;1,700&family=Inter:ital,wght@0,100..900;1,100..900&family=JetBrains+Mono:ital,wght@0,100..800;1,100..800&family=Joan&display=swap');
+@import './fonts/fonts.css';
 @import 'tailwindcss';
 @import '@mantine/core/styles.css';
 
 @theme {
-  --color-background: #1b1b1f;
-  --color-background-secondary: #28282d;
+  --color-background: var(--window-background);
+  --color-background-secondary: var(--window-background-secondary);
   --color-danger: #b42318;
   --color-foreground: #eee;
-  --color-foreground-secondary: #b8b8c0;
+  --color-foreground-secondary: var(--window-foreground-secondary);
+  --color-on-accent: var(--color-foreground);
   --color-kanban-done: #15803d;
   --color-kanban-planning: #a16207;
   --color-kanban-review: #7e22ce;
@@ -22,8 +23,18 @@
   --font-sans: 'JetBrains Mono', monospace;
 }
 
+@utility surface-primary {
+  background-color: var(--color-background);
+  --code-background: var(--color-background-secondary);
+}
+
+@utility surface-secondary {
+  background-color: var(--color-background-secondary);
+  --code-background: var(--color-background);
+}
+
 body {
-  @apply min-h-screen bg-background font-sans text-foreground;
+  @apply min-h-screen surface-primary font-sans text-foreground;
 }
 
 .chat-content,
@@ -31,7 +42,21 @@ body {
   font-family: var(--font-chat);
 }
 
+[data-place-highlight] {
+  @apply bg-foreground-secondary/20 outline-2 -outline-offset-2 outline-foreground outline-solid;
+}
+
 @media (prefers-reduced-motion: no-preference) {
+  [data-place-highlight] {
+    animation: place-highlight 600ms ease-out;
+  }
+
+  @keyframes place-highlight {
+    from {
+      transform: scale(1.025);
+    }
+  }
+
   .streaming-token-fade {
     animation: streaming-token-fade 180ms ease-out both;
   }
@@ -51,7 +76,24 @@ body {
   font-family: var(--font-mono);
 }
 
-:root[data-mantine-color-scheme='dark'] {
+:root[data-mantine-color-scheme='light'] {
+  --color-foreground: #202127;
+  --color-on-accent: #fff;
+  --color-danger: #ad2118;
+  --color-kanban-done: #146c36;
+  --color-kanban-planning: #865203;
+  --color-kanban-review: #7521b8;
+  --color-kanban-running: #1948c6;
+  --color-proposal-1: #076790;
+  --color-proposal-2: #007252;
+  --color-proposal-3: #736600;
+  --color-proposal-4: #925700;
+  --color-proposal-5: #ae4300;
+  --color-proposal-6: #9c417a;
+  --color-proposal-7: #005897;
+}
+
+:root[data-mantine-color-scheme] {
   --mantine-color-bright: var(--color-foreground);
   --mantine-color-text: var(--color-foreground);
   --mantine-color-body: var(--color-background);
@@ -74,8 +116,12 @@ body {
 }
 
 .create-work-item-modal {
-  @apply !border !border-solid !border-foreground-secondary/30 !bg-background-secondary;
-  box-shadow: 0 24px 80px var(--color-background);
+  @apply !border !border-solid !border-foreground-secondary/30 !surface-secondary;
+  box-shadow: 0 24px 80px
+    light-dark(
+      color-mix(in srgb, var(--color-foreground) 25%, transparent),
+      var(--color-background)
+    );
 }
 
 .create-work-item-modal-header {
@@ -91,7 +137,7 @@ body {
 }
 
 .create-work-item-modal .work-item-description-editor {
-  @apply border border-foreground-secondary/30 bg-background;
+  @apply border border-foreground-secondary/30 surface-primary;
 }
 
 .create-work-item-modal .work-item-description-editor:focus-within {
@@ -215,13 +261,13 @@ body {
 }
 
 .work-item-description-editor .tiptap code {
-  background-color: var(--color-background);
+  background-color: var(--code-background, var(--color-background-secondary));
   border-radius: var(--mantine-radius-sm);
   padding: 0 var(--mantine-spacing-xs);
 }
 
 .work-item-description-editor .tiptap pre {
-  background-color: var(--color-background);
+  background-color: var(--code-background, var(--color-background-secondary));
   border-radius: var(--mantine-radius-sm);
   margin-top: var(--mantine-spacing-xs);
   overflow-x: auto;
@@ -304,9 +350,9 @@ body {
   list-style-type: decimal;
 }
 
-.assistant-markdown pre,
+.assistant-markdown .code-block,
 .assistant-markdown code {
-  background: var(--color-background-secondary);
+  background: var(--code-background, var(--color-background-secondary));
   border-radius: var(--mantine-radius-sm);
 }
 
@@ -314,12 +360,18 @@ body {
   padding: 0 var(--mantine-spacing-xs);
 }
 
+.assistant-markdown .code-block {
+  @apply flex items-start;
+}
+
 .assistant-markdown pre {
+  @apply min-w-0 flex-1;
   overflow-x: auto;
   padding: var(--mantine-spacing-sm);
 }
 
 .assistant-markdown pre code {
+  background: transparent;
   padding: 0;
 }
 
@@ -404,4 +456,14 @@ body {
     transform: rotate(90deg);
     transform-origin: top left;
   }
+}
+
+[data-turn-id],
+.diff-file {
+  contain-intrinsic-size: auto 240px;
+}
+
+.measured-turns .completed-turn,
+.diff-file {
+  content-visibility: auto;
 }

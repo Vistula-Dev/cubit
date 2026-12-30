@@ -44,7 +44,7 @@ export function useIdeaDiscussion(
     setPending(true)
     setError(null)
     setResult(null)
-    try {
+    return await (async () => {
       const reply = await window.api.ideas.request({
         action: 'extract',
         ideaId: idea.id,
@@ -54,11 +54,13 @@ export function useIdeaDiscussion(
       if (requestId.current !== id) return
       if (reply.ok) setResult({ key: completed, suggestions: reply.discussionSuggestions })
       else setError(reply.error)
-    } catch {
-      if (requestId.current === id) setError('Could not extract discussion.')
-    } finally {
-      if (requestId.current === id) setPending(false)
-    }
+    })()
+      .catch(() => {
+        if (requestId.current === id) setError('Could not extract discussion.')
+      })
+      .finally(() => {
+        if (requestId.current === id) setPending(false)
+      })
   }, [idea.archived, idea.id, active, conversationId, completed, target])
   useEffect(() => {
     if (!completed || active || idea.archived || attempted.current === completed) return

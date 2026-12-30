@@ -1,3 +1,4 @@
+import { ArchiveControl } from './ArchivedWorkItems'
 import { kanbanColumnIds } from '../../models/kanban'
 import { z } from 'zod'
 import {
@@ -26,6 +27,7 @@ import {
 import { GearSixIcon, CaretLeftIcon } from '@phosphor-icons/react'
 import { ActionIcon, Badge, Card, Group, Stack, Text, UnstyledButton } from '@mantine/core'
 import {
+  columnColors,
   kanbanColumns,
   type KanbanColumn,
   type KanbanColumnId,
@@ -39,7 +41,7 @@ import {
   moveKanbanItemOver
 } from '../../models/kanban'
 import type { WorkItem } from '../../models/WorkItem'
-import { useRef, useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { useTabValue } from '../workbench/tabContext'
 
 const savedColumnsSchema = z.array(z.enum(kanbanColumnIds))
@@ -57,6 +59,7 @@ interface KanbanCardProps {
 }
 
 interface WorkItemDetailsProps {
+  actions?: ReactNode
   workItem: WorkItem
 }
 
@@ -79,15 +82,18 @@ interface KanbanDragState {
   sensors: ReturnType<typeof useSensors>
 }
 
-function WorkItemDetails({ workItem }: WorkItemDetailsProps): React.JSX.Element {
+function WorkItemDetails({ actions, workItem }: WorkItemDetailsProps): React.JSX.Element {
   const column = getKanbanColumn(workItem.lifecycleState)
   const badgeColor = column.badgeColor ?? column.color
 
   return (
     <Stack gap="xs">
-      <Text fw={700}>{workItem.name}</Text>
+      <Group wrap="nowrap" justify="space-between">
+        <Text fw={700}>{workItem.name}</Text>
+        {actions}
+      </Group>
       <Group gap="xs">
-        <Badge style={{ backgroundColor: badgeColor, color: 'var(--color-foreground)' }}>
+        <Badge style={{ backgroundColor: badgeColor, color: 'var(--color-on-accent)' }}>
           {workItem.lifecycleState}
         </Badge>
         {workItem.assistanceMode && (
@@ -103,6 +109,7 @@ function KanbanCard({ onOpenWorkItem, workItem }: KanbanCardProps): React.JSX.El
     id: workItem.id
   })
   const pointerDownAt = useRef<number | undefined>(undefined)
+  const [menuOpened, setMenuOpened] = useState(false)
 
   return (
     <Card
@@ -116,6 +123,10 @@ function KanbanCard({ onOpenWorkItem, workItem }: KanbanCardProps): React.JSX.El
         pointerDownAt.current = undefined
       }}
       onDoubleClick={() => onOpenWorkItem(workItem, true)}
+      onContextMenu={(event) => {
+        event.preventDefault()
+        setMenuOpened(true)
+      }}
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault()
@@ -134,7 +145,12 @@ function KanbanCard({ onOpenWorkItem, workItem }: KanbanCardProps): React.JSX.El
       }}
       withBorder
     >
-      <WorkItemDetails workItem={workItem} />
+      <WorkItemDetails
+        workItem={workItem}
+        actions={
+          <ArchiveControl item={workItem} menu={{ opened: menuOpened, onChange: setMenuOpened }} />
+        }
+      />
     </Card>
   )
 }
@@ -150,8 +166,8 @@ function ColumnLabel({
     <span className="flex items-center gap-2 whitespace-nowrap font-bold">
       {column.name}
       <span
-        className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-foreground px-1 text-xs"
-        style={{ color: column.color }}
+        className="inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-xs"
+        style={{ color: column.color, backgroundColor: columnColors(column).color }}
       >
         {count}
       </span>
@@ -170,19 +186,19 @@ function ColumnHeader({
 }): React.JSX.Element {
   return (
     <Group
-      className="group rounded-t-md !text-foreground"
+      className="group rounded-t-md"
       gap={4}
       justify="space-between"
       px="xs"
       py={6}
       wrap="nowrap"
-      style={{ backgroundColor: column.color }}
+      style={columnColors(column)}
     >
       <ColumnLabel column={column} count={count} />
       <ActionIcon
         aria-label={`Collapse ${column.name} column`}
         aria-expanded={true}
-        className="shrink-0 !bg-transparent !text-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+        className="shrink-0 !bg-transparent !text-inherit opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
         onClick={onToggle}
         size="xs"
         variant="transparent"
@@ -211,8 +227,8 @@ function KanbanColumn({
         <UnstyledButton
           aria-label={`Expand ${column.name} column`}
           aria-expanded={false}
-          className="kanban-expand w-full rounded-md !text-foreground"
-          style={{ backgroundColor: column.color }}
+          className="kanban-expand w-full rounded-md"
+          style={columnColors(column)}
           onClick={onToggle}
         >
           <span className="kanban-collapsed-label">
@@ -284,11 +300,12 @@ function useKanbanDrag(
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   )
 
+  const workItemsById = new Map(workItems.map((item) => [item.id, item]))
   const getColumnItems = (columnId: KanbanColumnId): WorkItem[] => {
     const itemIds = itemOrder?.[columnId]
     if (!itemIds) return getColumnWorkItems(workItems, columnId)
     return itemIds
-      .map((id) => workItems.find((workItem) => workItem.id === id))
+      .map((id) => workItemsById.get(id))
       .filter((workItem): workItem is WorkItem => Boolean(workItem))
   }
 
@@ -299,7 +316,7 @@ function useKanbanDrag(
   ): KanbanItemOrder => {
     const target = getDropTarget(workItems, String(active.id), String(over.id), currentOrder)
     if (!target) return currentOrder
-    const activeWorkItem = workItems.find(({ id }) => id === active.id)
+    const activeWorkItem = workItemsById.get(String(active.id))
     if (!activeWorkItem || !canMoveWorkItemToColumn(activeWorkItem, target.columnId))
       return currentOrder
     const sourceColumnId = kanbanColumns.find(({ id }) =>
@@ -350,7 +367,7 @@ function useKanbanDrag(
   }
 
   return {
-    activeWorkItem: workItems.find(({ id }) => id === activeWorkItemId),
+    activeWorkItem: workItemsById.get(activeWorkItemId ?? ''),
     draggedWorkItemIdRef,
     getColumnItems,
     handleDragEnd,

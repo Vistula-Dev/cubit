@@ -5,7 +5,6 @@ import {
   getAttachmentPolicy,
   attachmentsIssue
 } from '../../../src/shared/attachmentPolicy.ts'
-import { lmStudioModelsSchema } from '../../../src/main/providers/local/lmStudio.ts'
 import { modelsPageSchema } from '../../../src/main/providers/runtimeMessages.ts'
 
 test('attachment validation intersects app limits with reported limits and model inputs', () => {
@@ -118,7 +117,7 @@ test('IPC enforces attachment count and per-type size limits without restricting
   )
 })
 
-test('provider protocol retains advertised modalities and configured context independently', () => {
+test('provider protocol retains advertised modalities', () => {
   const model = {
     model: 'text-model',
     displayName: 'Text model',
@@ -131,19 +130,4 @@ test('provider protocol retains advertised modalities and configured context ind
       .inputModalities,
     undefined
   )
-  const local = lmStudioModelsSchema.parse({
-    models: [
-      {
-        key: 'vision',
-        display_name: 'Vision',
-        type: 'llm',
-        max_context_length: 128000,
-        loaded_instances: [{ config: { context_length: 4096 } }],
-        capabilities: { vision: true }
-      }
-    ]
-  }).models[0]
-  assert.equal(local.capabilities?.vision, true)
-  assert.equal(local.loaded_instances?.[0].config.context_length, 4096)
-  assert.equal(local.max_context_length, 128000)
 })

@@ -9,7 +9,9 @@ export const activityStatusSchema = z.enum([
   'completed',
   'failed',
   'declined',
-  'pending'
+  'pending',
+  /** A request that nobody answered before its Turn ended. */
+  'expired'
 ])
 
 export const executionProfileSchema = z
@@ -44,8 +46,8 @@ export const runSchema = z
       .object({
         content: z.string().max(1_000_000),
         changedFiles: z.array(z.string().max(4096)).max(10_000),
-        committedDiff: z.string().max(10_000_000).default(''),
-        workingTreeDiff: z.string().max(10_000_000).default(''),
+        committedDiff: z.string().max(10_000_000).optional(),
+        workingTreeDiff: z.string().max(10_000_000).optional(),
         acceptedAt: z.iso.datetime()
       })
       .strict()

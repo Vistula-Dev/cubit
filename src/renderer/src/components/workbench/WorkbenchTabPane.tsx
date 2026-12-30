@@ -1,8 +1,9 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { memo, useCallback, useContext, useLayoutEffect, useMemo, useRef } from 'react'
 import { activeTabId, workbenchGroups, type WorkbenchTab } from '../../models/workbenchTabs'
 import { SupportingPanelContext, type SupportingPanelControls } from './supportingPanelContext'
 import { TabContext, type TabControls } from './tabContext'
 import type { WorkbenchTabs } from './useWorkbenchTabs'
+import { usePaneScrollRestoration } from './usePaneScrollRestoration'
 
 function useTabSupportingPanel(active: boolean): SupportingPanelControls | null {
   const parent = useContext(SupportingPanelContext)
@@ -40,37 +41,30 @@ function useTabControls(
   inner = false
 ): TabControls {
   const {
-    setSession,
+    getValue: readValue,
+    getLatestValue: readLatestValue,
+    setValue: writeValue,
+    queueValue: queueTabValue,
+    subscribeValues,
     getDraft: readDraft,
+    queueDraft: queueTabDraft,
     setDraft: writeDraft,
     registerGuard: registerTabGuard
   } = tabs
   const getDraft = useCallback(() => readDraft(tab.id, inner), [readDraft, tab.id, inner])
+  const queueDraft = useCallback(
+    (read: () => string) => queueTabDraft(tab.id, inner, read),
+    [queueTabDraft, tab.id, inner]
+  )
   const setDraft = useCallback(
     (html: string) => writeDraft(tab.id, inner, html),
     [writeDraft, tab.id, inner]
   )
   const setValue = useCallback<TabControls['setValue']>(
     (key, value) => {
-      setSession((current) => {
-        const target = current.tabs.find(({ id }) => id === tab.id)
-        if (!target) return current
-        const values = inner ? (target.innerView?.values ?? {}) : target.values
-        const next = typeof value === 'function' ? value(values[key]) : value
-        if (Object.is(next, values[key])) return current
-        return {
-          ...current,
-          tabs: current.tabs.map((item) =>
-            item.id === tab.id
-              ? inner && item.innerView
-                ? { ...item, innerView: { ...item.innerView, values: { ...values, [key]: next } } }
-                : { ...item, values: { ...values, [key]: next } }
-              : item
-          )
-        }
-      })
+      writeValue(tab.id, inner, key, value)
     },
-    [tab.id, setSession, inner]
+    [tab.id, writeValue, inner]
   )
   const registerGuard = useCallback<TabControls['registerGuard']>(
     (key, guard) => registerTabGuard(tab.id, inner ? `inner:${key}` : key, guard),
@@ -81,7 +75,12 @@ function useTabControls(
       active,
       focused,
       getDraft,
+      queueDraft,
       setDraft,
+      queueValue: (key: string, value: unknown) => queueTabValue(tab.id, inner, key, value),
+      getValue: (key: string) => readValue(tab.id, inner, key),
+      getLatestValue: (key: string) => readLatestValue(tab.id, inner, key),
+      subscribeValues,
       values: inner ? (tab.innerView?.values ?? {}) : tab.values,
       setValue,
       registerGuard
@@ -90,7 +89,13 @@ function useTabControls(
       active,
       focused,
       getDraft,
+      queueDraft,
       setDraft,
+      readValue,
+      readLatestValue,
+      queueTabValue,
+      subscribeValues,
+      tab.id,
       tab.values,
       tab.innerView?.values,
       setValue,
@@ -99,6 +104,13 @@ function useTabControls(
     ]
   )
 }
+
+const VisibleContents = memo(
+  function VisibleContents({ children }: { active: boolean; children: React.ReactNode }) {
+    return <>{children}</>
+  },
+  (previous, next) => !previous.active && !next.active
+)
 
 export function WorkbenchTabPane({
   tab,
@@ -122,14 +134,10 @@ export function WorkbenchTabPane({
     (inner ? tabs.session.innerFocusedId === tab.id : tabs.session.innerFocusedId !== tab.id)
   const supportingPanel = useTabSupportingPanel(focused)
   const controls = useTabControls(tab, tabs, active, focused, inner)
-  const pane = useRef<HTMLDivElement>(null)
-  const restored = useRef(false)
-  useEffect(() => {
-    if (!active || !pane.current || restored.current) return
-    pane.current.scrollTop =
-      typeof controls.values.scrollTop === 'number' ? controls.values.scrollTop : 0
-    restored.current = true
-  }, [active, controls.values.scrollTop])
+  const { pane, userControlled, takeControl } = usePaneScrollRestoration(
+    active,
+    controls.values.scrollTop
+  )
   return (
     <TabContext.Provider value={controls}>
       <SupportingPanelContext.Provider value={supportingPanel}>
@@ -142,7 +150,17 @@ export function WorkbenchTabPane({
             if (!focused) tabs.focusView(tab.id, inner)
           }}
           onPointerDownCapture={() => {
+            takeControl()
             if (!focused) tabs.focusView(tab.id, inner)
+          }}
+          onWheelCapture={takeControl}
+          onTouchMoveCapture={takeControl}
+          onKeyDownCapture={takeControl}
+          onKeyUpCapture={(event) => {
+            // Tab pressed outside the pane may have scrolled it to the field it focused.
+            if (event.key !== 'Tab') return
+            takeControl()
+            controls.queueValue('scrollTop', event.currentTarget.scrollTop)
           }}
           hidden={!active}
           id={`panel-${tab.id}${inner ? '-inner' : ''}`}
@@ -150,11 +168,11 @@ export function WorkbenchTabPane({
           role="tabpanel"
           tabIndex={0}
           onScroll={(event) => {
-            if (event.target === event.currentTarget)
-              controls.setValue('scrollTop', event.currentTarget.scrollTop)
+            if (active && userControlled.current && event.target === event.currentTarget)
+              controls.queueValue('scrollTop', event.currentTarget.scrollTop)
           }}
         >
-          {children}
+          <VisibleContents active={active}>{children}</VisibleContents>
         </div>
       </SupportingPanelContext.Provider>
     </TabContext.Provider>

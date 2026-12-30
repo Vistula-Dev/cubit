@@ -1,3 +1,4 @@
+import { readWorkItems } from '../../../support/readWorkItems.ts'
 import { execFile } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -72,7 +73,7 @@ async function fixture(): Promise<{
   return {
     persistence,
     projects,
-    workItemId: result.workItems[0].id,
+    workItemId: (await readWorkItems(projects))[0].id,
     baseCommit: await git(repository, 'rev-parse', 'HEAD')
   }
 }

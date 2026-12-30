@@ -1,72 +1,29 @@
-import { IconButton } from '../IconButton'
-import { ActionIcon, Anchor, Button, Group, Loader, Stack, Text } from '@mantine/core'
-import { BookmarkSimpleIcon, CopyIcon, PaperclipIcon } from '@phosphor-icons/react'
-import { memo, useEffect, useState } from 'react'
+import { Button, Group, Loader, Stack, Text } from '@mantine/core'
+import { memo, useEffect, useRef, useState, type RefObject } from 'react'
 import {
   isConversationTurnActive,
+  steeredMessages,
   type Conversation,
   type ConversationTurn,
   type PermissionDecision
 } from '../../../../shared/conversations'
 import { getPlanningMessage } from '../../../../shared/workItems/planning'
 import { getReviewMessage } from '../../../../shared/workItems/review'
-import { formatMessageTimestamp } from '../../utils/formatMessageTimestamp'
-import { parseGitDiff } from '../../utils/parseGitDiff'
+import { splitGitDiffSections, summarizeGitDiff } from '../../utils/diffExpansion'
 import { useStreamingText } from '../../utils/useStreamingText'
 import { AssistantMarkdown } from '../AssistantMarkdown'
 import { StreamingMarkdown } from '../StreamingMarkdown'
 import { buttonClass } from '../controlClasses'
 import { DiffCounts } from '../DiffCounts'
-import { ConversationActivityTimeline } from './ConversationActivityTimeline'
+import { ChangedDuringResearch } from '../ideas/ResearchBaseline'
+import { usePlaceRequest } from '../navigation/placeContext'
+import { usePlaceTarget } from '../navigation/usePlaceTarget'
+import { ConversationActivityTimeline, type ActivityOwner } from './ConversationActivityTimeline'
 import { ConversationMethod } from './ConversationMethod'
-
-function TurnPrompt({ turn }: { turn: ConversationTurn }): React.JSX.Element {
-  if (turn.promptOrigin === 'user')
-    return <AssistantMarkdown className="chat-content" content={turn.prompt} />
-  return (
-    <details>
-      <summary className="cursor-pointer text-sm text-foreground-secondary">
-        Show injected prompt
-      </summary>
-      <AssistantMarkdown className="chat-content" content={turn.prompt} />
-    </details>
-  )
-}
-
-function MessageActions({
-  content,
-  time,
-  label,
-  align = 'flex-start',
-  onSaveFinding
-}: {
-  content: string
-  time: string
-  label: 'user' | 'agent'
-  align?: 'flex-start' | 'flex-end'
-  onSaveFinding?: () => void
-}): React.JSX.Element {
-  return (
-    <Group
-      className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
-      justify={align}
-      mt="xs"
-    >
-      <Text size="xs">{formatMessageTimestamp(time)}</Text>
-      <ActionIcon
-        aria-label={`Copy ${label} message as Markdown`}
-        className="!text-foreground"
-        onClick={() => void navigator.clipboard.writeText(content)}
-        variant="subtle"
-      >
-        <CopyIcon />
-      </ActionIcon>
-      {onSaveFinding && (
-        <IconButton label="Save finding" icon={<BookmarkSimpleIcon />} onClick={onSaveFinding} />
-      )}
-    </Group>
-  )
-}
+import { MessageActions } from './MessageActions'
+import { SteeredMessage } from './SteeredMessage'
+import { TurnEnding, TurnEndingLabel } from './TurnEnding'
+import { UserMessage } from './UserMessage'
 
 function TurnDiff({
   diff,
@@ -75,18 +32,9 @@ function TurnDiff({
   diff: string
   onOpen: (diff: string, file?: string) => void
 }): React.JSX.Element | null {
-  const files = diff
-    .split(/(?=^diff --git )/m)
-    .filter((section) => section.startsWith('diff --git '))
-    .map((section) => {
-      const name = section.match(/^diff --git a\/.+ b\/(.+)$/m)?.[1] ?? 'File'
-      const lines = parseGitDiff(section)
-      return {
-        name,
-        added: lines.filter(({ kind }) => kind === 'addition').length,
-        removed: lines.filter(({ kind }) => kind === 'deletion').length
-      }
-    })
+  const files = splitGitDiffSections(diff)
+    .filter(({ section }) => section.startsWith('diff --git '))
+    .map(({ name, section }) => ({ name, ...summarizeGitDiff(section) }))
   if (!files.length) return null
   const added = files.reduce((sum, file) => sum + file.added, 0)
   const removed = files.reduce((sum, file) => sum + file.removed, 0)
@@ -120,27 +68,136 @@ function TurnDiff({
   )
 }
 
-function TurnTimer({ elapsedLabel }: { elapsedLabel: string }): React.JSX.Element {
+const slowStartSeconds = 10
+
+function StartingStatus({
+  elapsed,
+  elapsedLabel
+}: {
+  elapsed: number
+  elapsedLabel: string
+}): React.JSX.Element {
+  const slow = elapsed >= slowStartSeconds
+  return (
+    <Group gap="xs" wrap="nowrap">
+      <Loader size="xs" color="var(--color-foreground-secondary)" aria-hidden />
+      <Text className="!text-foreground-secondary" size="sm">
+        {slow ? 'Still starting. This can take a while.' : 'Starting agent...'}
+      </Text>
+      {slow && (
+        // Hidden so that the live region does not announce every second.
+        <Text aria-hidden className="!text-foreground-secondary tabular-nums" size="sm">
+          {elapsedLabel}
+        </Text>
+      )}
+    </Group>
+  )
+}
+
+function formatElapsed(startedAt: string, endedAt: number): { elapsed: number; label: string } {
+  const elapsed = Math.max(0, Math.floor((endedAt - Date.parse(startedAt)) / 1000))
+  return { elapsed, label: `${Math.floor(elapsed / 60)}min ${elapsed % 60}s` }
+}
+
+function TurnTimer({
+  startedAt,
+  starting
+}: {
+  startedAt: string
+  starting: boolean
+}): React.JSX.Element {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  const { elapsed, label } = formatElapsed(startedAt, now)
+  if (starting) return <StartingStatus elapsed={elapsed} elapsedLabel={label} />
   return (
     <Group gap="xs" wrap="nowrap">
       <Loader size="xs" color="var(--color-foreground-secondary)" aria-hidden />
       <Text className="!text-foreground-secondary tabular-nums" size="sm">
-        Working for {elapsedLabel}
+        Working for {label}
       </Text>
     </Group>
   )
 }
 
-function TurnActivity({
+/** The activity of the Turn that a place is opening. */
+function useRequestedActivity({ conversationId, turnId }: ActivityOwner): string | undefined {
+  const place = usePlaceRequest(
+    (place) =>
+      (place.kind === 'activity' || place.kind === 'request') &&
+      place.conversationId === conversationId &&
+      place.turnId === turnId
+  )?.place
+  return place && 'activityId' in place ? place.activityId : undefined
+}
+
+function CompletedTurnActivity({
   turn,
-  active,
+  activities,
+  owner,
+  requestedId,
   elapsedLabel,
-  onPermission
+  onPermission,
+  onOpenDiff
 }: {
   turn: ConversationTurn
-  active: boolean
+  owner?: ActivityOwner
+  requestedId?: string
+  activities: ConversationTurn['activities']
   elapsedLabel: string
-  onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
+  onPermission?: (activityId: string, decision: PermissionDecision) => Promise<void>
+  onOpenDiff: (diff: string, file?: string) => void
+}): React.JSX.Element {
+  const [expanded, setExpanded] = useState(false)
+  const details = useRef<HTMLDetailsElement>(null)
+  const requested = activities.some(({ id }) => id === requestedId)
+  // The activities are drawn only while the section is open.
+  useEffect(() => {
+    if (requested && details.current) details.current.open = true
+  }, [requested])
+  return (
+    <details
+      ref={details}
+      className="my-2 text-sm text-foreground-secondary"
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
+    >
+      <summary className="cursor-pointer">
+        <TurnEndingLabel turn={turn} elapsedLabel={elapsedLabel} />
+      </summary>
+      {expanded &&
+        (activities.length > 0 ? (
+          <ConversationActivityTimeline
+            activities={activities}
+            owner={owner}
+            onOpenDiff={onOpenDiff}
+            onPermission={onPermission}
+          />
+        ) : (
+          <Text size="sm">No activity</Text>
+        ))}
+    </details>
+  )
+}
+
+function TurnActivity({
+  turn,
+  conversationId,
+  active,
+  startedAt,
+  onPermission,
+  onOpenDiff,
+  readOnly = false
+}: {
+  turn: ConversationTurn
+  conversationId: string
+  active: boolean
+  startedAt: string
+  onPermission?: (activityId: string, decision: PermissionDecision) => Promise<void>
+  onOpenDiff: (diff: string, file?: string) => void
+  readOnly?: boolean
 }): React.JSX.Element {
   const activities = turn.activities
     .filter(({ type }) => type !== 'reasoning')
@@ -149,33 +206,51 @@ function TurnActivity({
         ? { ...activity, detail: '' }
         : activity
     )
+  const owner = { conversationId, turnId: turn.id }
+  const requestedId = useRequestedActivity(owner)
+  const shown = active ? activities.filter(({ status }) => status === 'pending') : activities
+  // Reasoning and the finished steps of a working Turn are not drawn, so the whole section stands
+  // in for them.
+  const hiddenId = shown.some(({ id }) => id === requestedId) ? undefined : requestedId
+  const section = usePlaceTarget<HTMLDivElement>({
+    kind: 'activity',
+    ...owner,
+    activityId: readOnly ? '' : (hiddenId ?? '')
+  })
+  if (!active) {
+    const { label } = formatElapsed(startedAt, Date.parse(turn.updatedAt))
+    return (
+      <div ref={section}>
+        <CompletedTurnActivity
+          turn={turn}
+          activities={shown}
+          owner={readOnly ? undefined : owner}
+          requestedId={readOnly ? undefined : requestedId}
+          elapsedLabel={label}
+          onOpenDiff={onOpenDiff}
+          onPermission={readOnly ? undefined : onPermission}
+        />
+      </div>
+    )
+  }
   const status =
     turn.activities.findLast(({ status }) => status === 'inProgress')?.title ?? 'Thinking...'
   return (
-    <>
-      {active ? (
-        <>
-          <TurnTimer elapsedLabel={elapsedLabel} />
-          <Text className="animate-pulse text-foreground-secondary" size="sm">
-            {status}
-          </Text>
-          <ConversationActivityTimeline
-            allowForRun={Boolean(turn.runId)}
-            activities={activities.filter(({ status }) => status === 'pending')}
-            onPermission={onPermission}
-          />
-        </>
-      ) : (
-        <details className="my-2 text-sm text-foreground-secondary">
-          <summary className="cursor-pointer">Worked for {elapsedLabel}</summary>
-          {activities.length > 0 ? (
-            <ConversationActivityTimeline activities={activities} onPermission={onPermission} />
-          ) : (
-            <Text size="sm">No activity</Text>
-          )}
-        </details>
+    <div ref={section}>
+      <TurnTimer startedAt={startedAt} starting={turn.status === 'starting'} />
+      {turn.status !== 'starting' && (
+        <Text className="animate-pulse text-foreground-secondary" size="sm">
+          {status}
+        </Text>
       )}
-    </>
+      <ConversationActivityTimeline
+        allowForRun={Boolean(turn.runId)}
+        activities={shown}
+        owner={owner}
+        onOpenDiff={onOpenDiff}
+        onPermission={onPermission}
+      />
+    </div>
   )
 }
 
@@ -188,8 +263,10 @@ function TurnAssistantContent({
   active: boolean
   turn: ConversationTurn
 }): React.JSX.Element | null {
-  if (!assistantText)
-    return active ? null : <Text>{turn.status === 'failed' ? 'Turn failed.' : 'No response.'}</Text>
+  if (!assistantText) {
+    if (turn.status === 'failed') return <Text>Turn failed.</Text>
+    return turn.status === 'completed' ? <Text>No response.</Text> : null
+  }
   return active ? (
     <StreamingMarkdown content={assistantText} citations={turn.citations} />
   ) : (
@@ -203,7 +280,8 @@ function TurnAssistantContent({
 
 function TurnResponse({
   turn,
-  conversation,
+  purpose,
+  hasWorkItem,
   conversationId,
   streamRevision,
   onOpenDiff,
@@ -211,23 +289,26 @@ function TurnResponse({
 }: {
   onSaveFinding?: (turn: ConversationTurn) => void
   turn: ConversationTurn
-  conversation?: Conversation
+  purpose?: Conversation['purpose']
+  hasWorkItem: boolean
   conversationId: string
   streamRevision: number
   onOpenDiff: (diff: string, file?: string) => void
 }): React.JSX.Element {
   const active = isConversationTurnActive(turn)
   const streamedText = useStreamingText(conversationId, turn, streamRevision)
-  const planning = conversation && !turn.runId
+  const planning = hasWorkItem && !turn.runId
   const assistantText = planning
     ? getPlanningMessage({ ...turn, assistantText: streamedText })
-    : conversation?.purpose === 'review'
+    : purpose === 'review'
       ? getReviewMessage(streamedText)
       : streamedText
   return (
     <>
       <TurnAssistantContent active={active} assistantText={assistantText} turn={turn} />
+      {!active && <TurnEnding turn={turn} />}
       {!active && turn.diff && <TurnDiff diff={turn.diff} onOpen={onOpenDiff} />}
+      <ChangedDuringResearch baseline={turn.researchBaseline} />
       {turn.error && <Text role="alert">{turn.error}</Text>}
       {!active && assistantText && (
         <MessageActions
@@ -243,94 +324,96 @@ function TurnResponse({
   )
 }
 
+/** Connects the prompt or the response, each drawn for every message of its role in the Turn. */
+function useMessageTarget(
+  conversationId: string,
+  turn: ConversationTurn,
+  role: 'user' | 'assistant',
+  enabled = true
+): RefObject<HTMLDivElement | null> {
+  const place = usePlaceRequest(
+    (place) =>
+      enabled &&
+      place.kind === 'message' &&
+      place.conversationId === conversationId &&
+      place.turnId === turn.id &&
+      turn.messages.some((message) => message.id === place.messageId && message.role === role)
+  )?.place
+  return usePlaceTarget({
+    kind: 'message',
+    conversationId,
+    turnId: turn.id,
+    messageId: enabled && place?.kind === 'message' ? place.messageId : ''
+  })
+}
+
 /** One prompt with the activity and response that followed it. */
 export const TurnView = memo(function TurnView({
   onPermission,
   onOpenDiff,
   onOpenAttachment,
+  sentAt,
   turn,
-  conversation,
+  purpose,
+  hasWorkItem,
   conversationId,
   streamRevision,
   onSaveFinding,
-  sourceMessageId
+  readOnly = false
 }: {
-  sourceMessageId?: string
   onSaveFinding?: (turn: ConversationTurn) => void
-  onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
+  onPermission?: (activityId: string, decision: PermissionDecision) => Promise<void>
   onOpenDiff: (diff: string, file?: string) => void
-  onOpenAttachment: (turnId: string, index: number, name: string) => void
+  /** Missing until the attachments are saved with the Turn. */
+  onOpenAttachment?: (turnId: string, index: number, name: string) => void
+  /** When the user sent the message, which is before the Turn was created. */
+  sentAt?: string
   turn: ConversationTurn
   conversationId: string
   streamRevision: number
-  conversation?: Conversation
+  purpose?: Conversation['purpose']
+  hasWorkItem: boolean
+  readOnly?: boolean
 }): React.JSX.Element {
   const active = isConversationTurnActive(turn)
-  const sourceRole = turn.messages.find((message) => message.id === sourceMessageId)?.role
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (!active) return
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [active])
-  const elapsed = Math.max(
-    0,
-    Math.floor(((active ? now : Date.parse(turn.updatedAt)) - Date.parse(turn.createdAt)) / 1000)
-  )
-  const elapsedLabel = `${Math.floor(elapsed / 60)}min ${elapsed % 60}s`
+  const prompt = useMessageTarget(conversationId, turn, 'user', !readOnly)
+  const response = useMessageTarget(conversationId, turn, 'assistant', !readOnly)
+  const userMessage = turn.messages.find(({ role }) => role === 'user')
+  const startedAt = (turn.status === 'starting' && sentAt) || turn.createdAt
   return (
     <Stack gap="md">
-      <div className="group ml-auto max-w-[85%]">
-        <div
-          data-source-message={sourceRole === 'user' ? sourceMessageId : undefined}
-          className={`rounded-xl bg-background-secondary px-4 py-3 text-left ${sourceRole === 'user' ? 'ring-1 ring-foreground-secondary' : ''}`}
-        >
-          <TurnPrompt turn={turn} />
-        </div>
-        {turn.attachmentNames.length > 0 && (
-          <Group gap="xs" justify="flex-end" mt="xs">
-            {turn.attachmentNames.map((name, index) => (
-              <Anchor
-                key={`${index}-${name}`}
-                className="!max-w-full !text-foreground-secondary hover:!text-foreground"
-                component="button"
-                onClick={() => onOpenAttachment(turn.id, index, name)}
-                size="xs"
-              >
-                <span className="inline-flex items-center gap-1 break-all text-left">
-                  <PaperclipIcon className="shrink-0" size={14} />
-                  {name}
-                </span>
-              </Anchor>
-            ))}
-          </Group>
-        )}
-        {turn.promptOrigin === 'user' && (
-          <MessageActions
-            align="flex-end"
-            content={turn.prompt}
-            label="user"
-            time={turn.createdAt}
-          />
-        )}
-      </div>
-      <div
-        className={`group rounded-sm ${sourceRole === 'assistant' ? 'ring-1 ring-foreground-secondary' : ''}`}
-        data-source-message={sourceRole === 'assistant' ? sourceMessageId : undefined}
-      >
+      <UserMessage
+        bubble={prompt}
+        content={turn.prompt}
+        context={userMessage?.context}
+        attachmentNames={turn.attachmentNames}
+        time={turn.createdAt}
+        injected={turn.promptOrigin === 'injected'}
+        onOpenAttachment={
+          onOpenAttachment && ((index, name) => onOpenAttachment(turn.id, index, name))
+        }
+      />
+      {steeredMessages(turn).map((message) => (
+        <SteeredMessage key={message.id} message={message} onOpenAttachment={onOpenAttachment} />
+      ))}
+      <div className="group rounded-sm" ref={response}>
         <ConversationMethod method={turn.method} />
         <TurnActivity
           active={active}
-          elapsedLabel={elapsedLabel}
-          onPermission={onPermission}
+          startedAt={startedAt}
+          onOpenDiff={onOpenDiff}
+          onPermission={readOnly ? undefined : onPermission}
+          readOnly={readOnly}
           turn={turn}
+          conversationId={conversationId}
         />
         <TurnResponse
-          onSaveFinding={onSaveFinding}
+          onSaveFinding={readOnly ? undefined : onSaveFinding}
           turn={turn}
-          conversation={conversation}
+          purpose={purpose}
+          hasWorkItem={hasWorkItem}
           conversationId={conversationId}
-          streamRevision={streamRevision}
+          streamRevision={readOnly ? 0 : streamRevision}
           onOpenDiff={onOpenDiff}
         />
       </div>

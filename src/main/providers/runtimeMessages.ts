@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { allowanceSchema } from '../../shared/providers.ts'
 import type { rateLimitsUpdatedSchema } from './allowance.ts'
+import type { CompactionUpdated } from './threadContext.ts'
 import packageJson from '../../../package.json' with { type: 'json' }
 
 export const rpcMessageSchema = z.union([
@@ -101,12 +102,18 @@ const commandExecutionSchema = z.object({
   commandActions: z.array(commandActionSchema).max(100)
 })
 export type RuntimeCommandExecution = z.infer<typeof commandExecutionSchema>
+const readOnlyCommandExecutionSchema = commandExecutionSchema.extend({
+  // Codex inspection evidence uses the completed command even if its display actions are absent or unrecognized.
+  commandActions: commandExecutionSchema.shape.commandActions.optional().catch(undefined),
+  exitCode: z.number().int().nullish()
+})
+export type ReadOnlyCommandExecution = z.infer<typeof readOnlyCommandExecutionSchema>
 export const readOnlyRunMessageSchema = z.union([
   z.object({
     method: z.literal('item/completed'),
     params: runIdsSchema.extend({
       item: z.union([
-        commandExecutionSchema,
+        readOnlyCommandExecutionSchema,
         z.object({
           id: z.string().min(1).max(200),
           type: z.literal('agentMessage'),
@@ -152,6 +159,8 @@ const commandItemSchema = z.object({
   type: z.literal('commandExecution'),
   id: z.string().min(1).max(200),
   command: z.string().max(100_000),
+  cwd: z.string().max(4096).nullish(),
+  commandActions: z.array(commandActionSchema).max(100).nullish(),
   status: itemStatusSchema,
   aggregatedOutput: z.string().max(1_000_000).nullish(),
   exitCode: z.number().int().nullable().optional()
@@ -301,8 +310,19 @@ export const runtimeMessageSchema = z.discriminatedUnion('method', [
       /** A directory outside the workspace that a file change asks to write to. */
       grantRoot: z.string().max(4096).nullish(),
       questions: z.unknown().optional(),
+      command: z.string().max(100_000).nullish(),
       cwd: z.string().max(4096).nullable().optional(),
-      commandActions: z.array(commandActionSchema).max(100).nullable().optional()
+      commandActions: z.array(commandActionSchema).max(100).nullable().optional(),
+      permissions: z
+        .object({
+          fileSystem: z
+            .object({
+              read: z.array(z.string().max(4096)).max(1000).nullish(),
+              write: z.array(z.string().max(4096)).max(1000).nullish()
+            })
+            .nullish()
+        })
+        .nullish()
     })
   })
 ])
@@ -314,7 +334,8 @@ export type EmittedActivityItem =
   Exclude<RuntimeActivityItem, CommandItem> | (CommandItem & RuntimeCommandExecution)
 
 /** What an adapter may report to Cubit about its runtime. */
-export type EmittedRuntimeMessage = RuntimeMessage | z.infer<typeof rateLimitsUpdatedSchema>
+export type EmittedRuntimeMessage =
+  RuntimeMessage | CompactionUpdated | z.infer<typeof rateLimitsUpdatedSchema>
 
 type WithoutTurnIds<Message> = Message extends { params: infer Params }
   ? Omit<Message, 'params'> & { params: Omit<Params, 'threadId' | 'turnId'> }

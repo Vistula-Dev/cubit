@@ -1,12 +1,15 @@
-import { Group, Text } from '@mantine/core'
+import { Button, Group, Text } from '@mantine/core'
 import { WarningCircleIcon, XIcon } from '@phosphor-icons/react'
-import { createContext, useContext, useState, type ReactNode } from 'react'
+import { createContext, useContext, useState, type HTMLAttributes, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { FieldAction } from './FieldHeader'
 
 const GlobalNoticeContext = createContext<HTMLDivElement | null>(null)
 
-export interface NoticeToastProps {
+export interface NoticeToastProps extends Pick<
+  HTMLAttributes<HTMLDivElement>,
+  'onPointerEnter' | 'onPointerLeave' | 'onFocus' | 'onBlur'
+> {
   variant?: 'error' | 'info'
   role?: 'alert' | 'status'
   children: ReactNode
@@ -16,6 +19,27 @@ export interface NoticeToastProps {
   dismissDisabled?: boolean
 }
 
+export function NoticeAction({
+  children,
+  disabled,
+  onClick
+}: {
+  children: ReactNode
+  disabled?: boolean
+  onClick: () => void
+}): React.JSX.Element {
+  return (
+    <Button
+      size="compact-sm"
+      className="!bg-background !text-foreground hover:!bg-foreground-secondary/20 disabled:!opacity-50"
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {children}
+    </Button>
+  )
+}
+
 export function NoticeToast({
   variant = 'info',
   role,
@@ -23,11 +47,13 @@ export function NoticeToast({
   actions,
   onDismiss,
   dismissLabel = 'Dismiss notice',
-  dismissDisabled = false
+  dismissDisabled = false,
+  ...handlers
 }: NoticeToastProps): React.JSX.Element {
   const isError = variant === 'error'
   return (
     <Group
+      {...handlers}
       role={role ?? (isError ? 'alert' : 'status')}
       align="flex-start"
       wrap="nowrap"

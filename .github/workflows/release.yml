@@ -2,29 +2,41 @@ name: Release packages
 
 on:
   push:
-    # Release tags are versions, with or without a leading v: 0.1.1 or v0.1.1.
-    tags: ['[0-9]+.[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+']
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: Existing tag to rebuild and republish (for example 0.1.1 or v0.1.1)
-        required: true
-        type: string
+    branches: [main]
 
 permissions:
   contents: read
 
+# Merges during a release wait; only the newest waiting one runs, and it contains the others.
 concurrency:
-  group: release-${{ inputs.tag || github.ref_name }}
+  group: release
   cancel-in-progress: false
 
-env:
-  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-  # Public releases-only repository that installed apps poll; must match electron-builder.yml `publish`.
-  RELEASES_REPO: Vistula-Dev/cubit-releases
-
 jobs:
+  version:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Tags, not releases: a withdrawn release keeps its tag, so its number is never reused.
+      - name: Choose the next version
+        id: version
+        run: |
+          latest=$(git tag --list | sed -nE 's/^v?([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' | sort -V | tail -n 1)
+          : "${latest:?No version tag found}"
+          next="${latest%.*}.$((${latest##*.} + 1))"
+          # A higher package.json version starts a new minor or major series.
+          version=$(printf '%s\n' "$next" "$(node -p "require('./package.json').version")" | sort -V | tail -n 1)
+          echo "Releasing $version (previous: $latest)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -43,16 +55,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.RELEASE_TAG }}
           persist-credentials: false
-      - name: Check release version
-        run: |
-          node --input-type=module <<'NODE'
-          import assert from 'node:assert/strict'
-          import { readFileSync } from 'node:fs'
-          const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
-          assert.ok([version, `v${version}`].includes(process.env.RELEASE_TAG), 'Release tag must match package.json version')
-          NODE
+      - name: Set release version
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: npm pkg set "version=$VERSION"
       - uses: pnpm/action-setup@v4
         with:
           version: 12.7.0
@@ -64,7 +71,7 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libopenjp2-tools
       - run: pnpm install --frozen-lockfile
-      # A tag can point at a commit the Quality workflow never ran on.
+      # The Quality workflow does not run on main.
       - run: pnpm test
       - run: pnpm build
       - name: Check application branding and startup
@@ -149,15 +156,13 @@ jobs:
             !dist/builder-*.yml
 
   attach:
-    needs: build
+    needs: [version, build]
     runs-on: ubuntu-22.04
     permissions:
-      contents: read
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.RELEASE_TAG }}
-          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           pattern: release-*
@@ -167,23 +172,27 @@ jobs:
         run: |
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict'
-          import { readFileSync, statSync } from 'node:fs'
-          const { name, version } = JSON.parse(readFileSync('package.json', 'utf8'))
+          import { statSync } from 'node:fs'
           const suffixes = ['win-x64-setup.exe', 'linux-amd64.deb', 'linux-x86_64.AppImage', 'mac-x64.dmg', 'mac-arm64.dmg', 'mac-x64.zip', 'mac-arm64.zip']
           // The in-app updater reads these feeds; a release without them breaks every installed app.
           const feeds = ['latest.yml', 'latest-linux.yml', 'latest-mac.yml']
-          for (const path of [...suffixes.map((suffix) => `release-assets/${name}-${version}-${suffix}`), ...feeds.map((feed) => `release-assets/${feed}`)]) {
+          for (const path of [...suffixes.map((suffix) => `release-assets/cubit-${process.env.VERSION}-${suffix}`), ...feeds.map((feed) => `release-assets/${feed}`)]) {
             assert.ok(statSync(path).size > 0, `Missing or empty release asset: ${path}`)
           }
           NODE
       # Publish last, only once every asset is attached, so update checks never see a partial release.
       - name: Publish the release with all packages
         env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          : "${GH_TOKEN:?Set the RELEASES_TOKEN secret to a token that can write $RELEASES_REPO releases}"
-          if ! gh release view "$RELEASE_TAG" -R "$RELEASES_REPO" > /dev/null 2>&1; then
-            gh release create "$RELEASE_TAG" -R "$RELEASES_REPO" --draft --title "Cubit $RELEASE_TAG" --notes "Cubit $RELEASE_TAG"
+          # A failed earlier attempt leaves a draft to reuse; a published release must not be overwritten.
+          draft=$(gh release view "$VERSION" --json isDraft --jq .isDraft 2> /dev/null || echo missing)
+          if [[ "$draft" == false ]]; then
+            echo "::error::$VERSION is already published."
+            exit 1
+          elif [[ "$draft" == missing ]]; then
+            gh release create "$VERSION" --draft --target "$GITHUB_SHA" --title "Cubit $VERSION" --generate-notes
           fi
-          gh release upload "$RELEASE_TAG" release-assets/* -R "$RELEASES_REPO" --clobber
-          gh release edit "$RELEASE_TAG" -R "$RELEASES_REPO" --draft=false --latest
+          gh release upload "$VERSION" release-assets/* --clobber
+          gh release edit "$VERSION" --target "$GITHUB_SHA" --draft=false --latest

@@ -10,6 +10,7 @@ import {
 } from '../../models/workbenchTabs'
 import type { SplitSide } from '../../models/workbenchTabs'
 import {
+  draggedTabIds,
   dropWorkbenchTab,
   type DropDestination,
   type WorkbenchDrag
@@ -32,13 +33,19 @@ import {
 } from './workbenchActions'
 
 export interface WorkbenchTabs
-  extends
-    Pick<TabGuards, 'pending' | 'resolve' | 'registerGuard'>,
-    Pick<TabDetach, 'detach' | 'transferring'> {
+  extends Pick<TabGuards, 'pending' | 'resolve' | 'registerGuard'>, TabDetach {
   session: WorkbenchSession
   getSession: WorkbenchSessionStore['getSession']
   getDraft: WorkbenchSessionStore['getDraft']
+  queueDraft: WorkbenchSessionStore['queueDraft']
   setDraft: WorkbenchSessionStore['setDraft']
+  getValue: WorkbenchSessionStore['getValue']
+  getLatestValue: WorkbenchSessionStore['getLatestValue']
+  setValue: WorkbenchSessionStore['setValue']
+  getWindowState: WorkbenchSessionStore['getWindowState']
+  setWindowState: WorkbenchSessionStore['setWindowState']
+  queueValue: WorkbenchSessionStore['queueValue']
+  subscribeValues: WorkbenchSessionStore['subscribeValues']
   setSession: React.Dispatch<React.SetStateAction<WorkbenchSession>>
   loaded: boolean
   error: string | null
@@ -59,20 +66,27 @@ export interface WorkbenchTabs
   adoptConversation: (id: string, entityId: string, projectId: string | null) => void
 }
 
+export type WindowStateAccess = Pick<
+  WorkbenchTabs,
+  'getWindowState' | 'setWindowState' | 'subscribeValues'
+>
+
 export function useWorkbenchTabs(): WorkbenchTabs {
   const storage = useWorkbenchSession()
   const { session, setSession, getSession } = storage
   const guards = useTabGuards()
   const { protect, cancelPreview, pending, resolve, registerGuard } = guards
   const [actionError, setActionError] = useState<string | null>(null)
-  const { detach, transferring, isDetaching } = useTabDetach({
+  const detaching = useTabDetach({
     getSession,
     setSession,
     guards,
     onError: setActionError
   })
-  useWindowClose({ session, getSession, protect, isDetaching, onError: setActionError })
+  const { transferring } = detaching
+  useWindowClose({ session, getSession, protect, transferring, onError: setActionError })
   const open = (content: TabContent, permanent = false, sourceId?: string): void => {
+    const session = getSession()
     if (permanent) cancelPreview()
     const existing = session.tabs.find((tab) => contentKey(tab.content) === contentKey(content))
     const groups = workbenchGroups(session.layout)
@@ -82,20 +96,28 @@ export function useWorkbenchTabs(): WorkbenchTabs {
     const replaced =
       !permanent && !existing
         ? session.tabs.find(
-            (tab) => tab.groupId === targetGroup?.id && tab.temporary && tab.id !== sourceId
+            (tab) =>
+              tab.groupId === targetGroup?.id &&
+              tab.temporary &&
+              tab.id !== sourceId &&
+              !transferring.has(tab.id)
           )
         : undefined
     protect(
       replaced ? [replaced] : [],
       () =>
         setSession((current) =>
-          openTab(current, content, crypto.randomUUID(), { permanent, sourceId })
+          openTab(current, content, crypto.randomUUID(), {
+            permanent,
+            sourceId,
+            keep: transferring
+          })
         ),
       { preview: true }
     )
   }
   const close = (id: string, scope: TabCloseScope = 'tab'): void => {
-    const targets = closeCandidates(session, id, scope)
+    const targets = closeCandidates(session, id, scope).filter(({ id }) => !transferring.has(id))
     protect(targets, () =>
       setSession((current) =>
         closeWorkbenchTabs(
@@ -130,6 +152,7 @@ export function useWorkbenchTabs(): WorkbenchTabs {
       maximizedGroupId: current.maximizedGroupId === id ? undefined : id
     }))
   const splitInside = (id: string, direction?: 'horizontal' | 'vertical'): void => {
+    if (transferring.has(id)) return
     const tab = session.tabs.find((tab) => tab.id === id)
     const proceed = (): void =>
       setSession((current) => ({
@@ -151,7 +174,8 @@ export function useWorkbenchTabs(): WorkbenchTabs {
     else proceed()
   }
   const drop = (drag: WorkbenchDrag, destination: DropDestination): void => {
-    if (guards.isWaiting()) return
+    if (guards.isWaiting() || draggedTabIds(getSession(), drag).some((id) => transferring.has(id)))
+      return
     setSession((current) => dropWorkbenchTab(current, drag, destination))
   }
   const promote = (id: string): void =>
@@ -192,8 +216,7 @@ export function useWorkbenchTabs(): WorkbenchTabs {
     lock,
     maximize,
     splitInside,
-    detach,
-    transferring,
+    ...detaching,
     drop,
     promote,
     adoptConversation,

@@ -3,7 +3,10 @@ import type { RuntimeSandbox } from '../../../src/main/providers/AgentRuntimePro
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
 import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { z } from 'zod'
 import { ClaudeCodeProcess } from '../../../src/main/providers/claudeCode/ClaudeCodeProcess.ts'
 import { ClaudeCodeTurn } from '../../../src/main/providers/claudeCode/ClaudeCodeTurn.ts'
 import { commandActions, toolItem } from '../../../src/main/providers/claudeCode/claudeCodeItems.ts'
@@ -13,6 +16,7 @@ import {
   claudeCodeUsageReply
 } from '../../../src/main/providers/claudeCode/claudeCodeUsage.ts'
 import { mergeAllowance } from '../../../src/main/providers/allowance.ts'
+import { difficultyEstimateSchema } from '../../../src/shared/workItems/difficultyEstimate.ts'
 
 // A stand-in for `claude --print` that replays a scripted stream-json session.
 const fakeCli = `
@@ -34,8 +38,9 @@ lines.on('line', (line) => {
     write({ type: 'assistant', parent_tool_use_id: 'task', message: { id: 'sub', content: [{ type: 'text', text: 'subagent' }] } })
     if (mode === 'hang') return
     const file = mode === 'outside' ? '../outside.txt' : 'inside.txt'
-    write({ type: 'assistant', parent_tool_use_id: null, message: { id: 'm1', content: [{ type: 'tool_use', id: 't1', name: 'Write', input: { file_path: file, content: 'x' } }] } })
-    write({ type: 'control_request', request_id: 'r1', request: { subtype: 'can_use_tool', tool_name: 'Write', input: { file_path: file, content: 'x' }, tool_use_id: 't1' } })
+    const { name, input } = process.argv[3] ? JSON.parse(process.argv[3]) : { name: 'Write', input: { file_path: file, content: 'x' } }
+    write({ type: 'assistant', parent_tool_use_id: null, message: { id: 'm1', content: [{ type: 'tool_use', id: 't1', name, input }] } })
+    write({ type: 'control_request', request_id: 'r1', request: { subtype: 'can_use_tool', tool_name: name, input, tool_use_id: 't1' } })
     return
   }
   if (message.type === 'control_response') {
@@ -58,7 +63,9 @@ interface Recorded {
 
 async function runTurn(
   mode: 'allow' | 'deny' | 'outside' | 'hang',
-  sandbox: RuntimeSandbox = 'workspace-write'
+  sandbox: RuntimeSandbox = 'workspace-write',
+  tool?: { name: string; input: Record<string, string> },
+  readableFiles?: string[]
 ): Promise<Recorded[]> {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-claude-test-'))
   try {
@@ -69,12 +76,13 @@ async function runTurn(
     await new Promise<void>((resolve) => {
       turn = new ClaudeCodeTurn({
         executable: process.execPath,
-        args: [script, mode === 'deny' ? 'allow' : mode],
+        args: [script, mode === 'deny' ? 'allow' : mode, ...(tool ? [JSON.stringify(tool)] : [])],
         env: process.env,
         cwd: directory,
         threadId: 'thread',
         turnId: 'turn',
         sandbox,
+        readableFiles,
         content: [{ type: 'text', text: 'Go' }],
         structuredOutput: true,
         emit: (message) => {
@@ -85,7 +93,9 @@ async function runTurn(
           if (recorded.method === 'turn/completed') resolve()
           return true
         },
-        onSessionStarted: () => {}
+        onSessionStarted: () => {},
+        onCompaction: () => {},
+        onExit: () => {}
       })
     })
     await turn.stop()
@@ -138,6 +148,40 @@ test('Workspace-write Turns deny edits outside the working directory without ask
   const messages = await runTurn('outside')
   assert.ok(!messages.some(({ method }) => method.endsWith('/requestApproval')))
   assert.equal(completed(messages).find(({ id }) => id === 't1')?.status, 'declined')
+})
+
+test('Claude Code reads exactly the attached files without asking', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-claude-attached-'))
+  const attached = join(directory, '0-startup.log')
+  const neighbor = join(directory, '1-other.log')
+  await writeFile(attached, 'error')
+  await writeFile(neighbor, 'secret')
+  const attempt = async (
+    name: string,
+    input: Record<string, string>
+  ): Promise<{ asked: boolean; status: unknown }> => {
+    const messages = await runTurn('deny', 'read-only', { name, input }, [attached])
+    return {
+      asked: messages.some(({ method }) => method.endsWith('/requestApproval')),
+      status: completed(messages).find(({ id }) => id === 't1')?.status
+    }
+  }
+  try {
+    const [read, search, folder, other, write] = await Promise.all([
+      attempt('Read', { file_path: attached }),
+      attempt('Grep', { pattern: 'error', path: attached }),
+      attempt('Grep', { pattern: 'error', path: directory }),
+      attempt('Read', { file_path: neighbor }),
+      attempt('Write', { file_path: attached, content: 'x' })
+    ])
+    assert.deepEqual(read, { asked: false, status: 'completed' })
+    assert.deepEqual(search, { asked: false, status: 'completed' })
+    assert.deepEqual(folder, { asked: true, status: 'declined' })
+    assert.deepEqual(other, { asked: true, status: 'declined' })
+    assert.deepEqual(write, { asked: false, status: 'declined' })
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 })
 
 test('Interrupted Claude Code Turns finish as interrupted', async () => {
@@ -326,6 +370,7 @@ lines.on('line', () => {
 lines.on('close', () => process.exit(0))`
   )
   let removeCredits = true
+  const outputSchema = z.toJSONSchema(difficultyEstimateSchema)
   const runtime = new ClaudeCodeProcess({
     executable: process.execPath,
     args: [script],
@@ -345,7 +390,8 @@ lines.on('close', () => process.exit(0))`
         threadId,
         cwd: directory,
         input: [{ type: 'text' as const, text: 'Go' }],
-        sandbox
+        sandbox,
+        outputSchema
       }
       const finished = new Promise<void>((resolve) => {
         const unsubscribe = runtime.onMessage((message) => {
@@ -379,6 +425,10 @@ lines.on('close', () => process.exit(0))`
     assert.equal(option(first, '--session-id'), thread.id)
     assert.equal(option(first, '--model'), 'sonnet')
     assert.deepEqual(JSON.parse(option(first, '--settings')!).attribution, { commit: '', pr: '' })
+    // Claude Code exits at startup when the schema names a draft it cannot resolve.
+    const passedSchema = JSON.parse(option(first, '--json-schema')!)
+    assert.ok(!('$schema' in passedSchema))
+    assert.deepEqual(passedSchema.properties, outputSchema.properties)
     assert.equal(option(second, '--settings'), undefined)
     assert.equal(option(second, '--tools'), undefined)
     assert.equal(option(second, '--permission-mode'), 'default')
@@ -390,4 +440,102 @@ lines.on('close', () => process.exit(0))`
     await runtime.stop()
     await rm(directory, { recursive: true, force: true })
   }
+})
+
+test('a finished Claude Code Turn is released, but its process still stops with the runtime', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-claude-release-'))
+  const script = join(directory, 'claude.cjs')
+  // Reports its result and then keeps running, as a CLI does that waits for background work.
+  await writeFile(
+    script,
+    `process.stdin.once('data', () => {
+  require('node:fs').writeFileSync('pid', String(process.pid))
+  process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'Done' }) + '\\n')
+})
+setInterval(() => {}, 1000)`
+  )
+  const runtime = new ClaudeCodeProcess({
+    executable: process.execPath,
+    args: [script],
+    env: process.env,
+    configDirectory: directory,
+    removeAgentCredits: () => false
+  })
+  const alive = (pid: number): boolean => {
+    try {
+      return process.kill(pid, 0)
+    } catch {
+      return false
+    }
+  }
+  try {
+    const { id: threadId } = await runtime.openThread({
+      cwd: directory,
+      approvalPolicy: 'never',
+      sandbox: 'read-only'
+    })
+    const finished = new Promise<void>((resolve) => {
+      runtime.onMessage((message) => {
+        if ((message as Recorded).method === 'turn/completed') resolve()
+      })
+    })
+    await runtime.startTurn({ threadId, cwd: directory, input: [{ type: 'text', text: 'Go' }] })
+    assert.equal(runtime.busy, true)
+    await finished
+    assert.equal(runtime.busy, false)
+    assert.equal(runtime['threads'].get(threadId)?.turn, undefined)
+    const pid = Number(await readFile(join(directory, 'pid'), 'utf8'))
+    assert.equal(alive(pid), true)
+    await runtime.stop()
+    assert.equal(alive(pid), false)
+  } finally {
+    await runtime.stop()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('Claude Code forgets the longest unused Threads that it can resume', async () => {
+  const runtime = new ClaudeCodeProcess({
+    executable: process.execPath,
+    env: process.env,
+    configDirectory: tmpdir(),
+    removeAgentCredits: () => false
+  })
+  const request = { cwd: tmpdir(), approvalPolicy: 'never', sandbox: 'read-only' } as const
+  // A new Thread has no session to resume before its first Turn, so it is not forgotten.
+  const { id: unstarted } = await runtime.openThread(request)
+  const ids = Array.from({ length: 50 }, () => randomUUID())
+  for (const threadId of ids) await runtime.openThread({ ...request, threadId })
+  await runtime.openThread({ ...request, threadId: ids[0] })
+  const latest = randomUUID()
+  await runtime.openThread({ ...request, threadId: latest })
+  const threads = [...runtime['threads'].keys()]
+  assert.ok(threads.length <= 51)
+  assert.deepEqual(
+    [unstarted, ids[0], ids[1], latest].map((id) => threads.includes(id)),
+    [true, true, false, true]
+  )
+  await runtime.stop()
+})
+
+test('a Claude Code executable that cannot launch only fails its own Turn', async () => {
+  const runtime = new ClaudeCodeProcess({
+    executable: join(tmpdir(), 'missing-cubit-claude'),
+    env: process.env,
+    configDirectory: tmpdir(),
+    removeAgentCredits: () => false
+  })
+  const { id: threadId } = await runtime.openThread({
+    cwd: tmpdir(),
+    approvalPolicy: 'never',
+    sandbox: 'read-only'
+  })
+  await assert.rejects(
+    runtime.startTurn({ threadId, cwd: tmpdir(), input: [{ type: 'text', text: 'Go' }] }),
+    /stopped/
+  )
+  // An error thrown by the exit of the process would now fail this test as an uncaught one.
+  await delay(100)
+  assert.equal(runtime.busy, false)
+  await runtime.stop()
 })

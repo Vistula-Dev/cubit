@@ -10,6 +10,12 @@ export interface PreferenceField {
 }
 export const preferenceFields: PreferenceField[] = [
   {
+    key: 'agents.maxConcurrentRuns',
+    label: 'Maximum concurrent Runs',
+    description:
+      'Maximum number of Work Item Planning, Implementation, and Review Runs active at once.'
+  },
+  {
     key: 'projects.defaultRepositoryLocation',
     label: 'Default repository location',
     description: 'Parent folder for new repositories. ~ refers to your home directory.'
@@ -64,6 +70,7 @@ export const preferenceFields: PreferenceField[] = [
   },
   {
     key: 'git.removeAgentCredits',
+    section: 'github',
     label: 'Remove agent credits',
     description:
       'Remove agent co-author trailers and “generated with” footers from commit messages, pull request descriptions, and squash or merge commit messages. GitHub auto-merge and rebase merges keep GitHub’s own message.'
@@ -101,6 +108,16 @@ export const preferenceFields: PreferenceField[] = [
     label: 'Work item rich text controls',
     description:
       'Show formatting buttons in work item descriptions. Formatting and Markdown remain supported.'
+  },
+  {
+    key: 'appearance.theme',
+    label: 'Theme',
+    description: 'Choose a color scheme for all Cubit windows.',
+    options: [
+      { value: 'dark', label: 'Dark' },
+      { value: 'light', label: 'Light' },
+      { value: 'system', label: 'Match system' }
+    ]
   },
   {
     key: 'appearance.fontFamily',
@@ -157,6 +174,11 @@ export const preferenceFields: PreferenceField[] = [
     description: 'Terminal text size in pixels.'
   },
   {
+    key: 'terminal.askBeforeMultilinePaste',
+    label: 'Ask before pasting several lines',
+    description: 'Show a preview when the shell would run pasted lines immediately.'
+  },
+  {
     key: 'terminal.cursorBlink',
     label: 'Terminal cursor blinking',
     description: 'Blink the cursor in open terminals.'
@@ -171,5 +193,15 @@ export const preferenceFields: PreferenceField[] = [
     label: 'Default conversation provider',
     description:
       'New conversations use this provider’s default model and reasoning effort. Existing selections are retained.'
+  },
+  {
+    key: 'conversation.whileActive',
+    label: 'While the agent works',
+    description:
+      'Steer adds a new message to the running Turn. Queue sends it after the Turn ends.',
+    options: [
+      { value: 'steer', label: 'Steer' },
+      { value: 'queue', label: 'Queue' }
+    ]
   }
 ]

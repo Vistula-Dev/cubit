@@ -1,5 +1,37 @@
+import { useState } from 'react'
+import type { SkillFiles } from '../../../../shared/skillMethods'
 import { Stack, Text } from '@mantine/core'
 import type { SkillMethod } from '../../../../shared/skillMethods'
+
+function CaptureFiles({ digest }: { digest: string }): React.JSX.Element {
+  const [files, setFiles] = useState<SkillFiles | null>(null)
+  const [failed, setFailed] = useState(false)
+  return (
+    <details
+      onToggle={(event) => {
+        if (!event.currentTarget.open || files) return
+        setFailed(false)
+        void window.api.conversations
+          .request({ action: 'readCapture', digest })
+          .then((reply) => {
+            if (reply.ok) setFiles(reply.files)
+            else setFailed(true)
+          })
+          .catch(() => setFailed(true))
+      }}
+    >
+      <summary className="cursor-pointer">Captured files</summary>
+      {failed
+        ? 'Could not load captured files.'
+        : (files?.map((file) => (
+            <details key={file.path}>
+              <summary className="cursor-pointer break-all">{file.path}</summary>
+              <pre className="whitespace-pre-wrap break-words text-xs">{file.content}</pre>
+            </details>
+          )) ?? 'Loading…')}
+    </details>
+  )
+}
 
 export function ConversationMethod({ method }: { method?: SkillMethod }): React.JSX.Element | null {
   if (!method?.selected.length) return null
@@ -22,12 +54,7 @@ export function ConversationMethod({ method }: { method?: SkillMethod }): React.
             <Text size="xs" className="break-all !text-foreground-secondary">
               {skill.path} · content {skill.digest}
             </Text>
-            {skill.files.map((file) => (
-              <details key={file.path}>
-                <summary className="cursor-pointer break-all">{file.path}</summary>
-                <pre className="whitespace-pre-wrap break-words text-xs">{file.content}</pre>
-              </details>
-            ))}
+            <CaptureFiles key={skill.digest} digest={skill.digest} />
           </details>
         ))}
         <Text size="xs" className="!text-foreground-secondary">

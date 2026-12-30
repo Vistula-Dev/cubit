@@ -19,12 +19,13 @@ export function sidebarIdeaEntries(
   projects: Pick<Project, 'id' | 'name'>[],
   conversations: Pick<Conversation, 'id' | 'updatedAt'>[]
 ): SidebarIdeaEntry[] {
+  const projectsById = new Map(projects.map((project) => [project.id, project]))
   const activity = new Map(conversations.map(({ id, updatedAt }) => [id, updatedAt]))
   return ideas
     .filter((idea) => !idea.archived)
     .map((idea) => ({
       idea,
-      project: projects.find(({ id }) => id === idea.projectId),
+      project: projectsById.get(idea.projectId ?? ''),
       updatedAt: idea.conversationIds.reduce((latest, id) => {
         const updatedAt = activity.get(id)
         return updatedAt && updatedAt > latest ? updatedAt : latest

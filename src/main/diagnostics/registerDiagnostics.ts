@@ -1,16 +1,27 @@
+import { snapshotPublisher } from '../snapshotPublisher.ts'
 import { dialog } from 'electron'
 import { writeFile } from 'node:fs/promises'
-import { diagnosticRequestSchema, type DiagnosticReply } from '../../shared/diagnostics.ts'
+import {
+  diagnosticReplySchema,
+  diagnosticRequestSchema,
+  type DiagnosticReply
+} from '../../shared/diagnostics.ts'
 import { userMessage } from '../UserFacingError.ts'
 import type { TrustedIpc } from '../TrustedIpc.ts'
 import type { DiagnosticService } from './DiagnosticService.ts'
 
 export function registerDiagnostics(ipc: TrustedIpc, service: DiagnosticService): void {
+  service.onChanged = snapshotPublisher(
+    () => service.snapshot(),
+    diagnosticReplySchema,
+    (value) => ipc.broadcast('diagnostics:changed', value)
+  )
   ipc.handle('diagnostics:request', async (input, window): Promise<DiagnosticReply> => {
     const { data: request } = diagnosticRequestSchema.safeParse(input)
     if (!request) return { ...service.snapshot(), ok: false, error: 'Invalid diagnostic request.' }
     try {
       service.rendererResponsive()
+      if (request.action !== 'context') await service.collectUnexpectedShutdown()
       switch (request.action) {
         case 'context':
           if (window.isFocused()) service.setContext(request.workItemId)
@@ -39,7 +50,7 @@ export function registerDiagnostics(ipc: TrustedIpc, service: DiagnosticService)
           const report =
             request.action === 'export'
               ? await service.exportWorkItem(request.workItemId)
-              : service.report(request.id)
+              : await service.report(request.id)
           const result = await dialog.showSaveDialog(window, {
             title: 'Save diagnostic report',
             defaultPath: `cubit-report-${report.capturedAt.slice(0, 10)}-${report.id}.json`,

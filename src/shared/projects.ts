@@ -21,6 +21,7 @@ export const projectSchema = z
     color: z.string().min(1).max(200),
     repositoryLocation: z.string().min(1).max(4096),
     commitInstructions: z.string().max(100_000).default(''),
+    branchInstructions: z.string().max(100_000).default(''),
     checks: z.array(projectCheckSchema).max(100).default([]),
     standardsFiles: z.array(z.string().trim().min(1).max(4096)).max(1000).optional(),
     skillPreset: skillPresetSchema.optional(),
@@ -71,6 +72,7 @@ export const workItemSchema = z
     name: z.string().trim().min(1).max(200),
     description: z.string().max(100_000),
     assistanceMode: z.boolean(),
+    archivedAt: z.iso.datetime().optional(),
     ordering: z.number().int().nonnegative(),
     timeline: z.array(workItemTimelineEntrySchema).min(1),
     promotion: conversationPromotionSchema.nullable().default(null),
@@ -86,18 +88,50 @@ export const workItemSchema = z
   .strict()
 export type WorkItemData = z.infer<typeof workItemSchema>
 
-const projectFields = projectSchema.omit({
-  id: true,
-  repositoryLocation: true,
-  skillPreset: true,
-  taskSource: true,
-  githubIssuesSource: true
-})
+/** How to go on when the folder of a new repository already exists. */
+export const repositoryRecoverySchema = z.enum(['use', 'initialize'])
+export type RepositoryRecovery = z.infer<typeof repositoryRecoverySchema>
+
+/** Whether agents can start from a Project's repository: they need a commit on its branch. */
+export const repositoryStateSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('ready') }).strict(),
+  z.object({ status: z.literal('unreachable'), reason: z.string() }).strict(),
+  z
+    .object({
+      status: z.literal('noCommit'),
+      folder: z.string(),
+      branch: z.string(),
+      /** The files that are not ignored, or null when they could not be listed. */
+      files: z.array(z.string()).nullable()
+    })
+    .strict()
+])
+export type RepositoryState = z.infer<typeof repositoryStateSchema>
+export type RepositoryWithoutCommit = Extract<RepositoryState, { status: 'noCommit' }>
+
+const { commitInstructions, branchInstructions, checks } = projectSchema.shape
+const projectChangesSchema = projectSchema
+  .omit({
+    id: true,
+    repositoryLocation: true,
+    skillPreset: true,
+    taskSource: true,
+    githubIssuesSource: true
+  })
+  // An omitted field stays as it is, so it must not take its default.
+  .extend({
+    commitInstructions: commitInstructions.unwrap(),
+    branchInstructions: branchInstructions.unwrap(),
+    checks: checks.unwrap()
+  })
+  .partial()
+export type ProjectChanges = z.infer<typeof projectChangesSchema>
 const workItemFields = workItemSchema.omit({
   sourceSpecification: true,
   executionInput: true,
   id: true,
   projectId: true,
+  archivedAt: true,
   ordering: true,
   timeline: true,
   promotion: true,
@@ -110,6 +144,9 @@ const workItemFields = workItemSchema.omit({
   clickUpPublication: true,
   githubIssuePublication: true
 })
+const workItemChangesSchema = workItemFields.partial()
+export type WorkItemChanges = z.infer<typeof workItemChangesSchema>
+
 export const projectRequestSchema = z.discriminatedUnion('action', [
   projectSchema
     .omit({
@@ -118,13 +155,35 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
       standardsFiles: true,
       skillPreset: true,
       commitInstructions: true,
+      branchInstructions: true,
       taskSource: true,
       githubIssuesSource: true
     })
-    .extend({ action: z.literal('create'), newRepositoryName: repositoryNameSchema.optional() })
+    .extend({
+      action: z.literal('create'),
+      newRepositoryName: repositoryNameSchema.optional(),
+      recovery: repositoryRecoverySchema.optional()
+    })
     .strict(),
-  projectFields.extend({ action: z.literal('edit'), projectId: z.uuid() }).strict(),
+  projectChangesSchema
+    .extend({
+      action: z.literal('edit'),
+      projectId: z.uuid(),
+      /** The saved value from which the draft of each changed field started. */
+      base: projectChangesSchema
+    })
+    .strict(),
   z.object({ action: z.literal('delete'), projectId: z.uuid() }).strict(),
+  z.object({ action: z.literal('repositoryState'), projectId: z.uuid() }).strict(),
+  z
+    .object({
+      action: z.literal('makeFirstCommit'),
+      projectId: z.uuid(),
+      message: z.string().trim().min(1).max(10_000),
+      /** The listed files to include. Without any the commit is empty. */
+      files: z.array(z.string())
+    })
+    .strict(),
   z
     .object({
       action: z.literal('createWorkItem'),
@@ -133,9 +192,21 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
     })
     .extend(workItemFields.shape)
     .strict(),
+  workItemChangesSchema
+    .extend({
+      action: z.literal('editWorkItem'),
+      workItemId: z.uuid(),
+      /** The saved value from which the draft of each changed field started. */
+      base: workItemChangesSchema
+    })
+    .strict(),
+  z.object({ action: z.literal('archiveWorkItem'), workItemId: z.uuid() }).strict(),
   z
-    .object({ action: z.literal('editWorkItem'), workItemId: z.uuid() })
-    .extend(workItemFields.shape)
+    .object({
+      action: z.literal('restoreWorkItem'),
+      workItemId: z.uuid(),
+      undo: z.boolean().optional()
+    })
     .strict(),
   z.object({ action: z.literal('deleteWorkItem'), workItemId: z.uuid() }).strict(),
   z
@@ -154,9 +225,20 @@ export type CreateWorkItemRequest = Extract<ProjectRequest, { action: 'createWor
 export type ProjectRequest = z.infer<typeof projectRequestSchema>
 
 const projectReplies = {
-  success: { projects: z.array(projectSchema), workItems: z.array(workItemSchema) },
-  failure: {},
-  actions: { create: { project: projectSchema }, edit: { project: projectSchema } }
+  success: {},
+  failure: {
+    recovery: repositoryRecoverySchema.optional(),
+    /** `conflict` names the edited fields that were saved with other values in the meantime. */
+    conflict: z.array(z.string()).optional()
+  },
+  actions: {
+    state: { projects: z.array(projectSchema), workItems: z.array(workItemSchema) },
+    create: { project: projectSchema },
+    edit: { project: projectSchema },
+    repositoryState: { repository: repositoryStateSchema },
+    /** `created` is false when the repository already had a commit. */
+    makeFirstCommit: { created: z.boolean() }
+  }
 } satisfies ReplyContract
 export type ProjectReply<Action extends ProjectRequest['action'] = ProjectRequest['action']> =
   ActionReply<typeof projectReplies, Action>

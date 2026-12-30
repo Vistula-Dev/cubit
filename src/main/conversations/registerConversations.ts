@@ -1,28 +1,46 @@
+import type { WorkItemData } from '../../shared/projects.ts'
 import type { AppServices } from '../AppServices.ts'
-import {
-  conversationEventSchema,
-  conversationSkillsEventSchema,
-  conversationStreamEventSchema
-} from '../../shared/conversations.ts'
+import type { ConnectRuntime } from '../providers/RuntimeConnection.ts'
+import { ConversationSubscriptions } from './ConversationSubscriptions.ts'
 import { estimateDifficulty } from './difficultyEstimate.ts'
+import { runRestrictedPrompt } from './runRestrictedPrompt.ts'
 import { ConversationService } from './ConversationService.ts'
 
-export async function registerConversations({
-  ipc,
-  persistence,
-  projects,
-  providers,
-  settings,
-  runs
-}: Omit<AppServices, 'directory'>): Promise<ConversationService> {
+export async function registerConversations(
+  {
+    ipc,
+    persistence,
+    projects,
+    providers,
+    settings,
+    runs,
+    activeWork
+  }: Omit<AppServices, 'directory'>,
+  onChanged?: () => void,
+  hasPullRequestConflict?: (item: WorkItemData) => Promise<boolean>
+): Promise<ConversationService> {
+  const subscriptions = new ConversationSubscriptions(ipc)
+  const connect: ConnectRuntime = (target, signal) => providers.connectConversation(target, signal)
   const conversations = new ConversationService({
     persistence,
     executionDirectory: (projectId) => projects.executionDirectory(projectId),
     workItemDirectory: (workItemId) => projects.workspaces.directory(workItemId),
-    prepareWorkItemDirectory: (workItemId) => projects.workspaces.prepare(workItemId),
+    locateWorkItemDirectory: (workItemId) => projects.workspaces.locate(workItemId),
+    prepareWorkItemDirectory: (workItemId, target) =>
+      projects.workspaces.prepare(
+        workItemId,
+        target &&
+          ((request) =>
+            runRestrictedPrompt({
+              ...request,
+              target,
+              connect,
+              subject: 'Branch name generation'
+            }))
+      ),
     prepareWorkItemForExecution: (workItemId) =>
       projects.workspaces.prepareForExecution(workItemId),
-    connect: (target, signal) => providers.connectConversation(target, signal),
+    connect,
     targets: () => providers.conversationTargets(),
     defaultTarget: () => providers.defaultConversationTarget(),
     preferredTarget: (key) => settings.snapshot().settings[key],
@@ -35,13 +53,19 @@ export async function registerConversations({
       ),
     claimRun: (runId) => runs.claim(runId),
     releaseRun: (runId) => runs.release(runId),
-    emit: (event) => ipc.broadcast('conversations:event', conversationEventSchema.parse(event)),
-    emitStream: (event) =>
-      ipc.broadcast('conversations:stream', conversationStreamEventSchema.parse(event)),
-    emitSkills: (event) =>
-      ipc.broadcast('conversations:skills', conversationSkillsEventSchema.parse(event))
+    describeRun: (runId, read) => runs.describe(runId, read),
+    activeWorkChanged: () => activeWork.changed(),
+    emit: (event) => {
+      subscriptions.emit(event)
+      onChanged?.()
+    },
+    emitStream: (event) => subscriptions.stream(event),
+    emitSkills: (event) => ipc.broadcast('conversations:skills', event),
+    emitPublicationChanged: () => ipc.broadcast('integrations:github-changed'),
+    hasPullRequestConflict
   })
   await conversations.load()
+  activeWork.addSource(() => conversations.activeWork())
   ipc.handle('conversations:request', (input) => conversations.request(input))
   return conversations
 }

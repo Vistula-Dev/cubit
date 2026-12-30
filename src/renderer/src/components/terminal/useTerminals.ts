@@ -1,3 +1,4 @@
+import { useMantineColorScheme } from '@mantine/core'
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import {
   addPane,
@@ -9,14 +10,17 @@ import {
   type TerminalLayout
 } from '../../models/terminalLayout'
 import { terminalOptions } from '../../models/terminalOptions'
-import type { TerminalScope } from '../../../../shared/terminal'
+import type { TerminateSessionQuestionProps } from './TerminateSessionQuestion'
+import type { TerminalSessionInfo, TerminalScope } from '../../../../shared/terminal'
 import { TerminalInstance } from './TerminalInstance'
+import type { WindowStateAccess } from '../workbench/useWorkbenchTabs'
 import { useSettings } from '../workbench/useSettings'
 import { useTerminalShells, type TerminalShells } from './useTerminalShells'
 
 export type TerminalGroup = PaneGroup<TerminalInstance>
 
 export interface Terminals extends TerminalShells {
+  question?: TerminateSessionQuestionProps
   groups: TerminalGroup[]
   projectGroups: TerminalGroup[]
   group?: TerminalGroup
@@ -32,9 +36,22 @@ export interface Terminals extends TerminalShells {
 export function useTerminals(
   scope: TerminalScope | undefined,
   open: boolean,
-  onClose: () => void
+  onClose: () => void,
+  { getWindowState, setWindowState }: WindowStateAccess
 ): Terminals {
   const shells = useTerminalShells()
+  const sessions = useRef<TerminalSessionInfo[]>([])
+  useEffect(
+    () =>
+      window.api.terminal.onSessions((list) => {
+        sessions.current = list
+      }),
+    []
+  )
+  const [terminating, setTerminating] = useState<{
+    instance: TerminalInstance
+    session: TerminateSessionQuestionProps['session']
+  }>()
   const [layout, setLayout] = useState<TerminalLayout<TerminalInstance>>({
     groups: [],
     selected: {}
@@ -51,7 +68,24 @@ export function useTerminals(
   const {
     reply: { settings }
   } = useSettings()
-  const options = useMemo(() => terminalOptions(settings), [settings])
+  const fontFamily = settings['terminal.fontFamily']
+  const fontSize = settings['terminal.fontSize']
+  const cursorBlink = settings['terminal.cursorBlink']
+  const scrollback = settings['terminal.scrollback']
+  const { colorScheme } = useMantineColorScheme()
+  const options = useMemo(
+    () =>
+      terminalOptions(
+        {
+          'terminal.fontFamily': fontFamily,
+          'terminal.fontSize': fontSize,
+          'terminal.cursorBlink': cursorBlink,
+          'terminal.scrollback': scrollback
+        },
+        colorScheme
+      ),
+    [colorScheme, fontFamily, fontSize, cursorBlink, scrollback]
+  )
   const projectGroups = layout.groups.filter(
     (group) => group.panes[0]?.scope.projectId === scope?.projectId
   )
@@ -79,27 +113,36 @@ export function useTerminals(
 
   const close = useCallback(
     (instance: TerminalInstance, hideEmpty = true): void => {
+      setTerminating((current) => (current?.instance === instance ? undefined : current))
       instance.dispose()
       instances.current.delete(instance)
+      const { projectId } = instance.scope
       if (
         hideEmpty &&
-        currentProject.current === instance.scope.projectId &&
-        ![...instances.current].some((other) => other.scope.projectId === instance.scope.projectId)
-      )
-        onClose()
+        ![...instances.current].some((other) => other.scope.projectId === projectId)
+      ) {
+        setWindowState((current) => {
+          const selectedShells = { ...current.selectedShells }
+          delete selectedShells[projectId]
+          return { ...current, selectedShells }
+        })
+        if (currentProject.current === projectId) onClose()
+      }
       setLayout((current) => removePane(current, instance.id))
     },
-    [onClose]
+    [onClose, setWindowState]
   )
 
   const create = async (
     split = false,
-    profileId = shells.shellId,
+    profileId?: string | null,
     target?: TerminalInstance
   ): Promise<void> => {
     const targetGroup = target ? layout.groups.find((item) => item.panes.includes(target)) : group
     const targetScope = target?.scope ?? scope
-    const shell = shells.shells.find(({ id }) => id === profileId)
+    const shell = shells.shells.find(
+      ({ id }) => id === (profileId === undefined ? shells.shellId : profileId)
+    )
     if (!targetScope || !shell || pending.current) return
     pending.current = true
     setBusy(true)
@@ -124,12 +167,26 @@ export function useTerminals(
   const previousContext = useRef<string | undefined>(undefined)
   const context = open && scope ? `${scope.projectId}:${scope.workItemId ?? ''}` : undefined
   const missing = !!context && !projectGroups.length && !!shells.shells.length && !busy
-  const createFirst = useEffectEvent(() => void create())
+  const createFirst = useEffectEvent(() => {
+    // After a restart, the first terminal of a Project uses the shell that was selected there.
+    const saved = scope && getWindowState().selectedShells[scope.projectId]
+    void create(false, shells.shells.find(({ id }) => id === saved)?.id)
+  })
   useEffect(() => {
     const changed = previousContext.current !== context
     previousContext.current = context
     if (missing && (!error || changed)) createFirst()
   }, [context, missing, error])
+
+  const activeProjectId = active?.scope.projectId
+  const activeShellId = active?.shell.id
+  useEffect(() => {
+    if (!activeProjectId || !activeShellId) return
+    setWindowState((current) => ({
+      ...current,
+      selectedShells: { ...current.selectedShells, [activeProjectId]: activeShellId }
+    }))
+  }, [activeProjectId, activeShellId, setWindowState])
 
   const select = (id: string): void => {
     if (scope) setLayout((current) => selectGroup(current, scope.projectId, id))
@@ -147,8 +204,17 @@ export function useTerminals(
       if (next) select(next.id)
     }
   }
+  const info = (instance: TerminalInstance): TerminalSessionInfo | undefined =>
+    sessions.current.find((session) => session.sessionId === instance.sessionId)
   return {
     ...shells,
+    question: terminating
+      ? {
+          session: terminating.session,
+          onConfirm: () => close(terminating.instance),
+          onCancel: () => setTerminating(undefined)
+        }
+      : undefined,
     error: error ?? shells.error,
     groups: layout.groups,
     projectGroups,
@@ -156,7 +222,15 @@ export function useTerminals(
     active,
     busy,
     create,
-    close,
+    close(instance) {
+      const session = info(instance)
+      if (session?.state === 'idle') close(instance)
+      else
+        setTerminating({
+          instance,
+          session: session ?? { state: 'unknown', shell: instance.shell, title: '' }
+        })
+    },
     select,
     focus,
     cycle

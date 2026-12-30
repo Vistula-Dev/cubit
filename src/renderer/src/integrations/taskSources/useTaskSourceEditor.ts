@@ -1,9 +1,13 @@
+import { taskDraftChanges, type TaskDraftChange } from './taskDraftChanges'
+import { useUndo } from '../../components/undo/useUndo'
 import { z } from 'zod'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useTabGuard, useTabValue } from '../../components/workbench/tabContext'
+import { useTabGuard, useTabDraft } from '../../components/workbench/tabContext'
 import { convertHtmlToMarkdown } from '../../utils/convertHtmlToMarkdown'
 import type { WorkItemContentEditor } from '../../components/workItems/WorkItemContentFields'
 import {
+  type TaskEditOptions,
+  type TaskUploadField,
   taskEditSchema,
   taskPriorityNumber
 } from '../../../../shared/integrations/taskSources/metadata'
@@ -22,8 +26,12 @@ import type { TaskSourceControls } from './useTaskSourceControls'
 export interface TaskSourceEditor extends WorkItemContentEditor {
   metadata: TaskMetadata
   updateMetadata: (patch: Partial<TaskMetadata>) => void
+  changes: TaskDraftChange[]
+  lastField: React.RefObject<string>
   dirty: boolean
-  changed: boolean
+  remoteChanges: RemoteChange[]
+  uploaded: TaskUploadField[]
+  retry: boolean
   uploading: boolean
   error: string | null
   upload: () => Promise<string | null>
@@ -50,7 +58,7 @@ function remoteDraft(item: TaskItem): TaskEditorDraft {
 
 function pendingDraft(item: TaskItem, current: TaskEditorDraft): TaskEditorDraft {
   const command = item.task.pendingEdit?.command
-  if (!command) return current
+  if (!command || item.task.pendingEdit?.mappingEvent) return current
   const initialMetadata = {
     status: command.baseline.status,
     labels: command.baseline.labels ?? current.metadata.labels,
@@ -78,14 +86,30 @@ function pendingDraft(item: TaskItem, current: TaskEditorDraft): TaskEditorDraft
   }
 }
 
+type Field = TaskUploadField['field']
+export interface RemoteChange {
+  field: Field
+  conflict: boolean
+}
+function differences(value: TaskEditorDraft, base: TaskEditorDraft): Set<Field> {
+  const fields = new Set(Object.keys(changedMetadata(value.metadata, base.metadata)) as Field[])
+  if (value.content.name !== base.content.name) fields.add('name')
+  if (value.content.description !== base.content.description) fields.add('description')
+  return fields
+}
+
 export function useTaskSourceEditor(
   item: TaskItem,
   run: TaskSourceControls['run'],
-  statusLocked: boolean
+  statusLocked: boolean,
+  members: TaskEditOptions['members']
 ): TaskSourceEditor {
+  const perform = useUndo()
+  const [uploaded, setUploaded] = useState<TaskUploadField[]>([])
+  const waiting = item.task.pendingEdit?.mappingEvent ? undefined : item.task.pendingEdit
   const current = useMemo(() => remoteDraft(item), [item])
   const fallback = useMemo(() => pendingDraft(item, current), [item, current])
-  const [stored, setStored] = useTabValue(
+  const [stored, setStored] = useTabDraft(
     `tracker-content:${item.task.vendor}:${item.task.accountId}:${item.task.listId}:${item.task.id}`,
     editorDraftSchema,
     fallback
@@ -97,36 +121,82 @@ export function useTaskSourceEditor(
         metadata: { ...stored.metadata, status: current.metadata.status }
       }
     : stored
+  const baselineContent = useMemo(() => taskEditorContent(stored.baseline), [stored.baseline])
   const dirty =
-    (!sameTaskContent(normalized.content, taskEditorContent(normalized.baseline)) ||
+    Boolean(waiting) ||
+    ((!sameTaskContent(normalized.content, baselineContent) ||
       !sameMetadata(normalized.metadata, normalized.initialMetadata)) &&
-    (!sameTaskContent(normalized.content, current.content) ||
-      !sameMetadata(normalized.metadata, current.metadata))
+      (!sameTaskContent(normalized.content, current.content) ||
+        !sameMetadata(normalized.metadata, current.metadata)))
   const draft = dirty ? normalized : current
+  const changes = dirty
+    ? taskDraftChanges(
+        {
+          baseline: { ...draft.baseline, description: baselineContent.description },
+          ...draft.content,
+          ...changedMetadata(draft.metadata, draft.initialMetadata)
+        },
+        members
+      )
+    : []
+  const lastField = useRef('name')
+  const isDirty = useRef(dirty)
   const latest = useRef(draft)
   useLayoutEffect(() => {
     latest.current = draft
-  }, [draft])
+    isDirty.current = dirty
+  }, [draft, dirty])
   const [error, setError] = useState<string | null>(null)
   const [uploading, setUploading] = useState(false)
   const pending = useRef<Promise<string | null> | null>(null)
-  const changed =
-    !sameTaskContent(current.baseline, draft.baseline) ||
-    !sameMetadata(current.metadata, draft.initialMetadata)
-  const update = (next: TaskEditorDraft): void => {
+  const base = {
+    ...draft,
+    content: dirty ? baselineContent : current.content,
+    metadata: draft.initialMetadata
+  }
+  const local = differences(draft, base)
+  const remaining = differences(draft, current)
+  const remoteChanges = [...differences(current, base)]
+    .filter((field) => remaining.has(field))
+    .map((field) => ({ field, conflict: local.has(field) }))
+  const update = (next: TaskEditorDraft, field?: string): void => {
+    if (field) {
+      lastField.current = field
+      setUploaded([])
+    }
     latest.current = next
     setStored(next)
   }
-  const discard = (): void => {
+  const discard = async (): Promise<string | null> => {
+    if (waiting) {
+      const reply = await run({ action: 'discardEdit', workItemId: item.id })
+      if (!reply.ok) return reply.error
+    }
     update(current)
+    setUploaded([])
     setError(null)
+    return null
+  }
+  const discardWithUndo = (): void => {
+    const removed = latest.current
+    void perform({
+      message: 'Draft discarded',
+      seconds: 30,
+      run: discard,
+      undo: async () => {
+        if (isDirty.current) return 'Another draft is open.'
+        update(removed)
+        return null
+      }
+    })
   }
   const upload = (): Promise<string | null> => {
     if (pending.current) return pending.current
     const submitted = latest.current
+    setUploaded([])
     setUploading(true)
     const submit = async (): Promise<string | null> => {
-      try {
+      return await (async () => {
         if (!submitted.content.name.trim()) return 'Work item name is required'
         const { baseline, metadata, initialMetadata } = submitted
         const initialContent = taskEditorContent(baseline)
@@ -152,6 +222,7 @@ export function useTaskSourceEditor(
         if (!reply.ok) return reply.error
         const saved = reply.items.find(({ id }) => id === item.id)
         if (!saved) return 'Uploaded task was not returned. Refresh before retrying.'
+        setUploaded(reply.fields)
         const next = remoteDraft(saved)
         const unchanged =
           sameTaskContent(latest.current.content, submitted.content) &&
@@ -162,9 +233,9 @@ export function useTaskSourceEditor(
             : { ...next, content: latest.current.content, metadata: latest.current.metadata }
         )
         return null
-      } catch {
+      })().catch(() => {
         return 'Changes could not be uploaded.'
-      }
+      })
     }
     const result = submit().then((failure) => {
       pending.current = null
@@ -175,20 +246,42 @@ export function useTaskSourceEditor(
     pending.current = result
     return result
   }
-  useTabGuard('task-content', { dirty, saveLabel: 'Upload', save: upload, discard })
+  useTabGuard('task-content', {
+    dirty,
+    saveLabel: 'Upload',
+    changeLabels: changes.map((change) => change.label),
+    save: upload,
+    discard
+  })
   return {
     ...draft.content,
     metadata: draft.metadata,
-    setName: (name) => update({ ...latest.current, content: { ...latest.current.content, name } }),
+    setName: (name) =>
+      update({ ...latest.current, content: { ...latest.current.content, name } }, 'name'),
     setDescription: (description) =>
-      update({ ...latest.current, content: { ...latest.current.content, description } }),
+      update(
+        { ...latest.current, content: { ...latest.current.content, description } },
+        'description'
+      ),
     updateMetadata: (patch) =>
-      update({ ...latest.current, metadata: { ...latest.current.metadata, ...patch } }),
+      update(
+        { ...latest.current, metadata: { ...latest.current.metadata, ...patch } },
+        Object.keys(patch)[0]
+      ),
+    changes,
+    lastField,
     dirty,
-    changed,
+    remoteChanges,
+    uploaded,
     uploading,
-    error,
+    retry: Boolean(waiting || error),
+    error:
+      waiting?.state === 'conflict' &&
+      !remoteChanges.some((change) => change.conflict) &&
+      waiting.error?.startsWith('This task changed in ')
+        ? null
+        : (error ?? waiting?.error ?? null),
     upload,
-    discard
+    discard: discardWithUndo
   }
 }

@@ -6,7 +6,7 @@ import { WorkItemStatusPicker } from './WorkItemStatusPicker'
 import { Button, Modal, Select, Stack } from '@mantine/core'
 import { CaretDownIcon, XIcon } from '@phosphor-icons/react'
 import { WorkItemFormFields } from './WorkItemFormFields'
-import { useTabActive, useTabGuard, useTabValue } from '../workbench/tabContext'
+import { useTabActive, useTabGuard, useTabDraft } from '../workbench/tabContext'
 import { useState, type SubmitEvent } from 'react'
 
 const savedStatusSchema = z.enum(workItemLifecycleStates)
@@ -80,19 +80,19 @@ function useWorkItemCreator({
   projectId,
   projects
 }: CreateWorkItemModalProps): WorkItemCreator {
-  const [assistanceMode, setAssistanceMode] = useTabValue(
+  const [assistanceMode, setAssistanceMode] = useTabDraft(
     'new-work-item-assistance',
     savedFlag,
     false
   )
-  const [description, setDescription] = useTabValue('new-work-item-description', savedText, '')
-  const [name, setName] = useTabValue('new-work-item-name', savedText, '')
-  const [selectedProjectId, setSelectedProjectId] = useTabValue(
+  const [description, setDescription] = useTabDraft('new-work-item-description', savedText, '')
+  const [name, setName] = useTabDraft('new-work-item-name', savedText, '')
+  const [selectedProjectId, setSelectedProjectId] = useTabDraft(
     'new-work-item-project',
     savedText,
     projectId
   )
-  const [status, setStatus] = useTabValue('new-work-item-status', savedStatusSchema, 'draft')
+  const [status, setStatus] = useTabDraft('new-work-item-status', savedStatusSchema, 'draft')
   const [nameError, setNameError] = useState<string>()
 
   const close = (): void => {

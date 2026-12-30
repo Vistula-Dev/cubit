@@ -1,3 +1,4 @@
+import { SkillCaptures } from '../../../src/main/persistence/SkillCaptures.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, symlink, writeFile, rm } from 'node:fs/promises'
@@ -37,7 +38,7 @@ test('delegation requires runtime evidence, and example links are not dependenci
       scope: 'repo',
       path
     }
-    const methods = new SkillMethods()
+    const methods = new SkillMethods(new SkillCaptures(root))
     assert.match((await methods.inspect(skill, [skill])).errors.join(), /delegation/)
     assert.deepEqual(await methods.inspect(skill, [skill], ['delegation']), {
       slots: ['review'],
@@ -65,13 +66,20 @@ test('a skill reached through a linked directory is captured from its real packa
       scope: 'user',
       path
     }
-    const methods = new SkillMethods()
+    const methods = new SkillMethods(new SkillCaptures(root))
     const pinned = await methods.pin([skill], [skill], null, null)
     assert.deepEqual(
-      pinned.selected[0].files.map((file) => file.path),
+      (await methods.captures.read(pinned.selected[0].digest)).map((file) => file.path),
       [join(root, 'package', 'SKILL.md'), join(root, 'package', 'contract.md')]
     )
     await methods.validate(pinned, [skill])
+    // Saving the same skill again repairs a damaged capture.
+    const { digest } = pinned.selected[0]
+    const files = await methods.captures.read(digest)
+    await writeFile(join(root, 'persistence', 'skill-captures', `${digest}.json`), '[')
+    await assert.rejects(methods.captures.read(digest))
+    assert.equal(await methods.captures.save(files), digest)
+    assert.deepEqual(await methods.captures.read(digest), files)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -95,9 +103,9 @@ test('Superpowers captures sibling support within its validated bounded package'
       description: '',
       path
     }
-    const methods = new SkillMethods()
+    const methods = new SkillMethods(new SkillCaptures(root))
     const pinned = await methods.pin([skill], [skill], 'review', 1, ['delegation'])
-    assert.equal(pinned.selected[0].files.length, 3)
+    assert.equal((await methods.captures.read(pinned.selected[0].digest)).length, 3)
     await writeFile(
       manifest,
       JSON.stringify({ name: 'superpowers', skills: './skills/', version: 'changed' })
@@ -131,9 +139,9 @@ test('Superpowers brainstorming pins its required reviewer and visual instructio
       description: '',
       path
     }
-    const methods = new SkillMethods()
+    const methods = new SkillMethods(new SkillCaptures(root))
     const pinned = await methods.pin([skill], [skill], 'discovery', 1, ['delegation'])
-    assert.equal(pinned.selected[0].files.length, 3)
+    assert.equal((await methods.captures.read(pinned.selected[0].digest)).length, 3)
     await writeFile(join(root, 'builder-check-prompt.md'), '# Changed instructions')
     await assert.rejects(methods.validate(pinned, [skill], ['delegation']), /changed/)
   } finally {

@@ -10,7 +10,8 @@ import type {
   StartedTurn,
   StartTurnRequest
 } from '../AgentRuntimeProcess.ts'
-import type { ProviderInspection } from '../HostedProvider.ts'
+import type { ProviderInspection } from '../Provider.ts'
+import { idleThreads } from '../idleThreads.ts'
 import { RuntimeAdapter } from '../RuntimeAdapter.ts'
 import type {
   EmittedRuntimeMessage,
@@ -18,10 +19,18 @@ import type {
   RuntimeSkill,
   TurnNotification
 } from '../runtimeMessages.ts'
+import type { RuntimeSupport, ThreadContext, ThreadContextRequest } from '../threadContext.ts'
 import { AcpClient, type AcpIncomingMessage } from '../acp/AcpClient.ts'
+import { AcpContextScope } from '../acp/AcpContextScope.ts'
+import { acpSelectedModel, acpThreadContext } from '../acp/acpContext.ts'
 import { acpPermissionOutcome } from '../acp/acpPermissionOutcome.ts'
+import { areAllowedFiles } from '../../repository/isInsideWorkspace.ts'
 import { buildAcpPrompt, extractJsonText } from '../acp/acpPrompt.ts'
 import { AcpRequestError } from '../acp/AcpRequestError.ts'
+import {
+  antigravityAutomaticCompaction,
+  resolveAntigravityAutoCompactThreshold
+} from './antigravityContext.ts'
 import {
   acpToolItem,
   extractCommandActions,
@@ -60,6 +69,7 @@ const promptTimeoutMs = 30 * 60 * 1000
 interface ActiveTurn {
   id: string
   sandbox: RuntimeSandbox
+  readableFiles: readonly string[]
   structuredOutput: boolean
   interruptRequested: boolean
   messageItemId: string
@@ -123,6 +133,7 @@ function isSignInRequiredError(error: unknown): boolean {
 export class AntigravityProcess extends RuntimeAdapter {
   private readonly options: AntigravityProcessOptions
   private readonly threads = new Map<string, AntigravityThread>()
+  private readonly contextScope = new AcpContextScope(this.contexts)
   private readonly permissions = new Map<string, PendingPermission>()
   private client?: AcpClient
   private initializeResult?: AcpInitializeResponse
@@ -187,7 +198,10 @@ export class AntigravityProcess extends RuntimeAdapter {
       onExit: () => {
         if (this.client !== client) return
         this.authenticated = false
+        this.initializeResult = undefined
         this.failActiveTurns('Antigravity exited before completing the Turn.')
+        this.threads.clear()
+        this.contextScope.clear()
         this.options.onExit?.()
       }
     })
@@ -264,6 +278,7 @@ export class AntigravityProcess extends RuntimeAdapter {
     this.authenticated = false
     await client?.stop()
     this.threads.clear()
+    this.contextScope.clear()
     this.permissions.clear()
   }
 
@@ -276,10 +291,12 @@ export class AntigravityProcess extends RuntimeAdapter {
 
   /** Closes a session without waiting, because nothing depends on the answer. */
   private closeSession(sessionId: string): void {
+    this.contexts.close(sessionId)
     this.client?.request('session/close', { sessionId }, z.unknown(), 5_000).catch(() => undefined)
   }
 
   async openThread(params: OpenThreadRequest, signal?: AbortSignal): Promise<OpenedThread> {
+    await this.compactionEnd(params.threadId, signal)
     this.assertUsable(signal)
     const { threadId: resumeId } = params
     const client = await this.ensureConnected(signal)
@@ -297,47 +314,94 @@ export class AntigravityProcess extends RuntimeAdapter {
     }
     let sessionId: string
     let configOptions: AcpConfigOption[]
+    let sessionModel: string | undefined
     if (resumeId) {
-      let resumed: z.infer<typeof acpSessionResumeSchema>
+      let committed = false
+      this.contextScope.beginResume(resumeId)
       try {
-        resumed = await client.request(
-          'session/resume',
-          { sessionId: resumeId, ...payload },
-          acpSessionResumeSchema,
-          45_000,
-          signal
-        )
-      } catch {
-        resumed = await client.request(
-          'session/load',
-          { sessionId: resumeId, ...payload },
-          acpSessionResumeSchema,
-          45_000,
-          signal
-        )
+        let resumed: z.infer<typeof acpSessionResumeSchema>
+        try {
+          resumed = await client.request(
+            'session/resume',
+            { sessionId: resumeId, ...payload },
+            acpSessionResumeSchema,
+            45_000,
+            signal
+          )
+        } catch {
+          resumed = await client.request(
+            'session/load',
+            { sessionId: resumeId, ...payload },
+            acpSessionResumeSchema,
+            45_000,
+            signal
+          )
+        }
+        sessionId = resumed.sessionId ?? resumeId
+        configOptions = resumed.configOptions ?? []
+        sessionModel =
+          acpSelectedModel(configOptions) ?? resumed.models?.currentModelId ?? params.model
+        this.contextScope.commitResume(resumeId, sessionId, sessionModel)
+        committed = true
+      } finally {
+        this.contextScope.endResume(resumeId, committed)
       }
-      sessionId = resumed.sessionId ?? resumeId
-      configOptions = resumed.configOptions ?? []
     } else {
-      const setup = await client.request(
-        'session/new',
-        payload,
-        acpSessionSetupSchema,
-        45_000,
-        signal
-      )
-      sessionId = setup.sessionId
-      configOptions = setup.configOptions ?? []
+      this.contextScope.beginNew()
+      try {
+        const setup = await client.request(
+          'session/new',
+          payload,
+          acpSessionSetupSchema,
+          45_000,
+          signal
+        )
+        sessionId = setup.sessionId
+        configOptions = setup.configOptions ?? []
+        sessionModel =
+          acpSelectedModel(configOptions) ?? setup.models?.currentModelId ?? params.model
+        this.contextScope.commitNew(sessionId, sessionModel)
+      } finally {
+        this.contextScope.endNew()
+      }
     }
+    // Deleted first, so that the order of the Threads is the order in which they were last used.
+    this.threads.delete(sessionId)
     this.threads.set(sessionId, {
       id: sessionId,
       cwd: params.cwd,
       sandbox: params.sandbox,
-      model: params.model,
+      model: params.model ?? sessionModel,
       configOptions,
       pendingInstructions: meta ? undefined : params.developerInstructions
     })
+    for (const idle of idleThreads(
+      this.threads,
+      ({ turn, pendingInstructions }) => !turn && !pendingInstructions
+    )) {
+      this.threads.delete(idle)
+      this.closeSession(idle)
+    }
     return { id: sessionId, cwd: params.cwd }
+  }
+
+  async readContext(request: ThreadContextRequest): Promise<ThreadContext> {
+    this.assertUsable()
+    const { maximum } = this.contexts.read(request.threadId, request.model)
+    const automatic = antigravityAutomaticCompaction(this.initializeResult)
+    return acpThreadContext(this.contexts, request, {
+      automatic,
+      manual: this.manualCompaction(request.threadId),
+      threshold: resolveAntigravityAutoCompactThreshold(this.options.env, maximum, automatic)
+    })
+  }
+
+  protected manualCompaction(threadId: string): RuntimeSupport {
+    return this.contexts.compactionCommand(threadId)
+  }
+
+  protected override hasPendingInstructions(threadId: string): boolean {
+    return !!this.threads.get(threadId)?.pendingInstructions
   }
 
   async startTurn(params: StartTurnRequest, signal?: AbortSignal): Promise<StartedTurn> {
@@ -352,6 +416,7 @@ export class AntigravityProcess extends RuntimeAdapter {
     const turn: ActiveTurn = {
       id: turnId,
       sandbox: params.sandbox ?? thread.sandbox,
+      readableFiles: params.readableFiles ?? [],
       structuredOutput: Boolean(params.outputSchema),
       interruptRequested: false,
       messageItemId: `${turnId}:message`,
@@ -363,6 +428,7 @@ export class AntigravityProcess extends RuntimeAdapter {
       declinedTools: new Set()
     }
     thread.turn = turn
+    this.onBusyChanged?.()
     void this.runTurn(client, thread, turn, params)
     return { id: turnId, status: 'inProgress' }
   }
@@ -374,7 +440,10 @@ export class AntigravityProcess extends RuntimeAdapter {
     params: StartTurnRequest
   ): Promise<void> {
     try {
-      await this.applyTurnConfig(client, thread, params.model ?? thread.model, params.effort)
+      const targetModel = params.model ?? thread.model
+      await this.applyTurnConfig(client, thread, targetModel, params.effort)
+      thread.model = acpSelectedModel(thread.configOptions) ?? targetModel
+      this.contexts.selectModel(thread.id, thread.model)
       if (thread.turn !== turn) return
       if (turn.interruptRequested) {
         this.finalizeTurn(thread, turn, 'interrupted')
@@ -389,6 +458,9 @@ export class AntigravityProcess extends RuntimeAdapter {
         promptTimeoutMs
       )
       if (thread.turn !== turn) return
+      if (response.stopReason === 'refusal') {
+        throw new UserFacingError('The model refused this request.')
+      }
       this.finalizeTurn(
         thread,
         turn,
@@ -445,6 +517,7 @@ export class AntigravityProcess extends RuntimeAdapter {
     errorMessage?: string
   ): void {
     thread.turn = undefined
+    this.onBusyChanged?.()
     this.clearSessionPermissions(thread.id)
     if (turn.thoughtText) {
       this.notify(thread.id, turn.id, {
@@ -508,9 +581,15 @@ export class AntigravityProcess extends RuntimeAdapter {
     if (!parsed.success) return
     const { sessionId, update } = parsed.data
     const thread = this.threads.get(sessionId)
+    this.contextScope.trackUpdate(sessionId, update, Boolean(thread))
     if (!thread) return
     if (update.sessionUpdate === 'config_option_update' && update.configOptions) {
       thread.configOptions = update.configOptions
+      const nextModel = acpSelectedModel(update.configOptions)
+      if (nextModel && nextModel !== thread.model) {
+        thread.model = nextModel
+        this.contexts.selectModel(sessionId, nextModel)
+      }
       return
     }
     const turn = thread.turn
@@ -584,8 +663,14 @@ export class AntigravityProcess extends RuntimeAdapter {
       thread.cwd,
       turn.tools.get(request.toolCall.toolCallId)
     )
+    const forbidden =
+      outsideWorkspace.length > 0 &&
+      !(
+        (kind === 'read' || kind === 'search') &&
+        areAllowedFiles(thread.cwd, outsideWorkspace, turn.readableFiles)
+      )
     const writesReadOnly = turn.sandbox === 'read-only' && !isReadOnly && kind !== 'execute'
-    if (outsideWorkspace || writesReadOnly) {
+    if (forbidden || writesReadOnly) {
       turn.declinedTools.add(request.toolCall.toolCallId)
       this.client?.respondResult(rpcId, acpPermissionOutcome(request.options, false))
       return

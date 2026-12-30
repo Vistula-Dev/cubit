@@ -1,15 +1,15 @@
 import { useTaskSource } from './taskSourceContext'
-import { Group, Text, Tooltip } from '@mantine/core'
-import {
-  ArrowClockwiseIcon,
-  ArrowCounterClockwiseIcon,
-  ArrowSquareOutIcon,
-  UploadSimpleIcon,
-  WarningIcon
-} from '@phosphor-icons/react'
-import type { ComponentType, ReactNode } from 'react'
+import { Group, Text } from '@mantine/core'
+import { ArrowClockwiseIcon, ArrowSquareOutIcon } from '@phosphor-icons/react'
+import { TaskDraftBar } from './TaskDraftBar'
+import { useTaskOptions } from './useTaskOptions'
+import { useRef, type ComponentType, type ReactNode } from 'react'
 import { mappedTaskStatus } from '../../../../shared/integrations/taskSources/externalTask'
-import { WorkItemContentFields } from '../../components/workItems/WorkItemContentFields'
+import {
+  WorkItemContentFields,
+  WorkItemDescriptionField
+} from '../../components/workItems/WorkItemContentFields'
+import { WorkItemNameInput } from '../../components/workItems/WorkItemNameInput'
 import type { WorkItem } from '../../models/WorkItem'
 import { TaskNotice } from './TaskSourceNotices'
 import { useTaskSourceEditor, type TaskSourceEditor } from './useTaskSourceEditor'
@@ -33,64 +33,6 @@ interface TaskParts {
   /** What Cubit reports to the task about its delivery. */
   Delivery?: ComponentType<TaskPartProps>
 }
-interface TaskControlAction {
-  label: string
-  icon: typeof ArrowClockwiseIcon
-  disabled: boolean
-  onClick: () => void
-}
-
-function taskControlActions(
-  taskLabel: string,
-  item: TaskItem,
-  editor: TaskSourceEditor,
-  busy: boolean,
-  run: TaskSourceControls['run']
-): TaskControlAction[] {
-  const disabled = busy || editor.uploading
-  return [
-    {
-      label: `Refresh ${taskLabel}`,
-      icon: ArrowClockwiseIcon,
-      disabled,
-      onClick: () => void run({ action: 'refresh', workItemId: item.id })
-    },
-    {
-      label: `Upload ${taskLabel} changes`,
-      icon: UploadSimpleIcon,
-      disabled: disabled || !editor.dirty,
-      onClick: () => void editor.upload()
-    },
-    {
-      label: `Discard ${taskLabel} changes`,
-      icon: ArrowCounterClockwiseIcon,
-      disabled: disabled || !editor.dirty,
-      onClick: editor.discard
-    }
-  ]
-}
-
-function ContentChangedWarning(): React.JSX.Element {
-  const { label } = useTaskSource()
-  return (
-    <Tooltip
-      multiline
-      w={320}
-      label={`${label} content changed. Discard your draft to load current content before uploading.`}
-      classNames={{ tooltip: '!bg-background-secondary !text-foreground' }}
-    >
-      <span
-        role="img"
-        aria-label={`${label} content changed`}
-        tabIndex={0}
-        className="inline-flex text-kanban-planning"
-      >
-        <WarningIcon size={18} weight="fill" aria-hidden />
-      </span>
-    </Tooltip>
-  )
-}
-
 function TaskContentControls({
   item,
   editor,
@@ -101,7 +43,7 @@ function TaskContentControls({
   controls: TaskSourceControls
 }): React.JSX.Element {
   const { taskLabel, site } = useTaskSource()
-  const actions = taskControlActions(taskLabel, item, editor, controls.busy, controls.run)
+
   return (
     <Group gap="xs" aria-label={`${taskLabel} controls`}>
       <IconButton
@@ -110,20 +52,19 @@ function TaskContentControls({
         className={secondaryClass}
         href={item.task.url}
       />
-      {actions.map(({ icon: Icon, ...action }) => (
-        <IconButton
-          key={action.label}
-          {...action}
-          icon={<Icon size={18} />}
-          className={secondaryClass}
-        />
-      ))}
+      <IconButton
+        label={`Refresh ${taskLabel}`}
+        icon={<ArrowClockwiseIcon size={18} />}
+        className={secondaryClass}
+        disabled={controls.busy || editor.uploading}
+        onClick={() => void controls.run({ action: 'refresh', workItemId: item.id })}
+      />
       <UnlinkTask
         workItemId={item.id}
         controls={controls}
         disabled={controls.busy || editor.uploading || editor.dirty}
       />
-      {editor.changed && editor.dirty && <ContentChangedWarning />}
+
       <TaskFreshness item={item} controls={controls} />
     </Group>
   )
@@ -142,35 +83,46 @@ function TaskSourceEditorView({
   const statusLocked =
     item.task.vendor === 'clickup' &&
     Boolean(mappedTaskStatus(binding, item.task.listId, workItem.lifecycleState))
-  const editor = useTaskSourceEditor(item, run, statusLocked)
+  const fields = useRef<HTMLDivElement>(null)
+  const source = useTaskOptions(item)
+  const members = [...item.task.assignees, ...(source.options?.members ?? [])]
+  const editor = useTaskSourceEditor(item, run, statusLocked, members)
   const part = { workItem, item, controls }
   return (
     <>
-      <WorkItemContentFields
-        workItem={workItem}
-        editor={editor}
-        metadata={
-          <TaskMetadataFields
-            key={`${item.task.id}:${item.task.accountId}:${item.task.listId}`}
-            item={item}
-            controls={controls}
-            statusLocked={statusLocked}
-            editor={editor}
-          />
-        }
-      >
-        {children}
-      </WorkItemContentFields>
+      <div ref={fields} className="contents">
+        <WorkItemContentFields
+          workItem={workItem}
+          nameField={<WorkItemNameInput value={editor.name} onChange={editor.setName} />}
+          descriptionField={
+            <WorkItemDescriptionField value={editor.description} onChange={editor.setDescription} />
+          }
+          metadata={
+            <TaskMetadataFields
+              source={source}
+              key={`${item.task.id}:${item.task.accountId}:${item.task.listId}`}
+              item={item}
+              controls={controls}
+              statusLocked={statusLocked}
+              editor={editor}
+            />
+          }
+        >
+          {children}
+        </WorkItemContentFields>
+      </div>
+      <TaskDraftBar fields={fields} editor={editor} item={item} controls={controls} />
       <TaskContentControls item={item} editor={editor} controls={controls} />
       <TaskNotice item={item} snapshot={snapshot!} run={run} busy={busy} />
       <PendingChanges
         item={item}
-        controls={controls}
         acceptedDescription={workItem.description}
-        scopeActions={ScopeActions && <ScopeActions {...part} />}
+        actions={ScopeActions && <ScopeActions {...part} />}
       />
       {Delivery && <Delivery {...part} />}
-      {(editor.error || error) && <Text role="alert">{editor.error || error}</Text>}
+      {error && error !== item.task.pendingEdit?.error && error !== editor.error && (
+        <Text role="alert">{error}</Text>
+      )}
     </>
   )
 }

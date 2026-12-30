@@ -1,5 +1,15 @@
+import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal, type IMarker, type ITerminalOptions } from '@xterm/xterm'
 import type { TerminalScope, TerminalShell } from '../../../../shared/terminal'
+import { isMac } from '../../utils/platform'
+import { terminalPaste, type PasteRequest } from './terminalPaste'
+
+const linkHint = `${isMac ? 'Cmd' : 'Ctrl'}+click to open`
+
+/** The main process sends http and https addresses to the system browser and drops all others. */
+function openLink(event: MouseEvent, url: string): void {
+  if (isMac ? event.metaKey : event.ctrlKey) window.open(url)
+}
 
 export class TerminalInstance {
   readonly id = crypto.randomUUID()
@@ -7,7 +17,10 @@ export class TerminalInstance {
   readonly scope: TerminalScope
   readonly shell: TerminalShell
   directory = ''
-  private sessionId?: string
+  get sessionId(): string | undefined {
+    return this.openedId
+  }
+  private openedId?: string
   private ready = false
   private firstMeasurement?: () => void
   private measured = false
@@ -23,17 +36,40 @@ export class TerminalInstance {
     this.integrationListeners.add(listener)
     return () => this.integrationListeners.delete(listener)
   }
+  private askPaste?: (request: PasteRequest) => void
   private host?: HTMLElement
+  private onLinkHint?: (hint: string | null) => void
   private observer?: ResizeObserver
+  private fitFrame?: number
+  private outputFrame?: number
+  private output = ''
+  private visible = false
+  private resizeTimer?: ReturnType<typeof setTimeout>
 
   constructor(scope: TerminalScope, shell: TerminalShell, options: ITerminalOptions) {
     this.scope = scope
     this.shell = shell
-    this.terminal = new Terminal({ ...options, allowProposedApi: true })
+    const leave = (): void => this.onLinkHint?.(null)
+    this.terminal = new Terminal({
+      ...options,
+      allowProposedApi: true,
+      // Links a program labels itself (OSC 8) can hide their address, so the hint shows it.
+      linkHandler: {
+        activate: openLink,
+        hover: (_event, url) => this.onLinkHint?.(`${linkHint} ${url}`),
+        leave
+      }
+    })
+    this.terminal.loadAddon(
+      new WebLinksAddon(openLink, { hover: () => this.onLinkHint?.(linkHint), leave })
+    )
     this.unsubscribe = window.api.terminal.onEvent((event) => {
       if (event.sessionId !== this.sessionId) return
-      this.terminal.write(event.data)
-      if (event.finished) this.onExit?.()
+      this.output += event.data
+      if (event.finished) {
+        this.flushOutput()
+        this.onExit?.()
+      } else this.scheduleOutput()
     })
     this.terminal.onData((data) => {
       if (!this.sessionId || !this.ready) return
@@ -41,13 +77,17 @@ export class TerminalInstance {
         void this.send(data.slice(offset, offset + 100_000))
     })
     this.terminal.onResize(({ cols, rows }) => {
-      if (this.sessionId && this.ready)
-        void window.api.terminal.request({
-          action: 'resize',
-          sessionId: this.sessionId,
-          columns: cols,
-          rows
-        })
+      if (!this.sessionId || !this.ready) return
+      clearTimeout(this.resizeTimer)
+      this.resizeTimer = setTimeout(() => {
+        if (this.sessionId && !this.disposed)
+          void window.api.terminal.request({
+            action: 'resize',
+            sessionId: this.sessionId,
+            columns: cols,
+            rows
+          })
+      }, 100)
     })
     // shortcut: command jumps require OSC 133 shell integration; shells without it retain normal scrollback navigation.
     this.terminal.parser.registerOscHandler(133, (data) => {
@@ -94,7 +134,7 @@ export class TerminalInstance {
       return null
     }
     this.directory = reply.workingDirectory
-    this.sessionId = reply.sessionId
+    this.openedId = reply.sessionId
     let syncedColumns = columns
     let syncedRows = rows
     const syncDimensions = async (): Promise<string | null> => {
@@ -116,7 +156,7 @@ export class TerminalInstance {
     if (resizeError || this.disposed) return resizeError
     const attached = await window.api.terminal.request({
       action: 'attach',
-      sessionId: this.sessionId
+      sessionId: reply.sessionId
     })
     if (!attached.ok) return attached.error
     if (this.disposed) return null
@@ -127,24 +167,65 @@ export class TerminalInstance {
     return null
   }
 
-  mount(host: HTMLElement): void {
+  mount(
+    host: HTMLElement,
+    onLinkHint: (hint: string | null) => void,
+    askPaste?: (request: PasteRequest) => void
+  ): void {
+    this.askPaste = askPaste
+    // Capture native shortcuts and middle-click before xterm consumes the paste.
+    host.addEventListener('paste', this.onPaste, true)
     this.host = host
+    this.onLinkHint = onLinkHint
     if (this.terminal.element) host.append(this.terminal.element)
     else this.terminal.open(host)
     this.observer?.disconnect()
     this.observer = new ResizeObserver(() => this.fit())
     this.observer.observe(host)
-    const screen = this.terminal.element?.querySelector('.xterm-screen')
-    if (screen) this.observer.observe(screen)
     this.fit()
   }
 
   unmount(): void {
+    this.visible = false
     this.observer?.disconnect()
+    this.host?.removeEventListener('paste', this.onPaste, true)
+    this.askPaste = undefined
     this.host = undefined
+    this.onLinkHint = undefined
+  }
+
+  setVisible(visible: boolean): void {
+    this.visible = visible
+    if (visible) {
+      this.scheduleOutput()
+      this.fit()
+    }
+  }
+
+  private scheduleOutput(): void {
+    if (!this.visible || !this.output || this.outputFrame !== undefined || this.disposed) return
+    this.outputFrame = requestAnimationFrame(() => {
+      this.outputFrame = undefined
+      if (this.visible && !this.disposed) this.flushOutput()
+    })
+  }
+
+  private flushOutput(): void {
+    if (this.outputFrame !== undefined) cancelAnimationFrame(this.outputFrame)
+    this.outputFrame = undefined
+    if (this.output && !this.disposed) this.terminal.write(this.output)
+    this.output = ''
   }
 
   fit(): void {
+    if (this.fitFrame !== undefined || this.disposed) return
+    this.fitFrame = requestAnimationFrame(() => {
+      this.fitFrame = undefined
+      this.measure()
+    })
+  }
+
+  private measure(): void {
     if (!this.host || this.host.clientWidth === 0 || this.host.clientHeight === 0) return
     const screen = this.terminal.element?.querySelector('.xterm-screen')
     const bounds = screen?.getBoundingClientRect()
@@ -201,9 +282,22 @@ export class TerminalInstance {
     }
   }
 
+  private readonly onPaste = (event: ClipboardEvent): void => {
+    event.preventDefault()
+    event.stopPropagation()
+    if (event.clipboardData) this.pasteText(event.clipboardData.getData('text/plain'))
+  }
+
+  private pasteText(text: string): void {
+    if (this.disposed || !this.host) return
+    terminalPaste(text, this.terminal.modes.bracketedPasteMode, this.askPaste, (value) => {
+      if (!this.disposed) this.terminal.paste(value)
+    })
+  }
+
   async paste(): Promise<void> {
     try {
-      this.terminal.paste(await navigator.clipboard.readText())
+      this.pasteText(await navigator.clipboard.readText())
     } catch {
       this.terminal.write('\r\nCould not read the clipboard. Use the system paste shortcut.\r\n')
     }
@@ -212,6 +306,10 @@ export class TerminalInstance {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    if (this.fitFrame !== undefined) cancelAnimationFrame(this.fitFrame)
+    if (this.outputFrame !== undefined) cancelAnimationFrame(this.outputFrame)
+    clearTimeout(this.resizeTimer)
+    this.output = ''
     this.firstMeasurement?.()
     this.firstMeasurement = undefined
     this.unmount()

@@ -1,9 +1,11 @@
 import { ConversationTime } from '../components/conversations/TurnTime'
 import { Stack, Text } from '@mantine/core'
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo } from 'react'
 import {
   isConversationTurnActive,
   type Conversation,
+  type ConversationAttachment,
+  type ConversationEarlierAttempt,
   type ConversationTurn
 } from '../../../shared/conversations'
 import { availableModelTargets } from '../../../shared/modelTargets'
@@ -12,14 +14,15 @@ import type { Project } from '../../../shared/projects'
 import { providerIds } from '../../../shared/providers'
 import { AttachmentPreview } from '../components/conversations/AttachmentPreview'
 import { ConversationComposer } from '../components/conversations/composer/ConversationComposer'
+import { useConversationPermission } from '../components/conversations/composer/useConversationPermission'
 import {
   ConversationHeader,
   type ConversationStage
 } from '../components/conversations/ConversationHeader'
 import { ConversationScrollArea } from '../components/conversations/ConversationScrollArea'
 import { SavedAttachmentPreview } from '../components/conversations/ConversationSidePanels'
+import { EarlierAttempt } from '../components/conversations/EarlierAttempt'
 import { ConversationStageActions } from '../components/conversations/stages/ConversationStageActions'
-import { DiffPreview } from '../components/conversations/DiffPreview'
 import { PlanningEstimate } from '../components/conversations/stages/PlanningEstimate'
 import { ReviewChecks } from '../components/conversations/stages/ReviewChecks'
 import { TurnView } from '../components/conversations/TurnView'
@@ -33,58 +36,90 @@ import { useProviderStatuses } from '../components/modelTargets/useProviderStatu
 import { useSupportingPanel } from '../components/workbench/supportingPanelContext'
 import type { WorkItem } from '../models/WorkItem'
 
-interface MessageSource {
-  turnId: string
-  messageId: string
-}
+const DiffPreview = lazy(() =>
+  import('../components/conversations/DiffPreview').then(({ DiffPreview }) => ({
+    default: DiffPreview
+  }))
+)
 
 interface ConversationViewProps {
   conversationId: string | null
   onConversationChange: (selection: ConversationSelection) => void
   onOpenWorkItem: (workItemId: string) => void
+  onOpenIdea?: (ideaId: string) => void
   disabled?: boolean
   onSaveFinding?: (turn: ConversationTurn) => void
   resultActions?: React.ReactNode
   advisory?: boolean
-  source?: MessageSource
   project?: Project
+  focusComposer?: boolean
+  onComposerFocused?: () => void
 }
 
-function useScrollToSource(
-  source: MessageSource | undefined,
-  conversation: Conversation | null
-): React.RefObject<HTMLDivElement | null> {
-  const container = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!source || !conversation) return
-    const message = container.current?.querySelector<HTMLElement>(
-      `[data-source-message="${source.messageId}"]`
-    )
-    if (!message) return
-    message.scrollIntoView({ block: 'center' })
-    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches)
-      message.animate(
-        [{ transform: 'scale(1)' }, { transform: 'scale(1.025)' }, { transform: 'scale(1)' }],
-        { duration: 600, easing: 'ease-out' }
-      )
-  }, [source, conversation])
-  return container
+function groupEarlierAttempts(
+  turns: readonly ConversationTurn[],
+  earlierAttempts: readonly ConversationEarlierAttempt[]
+): {
+  byAnchor: Map<string | null, ConversationEarlierAttempt[]>
+  unanchored: ConversationEarlierAttempt[]
+} {
+  const knownTurns = new Set<string>(turns.map(({ id }) => id))
+  for (const attempt of earlierAttempts) for (const turn of attempt.turns) knownTurns.add(turn.id)
+  const byAnchor = new Map<string | null, ConversationEarlierAttempt[]>()
+  const unanchored: ConversationEarlierAttempt[] = []
+  for (const attempt of earlierAttempts) {
+    if (attempt.afterTurnId !== null && !knownTurns.has(attempt.afterTurnId)) {
+      unanchored.push(attempt)
+      continue
+    }
+    const list = byAnchor.get(attempt.afterTurnId) ?? []
+    list.push(attempt)
+    byAnchor.set(attempt.afterTurnId, list)
+  }
+  return { byAnchor, unanchored }
 }
 
-function ConversationTurns({
-  conversation,
-  workItem,
-  source,
-  onSaveFinding,
-  onPermission
-}: Pick<ConversationViewProps, 'source' | 'onSaveFinding'> & {
-  conversation: Conversation | null
-  workItem: WorkItem | null
-  onPermission: ConversationController['respondToPermission']
-}): React.JSX.Element {
+function EarlierAttemptList({
+  attempts,
+  byAnchor,
+  conversationId,
+  purpose,
+  hasWorkItem,
+  onOpenDiff,
+  onOpenAttachment
+}: {
+  attempts: readonly ConversationEarlierAttempt[]
+  byAnchor: ReadonlyMap<string | null, readonly ConversationEarlierAttempt[]>
+  conversationId: string
+  purpose?: Conversation['purpose']
+  hasWorkItem: boolean
+  onOpenDiff: (diff: string, file?: string) => void
+  onOpenAttachment?: (turnId: string, index: number, name: string) => void
+}): React.JSX.Element | null {
+  if (!attempts.length) return null
+  return (
+    <>
+      {attempts.map((attempt) => (
+        <EarlierAttempt
+          key={attempt.id}
+          attempt={attempt}
+          nestedByAnchor={byAnchor}
+          conversationId={conversationId}
+          purpose={purpose}
+          hasWorkItem={hasWorkItem}
+          onOpenDiff={onOpenDiff}
+          onOpenAttachment={onOpenAttachment}
+        />
+      ))}
+    </>
+  )
+}
+
+function useConversationPanelOpeners(conversationId: string | undefined): {
+  openAttachment: (turnId: string, index: number, name: string) => void
+  openDiff: (diff: string, file?: string) => void
+} {
   const { show } = useSupportingPanel()
-  const container = useScrollToSource(source, conversation)
-  const conversationId = conversation?.id
   const openAttachment = useCallback(
     (turnId: string, index: number, name: string): void => {
       if (!conversationId) return
@@ -102,27 +137,73 @@ function ConversationTurns({
     (diff: string, file?: string): void =>
       show({
         title: 'Git diff',
-        content: <DiffPreview key={crypto.randomUUID()} diff={diff} file={file} />
+        content: (
+          <Suspense fallback={<Text>Loading diff...</Text>}>
+            <DiffPreview key={crypto.randomUUID()} diff={diff} file={file} />
+          </Suspense>
+        )
       }),
     [show]
   )
+  return { openAttachment, openDiff }
+}
+
+function ConversationTurns({
+  conversation,
+  turns,
+  sentAt,
+  workItem,
+  onSaveFinding,
+  onPermission
+}: Pick<ConversationViewProps, 'onSaveFinding'> &
+  Pick<ConversationController, 'conversation' | 'turns' | 'sentAt'> & {
+    workItem: WorkItem | null
+    onPermission: ConversationController['respondToPermission']
+  }): React.JSX.Element {
+  const conversationId = conversation?.id
+  const { openAttachment, openDiff } = useConversationPanelOpeners(conversationId)
+  const { byAnchor, unanchored } = useMemo(
+    () => groupEarlierAttempts(turns, conversation?.earlierAttempts ?? []),
+    [turns, conversation?.earlierAttempts]
+  )
+  const purpose = workItem ? conversation?.purpose : undefined
+  const hasWorkItem = Boolean(workItem && conversation)
+  const sharedAttemptProps = {
+    byAnchor,
+    conversationId: conversationId ?? '',
+    purpose,
+    hasWorkItem,
+    onOpenDiff: openDiff,
+    onOpenAttachment: conversationId ? openAttachment : undefined
+  }
   return (
-    <Stack aria-live="polite" ref={container}>
-      {conversation?.turns.map((turn) => (
-        <div key={turn.id} data-turn-id={turn.id}>
-          <TurnView
-            conversation={workItem ? conversation : undefined}
-            conversationId={conversation.id}
-            streamRevision={isConversationTurnActive(turn) ? (conversation.streamRevision ?? 0) : 0}
-            onPermission={onPermission}
-            onOpenDiff={openDiff}
-            onOpenAttachment={openAttachment}
-            turn={turn}
-            onSaveFinding={onSaveFinding}
-            sourceMessageId={source?.turnId === turn.id ? source.messageId : undefined}
-          />
-        </div>
+    <Stack aria-live="polite">
+      <EarlierAttemptList attempts={byAnchor.get(null) ?? []} {...sharedAttemptProps} />
+      {turns.map((turn, index) => (
+        <Fragment key={turn.id}>
+          <div
+            data-turn-id={turn.id}
+            className={isConversationTurnActive(turn) ? undefined : 'completed-turn'}
+          >
+            <TurnView
+              purpose={purpose}
+              hasWorkItem={hasWorkItem}
+              conversationId={conversationId ?? ''}
+              streamRevision={
+                isConversationTurnActive(turn) ? (conversation?.streamRevision ?? 0) : 0
+              }
+              onPermission={onPermission}
+              onOpenDiff={openDiff}
+              onOpenAttachment={conversation?.turns.includes(turn) ? openAttachment : undefined}
+              sentAt={index === turns.length - 1 ? sentAt : undefined}
+              turn={turn}
+              onSaveFinding={onSaveFinding}
+            />
+          </div>
+          <EarlierAttemptList attempts={byAnchor.get(turn.id) ?? []} {...sharedAttemptProps} />
+        </Fragment>
       ))}
+      <EarlierAttemptList attempts={unanchored} {...sharedAttemptProps} />
     </Stack>
   )
 }
@@ -132,31 +213,137 @@ const stages: Partial<Record<Conversation['purpose'], ConversationStage>> = {
   review: 'review'
 }
 
-/** Provider statuses, checked again when a Conversation opens so its models are current. */
-function useCheckedProviders(): ReturnType<typeof useProviderStatuses> {
+/**
+ * Provider statuses, checked again when a Conversation opens so its models are current. A Turn that
+ * starts clears why that check failed.
+ */
+function useCheckedProviders(active: boolean): ReturnType<typeof useProviderStatuses> {
   const providers = useProviderStatuses()
-  const { send } = providers
+  const { send, clearError } = providers
   useEffect(() => {
     for (const id of providerIds) void send({ action: 'refresh', id })
   }, [send])
+  useEffect(() => {
+    if (active) clearError()
+  }, [active, clearError])
   return providers
+}
+
+function ConversationComposerSection({
+  advisory,
+  stage,
+  busy,
+  modelBlocked,
+  planningBlocked,
+  disabled,
+  project,
+  conversationId,
+  controller,
+  workItem,
+  targets,
+  providerError,
+  resultActions,
+  onOpenIdea,
+  focusComposer,
+  onComposerFocused,
+  onPreviewAttachment
+}: Pick<
+  ConversationViewProps,
+  | 'project'
+  | 'resultActions'
+  | 'conversationId'
+  | 'onOpenIdea'
+  | 'focusComposer'
+  | 'onComposerFocused'
+> & {
+  advisory: boolean
+  stage: ConversationStage
+  busy: boolean
+  modelBlocked: boolean
+  planningBlocked: boolean
+  disabled: boolean
+  controller: ConversationController
+  workItem: WorkItem | null
+  targets: ReturnType<typeof availableModelTargets>
+  providerError: string | null
+  onPreviewAttachment: (attachment: ConversationAttachment) => void
+}): React.JSX.Element {
+  const { active, conversation, turns, target, send } = controller
+  const access = useConversationPermission({
+    advisory,
+    stage,
+    conversation,
+    conversationId,
+    turns,
+    onSelect: controller.selectPermission
+  })
+  return (
+    <section
+      aria-label="Message composer"
+      className={`mt-4 flex min-h-0 flex-col [&_[role=textbox]]:max-h-40 [&_[role=textbox]]:overflow-y-auto ${workItem ? 'overflow-y-auto' : ''}`}
+    >
+      {conversation && <ConversationTime conversation={conversation} />}
+      {conversation && (
+        <ConversationStageActions
+          conversation={conversation}
+          permission={access.permission}
+          workItem={workItem}
+          busy={busy}
+          modelBlocked={modelBlocked}
+          planningBlocked={planningBlocked}
+          onError={controller.reportError}
+          onRetryPlanning={controller.retryPlanning}
+          onRestartMethod={controller.restartMethod}
+          onOpenIdea={onOpenIdea}
+        />
+      )}
+      {!active && resultActions}
+      <ConversationComposer
+        stage={stage}
+        active={busy}
+        advisory={advisory}
+        autoFocus={focusComposer}
+        onAutoFocused={onComposerFocused}
+        blocked={modelBlocked || planningBlocked}
+        access={access}
+        disabled={disabled || !!conversation?.sourceIdeaId || (!project && !advisory)}
+        conversationId={conversation?.id ?? conversationId ?? undefined}
+        projectId={project?.id}
+        workItemId={conversation?.workItemId ?? null}
+        target={target}
+        targets={targets}
+        onTarget={controller.selectTarget}
+        error={controller.error ?? providerError}
+        onError={controller.reportError}
+        onSend={send}
+        onStop={controller.stop}
+        queuedMessages={conversation?.queuedMessages ?? []}
+        onRemoveQueued={controller.removeQueuedMessage}
+        onResumeQueue={controller.resumeQueue}
+        onPreviewAttachment={onPreviewAttachment}
+      />
+    </section>
+  )
 }
 
 export default function ConversationView({
   conversationId,
   onConversationChange,
   onOpenWorkItem,
+  onOpenIdea,
   project,
   advisory = false,
   onSaveFinding,
   resultActions,
   disabled = false,
-  source
+  focusComposer = false,
+  onComposerFocused
 }: ConversationViewProps): React.JSX.Element {
   const controller = useConversation(project?.id, conversationId, onConversationChange)
-  const { active, conversation, target, send } = controller
+  const { active, conversation, turns, target } = controller
+  const starting = turns.at(-1)?.status === 'starting'
   const { show } = useSupportingPanel()
-  const { statuses, error: providerError } = useCheckedProviders()
+  const { statuses, error: providerError } = useCheckedProviders(active)
   const { workItem } = useLiveConversation(conversation)
   const targets = useMemo(() => availableModelTargets(statuses), [statuses])
   const stage = (conversation && stages[conversation.purpose]) ?? 'planning'
@@ -171,7 +358,6 @@ export default function ConversationView({
     active ||
     Boolean(workItem && isPlanningEstimatePending(workItem)) ||
     (stage === 'review' && run?.status === 'starting')
-  const error = controller.error ?? providerError
 
   return (
     <main className="mx-auto flex h-full min-h-0 w-full max-w-7xl flex-col">
@@ -191,56 +377,44 @@ export default function ConversationView({
         {workItem && stage === 'review' && <ReviewChecks timeline={workItem.timeline} />}
         <ConversationTurns
           conversation={conversation}
+          turns={turns}
+          sentAt={controller.sentAt}
           workItem={workItem}
-          source={source}
           onSaveFinding={onSaveFinding}
           onPermission={controller.respondToPermission}
         />
         <Text aria-atomic="true" aria-live="polite" className="sr-only" role="status">
-          {active ? 'The agent is streaming a response.' : 'The agent is not streaming.'}
+          {starting
+            ? 'The agent is starting.'
+            : active
+              ? 'The agent is streaming a response.'
+              : 'The agent is not streaming.'}
         </Text>
-        {error && <Text role="alert">{error}</Text>}
       </ConversationScrollArea>
-      <section
-        aria-label="Message composer"
-        className={`mt-4 flex min-h-0 flex-col [&_[role=textbox]]:max-h-40 [&_[role=textbox]]:overflow-y-auto ${workItem ? 'max-h-[50%] shrink-0 overflow-y-auto' : ''}`}
-      >
-        {conversation && <ConversationTime conversation={conversation} />}
-        {conversation && (
-          <ConversationStageActions
-            conversation={conversation}
-            workItem={workItem}
-            busy={busy}
-            modelBlocked={modelBlocked}
-            planningBlocked={planningBlocked}
-            send={send}
-            onRestartMethod={() => void controller.restartMethod()}
-          />
-        )}
-        {!active && resultActions}
-        <ConversationComposer
-          stage={stage}
-          active={busy}
-          advisory={advisory}
-          blocked={modelBlocked || planningBlocked}
-          defaultPermission={run ? 'allowAll' : 'restricted'}
-          disabled={disabled || !!conversation?.sourceIdeaId || (!project && !advisory)}
-          conversationId={conversation?.id ?? conversationId ?? undefined}
-          projectId={project?.id}
-          workItemId={conversation?.workItemId ?? null}
-          target={target}
-          targets={targets}
-          onTarget={controller.selectTarget}
-          onSend={send}
-          onStop={controller.stop}
-          onPreviewAttachment={(attachment) =>
-            show({
-              title: attachment.name,
-              content: <AttachmentPreview key={crypto.randomUUID()} attachment={attachment} />
-            })
-          }
-        />
-      </section>
+      <ConversationComposerSection
+        advisory={advisory}
+        stage={stage}
+        busy={busy}
+        modelBlocked={modelBlocked}
+        planningBlocked={planningBlocked}
+        disabled={disabled}
+        project={project}
+        conversationId={conversationId}
+        controller={controller}
+        workItem={workItem}
+        targets={targets}
+        providerError={providerError}
+        resultActions={resultActions}
+        onOpenIdea={onOpenIdea}
+        focusComposer={focusComposer}
+        onComposerFocused={onComposerFocused}
+        onPreviewAttachment={(attachment) =>
+          show({
+            title: attachment.name,
+            content: <AttachmentPreview key={crypto.randomUUID()} attachment={attachment} />
+          })
+        }
+      />
     </main>
   )
 }

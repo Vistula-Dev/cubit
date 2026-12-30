@@ -1,5 +1,5 @@
 import { IconButton } from '../IconButton'
-import { Group, Modal, Stack, Text, TextInput } from '@mantine/core'
+import { Badge, Group, Modal, Stack, Text, TextInput } from '@mantine/core'
 import {
   ChatCircleTextIcon,
   FoldersIcon,
@@ -8,12 +8,16 @@ import {
   SparkleIcon,
   SquaresFourIcon
 } from '@phosphor-icons/react'
-import { useEffect, useRef, useState } from 'react'
-import type { Conversation } from '../../../../shared/conversations'
+import { useDeferredValue, useEffect, useRef, useState } from 'react'
+import type { ConversationSummary } from '../../../../shared/conversations'
 import type { Project } from '../../../../shared/projects'
 import { useSettings } from '../workbench/useSettings'
 import type { WorkItem } from '../../models/WorkItem'
-import { matchSearchContent, type SearchFragment } from './search'
+import {
+  collectSearchResults,
+  matchSearchContent,
+  type SearchFragment
+} from '../../../../shared/search'
 
 type SearchKind = 'Project' | 'Work Item' | 'Conversation'
 type SearchScope = 'All' | SearchKind
@@ -22,15 +26,20 @@ interface SearchResult {
   name: string
   kind: SearchKind
   snippet?: SearchFragment[]
+  earlierAttempt?: boolean
+  archived?: boolean
   open: (permanent?: boolean) => void
 }
+interface SearchCandidate extends SearchResult {
+  contents: string[]
+}
 interface SearchModalProps {
-  conversations: Conversation[]
+  conversations: ConversationSummary[]
   projects: Project[]
   workItems: WorkItem[]
   opened: boolean
   onClose: () => void
-  onOpenConversation: (item: Conversation, permanent?: boolean) => void
+  onOpenConversation: (item: ConversationSummary, permanent?: boolean) => void
   onOpenProject: (item: Project, permanent?: boolean) => void
   onOpenWorkItem: (item: WorkItem, permanent?: boolean) => void
 }
@@ -66,6 +75,14 @@ function SearchScopeSelector({
   )
 }
 
+function ResultBadge({ children }: { children: string }): React.JSX.Element {
+  return (
+    <Badge className="shrink-0 !bg-foreground-secondary/20 !text-foreground !normal-case" size="xs">
+      {children}
+    </Badge>
+  )
+}
+
 function SearchResultRow({
   result,
   onOpen
@@ -90,6 +107,8 @@ function SearchResultRow({
       <span className="flex items-center gap-2">
         <Icon aria-label={result.kind} className="shrink-0" size={16} />
         <span className="min-w-0 truncate">{result.name}</span>
+        {result.archived && <ResultBadge>Archived</ResultBadge>}
+        {result.earlierAttempt && <ResultBadge>Earlier attempt</ResultBadge>}
       </span>
       {result.snippet && (
         <span className="whitespace-pre-wrap break-words pl-6 text-xs text-foreground-secondary">
@@ -108,40 +127,54 @@ function SearchResultRow({
   )
 }
 
+type ConversationMatches = Map<string, { snippet?: SearchFragment[]; earlierAttempt?: boolean }>
+
 function getResults(
   props: SearchModalProps,
   query: string,
   scope: SearchScope,
-  fuzzy: boolean
-): SearchResult[] {
-  const candidates = [
-    ...props.projects.map((item) => ({
+  fuzzy: boolean,
+  matches: ConversationMatches
+): { results: SearchResult[]; truncated: boolean } {
+  // Each kind has its own limit, so many Work Items cannot hide a matching Conversation.
+  const candidates: SearchCandidate[][] = [
+    props.projects.map((item) => ({
       id: item.id,
       name: item.name,
       kind: 'Project' as const,
       contents: [item.description],
       open: (permanent?: boolean) => props.onOpenProject(item, permanent)
     })),
-    ...props.workItems.map((item) => ({
+    props.workItems.map((item) => ({
       id: item.id,
       name: item.name,
       kind: 'Work Item' as const,
       contents: [item.description],
       open: (permanent?: boolean) => props.onOpenWorkItem(item, permanent)
     })),
-    ...props.conversations.map((item) => ({
+    props.conversations.map((item) => ({
       id: item.id,
       name: item.title,
       kind: 'Conversation' as const,
-      contents: item.turns.flatMap(({ messages }) => messages.map(({ content }) => content)),
+      archived: Boolean(item.archivedAt),
+      contents: [],
       open: (permanent?: boolean) => props.onOpenConversation(item, permanent)
     }))
   ]
-  return candidates.flatMap(({ contents, ...candidate }) => {
-    if (scope !== 'All' && candidate.kind !== scope) return []
-    const match = matchSearchContent(candidate.name, contents, query, fuzzy)
-    return match ? [{ ...candidate, ...match }] : []
-  })
+  const collected = candidates.map((items) =>
+    collectSearchResults(items, ({ contents, ...candidate }): SearchResult | null => {
+      if (scope !== 'All' && candidate.kind !== scope) return null
+      const match =
+        candidate.kind === 'Conversation'
+          ? matches.get(candidate.id)
+          : matchSearchContent(candidate.name, contents, query, fuzzy)
+      return match ? { ...candidate, ...match } : null
+    })
+  )
+  return {
+    results: collected.flatMap(({ results }) => results),
+    truncated: collected.some(({ truncated }) => truncated)
+  }
 }
 
 function SearchControls({
@@ -184,11 +217,14 @@ function SearchControls({
 
 function SearchResults({
   results,
-  query,
+  truncated,
+  empty,
   onOpen
 }: {
   results: SearchResult[]
-  query: string
+  truncated: boolean
+  /** Whether the search finished without a match. */
+  empty: boolean
   onOpen: (result: SearchResult, permanent: boolean) => void
 }): React.JSX.Element {
   return (
@@ -196,7 +232,10 @@ function SearchResults({
       {results.map((result) => (
         <SearchResultRow key={`${result.kind}:${result.id}`} result={result} onOpen={onOpen} />
       ))}
-      {query.trim() && !results.length && <Text size="sm">No results</Text>}
+      {truncated && (
+        <Text size="sm">Only the first matches are shown. Refine the search to see others.</Text>
+      )}
+      {empty && <Text size="sm">No results</Text>}
     </Stack>
   )
 }
@@ -204,6 +243,52 @@ function SearchResults({
 interface SearchMatchingState {
   opened: boolean
   override: boolean | null
+}
+
+/** Keeps the previous matches while a new query is pending, so rows do not move at each key. */
+function useConversationMatches(
+  query: string,
+  fuzzy: boolean
+): { matches: ConversationMatches; pending: boolean } {
+  const [result, setResult] = useState<{
+    query: string
+    fuzzy: boolean
+    matches: ConversationMatches
+  } | null>(null)
+  const searching = Boolean(query.trim())
+  if (!searching && result) setResult(null)
+  useEffect(() => {
+    let current = true
+    if (!searching) return
+    const timer = setTimeout(() => {
+      void window.api.conversations
+        .request({ action: 'search', query, fuzzy })
+        .then((reply) => {
+          if (current)
+            setResult({
+              query,
+              fuzzy,
+              matches: new Map(
+                reply.ok
+                  ? reply.matches.map(({ id, snippet, earlierAttempt }) => [
+                      id,
+                      { snippet, earlierAttempt }
+                    ])
+                  : []
+              )
+            })
+        })
+        .catch(() => current && setResult({ query, fuzzy, matches: new Map() }))
+    }, 100)
+    return () => {
+      current = false
+      clearTimeout(timer)
+    }
+  }, [query, fuzzy, searching])
+  return {
+    matches: result?.matches ?? new Map(),
+    pending: searching && (result?.query !== query || result.fuzzy !== fuzzy)
+  }
 }
 
 export function SearchModal(props: SearchModalProps): React.JSX.Element {
@@ -218,9 +303,16 @@ export function SearchModal(props: SearchModalProps): React.JSX.Element {
   const fuzzy = matching.override ?? reply.settings['search.fuzzy']
   const [query, setQuery] = useState('')
   const [scope, setScope] = useState<SearchScope>('All')
+  const deferredQuery = useDeferredValue(query)
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(closeTimer.current), [])
-  const results = getResults(props, query, scope, fuzzy)
+  const { matches, pending } = useConversationMatches(
+    props.opened && (scope === 'All' || scope === 'Conversation') ? deferredQuery : '',
+    fuzzy
+  )
+  const { results, truncated } = props.opened
+    ? getResults(props, deferredQuery, scope, fuzzy, matches)
+    : { results: [], truncated: false }
   const open = (result: SearchResult, permanent: boolean): void => {
     clearTimeout(closeTimer.current)
     result.open(permanent)
@@ -240,7 +332,12 @@ export function SearchModal(props: SearchModalProps): React.JSX.Element {
             onQueryChange={setQuery}
             onScopeChange={setScope}
           />
-          <SearchResults results={results} query={query} onOpen={open} />
+          <SearchResults
+            results={results}
+            truncated={truncated}
+            empty={props.opened && !pending && Boolean(deferredQuery.trim()) && !results.length}
+            onOpen={open}
+          />
         </Modal.Body>
       </Modal.Content>
     </Modal.Root>

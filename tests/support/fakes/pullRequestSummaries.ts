@@ -13,6 +13,8 @@ serveFakeCodex({
   runTurn(turn) {
     if (turn.params.sandboxPolicy.type !== 'readOnly')
       throw new Error('Summary generation must be read-only')
+    if (!turn.prompt.includes('Markdown without HTML tags'))
+      throw new Error('Summary generation must request Markdown only')
     const evidencePath = JSON.parse(turn.prompt.match(/evidence at (".*?")/)![1])
     const evidence = JSON.parse(readFileSync(evidencePath, 'utf8'))
     if (

@@ -1,9 +1,9 @@
 import { ActionIcon, Stack } from '@mantine/core'
 import { ArrowDownIcon } from '@phosphor-icons/react'
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { z } from 'zod'
 import { savedFlag } from '../../utils/savedValues'
-import { useTabActive, useTabValue } from '../workbench/tabContext'
+import { TabContext, useTabActive, useTabValue } from '../workbench/tabContext'
 
 const savedScrollSchema = z.number().nullable()
 
@@ -18,7 +18,9 @@ export function ConversationScrollArea({
   const scroll = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const active = useTabActive()
-  const [savedScroll, setSavedScroll] = useTabValue('conversation-scroll', savedScrollSchema, null)
+  const tab = useContext(TabContext)
+  const savedScroll = savedScrollSchema.safeParse(tab?.getLatestValue('conversation-scroll'))
+  const scrollPosition = useRef(savedScroll.success ? savedScroll.data : null)
   const [awayFromBottom, setAwayFromBottom] = useTabValue(
     'conversation-away-from-bottom',
     savedFlag,
@@ -26,14 +28,31 @@ export function ConversationScrollArea({
   )
   const restored = useRef(false)
   useLayoutEffect(() => {
-    if (!active || !scroll.current || restored.current || savedScroll === null || !followKey) return
-    scroll.current.scrollTop = savedScroll
+    if (
+      !active ||
+      !scroll.current ||
+      restored.current ||
+      scrollPosition.current === null ||
+      !followKey
+    )
+      return
+    scroll.current.scrollTop = scrollPosition.current
     restored.current = true
-  }, [active, savedScroll, followKey])
+  }, [active, followKey])
   useLayoutEffect(() => {
     if (active && scroll.current && !awayFromBottom)
       scroll.current.scrollTop = scroll.current.scrollHeight
   }, [active, awayFromBottom, followKey])
+  const [measured, setMeasured] = useState(false)
+  const loaded = !!followKey
+  // Off-screen turns may skip rendering only once the browser has remembered their real heights.
+  useEffect(() => {
+    if (!active || !loaded) return
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setMeasured(true))
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [active, loaded])
   useEffect(() => {
     if (!active || !scroll.current || !content.current) return
     const viewport = scroll.current
@@ -52,13 +71,14 @@ export function ConversationScrollArea({
         onScroll={(event) => {
           const node = event.currentTarget
           if (!active) return
-          setSavedScroll(node.scrollTop)
+          scrollPosition.current = node.scrollTop
+          tab?.queueValue('conversation-scroll', node.scrollTop)
           setAwayFromBottom(node.scrollHeight - node.scrollTop - node.clientHeight > 48)
         }}
         ref={scroll}
         role="region"
       >
-        <Stack className="shrink-0" ref={content}>
+        <Stack className={`shrink-0 ${measured ? 'measured-turns' : ''}`} ref={content}>
           {children}
         </Stack>
       </Stack>

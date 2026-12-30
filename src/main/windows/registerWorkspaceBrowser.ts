@@ -1,8 +1,11 @@
-import { session, type BrowserWindow } from 'electron'
+import { session, type BrowserWindow, type Session } from 'electron'
 import { registerSpellchecking } from './registerSpellchecking.ts'
 
-export function registerWorkspaceBrowser(window: BrowserWindow): void {
-  const browserSession = session.fromPartition('supporting-browser')
+const configuredSessions = new WeakSet<Session>()
+
+function configureBrowserSession(browserSession: Session): void {
+  if (configuredSessions.has(browserSession)) return
+  configuredSessions.add(browserSession)
   browserSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
   browserSession.setPermissionCheckHandler(() => false)
   browserSession.on('will-download', (event) => event.preventDefault())
@@ -10,6 +13,10 @@ export function registerWorkspaceBrowser(window: BrowserWindow): void {
     const allowed = /^(https?:|wss?:|data:|blob:)/.test(details.url)
     callback({ cancel: !allowed })
   })
+}
+
+export function registerWorkspaceBrowser(window: BrowserWindow): void {
+  configureBrowserSession(session.fromPartition('supporting-browser'))
   window.webContents.on('will-attach-webview', (event, preferences, parameters) => {
     if (parameters.partition !== 'supporting-browser' || !/^https?:\/\//.test(parameters.src)) {
       event.preventDefault()

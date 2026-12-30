@@ -5,23 +5,23 @@ import type {
 import type { ConversationStage } from '../ConversationHeader'
 import { Divider, Group, Stack, Text } from '@mantine/core'
 import { UploadSimpleIcon } from '@phosphor-icons/react'
-import { useLayoutEffect, useRef } from 'react'
-import {
-  conversationPermissionSchema,
-  type ConversationAttachment,
-  type ConversationPermission
-} from '../../../../../shared/conversations'
-import { hasText } from '../../../utils/hasText'
+import { useState } from 'react'
+import type { ConversationAttachment, QueuedMessage } from '../../../../../shared/conversations'
+import type { Editor } from '@tiptap/react'
 import { ConfirmationModal } from '../../ConfirmationModal'
 import { ModelTargetSelect } from '../../modelTargets/ModelTargetSelect'
 import { RichTextEditor } from '../../richTextEditor/RichTextEditor'
-import { useTabValue } from '../../workbench/tabContext'
+import { isEditorBlank } from '../../richTextEditor/useDescriptionEditor'
+import { useSettings } from '../../workbench/useSettings'
 import { useWorkbenchCommands } from '../../workbench/useWorkbenchCommands'
-import type { SendMessage } from '../useConversation'
+import type { ReportError, SendMessage } from '../useConversation'
 import { AttachButton } from './AttachButton'
 import { ConversationAttachments } from './ConversationAttachments'
 import { PermissionSelect, ReadOnlyLabel } from './PermissionSelect'
+import { QueuedMessages } from './QueuedMessages'
 import { SendButton } from './SendButton'
+import { DraftPresence } from './sendButtonGuard'
+import type { ConversationAccess } from './useConversationPermission'
 import { useFileDrop } from './useFileDrop'
 import { useMessageAttachments, type MessageAttachments } from './useMessageAttachments'
 import { useMessageBranch } from './useMessageBranch'
@@ -29,14 +29,14 @@ import { useMessageDraft, type MessageDraft } from './useMessageDraft'
 import { useMessageSending } from './useMessageSending'
 import { WorktreeBar } from './WorktreeBar'
 
-const savedPermissionSchema = conversationPermissionSchema.nullable()
-
 interface ComposerProps {
   advisory?: boolean
+  autoFocus?: boolean
+  onAutoFocused?: () => void
   stage: ConversationStage
   active: boolean
   blocked: boolean
-  defaultPermission: ConversationPermission
+  access: ConversationAccess
   disabled: boolean
   conversationId?: string
   projectId?: string
@@ -44,23 +44,15 @@ interface ComposerProps {
   target: ConversationModelTarget | null
   targets: AvailableModelTarget[]
   onTarget: (target: ConversationModelTarget) => Promise<void>
+  /** Why the last action in the Conversation failed. */
+  error: string | null
+  onError: ReportError
   onSend: SendMessage
   onStop: () => Promise<void>
+  queuedMessages?: QueuedMessage[]
+  onRemoveQueued?: (messageId: string) => Promise<void>
+  onResumeQueue?: (confirmReopenImplementation?: boolean) => Promise<void>
   onPreviewAttachment: (attachment: ConversationAttachment) => void
-}
-
-function useMessagePermission({
-  advisory,
-  stage,
-  defaultPermission
-}: Pick<ComposerProps, 'advisory' | 'stage' | 'defaultPermission'>): [
-  ConversationPermission,
-  (permission: ConversationPermission) => void
-] {
-  const [selected, setSelected] = useTabValue('message-permission', savedPermissionSchema, null)
-  if (advisory) return ['restricted', setSelected]
-  const allowed = stage !== 'planning' && selected === 'restricted' ? null : selected
-  return [allowed ?? defaultPermission, setSelected]
 }
 
 function DropOverlay({ available }: { available: boolean }): React.JSX.Element {
@@ -84,28 +76,35 @@ function MessageInput({
   draft: { editor, initialHtml },
   files,
   locked,
+  autoFocus,
+  onAutoFocused,
   projectId,
   conversationId,
   target,
   onChange,
   onSend,
   onPreviewAttachment
-}: Pick<ComposerProps, 'projectId' | 'conversationId' | 'target' | 'onPreviewAttachment'> & {
+}: Pick<
+  ComposerProps,
+  'autoFocus' | 'onAutoFocused' | 'projectId' | 'conversationId' | 'target' | 'onPreviewAttachment'
+> & {
   draft: MessageDraft
   files: MessageAttachments
   locked: boolean
-  onChange: (html: string) => void
-  onSend: () => void
+  onChange: (editor: Editor) => void
+  onSend: (opposite: boolean) => void
 }): React.JSX.Element {
   return (
     <>
       <RichTextEditor
+        autoFocus={autoFocus}
+        onAutoFocused={onAutoFocused}
         description={initialHtml}
         editorRef={editor}
         hideLabel
         hideToolbar
         label="Message"
-        onDescriptionChange={onChange}
+        onDocumentChange={onChange}
         onSendShortcut={onSend}
         parseMarkdownPaste
         skillContext={
@@ -122,27 +121,27 @@ function MessageInput({
         disabled={locked}
         onPreview={onPreviewAttachment}
       />
+      {files.storageError && (
+        <Text role="alert" size="sm">
+          {files.storageError}
+        </Text>
+      )}
     </>
   )
 }
 
 function MessageOptions({
-  advisory,
+  access,
   stage,
   active,
   disabled,
   target,
   targets,
-  onTarget,
-  permission,
-  onPermission
+  onTarget
 }: Pick<
   ComposerProps,
-  'advisory' | 'stage' | 'active' | 'disabled' | 'target' | 'targets' | 'onTarget'
-> & {
-  permission: ConversationPermission
-  onPermission: (permission: ConversationPermission) => void
-}): React.JSX.Element {
+  'access' | 'stage' | 'active' | 'disabled' | 'target' | 'targets' | 'onTarget'
+>): React.JSX.Element {
   return (
     <Group gap="xs">
       <ModelTargetSelect
@@ -160,14 +159,14 @@ function MessageOptions({
         opacity={0.4}
         orientation="vertical"
       />
-      {advisory ? (
-        <ReadOnlyLabel />
+      {access.readOnly ? (
+        <ReadOnlyLabel tooltip={access.readOnlyTooltip} />
       ) : (
         <PermissionSelect
-          permission={permission}
-          allowRestricted={stage === 'planning'}
+          permission={access.displayedPermission}
+          allowRestricted={access.allowRestricted}
           disabled={active}
-          onChange={onPermission}
+          onChange={access.select}
         />
       )}
     </Group>
@@ -175,38 +174,46 @@ function MessageOptions({
 }
 
 export function ConversationComposer(props: ComposerProps): React.JSX.Element {
-  const { advisory = false, active, blocked, disabled, projectId, workItemId, target } = props
-  const { targets, onStop } = props
+  const {
+    access,
+    advisory = false,
+    active,
+    blocked,
+    disabled,
+    conversationId,
+    projectId,
+    workItemId
+  } = props
+  const { target, targets, onStop, queuedMessages = [], onRemoveQueued, onResumeQueue } = props
   const files = useMessageAttachments(
     targets.find(
       ({ providerId, modelId }) => providerId === target?.providerId && modelId === target?.modelId
     )?.capabilities
   )
   const draft = useMessageDraft(files)
-  const [permission, setPermission] = useMessagePermission(props)
-  const writable = permission !== 'restricted'
+  const [draftPresence] = useState(() => new DraftPresence(!draft.isEmpty()))
+  const writable = !access.readOnly && access.permission !== 'restricted'
   const git = useMessageBranch({ projectId, workItemId, active, writable })
-  const unavailable = active || disabled || blocked
+  const sendUnavailable = disabled || blocked || (active && !conversationId)
+  const whileActive = useSettings().reply.settings['conversation.whileActive']
   const message = useMessageSending({
-    unavailable,
+    unavailable: sendUnavailable,
+    active,
+    whileActive,
     draft,
     files,
     git: advisory ? null : git,
-    permission,
-    onSend: props.onSend
+    permission: access.permission,
+    onSend: props.onSend,
+    onError: props.onError
   })
-  const locked = unavailable || message.sending
-  const drop = useFileDrop({ locked, available: files.available, onFiles: message.attach })
+  const sendLocked = sendUnavailable || message.sending
+  const drop = useFileDrop({
+    locked: sendLocked,
+    available: files.available,
+    onFiles: message.attach
+  })
   useWorkbenchCommands([{ id: 'run.stop', enabled: active, run: () => void onStop() }])
-
-  // Keep the derived button state current without rendering controls for text edits.
-  const sendButton = useRef<HTMLButtonElement>(null)
-  const updateSendAvailability = (html: string): void => {
-    if (sendButton.current)
-      sendButton.current.disabled =
-        !active && (locked || files.pending || !(hasText(html) || files.ready.length))
-  }
-  useLayoutEffect(() => updateSendAvailability(draft.getHtml()))
 
   return (
     <Stack
@@ -220,6 +227,13 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
       }}
       {...drop.handlers}
     >
+      {onRemoveQueued && onResumeQueue && (
+        <QueuedMessages
+          messages={queuedMessages}
+          onRemove={onRemoveQueued}
+          onResume={onResumeQueue}
+        />
+      )}
       <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-transparent bg-background-secondary p-3">
         <div
           className={`relative min-h-0 overflow-y-auto rounded-lg transition-shadow ${drop.dragging ? 'ring-2 ring-foreground/30' : ''}`}
@@ -229,27 +243,29 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
             {...props}
             draft={draft}
             files={files}
-            locked={locked}
-            onChange={(html) => {
-              draft.save(html)
-              updateSendAvailability(html)
+            locked={sendLocked}
+            onChange={(editor) => {
+              draft.save(editor)
+              draftPresence.set(!isEditorBlank(editor))
             }}
-            onSend={() => void message.send()}
+            onSend={(opposite) => void message.send(opposite)}
           />
         </div>
         <Group className="shrink-0" justify="space-between" mt="sm" wrap="wrap">
-          <MessageOptions {...props} permission={permission} onPermission={setPermission} />
+          <MessageOptions {...props} />
           <Group gap="xs">
             <AttachButton
               policy={files.policy}
-              disabled={locked || !files.available}
+              disabled={sendLocked || !files.available}
               onFiles={message.attach}
             />
             <SendButton
-              buttonRef={sendButton}
               active={active}
+              whileActive={whileActive}
+              draftPresence={draftPresence}
+              hasFiles={files.ready.length > 0}
               sending={message.sending}
-              disabled={locked || files.pending}
+              disabled={sendLocked || files.pending}
               onSend={message.send}
               onStop={onStop}
             />
@@ -257,9 +273,9 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
         </Group>
       </div>
       {!advisory && <WorktreeBar git={git} active={active} writable={writable} />}
-      {message.error && (
+      {props.error && (
         <Text role="alert" size="sm">
-          {message.error}
+          {props.error}
         </Text>
       )}
       {message.confirming && (

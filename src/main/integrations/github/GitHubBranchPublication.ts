@@ -8,11 +8,13 @@ import type { WorkItemData, WorkItemWorkspace } from '../../../shared/projects.t
 import type { PersistenceService } from '../../persistence/PersistenceService.ts'
 import { SavedState } from '../../persistence/SavedState.ts'
 import type { ProjectService } from '../../projects/ProjectService.ts'
+import type { BranchPushes } from './BranchPushes.ts'
 import type { GitHubClient } from './GitHubClient.ts'
 import type { GitHubConnection } from './GitHubConnection.ts'
 import { GitHubError } from './GitHubError.ts'
 import type { GitHubStore } from './GitHubStore.ts'
 import type { GitHubWorkspace } from './GitHubWorkspace.ts'
+import type { ItemRequest } from './PullRequestLinks.ts'
 
 interface LocalBranch {
   item: WorkItemData
@@ -26,23 +28,13 @@ interface RemoteBranch {
   target: string
 }
 
-interface PublishedWorkItem {
-  projectId: string
-  workItemId: string
-}
-/** What is known about the branch after publishing it, whether or not that worked. */
-type PublicationOutcome = { publication: GitHubBranchPublicationStatus } & (
-  { ok: true } | { ok: false; error: string }
-)
-
 interface GitHubBranchPublicationOptions {
   workspace: GitHubWorkspace
+  pushes: BranchPushes
   autoPublishEnabled: () => boolean
-  /** Runs when the publication state of a branch may have changed. */
-  changed: () => void
 }
 
-/** Publishes the branch of a Work Item without a pull request and reports its state. */
+/** Publishes the branches of new Work Items and reports the state of a branch on GitHub. */
 export class GitHubBranchPublication {
   private readonly store: GitHubStore
   private readonly client: GitHubClient
@@ -50,9 +42,7 @@ export class GitHubBranchPublication {
   private readonly projects: ProjectService
   private readonly workspace: GitHubWorkspace
   private readonly autoPublishEnabled: () => boolean
-  private readonly changed: () => void
-  private readonly operations = new Map<string, Promise<PublicationOutcome>>()
-  private readonly failures = new Map<string, string>()
+  private readonly pushes: BranchPushes
   private readonly saved: SavedState
 
   constructor(
@@ -61,7 +51,7 @@ export class GitHubBranchPublication {
     connection: GitHubConnection,
     projects: ProjectService,
     persistence: PersistenceService,
-    { workspace, autoPublishEnabled, changed }: GitHubBranchPublicationOptions
+    { workspace, pushes, autoPublishEnabled }: GitHubBranchPublicationOptions
   ) {
     this.store = store
     this.client = client
@@ -69,25 +59,26 @@ export class GitHubBranchPublication {
     this.projects = projects
     this.workspace = workspace
     this.autoPublishEnabled = autoPublishEnabled
-    this.changed = changed
+    this.pushes = pushes
     this.saved = new SavedState(persistence)
   }
 
-  async reply(request: PublishedWorkItem): Promise<GitHubReply<'branchStatus'>> {
+  async reply(request: ItemRequest): Promise<GitHubReply<'branchStatus'>> {
     return { ok: true, publication: await this.status(request) }
   }
 
-  /** Publishes the starting commit of the branch, once for all concurrent callers. */
-  publish(request: PublishedWorkItem): Promise<PublicationOutcome> {
-    const key = this.key(request)
-    const running = this.operations.get(key)
-    if (running) return running
-    const operation = this.push(request).finally(() => {
-      this.operations.delete(key)
-      this.changed()
+  /** Publishes the starting commit of the branch, if the Project is connected to GitHub. */
+  async publish({ projectId, workItemId }: ItemRequest): Promise<void> {
+    const { workspace } = await this.saved.item(workItemId)
+    const binding = (await this.store.read()).projects[projectId]
+    if (!workspace || !binding) return
+    const { branch, baseCommit } = workspace
+    await this.pushes.push({
+      projectId,
+      workItemId,
+      approval: { headCommit: baseCommit, branch, binding },
+      createsBranch: true
     })
-    this.operations.set(key, operation)
-    return operation
   }
 
   workspaceCreated(workItemId: string): void {
@@ -101,11 +92,7 @@ export class GitHubBranchPublication {
       .catch(reportUnexpectedError)
   }
 
-  private key(request: PublishedWorkItem): string {
-    return `${request.projectId}/${request.workItemId}`
-  }
-
-  private async local(request: PublishedWorkItem): Promise<LocalBranch | null> {
+  private async local(request: ItemRequest): Promise<LocalBranch | null> {
     const item = await this.saved.item(request.workItemId)
     if (item.projectId !== request.projectId)
       throw new GitHubError('Work Item was not found in this Project.')
@@ -128,10 +115,7 @@ export class GitHubBranchPublication {
     return { binding, target: await this.workspace.pushTarget(local.cwd, binding) }
   }
 
-  private async status(
-    request: PublishedWorkItem,
-    ignorePublishing = false
-  ): Promise<GitHubBranchPublicationStatus> {
+  private async status(request: ItemRequest): Promise<GitHubBranchPublicationStatus> {
     const publication: GitHubBranchPublicationStatus = {
       state: 'unknown',
       branch: null,
@@ -148,11 +132,11 @@ export class GitHubBranchPublication {
         }
       publication.branch = local.workspace.branch
       publication.localCommit = local.headCommit
-      if (!ignorePublishing && this.operations.has(this.key(request)))
+      if (this.pushes.isRunning(request.workItemId))
         return {
           ...publication,
           state: 'publishing',
-          message: 'Publishing the branch’s starting commit. Implementation can continue.'
+          message: 'Pushing to GitHub. Implementation can continue.'
         }
       const remote = await this.remote(local)
       publication.remoteCommit = await this.workspace.remoteHead(
@@ -162,17 +146,15 @@ export class GitHubBranchPublication {
       )
       if ((await this.client.account()).id !== remote.binding.accountId)
         throw new GitHubError('GitHub account changed. Refresh the branch status.')
-      if (!publication.remoteCommit) {
-        const error = this.failures.get(this.key(request))
-        return {
-          ...publication,
-          state: error ? 'failed' : 'unpublished',
-          ...(error
-            ? { error }
-            : { message: 'This branch exists locally and has not been published.' })
-        }
-      }
-      this.failures.delete(this.key(request))
+      if (!publication.remoteCommit)
+        return (await this.pushFailed(request))
+          ? { ...publication, state: 'failed' }
+          : {
+              ...publication,
+              state: 'unpublished',
+              message: 'This branch exists locally and has not been published.'
+            }
+      await this.observe(request, local.cwd, remote.target, publication.branch)
       return publication.remoteCommit === local.headCommit && local.clean
         ? { ...publication, state: 'published', message: 'The branch is published and up to date.' }
         : {
@@ -181,57 +163,36 @@ export class GitHubBranchPublication {
             message: 'The branch is published. Local changes still need acceptance and pushing.'
           }
     } catch (error) {
-      const failed = this.failures.get(this.key(request))
-      return failed
-        ? {
-            ...publication,
-            state: 'failed',
-            error: failed,
-            message: `${this.error(error)} The remote outcome is unverified; refresh before retrying.`
-          }
-        : { ...publication, state: 'unknown', error: this.error(error) }
+      return {
+        ...publication,
+        state: (await this.pushFailed(request)) ? 'failed' : 'unknown',
+        error: this.error(error)
+      }
     }
   }
 
-  private async push(request: PublishedWorkItem): Promise<PublicationOutcome> {
-    const key = this.key(request)
-    try {
-      const local = await this.local(request)
-      if (!local)
-        throw new GitHubError('Start implementation to create this Work Item’s branch first.')
-      const remote = await this.remote(local)
-      const branch = local.workspace.branch
-      const existing = await this.workspace.remoteHead(local.cwd, remote.target, branch)
-      if (existing) return { ok: true, publication: await this.status(request, true) }
-      const currentBinding = (await this.store.read()).projects[request.projectId]
-      if (
-        JSON.stringify(currentBinding) !== JSON.stringify(remote.binding) ||
-        (await this.client.account()).id !== remote.binding.accountId
-      )
-        throw new GitHubError('GitHub configuration changed. Refresh before publishing the branch.')
-      if ((await this.workspace.pushTarget(local.cwd, remote.binding)) !== remote.target)
-        throw new GitHubError('The push destination changed. Refresh before publishing the branch.')
-      await this.workspace.createBranch(
-        local.cwd,
-        remote.target,
-        branch,
-        local.workspace.baseCommit
-      )
-      this.failures.delete(key)
-      return { ok: true, publication: await this.status(request, true) }
-    } catch (error) {
-      const message = this.error(error)
-      this.failures.set(key, message)
-      const publication = await this.status(request, true)
-      if (publication.state === 'published') return { ok: true, publication }
-      return { ok: false, error: message, publication }
-    }
+  private observe(
+    { workItemId }: ItemRequest,
+    cwd: string,
+    target: string,
+    branch: string
+  ): Promise<void> {
+    return this.pushes.observed(
+      workItemId,
+      branch,
+      async (commit) => (await this.workspace.remoteBranch(cwd, target, branch, commit)).hasCommit
+    )
+  }
+
+  /** Whether the last push surely did not reach GitHub. Its receipt says why. */
+  private async pushFailed({ workItemId }: ItemRequest): Promise<boolean> {
+    return (await this.pushes.latest(workItemId))?.state === 'failed'
   }
 
   private error(error: unknown): string {
     return userMessage(
       error,
-      'Branch publication could not be verified. Refresh and retry. Local work is preserved.'
+      'The branch could not be checked on GitHub. Refresh and retry. Local work is preserved.'
     )
   }
 }

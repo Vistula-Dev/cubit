@@ -1,11 +1,11 @@
-import { Button, Group, Stack, Text, Textarea } from '@mantine/core'
-import { useState } from 'react'
+import { Button, Code, Group, Stack, Text, Textarea } from '@mantine/core'
+import { Fragment, useState } from 'react'
 import { useSettings } from '../workbench/useSettings'
 
 export const settingsButtonClass =
   '!bg-background-secondary !text-foreground !border-foreground-secondary/30'
 
-interface JsonDraft {
+export interface JsonDraft {
   text: string
   expectedText: string
 }
@@ -46,6 +46,21 @@ function JsonActions({
   )
 }
 
+function UnknownSettings({ names }: { names: string[] }): React.JSX.Element | null {
+  if (names.length === 0) return null
+  return (
+    <Text size="sm" className="break-words">
+      Not used by this version:{' '}
+      {names.map((name, index) => (
+        <Fragment key={name}>
+          {index > 0 && ', '}
+          <Code className="!bg-background-secondary !text-foreground">{name}</Code>
+        </Fragment>
+      ))}
+    </Text>
+  )
+}
+
 function JsonEditor({
   draft,
   setDraft,
@@ -74,6 +89,7 @@ function JsonEditor({
         value={draft.text}
         onChange={(event) => setDraft({ ...draft, text: event.currentTarget.value })}
       />
+      <UnknownSettings names={reply.unknownKeys} />
       {draft.expectedText !== reply.text && (
         <Text role="alert">
           The settings file changed. Reload before saving, or copy your edits first.
@@ -84,9 +100,14 @@ function JsonEditor({
   )
 }
 
-export function SettingsJson(): React.JSX.Element {
+export function SettingsJson({
+  edit,
+  setEdit
+}: {
+  edit: JsonDraft | null
+  setEdit: (draft: JsonDraft | null) => void
+}): React.JSX.Element {
   const { reply, request } = useSettings()
-  const [edit, setEdit] = useState<JsonDraft | null>(null)
   const draft =
     edit && edit.text !== edit.expectedText ? edit : { text: reply.text, expectedText: reply.text }
   const [saving, setSaving] = useState(false)

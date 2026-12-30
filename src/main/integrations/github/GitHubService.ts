@@ -9,15 +9,30 @@ import { GitHubError } from './GitHubError.ts'
 import type { GitHubMerging } from './GitHubMerging.ts'
 import type { GitHubPullRequests } from './GitHubPullRequests.ts'
 
-const exclusiveActions: ReadonlySet<GitHubPullRequestRequest['action']> = new Set([
-  'bind',
-  'unbind',
-  'linkPullRequest',
-  'publish',
-  'createPullRequest',
-  'mergePullRequest',
-  'setAutoMerge'
-])
+/** Actions the user starts, described for whoever has to wait for them. */
+const startedActions: Partial<Record<GitHubPullRequestRequest['action'], string>> = {
+  bind: 'Connecting a repository',
+  unbind: 'Disconnecting the repository',
+  linkPullRequest: 'Linking a pull request',
+  publish: 'Pushing a branch',
+  retryPush: 'Pushing a branch',
+  createPullRequest: 'Creating a pull request',
+  mergePullRequest: 'Merging a pull request',
+  setAutoMerge: 'Changing auto-merge'
+}
+
+interface StartedAction {
+  description: string
+  isPush: boolean
+  projectId: string
+}
+
+function startedAction(request: GitHubPullRequestRequest): StartedAction | null {
+  const description = startedActions[request.action]
+  if (!description || !('projectId' in request)) return null
+  const isPush = request.action === 'publish' || request.action === 'retryPush'
+  return { description, isPush, projectId: request.projectId }
+}
 
 /** Answers the requests about the GitHub account, Project connections and pull requests. */
 export class GitHubService {
@@ -27,20 +42,23 @@ export class GitHubService {
   private readonly merging: GitHubMerging
   /** Called after every action that may have changed what the interface shows. */
   private readonly changed: () => void
-  private changing = false
+  private readonly projectName: (id: string) => string | undefined
+  private readonly started = new Set<StartedAction>()
 
   constructor(
     client: GitHubClient,
     connection: GitHubConnection,
     pullRequests: GitHubPullRequests,
     merging: GitHubMerging,
-    changed: () => void = () => {}
+    changed: () => void = () => {},
+    projectName: (id: string) => string | undefined = () => undefined
   ) {
     this.client = client
     this.connection = connection
     this.pullRequests = pullRequests
     this.merging = merging
     this.changed = changed
+    this.projectName = projectName
   }
 
   request<Request extends GitHubPullRequestRequest>(
@@ -48,19 +66,24 @@ export class GitHubService {
   ): Promise<GitHubReply<Request['action']>>
   async request(request: GitHubPullRequestRequest): Promise<GitHubReply> {
     // Actions the user starts run one at a time; polling, including its sync, never waits for them.
-    if (!exclusiveActions.has(request.action)) return this.answer(request)
-    if (this.changing)
-      return {
-        ok: false,
-        error: 'Another GitHub action is running. Wait for it to finish and retry.'
-      }
-    this.changing = true
+    const action = startedAction(request)
+    if (!action) return this.answer(request)
+    // Pushes only wait for a push of the same Work Item, which `BranchPushes` takes care of.
+    const blocker = [...this.started].find(({ isPush }) => !isPush || !action.isPush)
+    if (blocker) return { ok: false, error: this.waitMessage(blocker) }
+    this.started.add(action)
+    this.client.forget()
     try {
       return await this.answer(request)
     } finally {
-      this.changing = false
+      this.started.delete(action)
       this.changed()
     }
+  }
+
+  private waitMessage({ description, projectId }: StartedAction): string {
+    const project = this.projectName(projectId)
+    return `${description}${project ? ` in “${project}”` : ''} is running. Wait for it to finish and retry.`
   }
 
   private async answer(request: GitHubPullRequestRequest): Promise<GitHubReply> {
@@ -77,6 +100,8 @@ export class GitHubService {
           return await connection.bind(request)
         case 'unbind':
           return await connection.unbind(request.projectId)
+        case 'syncProject':
+          return await pullRequests.syncProject(request.projectId, this.changed)
         case 'syncWorkItem':
           return await pullRequests.sync(request)
         case 'pullRequests':
@@ -87,6 +112,8 @@ export class GitHubService {
           return await pullRequests.link(request)
         case 'publish':
           return await pullRequests.publish(request)
+        case 'retryPush':
+          return await pullRequests.retryPush(request)
         case 'createPullRequest':
           return await pullRequests.create(request)
         case 'mergePullRequest':

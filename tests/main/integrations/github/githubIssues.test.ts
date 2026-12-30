@@ -1,3 +1,9 @@
+import { GitHubIssuesClient } from '../../../../src/main/integrations/github/GitHubIssuesClient.ts'
+import {
+  GitHubError,
+  githubCommandFailure
+} from '../../../../src/main/integrations/github/GitHubError.ts'
+import { TaskSourceError } from '../../../../src/main/integrations/taskSources/TaskSourceError.ts'
 import { afterEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -8,7 +14,10 @@ import { GitHubClient } from '../../../../src/main/integrations/github/GitHubCli
 import { GitHubIssuesService } from '../../../../src/main/integrations/github/GitHubIssuesService.ts'
 import type { gitHubRemotes } from '../../../../src/main/repository/git.ts'
 import { PersistenceService } from '../../../../src/main/persistence/PersistenceService.ts'
-import { createWorkItemTimelineEntry } from '../../../../src/shared/workItems/workItemTimeline.ts'
+import {
+  createWorkItemTimelineEntry,
+  type TaskProgressUpdateEntry
+} from '../../../../src/shared/workItems/workItemTimeline.ts'
 import { externalTask } from '../../../../src/main/integrations/taskSources/externalTask.ts'
 import {
   taskPRReference,
@@ -188,6 +197,7 @@ async function fixture(): Promise<IssueFixture> {
           color: 'theme',
           repositoryLocation: directory,
           commitInstructions: '',
+          branchInstructions: '',
           checks: [],
           taskSource: {
             vendor: 'clickup',
@@ -446,13 +456,15 @@ test('import works with read-only access and failed writes retain durable approv
   assert.equal(f.remote.issues.get(1)!.title, 'Change')
 })
 
-test('execution rejects reassignment, transferred Issues and changed CLI accounts', async () => {
+test('execution rejects reassignment, transferred Issues and changed CLI accounts', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   const f = await fixture()
   await f.importIssue(f.localId)
   f.remote.issues.get(1)!.assignees = [{ id: 8, login: 'other' }]
   await assert.rejects(() => f.service.prepareTaskForExecution(f.localId), /warning/)
   await f.request({ action: 'resolve', workItemId: f.localId, resolution: 'keep' })
   await f.service.prepareTaskForExecution(f.localId)
+  t.mock.timers.tick(30_000)
   f.remote.moved = true
   await assert.rejects(() => f.service.prepareTaskForExecution(f.localId), /moved/)
   f.remote.moved = false
@@ -502,6 +514,54 @@ test('browser paginates, scopes queries and exposes only Issues from the selecte
     (await f.request({ action: 'remotes', projectId: f.projectId })).remotes?.[0].remote,
     'upstream'
   )
+})
+
+test('browser marks linked Issues, including archived ones and other Projects, until they are unlinked', async () => {
+  const f = await fixture()
+  f.remote.search.push({
+    ...f.remote.issues.get(1)!,
+    number: 2,
+    html_url: 'https://github.com/owner/repo/issues/2'
+  })
+  const imported = async (): Promise<boolean[] | undefined> =>
+    (
+      await f.request({ action: 'browse', projectId: f.projectId, repositoryId: '42' })
+    ).browser?.issues.map((issue) => issue.imported)
+  // The fixture's ClickUp task has the same ID as Issue #1.
+  assert.deepEqual(await imported(), [false, false])
+  await f.importIssue(f.localId)
+  assert.deepEqual(await imported(), [true, false])
+  const otherProjectId = randomUUID()
+  const saved = await f.persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      projects: [
+        ...state.projects,
+        {
+          ...state.projects[0],
+          id: otherProjectId,
+          name: 'Other',
+          repositoryLocation: `${state.projects[0].repositoryLocation}-other`
+        }
+      ],
+      workItems: state.workItems.map((item) =>
+        item.id === f.localId
+          ? {
+              ...item,
+              projectId: otherProjectId,
+              archivedAt: new Date().toISOString()
+            }
+          : item
+      )
+    }
+  }))
+  assert.ok(saved.ok)
+  assert.deepEqual(await imported(), [true, false])
+  await f.request({ action: 'unlink', workItemId: f.localId })
+  assert.deepEqual(await imported(), [false, false])
+  await f.importIssue()
+  assert.deepEqual(await imported(), [true, false])
 })
 
 test('Issue references validate repository scope and closing text is editable without duplicate references', () => {
@@ -721,4 +781,188 @@ test('automatic stage sync works after restart and retains failed label writes f
   f.remote.failWrites = false
   success(await restarted.request({ action: 'retryEdit', workItemId: f.localId }))
   assert.deepEqual(f.remote.issues.get(1)!.labels, [{ name: 'bug' }, { name: 'planning' }])
+})
+
+/** Links Issues 1 to `count` to as many Work Items. */
+async function linkIssues(f: IssueFixture, count: number): Promise<void> {
+  await f.importIssue(f.localId)
+  const issue = f.remote.issues.get(1)!
+  for (let number = 2; number <= count; number++)
+    f.remote.issues.set(number, {
+      ...issue,
+      number,
+      html_url: `https://github.com/owner/repo/issues/${number}`
+    })
+  await f.persistence.update((state) => {
+    const linked = state.workItems.find(({ id }) => id === f.localId)!
+    const copies = Array.from({ length: count - 1 }, (_, index) => ({
+      ...linked,
+      id: randomUUID(),
+      externalTask: {
+        ...linked.externalTask!,
+        id: `42_${index + 2}`,
+        url: `https://github.com/owner/repo/issues/${index + 2}`
+      }
+    }))
+    return { ok: true, value: { ...state, workItems: [...state.workItems, ...copies] } }
+  })
+}
+
+test('a refresh reads linked Issues side by side and their repository once', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const f = await fixture()
+  await linkIssues(f, 20)
+  t.mock.timers.tick(60_000)
+  f.remote.requests.length = 0
+  await f.request({ action: 'refresh' })
+  const isIssue = (path: string): boolean => /\/issues\/\d+$/.test(path)
+  assert.equal(f.remote.requests.filter(isIssue).length, 20)
+  assert.equal(f.remote.requests.filter((path) => path === '/repositories/42').length, 1)
+  assert.equal(
+    f.remote.requests.findIndex(isIssue) + 6,
+    f.remote.requests.indexOf('/repositories/42')
+  )
+})
+
+test('an exhausted request budget leaves the Issues that were not read as they were', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const f = await fixture()
+  await linkIssues(f, 60)
+  t.mock.timers.tick(60_000)
+  refused(await f.service.request({ action: 'refresh' }), /budget is resting/)
+  const { items } = await f.request({ action: 'state' })
+  assert.equal(items.filter(({ task }) => task.availability === 'unavailable').length, 1)
+})
+
+test('label updates record timeline entries and retryUpdate skips labels that already arrived', async () => {
+  const f = await fixture()
+  await f.importIssue(f.localId)
+  await f.persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      projects: state.projects.map((project) => ({
+        ...project,
+        githubIssuesSource: {
+          ...project.githubIssuesSource!,
+          lists: project.githubIssuesSource!.lists.map((list) => ({
+            ...list,
+            mappings: { planning: 'planning', review: 'review' }
+          }))
+        }
+      }))
+    }
+  }))
+  f.remote.failWrites = true
+  await f.persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      workItems: state.workItems.map((item) =>
+        item.id === f.localId
+          ? {
+              ...item,
+              timeline: [
+                ...item.timeline,
+                createWorkItemTimelineEntry({ type: 'moved_to_review', description: 'Review' })
+              ]
+            }
+          : item
+      )
+    }
+  }))
+  await f.request({ action: 'taskOptions', workItemId: f.localId })
+  const failedState = await f.persistence.load()
+  assert.ok(failedState.ok)
+  const failedEntries = failedState.value.workItems
+    .find(({ id }) => id === f.localId)!
+    .timeline.filter(
+      (entry): entry is TaskProgressUpdateEntry => entry.type === 'task_progress_updated'
+    )
+  assert.equal(failedEntries.length, 1)
+  assert.equal(failedEntries[0].payload.service, 'github')
+  assert.equal(failedEntries[0].payload.field, 'labels')
+  assert.equal(failedEntries[0].payload.previousValue, null)
+  assert.equal(failedEntries[0].payload.nextValue, 'review')
+  assert.equal(failedEntries[0].payload.result, 'failed')
+
+  // The label already arrived remotely before Try again runs.
+  f.remote.failWrites = false
+  f.remote.issues.get(1)!.labels.push({ name: 'review' })
+  const writesBefore = f.remote.writes.length
+  await f.request({
+    action: 'retryUpdate',
+    workItemId: f.localId,
+    entryId: failedEntries[0].id
+  })
+  assert.equal(f.remote.writes.length, writesBefore)
+  const retriedState = await f.persistence.load()
+  assert.ok(retriedState.ok)
+  const retriedEntries = retriedState.value.workItems
+    .find(({ id }) => id === f.localId)!
+    .timeline.filter(
+      (entry): entry is TaskProgressUpdateEntry => entry.type === 'task_progress_updated'
+    )
+  assert.equal(retriedEntries.length, 1)
+  assert.equal(retriedEntries[0].id, failedEntries[0].id)
+  assert.equal(retriedEntries[0].payload.result, 'skipped')
+})
+
+for (const [diagnostic, reason, sent] of [
+  ['dial tcp: connection refused', 'offline', 'no'],
+  ['no such host', 'offline', 'no'],
+  ['timeout', 'offline', 'unknown'],
+  ['connection reset', 'offline', 'unknown'],
+  ['HTTP 401', 'signedOut', 'refused'],
+  ['HTTP 403', 'denied', 'refused'],
+  ['HTTP 404', 'missing', 'refused'],
+  ['HTTP 422', 'refused', 'refused'],
+  ['HTTP 429', 'limit', 'refused'],
+  ['rate limit exceeded (HTTP 403)', 'limit', 'refused'],
+  ['HTTP 500', 'service', 'unknown'],
+  ['invalid JSON', 'unreadable', 'unknown'],
+  ['unknown', 'other', 'unknown']
+] as const) {
+  test(`GitHub Issues classifies ${diagnostic}`, async () => {
+    const client = new GitHubIssuesClient(
+      new GitHubClient(async () => {
+        if (diagnostic === 'invalid JSON') return 'secret'
+        throw new GitHubError('secret', 'failed', {
+          failure: githubCommandFailure(diagnostic, false)
+        })
+      })
+    )
+    const before = Date.now()
+    await assert.rejects(client.task('1_2'), (error) => {
+      assert.ok(error instanceof TaskSourceError)
+      assert.equal(error.reason, reason)
+      assert.equal(error.sent, sent)
+      if (reason === 'limit') assert.ok(error.retryAt && error.retryAt >= before + 60000)
+      else assert.equal(error.retryAt, null)
+      assert.doesNotMatch(error.message, /secret/)
+      return true
+    })
+    if (reason === 'limit')
+      await assert.rejects(client.task('1_2'), {
+        reason: 'limit',
+        sent: 'no',
+        retryAt: client.retryAt
+      })
+  })
+}
+test('a transferred Issue can also change number', async () => {
+  const client = new GitHubIssuesClient(
+    new GitHubClient(async () =>
+      JSON.stringify({
+        number: 3,
+        title: 'Issue',
+        body: null,
+        html_url: 'https://github.com/a/b/issues/3',
+        state: 'open',
+        assignees: [],
+        labels: []
+      })
+    )
+  )
+  await assert.rejects(client.task('1_2'), { reason: 'moved' })
 })

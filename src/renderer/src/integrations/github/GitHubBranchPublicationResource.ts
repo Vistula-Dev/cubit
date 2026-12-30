@@ -1,6 +1,7 @@
 import { replyError } from '../../../../shared/actionReply'
 import type {
   GitHubBranchPublicationStatus,
+  GitHubPush,
   GitHubReply
 } from '../../../../shared/integrations/github/contracts'
 
@@ -16,7 +17,11 @@ export class GitHubBranchPublicationResource {
   private readonly listeners = new Set<() => void>()
   private timer?: ReturnType<typeof setInterval>
   private unsubscribeChanges?: () => void
+  private unsubscribePushes?: () => void
+  /** The step and result of the push, as last announced. */
+  private pushState = ''
   private reading?: Promise<void>
+  private outdated = false
 
   constructor(projectId: string, workItemId: string) {
     this.projectId = projectId
@@ -31,7 +36,8 @@ export class GitHubBranchPublicationResource {
       this.refreshWhenVisible()
       this.timer = setInterval(this.refreshWhenVisible, 30000)
       window.addEventListener('focus', this.refreshWhenVisible)
-      this.unsubscribeChanges = window.api.integrations.github.onChanged(this.refreshWhenVisible)
+      this.unsubscribeChanges = window.api.integrations.github.onChanged(this.refreshAfterChange)
+      this.unsubscribePushes = window.api.integrations.github.onPushesChanged(this.refreshAfterPush)
       document.addEventListener('visibilitychange', this.refreshWhenVisible)
     }
     return () => {
@@ -40,6 +46,7 @@ export class GitHubBranchPublicationResource {
         clearInterval(this.timer)
         window.removeEventListener('focus', this.refreshWhenVisible)
         this.unsubscribeChanges?.()
+        this.unsubscribePushes?.()
         document.removeEventListener('visibilitychange', this.refreshWhenVisible)
       }
     }
@@ -47,6 +54,20 @@ export class GitHubBranchPublicationResource {
 
   private readonly refreshWhenVisible = (): void => {
     if (document.visibilityState === 'visible') void this.refresh()
+  }
+
+  private readonly refreshAfterChange = (): void => {
+    // A read that already started can miss this change.
+    this.outdated = Boolean(this.reading)
+    this.refreshWhenVisible()
+  }
+
+  private readonly refreshAfterPush = (pushes: GitHubPush[]): void => {
+    const push = pushes.find(({ workItemId }) => workItemId === this.workItemId)
+    const state = `${push?.step}/${push?.receipt?.state}`
+    if (state === this.pushState) return
+    this.pushState = state
+    this.refreshAfterChange()
   }
 
   private update(snapshot: BranchPublicationSnapshot): void {
@@ -76,6 +97,7 @@ export class GitHubBranchPublicationResource {
   }
 
   private async read(): Promise<void> {
+    this.outdated = false
     try {
       const reply = await window.api.integrations.github.request({
         action: 'branchStatus',
@@ -89,5 +111,6 @@ export class GitHubBranchPublicationResource {
         error: 'Could not check branch publication. Refresh to try again.'
       })
     }
+    if (this.outdated) await this.read()
   }
 }

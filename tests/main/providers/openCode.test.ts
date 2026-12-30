@@ -12,7 +12,7 @@ import {
   mergeTool,
   toolItem
 } from '../../../src/main/providers/openCode/openCodeItems.ts'
-import { openCodeModelIds } from '../../../src/main/providers/openCode/openCodeModels.ts'
+import { parseOpenCodeModels } from '../../../src/main/providers/openCode/openCodeModels.ts'
 import { OpenCodeProcess } from '../../../src/main/providers/openCode/OpenCodeProcess.ts'
 
 // A stand-in for `opencode acp` that replays a scripted ACP session for one prompt.
@@ -31,6 +31,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const message = JSON.parse(line)
   if (message.method === 'initialize') write({ id: message.id, result: { agentInfo: { version: '1.19.6' } } })
   if (message.method === 'session/new') write({ id: message.id, result: { sessionId: 's1' } })
+  if (message.method === 'session/resume') write({ id: message.id, result: {} })
   if (message.method === 'session/set_model') write({ id: message.id, result: {} })
   if (message.method === 'session/prompt') {
     prompt = message.id
@@ -42,6 +43,13 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     update({ sessionUpdate: 'tool_call_update', toolCallId: 't1', title: 'a.txt', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'hi' } }] })
     if (mode === 'hang') return
     if (mode === 'exit') process.exit(1)
+    if (process.env.EXTERNAL_TOOL) {
+      const { name, kind, path } = JSON.parse(process.env.EXTERNAL_TOOL)
+      update({ sessionUpdate: 'tool_call', toolCallId: 't2', title: name, kind, status: 'pending', rawInput: {} })
+      update({ sessionUpdate: 'tool_call_update', toolCallId: 't2', title: name, kind, status: 'in_progress', rawInput: name === 'grep' ? { path, pattern: 'x' } : { filePath: path } })
+      write({ id: 0, method: 'session/request_permission', params: { sessionId: 's1', toolCall: { toolCallId: 't2', title: 'external_directory', kind: 'other', rawInput: { filepath: path }, locations: [] }, options: [{ optionId: 'once', kind: 'allow_once' }, { optionId: 'always', kind: 'allow_always' }, { optionId: 'reject', kind: 'reject_once' }] } })
+      return
+    }
     update({ sessionUpdate: 'tool_call', toolCallId: 't2', title: 'write', kind: 'edit', status: 'pending', rawInput: {} })
     update({ sessionUpdate: 'tool_call_update', toolCallId: 't2', title: 'write', kind: 'edit', status: 'in_progress', rawInput: { filePath: file, content: 'x' } })
     write({ id: 0, method: 'session/request_permission', params: { sessionId: 's1', toolCall: { toolCallId: 't2', kind: 'edit', rawInput: { filepath: file } }, options: [{ optionId: 'once', kind: 'allow_once' }, { optionId: 'always', kind: 'allow_always' }, { optionId: 'reject', kind: 'reject_once' }] } })
@@ -65,7 +73,9 @@ interface Recorded {
 
 async function runTurn(
   mode: 'allow' | 'deny' | 'outside' | 'hang' | 'exit',
-  sandbox: RuntimeSandbox = 'workspace-write'
+  sandbox: RuntimeSandbox = 'workspace-write',
+  tool?: { name: string; kind: string; path: string },
+  readableFiles?: string[]
 ): Promise<Recorded[]> {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-opencode-test-'))
   const script = join(directory, 'opencode.cjs')
@@ -73,7 +83,7 @@ async function runTurn(
   const runtime = new OpenCodeProcess({
     executable: process.execPath,
     args: [script, mode],
-    env: process.env
+    env: { ...process.env, ...(tool ? { EXTERNAL_TOOL: JSON.stringify(tool) } : {}) }
   })
   try {
     const messages: Recorded[] = []
@@ -104,11 +114,13 @@ async function runTurn(
       cwd: directory,
       input: [{ type: 'text', text: 'Go' }],
       model: 'opencode/big-pickle',
-      outputSchema: { type: 'object' }
+      outputSchema: { type: 'object' },
+      readableFiles
     })
     assert.equal(runtime.busy, true)
     await completed
     assert.equal(runtime.busy, false)
+    assert.equal(runtime['threads'].get(threadId)?.turn, undefined)
     return messages
   } finally {
     await runtime.stop()
@@ -163,6 +175,41 @@ test('OpenCode tool calls become Codex command and file-change items', async () 
   assert.equal(write?.type, 'fileChange')
   assert.equal(write?.status, 'completed')
   assert.deepEqual(write?.changes, [{ path: 'inside.txt', kind: { type: 'add' }, diff: '+x' }])
+})
+
+test('OpenCode reads exactly the attached files without asking', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-opencode-attached-'))
+  const attached = join(directory, '0-startup.log')
+  const neighbor = join(directory, '1-other.log')
+  await writeFile(attached, 'error')
+  await writeFile(neighbor, 'secret')
+  const attempt = async (
+    name: string,
+    kind: string,
+    path: string
+  ): Promise<{ asked: boolean; status: unknown }> => {
+    const messages = await runTurn('deny', 'read-only', { name, kind, path }, [attached])
+    return {
+      asked: messages.some(({ method }) => method.endsWith('/requestApproval')),
+      status: completedItems(messages).find(({ id }) => id === 't2')?.status
+    }
+  }
+  try {
+    const [read, search, folder, other, write] = await Promise.all([
+      attempt('read', 'read', attached),
+      attempt('grep', 'search', attached),
+      attempt('grep', 'search', directory),
+      attempt('read', 'read', neighbor),
+      attempt('write', 'edit', attached)
+    ])
+    assert.deepEqual(read, { asked: false, status: 'completed' })
+    assert.deepEqual(search, { asked: false, status: 'completed' })
+    assert.deepEqual(folder, { asked: true, status: 'declined' })
+    assert.deepEqual(other, { asked: true, status: 'declined' })
+    assert.equal(write.status, 'declined')
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 })
 
 test('OpenCode edit approvals are forwarded and declines are reported', async () => {
@@ -223,12 +270,36 @@ test('ACP prompts carry instructions, skills, images, and the output contract', 
 })
 
 test('OpenCode model ids are read from the models command', () => {
-  assert.deepEqual(
-    openCodeModelIds(
-      'opencode/big-pickle\r\nlmstudio/qwen/qwen3\n\nWarning: cache\nopencode/big-pickle\n'
-    ),
-    ['opencode/big-pickle', 'lmstudio/qwen/qwen3']
+  const details = (context: unknown): string =>
+    JSON.stringify({ api: { url: 'https://example.com/v1' }, limit: { context } }, null, 2)
+  const models = parseOpenCodeModels(
+    [
+      'opencode/big-pickle',
+      details(200_000).replaceAll('\n', '\r\n'),
+      'lmstudio/qwen/qwen3',
+      // OpenCode prints zero for a model whose limit it does not know.
+      details(0),
+      '',
+      'Warning: cache',
+      'opencode/big-pickle',
+      'local/without-details',
+      'local/broken',
+      '{',
+      '  "limit": oops',
+      '}'
+    ].join('\n')
   )
+  assert.deepEqual(
+    models.map(({ id, capabilities }) => [id, capabilities?.maxContextTokens]),
+    [
+      ['opencode/big-pickle', 200_000],
+      ['lmstudio/qwen/qwen3', null],
+      ['local/without-details', null],
+      ['local/broken', null]
+    ]
+  )
+  // Whether a model takes images is not judged from this list.
+  assert.equal(models[0].capabilities?.images, null)
 })
 
 test('OpenCode Windows shims resolve to the executable they launch', async () => {
@@ -347,6 +418,35 @@ test('OpenCode forgets a single Turn after it ends and a temporary Thread once i
     await assert.rejects(readFile(deleted))
     await runtime.closeThread(temporary.id)
     assert.equal(await deletedSession(), 'delete s1')
+  } finally {
+    await runtime.stop()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('OpenCode forgets the longest unused Threads, which it can resume', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-opencode-threads-'))
+  const script = join(directory, 'opencode.cjs')
+  await writeFile(script, fakeAgent)
+  const runtime = new OpenCodeProcess({
+    executable: process.execPath,
+    args: [script, 'allow'],
+    env: process.env
+  })
+  const request = { cwd: directory, sandbox: 'read-only', approvalPolicy: 'never' } as const
+  try {
+    // Its instructions are only sent with the first prompt, so this Thread is not forgotten.
+    await runtime.openThread({ ...request, developerInstructions: 'Answer briefly' })
+    for (let index = 0; index < 50; index++)
+      await runtime.openThread({ ...request, threadId: `thread-${index}` })
+    await runtime.openThread({ ...request, threadId: 'thread-0' })
+    await runtime.openThread({ ...request, threadId: 'latest' })
+    const threads = [...runtime['threads'].keys()]
+    assert.ok(threads.length <= 51)
+    assert.deepEqual(
+      ['s1', 'thread-0', 'thread-1', 'latest'].map((id) => threads.includes(id)),
+      [true, true, false, true]
+    )
   } finally {
     await runtime.stop()
     await rm(directory, { recursive: true, force: true })

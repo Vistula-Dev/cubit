@@ -27,6 +27,11 @@ function revision(item: WorkItemData): string {
     .digest('hex')
 }
 
+interface PublicationDestination {
+  account: TaskSourceAccount
+  list: TaskSourceList
+}
+
 type LinkValues = Pick<
   LinkPreview,
   'name' | 'description' | 'status' | 'priority' | 'assignees' | 'labels'
@@ -64,10 +69,7 @@ export class TaskSourcePublication {
   }
 
   /** The connected account and List, with the values the List has now. */
-  async destination(
-    projectId: string,
-    listId: string
-  ): Promise<{ account: TaskSourceAccount; list: TaskSourceList }> {
+  async destination(projectId: string, listId: string): Promise<PublicationDestination> {
     const { source, client } = this
     const account = (await this.credentials.read()).account
     if (!account || (await client.account()).id !== account.id)
@@ -86,15 +88,36 @@ export class TaskSourcePublication {
     const remote = await client.list(list.id)
     return { account, list: { ...list, name: remote.name, statuses: remote.mappingValues } }
   }
+  /** The destination of new tasks, once their parent is known to be in the same List. */
+  private async publicationDestination(
+    projectId: string,
+    listId: string,
+    parentId: string | null
+  ): Promise<PublicationDestination> {
+    const destination = await this.destination(projectId, listId)
+    if (parentId && (await this.client.task(parentId)).listId !== listId)
+      throw new TaskSourceError('The parent task must belong to the selected List.')
+    return destination
+  }
   async preview(
     projectId: string,
     listId: string,
     workItemIds: string[],
     parentId: string | null
   ): Promise<PublicationPreview[]> {
-    const { account, list } = await this.destination(projectId, listId)
-    if (parentId && (await this.client.task(parentId)).listId !== listId)
-      throw new TaskSourceError('The parent task must belong to the selected List.')
+    return this.previewAt(
+      await this.publicationDestination(projectId, listId, parentId),
+      projectId,
+      workItemIds,
+      parentId
+    )
+  }
+  private async previewAt(
+    { account, list }: PublicationDestination,
+    projectId: string,
+    workItemIds: string[],
+    parentId: string | null
+  ): Promise<PublicationPreview[]> {
     const state = await this.saved.state()
     const token = await this.credentials.token()
     return Promise.all(
@@ -126,7 +149,7 @@ export class TaskSourcePublication {
           workItemId: id,
           projectId,
           accountId: account.id,
-          listId,
+          listId: list.id,
           listName: list.name,
           parentId,
           name: item.name,
@@ -138,6 +161,8 @@ export class TaskSourcePublication {
     )
   }
   async publish(previews: PublicationPreview[]): Promise<void> {
+    // A batch checks each destination once. Local state is compared again for every item.
+    const destinations = new Map<string, PublicationDestination>()
     for (const preview of previews) {
       const current = (await this.saved.state()).workItems.find(
         ({ id }) => id === preview.workItemId
@@ -152,14 +177,12 @@ export class TaskSourcePublication {
           await this.reconcile(current.id)
         continue
       }
-      const fresh = (
-        await this.preview(
-          preview.projectId,
-          preview.listId,
-          [preview.workItemId],
-          preview.parentId
-        )
-      )[0]
+      const { projectId, listId, parentId } = preview
+      const key = JSON.stringify([projectId, listId, parentId])
+      const destination =
+        destinations.get(key) ?? (await this.publicationDestination(projectId, listId, parentId))
+      destinations.set(key, destination)
+      const [fresh] = await this.previewAt(destination, projectId, [preview.workItemId], parentId)
       if (JSON.stringify(fresh) !== JSON.stringify(preview))
         throw new TaskSourceError(
           'Work Item or destination changed. Review a new publication preview.'

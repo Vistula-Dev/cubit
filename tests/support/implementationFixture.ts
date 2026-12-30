@@ -1,13 +1,16 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { rmSync } from 'node:fs'
+import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { ConversationService } from '../../src/main/conversations/ConversationService.ts'
+import type { BeforeSave } from '../../src/main/workItems/SavedVersions.ts'
 import { PersistenceService } from '../../src/main/persistence/PersistenceService.ts'
 import type { PersistedAppState } from '../../src/main/persistence/PersistenceService.ts'
 import { ProjectService } from '../../src/main/projects/ProjectService.ts'
 import type { CodexProcess } from '../../src/main/providers/codex/CodexProcess.ts'
+import type { ConnectRuntime } from '../../src/main/providers/RuntimeConnection.ts'
 import { UserFacingError } from '../../src/main/UserFacingError.ts'
 import type { ProjectCheck } from '../../src/shared/workItems/checks.ts'
 import {
@@ -45,25 +48,45 @@ export const reviewChecks: ProjectCheck[] = [
   }
 ]
 
-async function createRepository(repository: string): Promise<void> {
-  for (const name of ['method', 'alternative']) {
-    await mkdir(join(repository, name), { recursive: true })
-    await writeFile(join(repository, name, 'SKILL.md'), '# Implement accepted scope')
-    await writeFile(
-      join(repository, name, 'cubit-skill.json'),
-      JSON.stringify({ slots: ['implementation'] })
-    )
+let templateRepositoryPromise: Promise<string> | undefined
+
+function getTemplateRepository(): Promise<string> {
+  if (!templateRepositoryPromise) {
+    templateRepositoryPromise = (async () => {
+      const repository = await mkdtemp(join(tmpdir(), 'cubit-impl-repo-template-'))
+      process.once('exit', () => {
+        try {
+          rmSync(repository, { recursive: true, force: true })
+        } catch {
+          // Best-effort temp cleanup at process exit.
+        }
+      })
+      for (const name of ['method', 'alternative']) {
+        await mkdir(join(repository, name), { recursive: true })
+        await writeFile(join(repository, name, 'SKILL.md'), '# Implement accepted scope')
+        await writeFile(
+          join(repository, name, 'cubit-skill.json'),
+          JSON.stringify({ slots: ['implementation'] })
+        )
+      }
+      await writeFile(join(repository, 'base.txt'), 'base')
+      await writeFile(join(repository, 'AGENTS.md'), 'Use project standards.')
+      for (const args of [
+        ['init'],
+        ['config', 'user.name', 'Test'],
+        ['config', 'user.email', 'test@example.com'],
+        ['add', '.'],
+        ['commit', '-m', 'Base']
+      ])
+        await execute('git', args, { cwd: repository, windowsHide: true })
+      return repository
+    })()
   }
-  await writeFile(join(repository, 'base.txt'), 'base')
-  await writeFile(join(repository, 'AGENTS.md'), 'Use project standards.')
-  for (const args of [
-    ['init'],
-    ['config', 'user.name', 'Test'],
-    ['config', 'user.email', 'test@example.com'],
-    ['add', '.'],
-    ['commit', '-m', 'Base']
-  ])
-    await execute('git', args, { cwd: repository, windowsHide: true })
+  return templateRepositoryPromise
+}
+
+async function createRepository(repository: string): Promise<void> {
+  await cp(await getTemplateRepository(), repository, { recursive: true })
 }
 
 /** An assisted Work Item with a plan proposal, in a Project with its own repository and checks. */
@@ -76,7 +99,14 @@ export class ImplementationFixture {
   proposalId!: string
   /** The Agent Run that holds the only slot. */
   slot: string | null = null
+  /** What Runs said they were doing, in order. */
+  readonly activities: string[] = []
   executionBlocked = false
+  pullRequestConflict = false
+  publicationChanges = 0
+  beforeSave?: BeforeSave
+  /** Replaces the fake Codex for later Turns. */
+  connect?: ConnectRuntime
   private readonly directory: string
   private readonly repository: string
   private readonly persistence: PersistenceService
@@ -149,15 +179,19 @@ export class ImplementationFixture {
     return this.projects.workspaces.directory(this.workItemId)
   }
 
-  async setChecks(next: ProjectCheck[]): Promise<void> {
+  async setChecks(
+    next: ProjectCheck[],
+    commitInstructions = 'Project format: feat:'
+  ): Promise<void> {
+    const state = await this.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const project = state.projects.find(({ id }) => id === this.projectId)
     const reply = await this.projects.request({
       action: 'edit',
       projectId: this.projectId,
-      name: 'Project',
-      description: '',
-      color: 'theme',
       checks: next,
-      commitInstructions: 'Project format: feat:'
+      commitInstructions,
+      base: { checks: project?.checks, commitInstructions: project?.commitInstructions }
     })
     if (!reply.ok) throw new Error(reply.error)
   }
@@ -217,16 +251,18 @@ export class ImplementationFixture {
     return id
   }
 
-  /** Resolves once the latest of this many Turns is over and its Run released the slot. */
+  /** Resolves once the latest of this many Turns is over, its slot is free, and post-turn work settled. */
   async finished(conversationId: string, turns: number): Promise<Conversation> {
-    return waitFor(() => {
-      const conversation = this.current.get(conversationId)
+    const conversation = await waitFor(() => {
+      const current = this.current.get(conversationId)
       const over =
-        conversation?.turns.length === turns &&
-        !['starting', 'active'].includes(conversation.status) &&
+        current?.turns.length === turns &&
+        !['starting', 'active'].includes(current.status) &&
         this.slot === null
-      return over ? conversation : null
+      return over ? current : null
     })
+    await this.service.settled(conversationId)
+    return this.current.get(conversationId) ?? conversation
   }
 
   /** Accepts the first plan and waits until it is implemented. */
@@ -252,7 +288,7 @@ export class ImplementationFixture {
     return conversation!.id
   }
 
-  private async state(): Promise<PersistedAppState> {
+  async state(): Promise<PersistedAppState> {
     const state = await this.persistence.load()
     if (!state.ok) throw new Error(state.error.message)
     return state.value
@@ -267,7 +303,7 @@ export class ImplementationFixture {
       repositoryLocation: this.repository
     })
     if (!project.ok) throw new Error(project.error)
-    this.projectId = project.projects[0].id
+    this.projectId = project.project.id
     await this.setChecks(reviewChecks)
     const created = await this.projects.request({
       action: 'createWorkItem',
@@ -277,7 +313,7 @@ export class ImplementationFixture {
       assistanceMode: true
     })
     if (!created.ok) throw new Error(created.error)
-    this.workItemId = created.workItems[0].id
+    this.workItemId = (await this.state()).workItems[0].id
     this.planningId = crypto.randomUUID()
     const now = new Date().toISOString()
     const planning = conversationRecordSchema.parse({
@@ -306,12 +342,16 @@ export class ImplementationFixture {
   private createService(): ConversationService {
     return createConversationService({
       executionDirectory: async () => this.repository,
-      connect: async () => {
+      connect: async (requested, signal) => {
+        if (this.connect) return this.connect(requested, signal)
         const child = startFakeCodex('implementation', this.repository)
         this.children.push(child)
         return { process: child }
       },
       emit: ({ conversation }) => this.current.set(conversation.id, conversation),
+      emitPublicationChanged: () => {
+        this.publicationChanges++
+      },
       persistence: this.persistence,
       targets: () =>
         [target, otherTarget].map((option) => ({
@@ -328,11 +368,18 @@ export class ImplementationFixture {
       releaseRun: (id) => {
         if (this.slot === id) this.slot = null
       },
+      describeRun: (_id, read) => {
+        const { activity } = read()
+        if (this.activities.at(-1) !== activity) this.activities.push(activity)
+      },
       workItemDirectory: (id) => this.projects.workspaces.directory(id),
+      locateWorkItemDirectory: (id) => this.projects.workspaces.locate(id),
       prepareWorkItemDirectory: (id) => this.projects.workspaces.prepare(id),
       prepareWorkItemForExecution: async () => {
         if (this.executionBlocked) throw new UserFacingError('Task source blocks execution.')
-      }
+      },
+      hasPullRequestConflict: async () => this.pullRequestConflict,
+      beforeSave: (files) => this.beforeSave?.(files) ?? null
     })
   }
 }

@@ -1,23 +1,30 @@
-import { app, BrowserWindow, shell, type Event, type RenderProcessGoneDetails } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  nativeTheme,
+  shell,
+  type Event,
+  type RenderProcessGoneDetails
+} from 'electron'
+import { windowColors } from '../../shared/windowColors.ts'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { is } from '@electron-toolkit/utils'
 import icon from '../../../resources/favicon.png?asset'
-import type { WorkbenchWindowRequest } from '../../shared/workbenchWindows.ts'
+import {
+  formatWorkbenchWindowName,
+  type WorkbenchWindowRequest
+} from '../../shared/workbenchWindows.ts'
 import { registerWorkspaceBrowser } from './registerWorkspaceBrowser.ts'
 import { registerSpellchecking } from './registerSpellchecking.ts'
 
 const rendererFile = join(__dirname, '../renderer/index.html')
 
-interface TitleBarColors {
-  color: string
-  symbolColor: string
-}
-
 interface AppWindowHooks {
   /** Runs before the main window closes; floating windows have their own close protocol. */
   onMainClose: (event: Event, window: BrowserWindow) => void
-  onRendererGone: (details: RenderProcessGoneDetails, floating: boolean) => void
+  onRendererGone: (details: RenderProcessGoneDetails, floating: boolean, windowId: number) => void
+  onMainWindowReadyToShow?: () => void
 }
 
 /** Creates Cubit's windows and knows which page each one is allowed to show. */
@@ -35,17 +42,21 @@ export class AppWindows {
 
   trusted = (window: BrowserWindow, url: string): boolean => url === this.urls.get(window.id)
 
-  create = (workspace?: WorkbenchWindowRequest): BrowserWindow => {
+  /** A hidden window stays so until its creator shows it. */
+  create = (workspace?: WorkbenchWindowRequest, hidden = false): BrowserWindow => {
+    const colors = nativeWindowColors()
     const window = new BrowserWindow({
+      backgroundColor: colors.background,
       width: 900,
       height: 670,
       minWidth: 400,
       minHeight: 300,
       ...workspace?.bounds,
+      title: formatWorkbenchWindowName(!workspace, []),
       show: false,
       autoHideMenuBar: true,
       titleBarStyle: 'hidden',
-      ...(process.platform !== 'darwin' ? { titleBarOverlay: true } : {}),
+      ...(process.platform !== 'darwin' ? { titleBarOverlay: colors.overlay } : {}),
       icon,
       webPreferences: {
         preload: join(__dirname, '../preload/index.js'),
@@ -57,17 +68,27 @@ export class AppWindows {
     })
     const url = workspace ? `${this.rendererUrl}#workspace=${workspace.id}` : this.rendererUrl
     this.urls.set(window.id, url)
+    window.on('page-title-updated', (event) => event.preventDefault())
     window.on('closed', () => this.urls.delete(window.id))
-    window.on('ready-to-show', () => window.show())
+    window.on('ready-to-show', () => {
+      if (!workspace) this.hooks.onMainWindowReadyToShow?.()
+      if (!hidden) window.show()
+    })
     if (!workspace) window.on('close', (event) => this.hooks.onMainClose(event, window))
     window.webContents.on('render-process-gone', (_event, details) =>
-      this.hooks.onRendererGone(details, Boolean(workspace))
+      this.hooks.onRendererGone(details, Boolean(workspace), window.id)
     )
 
     registerSpellchecking(window.webContents)
     registerWorkspaceBrowser(window)
     this.restrictNavigation(window, url)
-    if (process.platform !== 'darwin') matchTitleBar(window)
+    const updateColors = (): void => {
+      const { background, overlay } = nativeWindowColors()
+      window.setBackgroundColor(background)
+      if (process.platform !== 'darwin') window.setTitleBarOverlay(overlay)
+    }
+    nativeTheme.on('updated', updateColors)
+    window.once('closed', () => nativeTheme.off('updated', updateColors))
 
     if (this.developmentUrl) void window.loadURL(url)
     else void window.loadFile(rendererFile, workspace ? { hash: `workspace=${workspace.id}` } : {})
@@ -75,9 +96,12 @@ export class AppWindows {
   }
 
   /** On macOS, clicking the dock icon reopens the main window. */
-  reopenOnActivate(): void {
+  reopenOnActivate(onMainWindowCreated?: (window: BrowserWindow) => void): void {
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) this.create()
+      if (BrowserWindow.getAllWindows().length === 0) {
+        const window = this.create()
+        onMainWindowCreated?.(window)
+      }
     })
   }
 
@@ -92,23 +116,14 @@ export class AppWindows {
   }
 }
 
-/** Colors the native window controls from the renderer's theme. */
-function matchTitleBar(window: BrowserWindow): void {
-  window.webContents.on('did-finish-load', () => {
-    void window.webContents
-      .executeJavaScript(
-        `(() => {
-          const style = getComputedStyle(document.documentElement)
-          return {
-            color: style.getPropertyValue('--color-background-secondary').trim(),
-            symbolColor: style.getPropertyValue('--color-foreground-secondary').trim()
-          }
-        })()`
-      )
-      .then((colors: TitleBarColors) => {
-        if (!window.isDestroyed() && colors.color && colors.symbolColor)
-          window.setTitleBarOverlay({ ...colors, height: 36 })
-      })
-      .catch(() => undefined)
-  })
+function nativeWindowColors(): { background: string; overlay: Electron.TitleBarOverlayOptions } {
+  const colors = windowColors[nativeTheme.shouldUseDarkColors ? 'dark' : 'light']
+  return {
+    background: colors.background,
+    overlay: {
+      color: colors['background-secondary'],
+      symbolColor: colors['foreground-secondary'],
+      height: 36
+    }
+  }
 }

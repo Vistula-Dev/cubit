@@ -3,7 +3,6 @@ import {
   Button,
   Card,
   Group,
-  NumberInput,
   Select,
   SimpleGrid,
   Stack,
@@ -19,8 +18,7 @@ import { usageWindows } from './usageWindows'
 import { useState, type ReactNode } from 'react'
 import {
   hasProviderHome,
-  hostedHomeDescriptions,
-  isHostedProvider,
+  providerHomeDescriptions,
   providerNames,
   defaultProviderConfig,
   type ProviderConfig,
@@ -29,10 +27,14 @@ import {
 } from '../../../../shared/providers'
 import { buttonClass } from '../controlClasses'
 import { type ProviderStatuses } from '../modelTargets/useProviderStatuses'
+import type { ProviderDrafts } from './useProviderDrafts'
 
 interface StatusProps {
   status: ProviderStatus
   send: ProviderStatuses['send']
+}
+interface DraftProps extends StatusProps {
+  drafts: ProviderDrafts
 }
 interface ConfigProps extends StatusProps {
   draft: ProviderConfig
@@ -72,8 +74,7 @@ function ProviderHeader({ status }: Pick<StatusProps, 'status'>): React.JSX.Elem
         <Text size="xs" className="text-foreground-secondary">
           {status.version ? `v${status.version} · ` : ''}
           {status.models.length} models
-          {isHostedProvider(status.id) &&
-            status.authenticated !== null &&
+          {status.authenticated !== null &&
             ` · ${status.authenticated ? 'Signed in' : 'Sign-in required'}`}
         </Text>
       </Stack>
@@ -83,7 +84,6 @@ function ProviderHeader({ status }: Pick<StatusProps, 'status'>): React.JSX.Elem
 }
 
 function AllowanceStatus({ status }: Pick<StatusProps, 'status'>): React.JSX.Element {
-  if (!isHostedProvider(status.id) && !status.allowance) return <></>
   const windows = usageWindows(status)
   return (
     <Stack gap="xs">
@@ -106,11 +106,7 @@ function ProviderDiagnostics({ status }: Pick<StatusProps, 'status'>): React.JSX
     <Stack gap="xs" aria-live="polite">
       <Text size="sm">
         Runtime: {status.running ? 'Running' : 'Stopped'} ·{' '}
-        {status.connection === 'owned'
-          ? 'Managed by this application'
-          : status.connection === 'external'
-            ? 'Existing local server'
-            : 'Disconnected'}
+        {status.connection === 'owned' ? 'Managed by this application' : 'Disconnected'}
       </Text>
       <Text size="sm" className="break-all">
         Discovered executable: {status.executable ?? 'Not found'}
@@ -166,27 +162,13 @@ const homeLabels: Record<ProviderWithHome, Record<'placeholder' | 'description',
 }
 
 function ProviderLocation({ status, draft, setDraft, send }: ConfigProps): React.JSX.Element {
-  if (status.id === 'ollama' || status.id === 'lmstudio') {
-    const name = status.id === 'ollama' ? 'Ollama' : 'LM Studio'
-    return (
-      <NumberInput
-        label={`Local ${name} port`}
-        description={`Uses 127.0.0.1. Start connects to an existing server or launches ${name}.`}
-        min={1024}
-        max={65535}
-        allowDecimal={false}
-        value={draft.port}
-        onChange={(value) => setDraft({ ...draft, port: Number(value) })}
-      />
-    )
-  }
   if (!hasProviderHome(status.id)) return <></>
   const home = homeLabels[status.id]
   return (
     <Stack gap="xs">
       <TextInput
         spellCheck={false}
-        label={hostedHomeDescriptions[status.id]}
+        label={providerHomeDescriptions[status.id]}
         placeholder={home.placeholder}
         description={home.description}
         value={draft.home}
@@ -199,7 +181,7 @@ function ProviderLocation({ status, draft, setDraft, send }: ConfigProps): React
         disabled={status.busy}
         onClick={() => void send({ action: 'selectHome', id: status.id })}
       >
-        Choose {hostedHomeDescriptions[status.id]}
+        Choose {providerHomeDescriptions[status.id]}
       </Button>
     </Stack>
   )
@@ -299,8 +281,9 @@ function ModelConfig({ status, draft, setDraft }: Omit<ConfigProps, 'send'>): Re
   )
 }
 
-function ProviderConfigForm({ status, send }: StatusProps): React.JSX.Element {
-  const [draft, setDraft] = useState(status.config)
+function ProviderConfigForm({ status, drafts, send }: DraftProps): React.JSX.Element {
+  const draft = drafts.get(status)
+  const setDraft = (config: ProviderConfig): void => drafts.set(status, config)
   return (
     <form
       onSubmit={(event) => {
@@ -330,7 +313,7 @@ function ProviderConfigForm({ status, send }: StatusProps): React.JSX.Element {
               void send({
                 action: 'configure',
                 id: status.id,
-                config: defaultProviderConfig(status.id)
+                config: defaultProviderConfig()
               })
             }
           >
@@ -406,19 +389,17 @@ function ProviderActions({ status, send }: StatusProps): React.JSX.Element {
         disabled={!status.busy && !status.running && status.connection === 'stopped'}
         onClick={() => void send({ action: 'stop', id: status.id })}
       >
-        {status.busy ? 'Cancel' : status.connection === 'external' ? 'Disconnect' : 'Stop'}
+        {status.busy ? 'Cancel' : 'Stop'}
       </Button>
-      {isHostedProvider(status.id) && (
-        <Button
-          className={`${secondaryButton} disabled:!opacity-50`}
-          size="xs"
-          leftSection={<ArrowCircleUpIcon size={15} aria-hidden />}
-          disabled={!status.update || status.busy}
-          onClick={() => void send({ action: 'update', id: status.id })}
-        >
-          {status.update ? `Update to v${status.update.latest}` : 'Up to date'}
-        </Button>
-      )}
+      <Button
+        className={`${secondaryButton} disabled:!opacity-50`}
+        size="xs"
+        leftSection={<ArrowCircleUpIcon size={15} aria-hidden />}
+        disabled={!status.update || status.busy}
+        onClick={() => void send({ action: 'update', id: status.id })}
+      >
+        {status.update ? `Update to v${status.update.latest}` : 'Up to date'}
+      </Button>
     </Group>
   )
 }
@@ -438,7 +419,7 @@ function ProviderDetails({ status, send }: StatusProps): React.JSX.Element {
   )
 }
 
-function ProviderCard({ status, send }: StatusProps): React.JSX.Element {
+function ProviderCard({ status, drafts, send }: DraftProps): React.JSX.Element {
   return (
     <Card
       withBorder
@@ -458,7 +439,7 @@ function ProviderCard({ status, send }: StatusProps): React.JSX.Element {
           </Text>
         )}
         <ProviderActions status={status} send={send} />
-        <ProviderConfigForm key={JSON.stringify(status.config)} status={status} send={send} />
+        <ProviderConfigForm status={status} drafts={drafts} send={send} />
         <ProviderDetails status={status} send={send} />
       </Stack>
     </Card>
@@ -467,9 +448,11 @@ function ProviderCard({ status, send }: StatusProps): React.JSX.Element {
 
 function ProviderTabs({
   statuses,
+  drafts,
   send
 }: {
   statuses: ProviderStatus[]
+  drafts: ProviderDrafts
   send: ProviderStatuses['send']
 }): React.JSX.Element {
   const [selected, setSelected] = useState<string | null>('codex')
@@ -496,7 +479,7 @@ function ProviderTabs({
       </Tabs.List>
       {statuses.map((status) => (
         <Tabs.Panel key={status.id} value={status.id}>
-          <ProviderCard status={status} send={send} />
+          <ProviderCard status={status} drafts={drafts} send={send} />
         </Tabs.Panel>
       ))}
     </Tabs>
@@ -506,32 +489,32 @@ function ProviderTabs({
 /** The connection, models and allowance of every provider that matches the search. */
 export function ProviderCards({
   statuses,
+  drafts,
   error,
   search,
   send
 }: {
   statuses: ProviderStatus[]
+  drafts: ProviderDrafts
   error: string | null
   search: string
   send: ProviderStatuses['send']
-}): React.JSX.Element {
+}): React.JSX.Element | null {
+  const matches = statuses.filter(
+    (status) =>
+      !search ||
+      `providers ${providerNames[status.id]} enabled executable path home default model reasoning effort`
+        .toLowerCase()
+        .includes(search.toLowerCase())
+  )
+  if (search && !matches.length) return null
   return (
     <Stack>
       <Text size="sm" c="dimmed">
         Configure each runtime independently. Refresh connects to inspect models and health.
-        Existing Ollama and LM Studio servers remain running when disconnected.
       </Text>
       {error && <Text role="alert">{error}</Text>}
-      <ProviderTabs
-        statuses={statuses.filter(
-          (status) =>
-            !search ||
-            `providers ${providerNames[status.id]} enabled executable path home port default model reasoning effort`
-              .toLowerCase()
-              .includes(search.toLowerCase())
-        )}
-        send={send}
-      />
+      <ProviderTabs statuses={matches} drafts={drafts} send={send} />
     </Stack>
   )
 }

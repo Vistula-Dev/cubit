@@ -2,8 +2,9 @@ import { UserFacingError } from '../UserFacingError.ts'
 import { z } from 'zod'
 import {
   discussionMessages,
-  ideaPrompt,
   ideaPromptRetryReserveBytes,
+  ideaPromptStart,
+  IdeaRequestError,
   InvalidIdeaResponse,
   runIdeaPrompt,
   type DiscussionMessage,
@@ -18,7 +19,16 @@ export function evidenceLabelIndex(label: string): number {
   return Number(label.slice(1)) - 1
 }
 
-const entrySchema = z
+export function sourceKey({ conversationId, turnId, messageId }: IdeaSource): string {
+  return `${conversationId}/${turnId}/${messageId}`
+}
+
+/** The label of each source by its key, in the order of the sources. */
+export function sourceLabels(sources: readonly IdeaSource[]): Map<string, string> {
+  return new Map(sources.map((source, index) => [sourceKey(source), `S${index + 1}`]))
+}
+
+export const evidenceEntrySchema = z
   .object({
     text: z.string().min(1).max(2000),
     status: z.enum(['accepted', 'proposed', 'rejected', 'unresolved']),
@@ -27,21 +37,21 @@ const entrySchema = z
   .strict()
 const ledgerSchema = z
   .object({
-    entries: z.array(entrySchema).max(1000),
+    entries: z.array(evidenceEntrySchema).max(1000),
     conflicts: z
       .array(
         z
           .object({
             earlier: z.number().int().positive(),
             text: z.string().min(1).max(2000),
-            sources: entrySchema.shape.sources
+            sources: evidenceEntrySchema.shape.sources
           })
           .strict()
       )
       .max(1000)
   })
   .strict()
-export type SpecificationEvidenceEntry = z.infer<typeof entrySchema>
+export type SpecificationEvidenceEntry = z.infer<typeof evidenceEntrySchema>
 type Conflict = z.infer<typeof ledgerSchema>['conflicts'][number]
 type LedgerViewEntry = SpecificationEvidenceEntry & { id: number }
 export interface SpecificationEvidence {
@@ -50,10 +60,13 @@ export interface SpecificationEvidence {
 }
 
 const bytesPerToken = 3
-// Used when the provider does not report a context size; Codex and Claude Code targets have large contexts.
+// Used when the provider does not report a context size. A rejected request is retried at half of it.
 const unknownContextRequestBytes = 90_000
-// Upper bound for one request, in line with the earlier 90,000-character direct limit.
-const maxRequestBytes = 96_000
+// Upper bound for a model with a known, larger context. A saved message holds 1,000,000 characters
+// and Codex accepts about as many in one Turn, so this leaves room for escaping and skills.
+const maxRequestBytes = 500_000
+// Below this, the instructions and response schema leave too little room for evidence.
+const minRequestBytes = 8_000
 const fragmentChars = 1000
 const extractionInstructions =
   'Return only new concise entries from this chunk; do not repeat the existing ledger. Compare new statements with the earlier decisions shown in the ledger and report conflicts using the earlier decision id and sources from this chunk. Never change or replace an earlier decision. Preserve partial agreement and unresolved matters. Assistant proposals are not human decisions. Cite message labels exactly. Message fragments may continue across chunks. A message marked contextOnly was already processed: use it only to interpret the following messages and never extract entries from it alone. Return empty arrays when appropriate.'
@@ -77,14 +90,22 @@ export function requireBudget(prompt: string, budget: number, stage: string): vo
     )
 }
 
-/** Matches provider errors for an oversized input, not output-token or rate limits. */
 function isContextOverflow(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    /context_length_exceeded|maximum context length|exceeds? the (?:available )?context (?:window|size|length)|greater than the context length|ran out of room in the model's context window|prompt is too long/i.test(
-      error.message
-    )
-  )
+  return error instanceof IdeaRequestError && error.kind === 'context_overflow'
+}
+
+/** Runs an operation again with half the request size while the provider rejects its requests as too large. */
+export async function withinContext<T>(
+  budget: number,
+  operation: (budget: number) => Promise<T>
+): Promise<{ value: T; budget: number }> {
+  for (; ; budget = Math.floor(budget / 2)) {
+    try {
+      return { value: await operation(budget), budget }
+    } catch (error) {
+      if (!isContextOverflow(error) || budget / 2 < minRequestBytes) throw error
+    }
+  }
 }
 
 export type DirectPromptOutcome<T> = { result: T } | { stagedBudget: number }
@@ -107,13 +128,16 @@ export async function runDirectPrompt<T extends z.ZodType>(
   }
 }
 
-function fragments(messages: DiscussionMessage[]): DiscussionMessage[] {
-  return messages.flatMap((message) => {
-    const chars = Array.from(message.text)
-    if (!chars.length) return [message]
+/** Splits long texts into numbered parts that together hold all of the text. */
+export function fragments<T extends { text: string }>(
+  items: readonly T[]
+): Array<T & { part?: number; parts?: number }> {
+  return items.flatMap((item) => {
+    const chars = Array.from(item.text)
+    if (!chars.length) return [item]
     const parts = Math.ceil(chars.length / fragmentChars)
     return Array.from({ length: parts }, (_, index) => ({
-      ...message,
+      ...item,
       text: chars.slice(index * fragmentChars, (index + 1) * fragmentChars).join(''),
       part: index + 1,
       parts
@@ -121,11 +145,19 @@ function fragments(messages: DiscussionMessage[]): DiscussionMessage[] {
   })
 }
 
+export function jsonBytes(value: unknown): number {
+  return Buffer.byteLength(JSON.stringify(value))
+}
+
 /** Fits items in the additional bytes available beyond an empty JSON array. */
-export function fitPromptItems<T>(items: readonly T[], availableBytes: number): T[] {
+export function fitPromptItems<T>(
+  items: readonly T[],
+  availableBytes: number,
+  measure: (item: T) => number = jsonBytes
+): T[] {
   const chosen: T[] = []
   for (const item of items) {
-    const bytes = Buffer.byteLength(JSON.stringify(item)) + (chosen.length ? 1 : 0)
+    const bytes = measure(item) + (chosen.length ? 1 : 0)
     if (bytes > availableBytes) continue
     chosen.push(item)
     availableBytes -= bytes
@@ -135,26 +167,36 @@ export function fitPromptItems<T>(items: readonly T[], availableBytes: number): 
 
 /** Fits a text prefix without splitting a Unicode code point or undercounting JSON escapes. */
 export function fitPromptText(text: string, availableBytes: number): string {
-  if (Buffer.byteLength(JSON.stringify(text)) - 2 <= availableBytes) return text
-  const prefix: string[] = []
+  let end = 0
   for (const character of text) {
-    const bytes = Buffer.byteLength(JSON.stringify(character)) - 2
-    if (bytes > availableBytes) break
-    prefix.push(character)
-    availableBytes -= bytes
+    availableBytes -= jsonCharacterBytes(character.codePointAt(0)!)
+    if (availableBytes < 0) break
+    end += character.length
   }
-  return prefix.join('')
+  return text.slice(0, end)
+}
+
+/** The UTF-8 bytes of a code point inside a JSON string. */
+function jsonCharacterBytes(code: number): number {
+  // Quotes, backslashes and \b \t \n \f \r have short escapes; other controls and lone surrogates are \uXXXX.
+  if (code === 0x22 || code === 0x5c) return 2
+  if (code < 0x20) return code >= 0x08 && code <= 0x0d && code !== 0x0b ? 2 : 6
+  if (code < 0x80) return 1
+  if (code < 0x800) return 2
+  if (code >= 0xd800 && code <= 0xdfff) return 6
+  return code < 0x10000 ? 3 : 4
 }
 
 /** Selects the ledger entries shown to a chunk: decisions before rejections, newest first. */
-function ledgerView(ledger: SpecificationEvidenceEntry[], limit: number): LedgerViewEntry[] {
-  const indexed = ledger.map((entry, index) => ({ id: index + 1, ...entry })).reverse()
+function ledgerView(ledger: Map<LedgerViewEntry, number>, limit: number): LedgerViewEntry[] {
+  const indexed = [...ledger.keys()].reverse()
   return fitPromptItems(
     [
       ...indexed.filter((entry) => entry.status !== 'rejected'),
       ...indexed.filter((entry) => entry.status === 'rejected')
     ],
-    limit
+    limit,
+    (entry) => ledger.get(entry)!
   ).sort((a, b) => a.id - b.id)
 }
 
@@ -165,7 +207,8 @@ function requireSources(entries: Array<{ sources: string[] }>, allowed: Set<stri
     )
 }
 
-function qualifyEntries(
+/** Only a human message can make a statement accepted. */
+export function qualifyEntries(
   entries: SpecificationEvidenceEntry[],
   messages: DiscussionMessage[]
 ): SpecificationEvidenceEntry[] {
@@ -177,6 +220,7 @@ function qualifyEntries(
   )
 }
 
+/** Reads the discussion in chunks, each in a request of its own. */
 export async function extractSpecificationEvidence(
   input: IdeaGenerationInput,
   budget: number
@@ -184,32 +228,37 @@ export async function extractSpecificationEvidence(
   const originals = discussionMessages(input.conversations)
   if (!originals.length)
     throw new UserFacingError('Discuss your Idea before drafting a specification.')
-  const labels = new Map(
-    originals.map((message, index) => [JSON.stringify(message.source), `S${index + 1}`])
-  )
-  const label = (message: DiscussionMessage): string => labels.get(JSON.stringify(message.source))!
+  const labels = sourceLabels(originals.map(({ source }) => source))
+  const label = ({ source }: DiscussionMessage): string => labels.get(sourceKey(source))!
+  const labelled = (message: DiscussionMessage): object => ({ ...message, source: label(message) })
+  const start = ideaPromptStart(ledgerSchema, 'Update decision evidence', extractionInstructions)
+  const build = (view: LedgerViewEntry[], messages: DiscussionMessage[]): string =>
+    `${start}${JSON.stringify({ ledger: view, messages: messages.map(labelled) })}`
+  const emptyBytes = Buffer.byteLength(build([], []))
   const parts = fragments(originals)
-  let ledger: SpecificationEvidenceEntry[] = []
+  const ledger: SpecificationEvidenceEntry[] = []
+  /** The ledger as shown to the provider, with the size of each entry. */
+  const shownLedger = new Map<LedgerViewEntry, number>()
   const conflicts: Conflict[] = []
   let next = 0
   for (let chunk = 1; next < parts.length; chunk++) {
     const stage = `Evidence extraction, chunk ${chunk}`
-    const build = (view: LedgerViewEntry[], messages: DiscussionMessage[]): string =>
-      ideaPrompt(ledgerSchema, 'Update decision evidence', extractionInstructions, {
-        ledger: view,
-        messages: messages.map((message) => ({ ...message, source: label(message) }))
-      })
-    const view = ledgerView(ledger, Math.floor((budget - Buffer.byteLength(build([], []))) / 2))
-    const fits = (messages: DiscussionMessage[]): boolean =>
-      Buffer.byteLength(build(view, messages)) <= budget
-    const previous = parts[next - 1]
-    let messages: DiscussionMessage[] =
-      previous?.role === 'assistant' && parts[next].role === 'user'
-        ? [{ ...previous, contextOnly: true }]
-        : []
-    if (!fits([...messages, parts[next]])) messages = []
+    const view = ledgerView(shownLedger, Math.floor((budget - emptyBytes) / 2))
     requireBudget(build(view, [parts[next]]), budget, stage)
-    while (next < parts.length && fits([...messages, parts[next]])) messages.push(parts[next++])
+    const messages: DiscussionMessage[] = []
+    let remaining = budget - Buffer.byteLength(build(view, []))
+    const add = (message: DiscussionMessage, reserved = 0): boolean => {
+      const bytes = jsonBytes(labelled(message)) + (messages.length ? 1 : 0)
+      if (bytes + reserved > remaining) return false
+      messages.push(message)
+      remaining -= bytes
+      return true
+    }
+    const previous = parts[next - 1]
+    // The repeated message is left out if the next one would not fit after it and a comma.
+    if (previous?.role === 'assistant' && parts[next].role === 'user')
+      add({ ...previous, contextOnly: true }, jsonBytes(labelled(parts[next])) + 1)
+    while (next < parts.length && add(parts[next])) next++
     const shown = new Set(view.map((entry) => entry.id))
     const chunkSources = new Set(messages.filter((m) => !m.contextOnly).map(label))
     const allowed = new Set([...view.flatMap((entry) => entry.sources), ...messages.map(label)])
@@ -230,7 +279,11 @@ export async function extractSpecificationEvidence(
       }
     })
     conflicts.push(...result.conflicts)
-    ledger = [...ledger, ...qualifyEntries(result.entries, originals)]
+    for (const entry of qualifyEntries(result.entries, originals)) {
+      ledger.push(entry)
+      const shownEntry = { id: ledger.length, ...entry }
+      shownLedger.set(shownEntry, jsonBytes(shownEntry))
+    }
   }
   const all = [
     ...ledger,

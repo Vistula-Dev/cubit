@@ -1,7 +1,12 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { defaultProviderConfig, type ProviderReply } from '../../../src/shared/providers.ts'
+import {
+  defaultProviderConfig,
+  providerIds,
+  type ProviderReply
+} from '../../../src/shared/providers.ts'
+import { ActiveWorkRegistry } from '../../../src/main/activeWork/ActiveWorkRegistry.ts'
 import { AgentRunSlot } from '../../../src/main/AgentRunSlot.ts'
 import { openSettings } from '../../support/settings'
 import type { TrustedIpc } from '../../../src/main/TrustedIpc.ts'
@@ -17,7 +22,11 @@ jest.mock('electron', () => ({
   }
 }))
 
-import { registerProviders } from '../../../src/main/providers/registerProviders.ts'
+import type { ProviderManager } from '../../../src/main/providers/ProviderManager.ts'
+import {
+  connectProviders,
+  registerProviders
+} from '../../../src/main/providers/registerProviders.ts'
 
 let directory: string
 let request: (input: unknown) => Promise<ProviderReply>
@@ -26,9 +35,16 @@ beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), 'cubit-providers-ipc-'))
   const settings = await openSettings(directory)
   const ipc = {
-    handle: (_channel: string, handler: typeof request) => (request = handler)
+    handle: (_channel: string, handler: typeof request) => (request = handler),
+    broadcast: jest.fn()
   } as unknown as TrustedIpc
-  const manager = await registerProviders(ipc, directory, settings, new AgentRunSlot())
+  const manager = await registerProviders(
+    ipc,
+    directory,
+    settings,
+    new AgentRunSlot(),
+    new ActiveWorkRegistry(() => {})
+  )
   settings.connect(manager.settingsHooks)
 })
 afterEach(() => rm(directory, { recursive: true, force: true }))
@@ -38,7 +54,7 @@ test('rejected provider commands say why', async () => {
   const configured = await request({
     action: 'configure',
     id: 'codex',
-    config: { ...defaultProviderConfig('codex'), executable }
+    config: { ...defaultProviderConfig(), executable }
   })
   expect(configured.error).toContain('Executable was not found.')
   expect(configured.statuses.find(({ id }) => id === 'codex')?.config.executable).not.toBe(
@@ -63,4 +79,27 @@ test('only a file that holds nothing but an API key is imported', async () => {
   expect(imported.ok).toBe(true)
   expect(imported.statuses.find(({ id }) => id === 'codex')?.hasCredential).toBe(true)
   expect(JSON.stringify(imported)).not.toContain('secret-value')
+})
+
+test('CLI updates are looked up after startup and then twice a day, never by a check', async () => {
+  jest.useFakeTimers()
+  try {
+    const finished: Array<() => void> = []
+    const manager = {
+      discover: jest.fn(async () => {}),
+      check: jest.fn(() => new Promise<void>((resolve) => finished.push(resolve))),
+      findUpdate: jest.fn(async () => {})
+    }
+    const connected = connectProviders(manager as unknown as ProviderManager)
+    await jest.advanceTimersByTimeAsync(1000)
+    expect(manager.findUpdate).not.toHaveBeenCalled()
+    finished.forEach((finish) => finish())
+    await connected
+    expect(manager.findUpdate.mock.calls).toEqual(providerIds.map((id) => [id]))
+    await jest.advanceTimersByTimeAsync(12 * 60 * 60 * 1000)
+    expect(manager.findUpdate).toHaveBeenCalledTimes(2 * providerIds.length)
+    expect(manager.check).toHaveBeenCalledTimes(providerIds.length)
+  } finally {
+    jest.useRealTimers()
+  }
 })

@@ -5,8 +5,6 @@ import { useSettings } from '../workbench/useSettings'
 import { useProviderStatuses } from '../modelTargets/useProviderStatuses'
 import { ModelRecommendationModal } from './ModelRecommendationModal'
 
-const statusPollMs = 5000
-
 // Waits for provider checks, so a provider that is still connecting does not change the proposal.
 function checksSettled(statuses: ProviderStatus[]): boolean {
   return (
@@ -20,7 +18,7 @@ function checksSettled(statuses: ProviderStatus[]): boolean {
 
 /** Offers recommended step models once per combination of connected providers and plans. */
 export function ModelRecommendationPrompt(): React.JSX.Element | null {
-  const { statuses } = useProviderStatuses(true, statusPollMs)
+  const { statuses } = useProviderStatuses()
   const { reply, loaded, request } = useSettings()
   // Closing hides the prompt at once, even while the dismissal is still being saved.
   const [closedKey, setClosedKey] = useState<string | null>(null)

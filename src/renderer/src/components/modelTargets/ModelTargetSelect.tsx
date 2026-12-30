@@ -1,7 +1,6 @@
 import type { AvailableModelTarget, ConversationModelTarget } from '../../../../shared/modelTargets'
 import { Divider, Group, Select } from '@mantine/core'
 import { ModelPicker } from './ModelPicker'
-import { isHostedProvider } from '../../../../shared/providers'
 import {
   conversationSelectAppearance,
   conversationSelectWidth
@@ -20,8 +19,7 @@ interface ModelTargetSelectProps {
 
 const defaultEffortValue = '__default__'
 
-function effortLabel(effort: string, providerId: ConversationModelTarget['providerId']): string {
-  if (!isHostedProvider(providerId)) return effort
+function effortLabel(effort: string): string {
   return effort === 'xhigh' ? 'Extra High' : effort[0].toUpperCase() + effort.slice(1)
 }
 
@@ -69,7 +67,7 @@ export function ModelTargetSelect({
               { value: defaultEffortValue, label: 'Default' },
               ...model.efforts.map((effort) => ({
                 value: effort,
-                label: effortLabel(effort, model.providerId)
+                label: effortLabel(effort)
               }))
             ]}
             disabled={active || disabled}
@@ -84,7 +82,7 @@ export function ModelTargetSelect({
                 ? undefined
                 : {
                     width: conversationSelectWidth(
-                      selected?.effort ? effortLabel(selected.effort, model.providerId) : 'Default'
+                      selected?.effort ? effortLabel(selected.effort) : 'Default'
                     )
                   }
             }

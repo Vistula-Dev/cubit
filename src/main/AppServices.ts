@@ -1,4 +1,6 @@
+import type { ActiveWorkRegistry } from './activeWork/ActiveWorkRegistry.ts'
 import type { AgentRunSlot } from './AgentRunSlot.ts'
+import type { OperationReceipts } from './operations/OperationReceipts.ts'
 import type { PersistenceService } from './persistence/PersistenceService.ts'
 import type { ProjectService } from './projects/ProjectService.ts'
 import type { ProviderManager } from './providers/ProviderManager.ts'
@@ -15,4 +17,6 @@ export interface AppServices {
   settings: SettingsStore
   providers: ProviderManager
   runs: AgentRunSlot
+  activeWork: ActiveWorkRegistry
+  operations: OperationReceipts
 }

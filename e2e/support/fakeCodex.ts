@@ -22,21 +22,19 @@ export async function configureFakeCodex(userData: string): Promise<void> {
   await writeFile(script, `#!/usr/bin/env node\nimport(${JSON.stringify(server.href)})\n`)
   await chmod(script, 0o700)
   const executable = process.platform === 'win32' ? process.execPath : script
-  const config = (enabled: boolean, selectedExecutable = ''): ProviderConfig => ({
-    enabled,
-    executable: selectedExecutable,
+  const config: ProviderConfig = {
+    enabled: true,
+    executable,
     home: '',
-    port: 11434,
-    model: enabled ? 'fake-model' : '',
+    model: 'fake-model',
     effort: ''
-  })
+  }
   await writeFile(
     join(userData, 'settings.json'),
     JSON.stringify({
       providers: {
-        codex: config(true, executable),
-        ollama: config(false),
-        lmstudio: { ...config(false), port: 1234 }
+        codex: config,
+        opencode: { ...config, enabled: false, executable: '', model: '' }
       },
       // Tests that do not cover model recommendations start with the prompt already answered.
       'models.recommendationKey': 'codex:unknown'

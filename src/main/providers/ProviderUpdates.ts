@@ -4,7 +4,7 @@ import { access, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
-import type { HostedProviderId } from '../../shared/providers.ts'
+import type { ProviderId } from '../../shared/providers.ts'
 
 /** A newer CLI release and the exact command that installs it over the discovered executable. */
 export interface ProviderUpdate {
@@ -22,7 +22,7 @@ export type InstallMethod =
   | { kind: 'pnpm' }
   | { kind: 'bun' }
 
-const packages: Partial<Record<HostedProviderId, string>> = {
+const packages: Partial<Record<ProviderId, string>> = {
   codex: '@openai/codex',
   claude: '@anthropic-ai/claude-code'
 }
@@ -47,7 +47,7 @@ export function isNewerRelease(current: string, latest: string): boolean {
 
 /** Infers how a CLI was installed from its resolved executable path, like T3 Code does. */
 export function installMethod(
-  id: HostedProviderId,
+  id: ProviderId,
   executable: string,
   platform: NodeJS.Platform = process.platform
 ): InstallMethod | null {
@@ -76,7 +76,7 @@ export function installMethod(
 }
 
 async function updateCommand(
-  id: HostedProviderId,
+  id: ProviderId,
   method: InstallMethod,
   executable: string
 ): Promise<Omit<ProviderUpdate, 'latest'>> {
@@ -98,22 +98,20 @@ async function updateCommand(
   return { command: `npm ${args.join(' ')}`, file, args }
 }
 
-async function fetchText(url: string, signal: AbortSignal): Promise<string> {
-  const response = await fetch(url, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(lookupTimeoutMs)])
-  })
+async function fetchText(url: string): Promise<string> {
+  const response = await fetch(url, { signal: AbortSignal.timeout(lookupTimeoutMs) })
   if (!response.ok) throw new UserFacingError(`Release lookup failed with ${response.status}.`)
   return (await response.text()).slice(0, 1024 * 1024)
 }
 
 // shortcut: always asks the public npm registry, ignoring a custom .npmrc registry or proxy; read npm config if users hit it.
-async function npmLatest(id: HostedProviderId, signal: AbortSignal): Promise<string> {
-  const body = await fetchText(`https://registry.npmjs.org/${packages[id]}/latest`, signal)
+async function npmLatest(id: ProviderId): Promise<string> {
+  const body = await fetchText(`https://registry.npmjs.org/${packages[id]}/latest`)
   return z.object({ version: z.string().max(200) }).parse(JSON.parse(body)).version
 }
 
 /** Follows the release channel Claude Code's own updater uses for this configuration. */
-async function claudeLatest(configDirectory: string | null, signal: AbortSignal): Promise<string> {
+async function claudeLatest(configDirectory: string | null): Promise<string> {
   const settings = join(configDirectory ?? join(homedir(), '.claude'), 'settings.json')
   const channel = await readFile(settings, 'utf8')
     .then((text) =>
@@ -121,41 +119,37 @@ async function claudeLatest(configDirectory: string | null, signal: AbortSignal)
     )
     .then((parsed) => parsed.autoUpdatesChannel)
     .catch(() => 'latest' as const)
-  const body = await fetchText(
-    `https://downloads.claude.ai/claude-code-releases/${channel}`,
-    signal
-  )
+  const body = await fetchText(`https://downloads.claude.ai/claude-code-releases/${channel}`)
   return z.string().max(200).parse(body.trim())
 }
 
-async function antigravityLatest(signal: AbortSignal): Promise<string> {
+async function antigravityLatest(): Promise<string> {
   if (!['darwin', 'linux', 'win32'].includes(process.platform))
     throw new UserFacingError('Unsupported OS.')
   if (!['x64', 'arm64'].includes(process.arch))
     throw new UserFacingError('Unsupported architecture.')
   const os = process.platform === 'win32' ? 'windows' : process.platform
   const arch = process.arch === 'x64' ? 'amd64' : process.arch
-  const body = await fetchText(`${antigravityManifestBase}/${os}_${arch}.json`, signal)
+  const body = await fetchText(`${antigravityManifestBase}/${os}_${arch}.json`)
   return z.object({ version: z.string().max(200) }).parse(JSON.parse(body)).version
 }
 
 /** Resolves an offered update, or null when the CLI is current, unknown, or installed some other way. */
 export async function findProviderUpdate(
-  id: HostedProviderId,
+  id: ProviderId,
   executable: string,
   version: string,
-  claudeConfigDirectory: string | null,
-  signal: AbortSignal
+  claudeConfigDirectory: string | null
 ): Promise<ProviderUpdate | null> {
   const method = installMethod(id, executable)
   if (!method) return null
   try {
     const latest =
       method.kind === 'claude-native'
-        ? await claudeLatest(claudeConfigDirectory, signal)
+        ? await claudeLatest(claudeConfigDirectory)
         : method.kind === 'antigravity-native'
-          ? await antigravityLatest(signal)
-          : await npmLatest(id, signal)
+          ? await antigravityLatest()
+          : await npmLatest(id)
     if (!isNewerRelease(version, latest)) return null
     return { latest, ...(await updateCommand(id, method, executable)) }
   } catch {

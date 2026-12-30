@@ -111,23 +111,16 @@ silently change models or consume another subscription.
 An **Agent Runtime** is the harness that conducts the agent loop, invokes tools, and applies runtime
 policy. Codex is the first runtime; Claude Code and OpenCode are possible later adapters.
 
-A **Model Provider** hosts and samples models. Ollama and LM Studio are Model Providers, not Agent
-Runtimes.
+A **Model Provider** hosts and samples models. OpenAI and Anthropic are Model Providers, not Agent
+Runtimes. Local model servers are reached through OpenCode; Cubit has no direct integration with them.
 
 An Agent Runtime advertises compatible **Model Targets**. An Execution Profile selects one of those
 targets instead of forming an arbitrary runtime × provider × model combination. A Model Target
-includes the provider endpoint needed for execution, so a custom Ollama or LM Studio port cannot be
-used for health checks while execution silently falls back to a default port.
+includes the provider endpoint needed for execution, so health checks and
+execution cannot use different endpoints.
 
 Do not introduce a generic Agent Runtime interface solely for Codex. Keep the boundary explicit and
-extract the shared adapter contract when a second runtime is implemented. The Model Provider side
-already has multiple implementations and may share a small adapter contract where their behavior
-actually overlaps.
-
-Local model servers are connect-first. Cubit may manage a server only when it can prove ownership
-with a process handle or runtime-issued instance identity. It must not infer ownership merely because
-an endpoint became available. LM Studio daemon management is deferred.
-
+extract the shared adapter contract when a second runtime is implemented.
 An active Run leases its Agent Runtime, selected Model Target, endpoint configuration, and Work Item
 Workspace. Conflicting settings changes are rejected while the lease is active. Cancellation aborts
 startup immediately instead of waiting for discovery or full model enumeration.
@@ -202,7 +195,7 @@ Treat the existing Run implementation as a spike, not as the final public contra
 
 ### Preserve and adapt
 
-- provider discovery and bounded local endpoint checks;
+- provider discovery;
 - strict protocol validation;
 - safe credential storage and renderer redaction boundaries;
 - owned-process JSON-lines handling and process-tree cleanup;
@@ -214,7 +207,7 @@ Treat the existing Run implementation as a spike, not as the final public contra
 | ------------------------------------------------------------ | --------------------------------------------------------------------- |
 | Run request contains arbitrary `cwd`                         | Request identifies a Work Item; main derives its leased worktree      |
 | `ProviderManager` owns provider checks and one transient Run | Run Coordinator owns Runs; runtime/provider services own integrations |
-| Codex, Ollama, and LM Studio share one Provider type         | Agent Runtime and Model Provider are separate concepts                |
+| Runtimes and model servers share one Provider type           | Agent Runtime and Model Provider are separate concepts                |
 | Runtime and provider/model are freely selected               | Execution Profile selects an advertised compatible Model Target       |
 | `on-request` is displayed but every request is declined      | Supervised mode surfaces retained Permission Requests                 |
 | Provider status is the only busy signal                      | An active Run leases its exact dependencies and configuration         |
@@ -224,9 +217,7 @@ Treat the existing Run implementation as a spike, not as the final public contra
 Known prototype behaviors that must not survive the redesign:
 
 - provider settings can invalidate dependencies during active execution;
-- startup cancellation can wait behind provider checks and sequential model enumeration;
-- custom local-provider ports may be checked without being used by Codex execution;
-- LM Studio ownership is inferred without a durable process or instance identity; and
+- startup cancellation can wait behind provider checks and sequential model enumeration; and
 - generic errors hide which recoverable condition actually blocked a Run.
 
 ## Jira replanning order
@@ -266,10 +257,10 @@ workflow configuration.
    - Test main-owned Run recovery after renderer/modal detach.
    - Test workspace derivation and rejection of arbitrary paths.
    - Test dependency leases, immediate startup cancellation, permissions, and terminal immutability.
-   - Keep actual Ollama and LM Studio inference tests manual and outside CI.
+   - Keep actual local-model inference tests manual and outside CI.
 
 Each slice should leave one end-to-end behavior usable. Configurable workflows, parallel Runs,
-automatic model routing, permanent grants, managed LM Studio, background execution, restart recovery,
+automatic model routing, permanent grants, background execution, restart recovery,
 and hosted transcript retention remain explicitly deferred.
 
 ## Candidate ADRs

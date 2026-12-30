@@ -1,41 +1,34 @@
-import {
-  specificationRevisionSchema,
-  type Idea,
-  type SpecificationContent,
-  type SpecificationRevision
-} from './ideas.ts'
+import { specificationContentSchema, type Idea, type SpecificationRevision } from './ideas.ts'
+import { specificationDraftIsBlank, type SpecificationDraft } from './specificationDraft.ts'
+import { specificationChangeList } from './specificationChangeList.ts'
+import { specificationReadiness } from './specificationReadiness.ts'
 
-const snapshotSchema = specificationRevisionSchema.pick({
-  content: true,
-  questions: true,
-  decisions: true
-})
+export function specificationTextChanged(
+  content: SpecificationDraft,
+  revision: SpecificationRevision | undefined
+): boolean {
+  if (!revision) return !specificationDraftIsBlank(content)
+  const parsed = specificationContentSchema.safeParse({
+    ...content,
+    decisionIds: revision.content.decisionIds
+  })
+  if (!parsed.success) return true
+  const saved = specificationContentSchema.parse(revision.content)
+  return (
+    specificationChangeList({ ...revision, content: saved }, { ...revision, content: parsed.data })
+      .length > 0
+  )
+}
 
 export function specificationHasChanges(
-  content: SpecificationContent,
+  content: SpecificationDraft,
   idea: Idea,
   revision: SpecificationRevision | undefined
 ): boolean {
-  if (!revision) return true
-  const snapshot = snapshotSchema.safeParse({
-    content,
-    questions: idea.questions,
-    decisions: content.decisionIds.flatMap((id) => {
-      const finding = idea.findings.find(
-        (finding) => finding.id === id && finding.status === 'adopted'
-      )
-      return finding ? [{ id: finding.id, text: finding.text, sources: finding.sources }] : []
-    })
-  })
+  if (!revision) return specificationTextChanged(content, revision)
   return (
-    !snapshot.success ||
-    JSON.stringify(snapshot.data) !==
-      JSON.stringify(
-        snapshotSchema.parse({
-          content: revision.content,
-          questions: revision.questions,
-          decisions: revision.decisions
-        })
-      )
+    specificationTextChanged(content, revision) ||
+    JSON.stringify(content.decisionIds) !== JSON.stringify(revision.content.decisionIds) ||
+    specificationReadiness(idea, revision).contextChanged
   )
 }

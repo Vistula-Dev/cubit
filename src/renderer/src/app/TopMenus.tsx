@@ -6,6 +6,7 @@ import { useRef, useState } from 'react'
 import { workbenchCommands } from '../components/workbench/WorkbenchCommands'
 import {
   commandDefinitions,
+  formatCommandShortcut,
   menuNames,
   type WorkbenchCommandDefinition,
   type WorkbenchMenuName
@@ -13,6 +14,7 @@ import {
 import { DismissibleErrorNotice } from '../components/GlobalNoticeStack'
 import { useWorkbenchEditing } from '../components/workbench/useWorkbenchEditing'
 import { useWorkbenchCommand } from '../components/workbench/useWorkbenchCommands'
+import { WindowMenu } from './WindowMenu'
 
 const dropdownClass = '!border-foreground-secondary/20 !bg-background-secondary !text-foreground'
 const itemClass =
@@ -24,8 +26,10 @@ function CommandItem({
   definition: WorkbenchCommandDefinition
 }): React.JSX.Element {
   const command = useWorkbenchCommand(definition.id)
-  const keys = command?.shortcut ?? definition.shortcut
-  const shortcut = isMac ? keys?.replace('Ctrl', '⌘').replace('Alt', '⌥') : keys
+  const override = command?.shortcut
+  const macKeys = isMac && !override ? definition.macShortcut : undefined
+  const keys = override ?? definition.shortcut
+  const shortcut = macKeys ?? (keys ? formatCommandShortcut(keys, isMac) : undefined)
   return (
     <Menu.Item
       className={itemClass}
@@ -70,7 +74,14 @@ function MenuBranch({
   )
 }
 
-function MenuContents({ name }: { name: WorkbenchMenuName }): React.JSX.Element {
+function MenuContents({
+  name,
+  onWindowError
+}: {
+  name: WorkbenchMenuName
+  onWindowError: (error: string | null) => void
+}): React.JSX.Element {
+  if (name === 'Window') return <WindowMenu itemClass={itemClass} onError={onWindowError} />
   const definitions: readonly WorkbenchCommandDefinition[] = commandDefinitions
   const sections = Map.groupBy(
     definitions.filter((entry) => entry.menu === name),
@@ -98,7 +109,11 @@ function MenuContents({ name }: { name: WorkbenchMenuName }): React.JSX.Element 
   )
 }
 
-function CompactMenus(): React.JSX.Element {
+function CompactMenus({
+  onWindowError
+}: {
+  onWindowError: (error: string | null) => void
+}): React.JSX.Element {
   return (
     <Menu position="bottom-start" transitionProps={{ duration: 0 }} returnFocus={false}>
       <Menu.Target>
@@ -113,7 +128,7 @@ function CompactMenus(): React.JSX.Element {
       <Menu.Dropdown className={dropdownClass} data-application-menu>
         {menuNames.map((name) => (
           <MenuBranch key={name} name={name}>
-            <MenuContents name={name} />
+            <MenuContents name={name} onWindowError={onWindowError} />
           </MenuBranch>
         ))}
       </Menu.Dropdown>
@@ -127,6 +142,7 @@ interface DesktopMenuProps {
   setOpened: React.Dispatch<React.SetStateAction<WorkbenchMenuName | null>>
   buttons: React.RefObject<Map<WorkbenchMenuName, HTMLButtonElement>>
   move: (name: WorkbenchMenuName, step: number) => void
+  onWindowError: (error: string | null) => void
 }
 
 function DesktopMenuTrigger({
@@ -168,7 +184,12 @@ function DesktopMenuTrigger({
   )
 }
 
-function DesktopMenuDropdown({ name, buttons, move }: DesktopMenuProps): React.JSX.Element {
+function DesktopMenuDropdown({
+  name,
+  buttons,
+  move,
+  onWindowError
+}: DesktopMenuProps): React.JSX.Element {
   return (
     <Menu.Dropdown
       className={dropdownClass}
@@ -184,7 +205,7 @@ function DesktopMenuDropdown({ name, buttons, move }: DesktopMenuProps): React.J
         if (event.key === 'Escape') buttons.current.get(name)?.focus()
       }}
     >
-      <MenuContents name={name} />
+      <MenuContents name={name} onWindowError={onWindowError} />
     </Menu.Dropdown>
   )
 }
@@ -205,7 +226,11 @@ function DesktopMenu(props: DesktopMenuProps): React.JSX.Element {
   )
 }
 
-function DesktopMenus(): React.JSX.Element {
+function DesktopMenus({
+  onWindowError
+}: {
+  onWindowError: (error: string | null) => void
+}): React.JSX.Element {
   const [opened, setOpened] = useState<WorkbenchMenuName | null>(null)
   const buttons = useRef(new Map<WorkbenchMenuName, HTMLButtonElement>())
   const move = (name: WorkbenchMenuName, step: number): void => {
@@ -223,6 +248,7 @@ function DesktopMenus(): React.JSX.Element {
           setOpened={setOpened}
           buttons={buttons}
           move={move}
+          onWindowError={onWindowError}
         />
       ))}
     </>
@@ -232,14 +258,20 @@ function DesktopMenus(): React.JSX.Element {
 export function TopMenus(): React.JSX.Element {
   const wide = useMediaQuery('(min-width: 1200px)')
   const editingError = useWorkbenchEditing()
+  const [windowError, setWindowError] = useState<string | null>(null)
   return (
     <nav
       aria-label="Application menus"
       data-application-menu
       className="flex items-center [app-region:no-drag]"
     >
-      {wide ? <DesktopMenus /> : <CompactMenus />}
+      {wide ? (
+        <DesktopMenus onWindowError={setWindowError} />
+      ) : (
+        <CompactMenus onWindowError={setWindowError} />
+      )}
       <DismissibleErrorNotice message={editingError} />
+      <DismissibleErrorNotice message={windowError} dismissLabel="Dismiss window error" />
     </nav>
   )
 }

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import {
   extractSpecificationEvidence,
+  fitPromptText,
   specificationBudget
 } from '../../../src/main/ideas/specificationEvidence.ts'
 import { generateSpecification } from '../../../src/main/ideas/generateSpecification.ts'
@@ -162,7 +163,12 @@ const stagedDraft = {
   nonGoals: '',
   sources: ['S1'],
   requirements: [
-    { existingId: null, text: 'Requirement', acceptanceCriteria: ['Criterion'], sources: ['S1'] }
+    {
+      existingId: null,
+      text: 'Requirement',
+      acceptanceCriteria: [{ existingId: null, text: 'Criterion', sources: ['S1'] }],
+      sources: ['S1']
+    }
   ]
 }
 
@@ -311,10 +317,17 @@ test('does not treat an output-token limit as an input overflow', async () => {
   expect(prompts).toHaveLength(1)
 })
 
-test('keeps the current specification and every requirement ID when redrafting in stages', async () => {
-  const requirements = Array.from({ length: 30 }, (_, index) => ({
+test('keeps the current specification and every requirement and criterion ID when redrafting in stages', async () => {
+  const requirements = Array.from({ length: 20 }, (_, index) => ({
     id: randomUUID(),
-    text: `Requirement ${index}`
+    number: index + 1,
+    text: `Requirement ${index}`,
+    acceptanceCriteria: [
+      { id: randomUUID(), number: index + 1, text: `Criterion ${index}`, sources: [] }
+    ],
+    sources: [],
+    decisionIds: [],
+    questionIds: []
   }))
   const input = longDiscussion(1, 10_000)
   const idea = {
@@ -338,7 +351,10 @@ test('keeps the current specification and every requirement ID when redrafting i
   })
   await generateSpecification({ ...input, idea, contextTokens: 16_000, connect })
   expect(prompts.at(-1)).toContain('Existing constraint')
-  for (const { id } of requirements) expect(prompts.at(-1)).toContain(id)
+  for (const requirement of requirements) {
+    expect(prompts.at(-1)).toContain(requirement.id)
+    expect(prompts.at(-1)).toContain(requirement.acceptanceCriteria[0].id)
+  }
 })
 
 test('asks again after invalid citations on the direct drafting path', async () => {
@@ -348,11 +364,58 @@ test('asks again after invalid citations on the direct drafting path', async () 
   const draft = (cited: typeof source): unknown => ({
     ...stagedDraft,
     sources: [cited],
-    requirements: [{ ...stagedDraft.requirements[0], sources: [cited] }]
+    requirements: [
+      {
+        ...stagedDraft.requirements[0],
+        acceptanceCriteria: [{ existingId: null, text: 'Criterion', sources: [cited] }],
+        sources: [cited]
+      }
+    ]
   })
   const replies = [draft({ ...source, messageId: randomUUID() }), draft(source)]
   const { connect, prompts } = startIdeaRuntime(() => replies.shift())
   const result = await generateSpecification({ ...input, connect })
   expect(prompts).toHaveLength(2)
   expect(result.requirements[0].sources).toEqual([source])
+})
+
+test('a text prefix counts every character as JSON writes it', () => {
+  const bytes = (text: string): number => Buffer.byteLength(JSON.stringify(text)) - 2
+  const characters = [
+    ...Array.from({ length: 0x3000 }, (_, code) => String.fromCodePoint(code)),
+    ...[
+      '\ud7ff',
+      '\ud800',
+      '\udbff',
+      '\udc00',
+      '\udfff',
+      '\ue000',
+      '\uffff',
+      '\u{10000}',
+      '\u{10ffff}'
+    ]
+  ]
+  for (const character of characters) {
+    const size = bytes(character)
+    if (fitPromptText(character, size) !== character || fitPromptText(character, size - 1) !== '')
+      throw new Error(`U+${character.codePointAt(0)!.toString(16)} is not ${size} bytes`)
+  }
+  const text = 'a"\n\u{1f600}\ud83dz'
+  expect(fitPromptText(text, bytes(text))).toBe(text)
+  expect(fitPromptText(text, bytes('a"\n') + 3)).toBe('a"\n')
+  expect(fitPromptText(text, 0)).toBe('')
+})
+
+test('chunking serializes about as much as it sends', async () => {
+  const input = longDiscussion(80, 3900)
+  const { connect, prompts } = startIdeaRuntime(decideOnce)
+  const stringify = jest.spyOn(JSON, 'stringify')
+  await extractSpecificationEvidence({ ...input, connect }, 90_000)
+  const written = stringify.mock.results.reduce(
+    (total, { value }) => total + ((value as string | undefined)?.length ?? 0),
+    0
+  )
+  stringify.mockRestore()
+  const sent = prompts.reduce((total, prompt) => total + prompt.length, 0)
+  expect(written).toBeLessThan(sent * 6)
 })

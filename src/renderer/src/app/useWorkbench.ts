@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { Conversation } from '../../../shared/conversations'
+import type { ConversationSummary } from '../../../shared/conversations'
 import type { Project } from '../../../shared/projects'
 import { activeTabId, pruneWorkbench, type WorkbenchTab } from '../models/workbenchTabs'
+import {
+  conversationPurposeColor,
+  workItemConversationPurpose
+} from '../models/conversationPurpose'
 import type { WorkItem } from '../models/WorkItem'
 import { useIdeas, type IdeaState } from '../components/ideas/useIdeas'
 import type { SupportingPanelSection } from '../components/workbench/supportingPanelContext'
@@ -10,6 +14,7 @@ import {
   type ConversationsState
 } from '../components/conversations/useConversations'
 import { useProjects, type ProjectsState } from '../components/projects/useProjects'
+import { useArrivingViews } from '../components/workbench/useArrivingViews'
 import { useWorkbenchTabs, type WorkbenchTabs } from '../components/workbench/useWorkbenchTabs'
 
 /** Everything the open tabs show or act on. */
@@ -19,6 +24,8 @@ export interface Workbench {
   conversations: ConversationsState
   tabs: WorkbenchTabs
   ready: boolean
+  /** Changes when another window sends newer views, which the editors then show afresh. */
+  viewsRevision: number
 }
 
 export interface ActiveContext {
@@ -32,7 +39,7 @@ function tabExists(
   { content }: WorkbenchTab,
   projects: Project[],
   workItems: WorkItem[],
-  conversations: Conversation[]
+  conversations: ConversationSummary[]
 ): boolean {
   switch (content.kind) {
     case 'supporting':
@@ -73,15 +80,15 @@ export function useWorkbench(): Workbench {
       return pruneWorkbench({ ...current, tabs: valid })
     })
   }, [ready, savedProjects, workItems, savedConversations, setSession])
-  return { projects, ideas, conversations, tabs, ready }
+  const viewsRevision = useArrivingViews(ready, tabs)
+  return { projects, ideas, conversations, tabs, ready, viewsRevision }
 }
 
-/** The Project and Work Item that the focused tab belongs to. */
-export function activeContext({ projects, conversations, tabs }: Workbench): ActiveContext {
-  const { session } = tabs
-  const tab = session.tabs.find(({ id }) => id === activeTabId(session))
-  if (!tab) return {}
-  const { content } = tab
+/** The Project and Work Item that a tab belongs to. */
+function tabContext(
+  { content }: WorkbenchTab,
+  { projects, conversations }: Workbench
+): Pick<ActiveContext, 'project' | 'workItem'> {
   const conversation =
     content.kind === 'conversation'
       ? conversations.conversations.find(({ id }) => id === content.entityId)
@@ -94,12 +101,27 @@ export function activeContext({ projects, conversations, tabs }: Workbench): Act
       : content.kind === 'conversation'
         ? content.projectId
         : workItem?.projectId
+  return { workItem, project: projects.projects.find(({ id }) => id === projectId) }
+}
+
+/** The Project and Work Item that the focused tab belongs to. */
+export function activeContext(workbench: Workbench): ActiveContext {
+  const { session } = workbench.tabs
+  const tab = session.tabs.find(({ id }) => id === activeTabId(session))
+  if (!tab) return {}
   return {
     tab,
     viewId: tab.innerView && session.innerFocusedId === tab.id ? `${tab.id}:inner` : tab.id,
-    workItem,
-    project: projects.projects.find(({ id }) => id === projectId)
+    ...tabContext(tab, workbench)
   }
+}
+
+/** The Projects that any open tab belongs to, each once. */
+export function openProjectIds(workbench: Workbench): string[] {
+  const ids = workbench.tabs.session.tabs.flatMap(
+    (tab) => tabContext(tab, workbench).project?.id ?? []
+  )
+  return [...new Set(ids)]
 }
 
 export function tabTitle({ content }: WorkbenchTab, workbench: Workbench): string {
@@ -125,6 +147,15 @@ export function tabTitle({ content }: WorkbenchTab, workbench: Workbench): strin
             'Conversation')
         : `New conversation · ${projects.find(({ id }) => id === content.projectId)?.name ?? 'Project'}`
   }
+}
+
+export function tabIconColor({ content }: WorkbenchTab, workbench: Workbench): string | undefined {
+  if (content.kind !== 'conversation' || !content.entityId) return undefined
+  const conversation = workbench.conversations.conversations.find(
+    ({ id }) => id === content.entityId
+  )
+  const purpose = conversation && workItemConversationPurpose(conversation)
+  return purpose ? conversationPurposeColor(purpose) : undefined
 }
 
 export type RegisterIdeaSections = (

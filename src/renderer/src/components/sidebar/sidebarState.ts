@@ -1,6 +1,38 @@
-import { isConversationTurnActive, type Conversation } from '../../../../shared/conversations.ts'
+import { type ConversationSummary } from '../../../../shared/conversations.ts'
 
-export type SidebarConversationState = 'attention' | 'working' | 'unread'
+export type ConversationCountKind = 'waitingForPermission' | 'failed' | 'unread'
+export type ConversationFilter = ConversationCountKind | 'archived'
+
+export interface SidebarConversationState {
+  waitingForPermission: boolean
+  failed: boolean
+  working: boolean
+  unread: boolean
+}
+
+export interface ProjectConversationCounts {
+  waitingForPermission: number
+  failed: number
+  unread: number
+}
+
+export const conversationCountOrder: readonly ConversationCountKind[] = [
+  'waitingForPermission',
+  'failed',
+  'unread'
+]
+
+export const conversationFilterOrder: readonly ConversationFilter[] = [
+  ...conversationCountOrder,
+  'archived'
+]
+
+export const conversationStateLabels: Record<ConversationFilter, string> = {
+  waitingForPermission: 'Waiting for permission',
+  failed: 'Failed',
+  unread: 'Unread',
+  archived: 'Archived'
+}
 
 export function avatarTextColor(color: string): string {
   const hex = color.match(/^#([\da-f]{3}|[\da-f]{6})$/i)?.[1]
@@ -10,28 +42,86 @@ export function avatarTextColor(color: string): string {
       ? [...hex].map((digit) => parseInt(digit, 16) * 17)
       : [0, 2, 4].map((index) => parseInt(hex.slice(index, index + 2), 16))
   const brightness = (channels[0] * 299 + channels[1] * 587 + channels[2] * 114) / 1000
-  return brightness > 150 ? 'var(--color-background)' : 'var(--color-foreground)'
+  return brightness > 150
+    ? 'light-dark(var(--color-foreground), var(--color-background))'
+    : 'var(--color-on-accent)'
 }
 
-export function latestMessage(conversation: Conversation): string | null {
-  return conversation.turns.flatMap(({ messages }) => messages).at(-1)?.id ?? null
-}
-
-export function needsAttention(conversation: Conversation): boolean {
-  return (
-    conversation.status === 'failed' ||
-    conversation.turns.some(({ activities }) =>
-      activities.some(({ type, status }) => type === 'permission' && status === 'pending')
-    )
-  )
+export function latestMessage(conversation: ConversationSummary): string | null {
+  return conversation.latestMessageId
 }
 
 export function getConversationState(
-  conversation: Conversation,
+  conversation: ConversationSummary,
   seenMessageId?: string
-): SidebarConversationState | null {
-  if (needsAttention(conversation)) return 'attention'
-  if (isConversationTurnActive(conversation.turns.at(-1))) return 'working'
+): SidebarConversationState {
   const messageId = latestMessage(conversation)
-  return messageId && messageId !== seenMessageId ? 'unread' : null
+  return {
+    waitingForPermission: conversation.pendingPermission,
+    failed: conversation.status === 'failed',
+    working: conversation.status === 'active' || conversation.status === 'starting',
+    unread: Boolean(messageId && messageId !== seenMessageId)
+  }
+}
+
+export function countConversationStates(
+  conversations: ConversationSummary[],
+  seen: Record<string, string>
+): ProjectConversationCounts {
+  const counts: ProjectConversationCounts = {
+    waitingForPermission: 0,
+    failed: 0,
+    unread: 0
+  }
+  for (const conversation of conversations) {
+    if (conversation.archivedAt) continue
+    const state = getConversationState(conversation, seen[conversation.id])
+    if (state.waitingForPermission) counts.waitingForPermission++
+    if (state.failed) counts.failed++
+    if (state.unread) counts.unread++
+  }
+  return counts
+}
+
+export function hasProjectConversationCounts(counts: ProjectConversationCounts): boolean {
+  return counts.waitingForPermission > 0 || counts.failed > 0 || counts.unread > 0
+}
+
+/** Archived Conversations appear only under their own filter. */
+export function matchesConversationFilter(
+  conversation: ConversationSummary,
+  filter: ConversationFilter | null,
+  seenMessageId?: string
+): boolean {
+  if (filter === 'archived') return Boolean(conversation.archivedAt)
+  if (conversation.archivedAt) return false
+  if (!filter) return true
+  return getConversationState(conversation, seenMessageId)[filter]
+}
+
+function activityTime(updatedAt: string): number {
+  const parsed = Date.parse(updatedAt)
+  return Number.isNaN(parsed) ? 0 : parsed
+}
+
+/** Orders Conversations by last activity, newest first, identically across windows. */
+export function sortConversations(conversations: ConversationSummary[]): ConversationSummary[] {
+  return [...conversations].sort(
+    (a, b) =>
+      activityTime(b.updatedAt) - activityTime(a.updatedAt) ||
+      b.updatedAt.localeCompare(a.updatedAt) ||
+      b.id.localeCompare(a.id)
+  )
+}
+
+export function filterConversations(
+  conversations: ConversationSummary[],
+  filter: ConversationFilter | null,
+  seen: Record<string, string>
+): ConversationSummary[] {
+  return sortConversations(
+    conversations.filter((conversation) =>
+      matchesConversationFilter(conversation, filter, seen[conversation.id])
+    )
+  )
 }

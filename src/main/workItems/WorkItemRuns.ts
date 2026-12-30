@@ -4,7 +4,8 @@ import type { Run } from '../../shared/workItems/runs.ts'
 import {
   isConversationTurnActive,
   type Conversation,
-  type ConversationTurn
+  type ConversationTurn,
+  type TurnEnd
 } from '../../shared/conversations.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
 import {
@@ -12,14 +13,16 @@ import {
   type WorkItemTimelineEntryInput
 } from '../../shared/workItems/workItemTimeline.ts'
 import { reportUnexpectedError, userMessage } from '../UserFacingError.ts'
+import type { RunWork } from '../AgentRunSlot.ts'
 import type { SavedState } from '../persistence/SavedState.ts'
 
 type RunCollection = 'implementationRuns' | 'reviewRuns'
 
 interface RunHooks {
-  /** Reserves the application-wide Run slot, or throws if another Run holds it. */
+  /** Reserves application-wide Run capacity, or throws if none is available. */
   claim: (runId: string) => void
   release: (runId: string) => void
+  describe: (runId: string, read: () => RunWork) => void
   /** Announces the Conversations of a Work Item after its Run changed outside a Turn. */
   changed: (workItemId: string) => Promise<void>
 }
@@ -28,7 +31,7 @@ interface RunHooks {
 interface RunSession {
   readonly active: boolean
   readonly turnClock?: TurnClock
-  stop: (error?: unknown) => Promise<void>
+  stop: (endedBy?: TurnEnd, error?: unknown) => Promise<void>
 }
 
 /** Owns the lifecycle of Implementation and Review Runs, including their slot and deadline. */
@@ -46,6 +49,11 @@ export class WorkItemRuns {
 
   claim(runId: string): void {
     this.hooks.claim(runId)
+  }
+
+  /** Says what a Run that holds a place is doing from now on. */
+  describe(runId: string, read: () => RunWork): void {
+    this.hooks.describe(runId, read)
   }
 
   /** Claims the slot for work that starts a Turn, and gives it up again if that work fails. */
@@ -164,33 +172,16 @@ export class WorkItemRuns {
 
   /** Fails the Runs that were working when the application closed. */
   async recoverInterrupted(interruptedRunIds: ReadonlySet<string>): Promise<void> {
-    const wasInterrupted = (run: Run): boolean =>
-      run.status === 'starting' || (run.status === 'active' && interruptedRunIds.has(run.id))
     const finishedAt = new Date().toISOString()
-    const recover = (run: Run): Run =>
-      wasInterrupted(run) ? { ...run, status: 'failed', finishedAt } : run
-    await this.store.update((state) => ({
-      ...state,
-      workItems: state.workItems.map((item) => {
-        const interrupted = item.implementationRuns.find(wasInterrupted)
-        const recovered = {
-          ...item,
-          reviewRuns: item.reviewRuns.map(recover),
-          implementationRuns: item.implementationRuns.map(recover)
-        }
-        return interrupted
-          ? appendToTimeline(recovered, {
-              agentRunId: interrupted.id,
-              type: 'implementation_error',
-              description: 'Run failed after application restart.',
-              payload: {
-                message: 'Run interrupted by application restart.',
-                terminal: true
-              }
-            })
-          : recovered
+    await this.store.update((state) => {
+      let changed = false
+      const workItems = state.workItems.map((item) => {
+        const recovered = recoverInterruptedWorkItem(item, interruptedRunIds, finishedAt)
+        if (recovered !== item) changed = true
+        return recovered
       })
-    }))
+      return changed ? { ...state, workItems } : state
+    })
   }
 
   private async fail(workItemId: string, runId: string, message: string): Promise<void> {
@@ -208,7 +199,7 @@ export class WorkItemRuns {
   private async expire(session: RunSession, workItemId: string, runId: string): Promise<void> {
     const message = 'Run exceeded its wall-clock limit.'
     try {
-      if (session.active) await session.stop(message)
+      if (session.active) await session.stop('timeLimit', message)
       else {
         await this.fail(workItemId, runId, message)
         await this.hooks.changed(workItemId)
@@ -245,6 +236,40 @@ export class WorkItemRuns {
   }
 }
 
+/** Fails any Runs on one Work Item that were working when the application closed. */
+export function recoverInterruptedWorkItem(
+  item: WorkItemData,
+  interruptedRunIds: ReadonlySet<string>,
+  finishedAt = new Date().toISOString()
+): WorkItemData {
+  const wasInterrupted = (run: Run): boolean =>
+    run.status === 'starting' || (run.status === 'active' && interruptedRunIds.has(run.id))
+  const hasInterruptedReview = item.reviewRuns.some(wasInterrupted)
+  const interruptedImplementation = item.implementationRuns.find(wasInterrupted)
+  if (!hasInterruptedReview && !interruptedImplementation) return item
+
+  const recover = (run: Run): Run =>
+    wasInterrupted(run) ? { ...run, status: 'failed', finishedAt } : run
+  const recovered: WorkItemData = {
+    ...item,
+    reviewRuns: hasInterruptedReview ? item.reviewRuns.map(recover) : item.reviewRuns,
+    implementationRuns: interruptedImplementation
+      ? item.implementationRuns.map(recover)
+      : item.implementationRuns
+  }
+  return interruptedImplementation
+    ? appendToTimeline(recovered, {
+        agentRunId: interruptedImplementation.id,
+        type: 'implementation_error',
+        description: 'Run failed after application restart.',
+        payload: {
+          message: 'Run interrupted by application restart.',
+          terminal: true
+        }
+      })
+    : recovered
+}
+
 /** A Run that may write to the Work Item Workspace without asking. */
 export function newRun(
   id: string,
@@ -273,9 +298,20 @@ export function appendToTimeline(
   item: WorkItemData,
   ...entries: WorkItemTimelineEntryInput[]
 ): WorkItemData {
+  return appendToTimelineAt(item, new Date().toISOString(), ...entries)
+}
+
+export function appendToTimelineAt(
+  item: WorkItemData,
+  timestamp: string,
+  ...entries: WorkItemTimelineEntryInput[]
+): WorkItemData {
   return {
     ...item,
-    timeline: [...item.timeline, ...entries.map((entry) => createWorkItemTimelineEntry(entry))]
+    timeline: [
+      ...item.timeline,
+      ...entries.map((entry) => createWorkItemTimelineEntry(entry, timestamp))
+    ]
   }
 }
 

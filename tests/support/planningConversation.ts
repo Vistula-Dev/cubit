@@ -13,6 +13,7 @@ export function planningConversation(workItem: {
     title: workItem.name,
     titleIsCustom: true,
     turns: [],
+    earlierAttempts: [],
     selectedTurnId: null,
     status: 'idle',
     error: null,
@@ -21,6 +22,7 @@ export function planningConversation(workItem: {
     provider: { threadId: null, turnId: null },
     target: null,
     workItemId: workItem.id,
-    purpose: 'planning'
+    purpose: 'planning',
+    queuedMessages: []
   }
 }

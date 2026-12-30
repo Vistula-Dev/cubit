@@ -1,16 +1,20 @@
+import { snapshotPublisher } from '../snapshotPublisher.ts'
 import { dialog, safeStorage, shell, type BrowserWindow } from 'electron'
 import { open } from 'node:fs/promises'
 import { z } from 'zod'
 import {
-  hostedHomeDescriptions,
   hasProviderHome,
+  providerHomeDescriptions,
   providerIds,
   providerRequestSchema,
+  providerReplySchema,
   type ProviderId,
   type ProviderReply,
   type ProviderRequest
 } from '../../shared/providers.ts'
+import type { ActiveWorkRegistry } from '../activeWork/ActiveWorkRegistry.ts'
 import type { AgentRunSlot } from '../AgentRunSlot.ts'
+import type { PerformanceTracker } from '../performance/PerformanceTracker.ts'
 import type { SettingsStore } from '../settings/SettingsStore.ts'
 import type { TrustedIpc } from '../TrustedIpc.ts'
 import { UserFacingError, userMessage } from '../UserFacingError.ts'
@@ -18,6 +22,7 @@ import { ProviderManager } from './ProviderManager.ts'
 import { ProviderStore } from './ProviderStore.ts'
 
 const maxCredentialBytes = 8192
+const updateLookupIntervalMs = 12 * 60 * 60 * 1000
 const credentialSchema = z.string().min(16).max(maxCredentialBytes).regex(/^\S+$/)
 
 type ProviderCommand = Exclude<ProviderRequest, { action: 'state' | 'usage' }>
@@ -26,10 +31,12 @@ export async function registerProviders(
   ipc: TrustedIpc,
   directory: string,
   settings: SettingsStore,
-  runs: AgentRunSlot
+  runs: AgentRunSlot,
+  activeWork: ActiveWorkRegistry,
+  performance?: PerformanceTracker
 ): Promise<ProviderManager> {
   const store = new ProviderStore(directory, safeStorage, settings)
-  const manager = new ProviderManager(store, runs)
+  const manager = new ProviderManager(store, runs, performance)
   let loadFailure: string | null = null
   try {
     await store.load()
@@ -42,6 +49,16 @@ export async function registerProviders(
     return error ? { ok: false, error, statuses } : { ok: true, statuses }
   }
 
+  const publishStatuses = snapshotPublisher(
+    () => reply(loadFailure ?? undefined),
+    providerReplySchema,
+    (value) => ipc.broadcast('providers:changed', value)
+  )
+  manager.onChanged = () => {
+    publishStatuses()
+    activeWork.changed()
+  }
+  activeWork.addSource(() => manager.activeWork())
   ipc.handle('providers:request', async (input, window) => {
     const request = providerRequestSchema.safeParse(input)
     if (!request.success) return reply('Invalid provider request.')
@@ -69,6 +86,7 @@ export async function registerProviders(
       )
     } finally {
       if (ownsLock) active.delete(command.id)
+      manager.onChanged()
     }
   })
   return manager
@@ -87,9 +105,11 @@ async function runProviderCommand(
     case 'discover':
       return manager.discover(id)
     case 'start':
-      return manager.check(id, true)
+      return manager.check(id)
     case 'refresh':
-      return manager.check(id, false)
+      await manager.check(id)
+      void manager.findUpdate(id)
+      return
     case 'login':
       requireCodex(id)
       return shell.openExternal(await manager.login())
@@ -105,7 +125,11 @@ async function runProviderCommand(
     case 'selectHome': {
       if (!hasProviderHome(id))
         throw new UserFacingError('This provider has no home directory to choose.')
-      const home = await selectPath(window, `Choose ${hostedHomeDescriptions[id]}`, 'openDirectory')
+      const home = await selectPath(
+        window,
+        `Choose ${providerHomeDescriptions[id]}`,
+        'openDirectory'
+      )
       if (home) await store.configure(id, { ...store.config(id), home })
       return
     }
@@ -163,8 +187,13 @@ async function readCredentialFile(path: string): Promise<string> {
   }
 }
 
-/** Finds and connects every enabled provider. Windows poll provider status, so none waits for this. */
+/**
+ * Finds and connects every enabled provider, then looks for CLI updates now and from time to time.
+ */
 export async function connectProviders(manager: ProviderManager): Promise<void> {
   await Promise.all(providerIds.map((id) => manager.discover(id)))
-  await Promise.all(providerIds.map((id) => manager.check(id, true)))
+  await Promise.all(providerIds.map((id) => manager.check(id)))
+  const findUpdates = (): void => providerIds.forEach((id) => void manager.findUpdate(id))
+  findUpdates()
+  setInterval(findUpdates, updateLookupIntervalMs).unref()
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { Conversation } from '../../../../shared/conversations'
 import { exceedsIdeaDiscussionLimit } from '../../../../shared/ideas/ideaDiscussionSize'
 import type {
@@ -29,6 +29,7 @@ export interface SpecificationGeneration {
   stage: StageTarget
   generated: SpecificationProposal | null
   pending: boolean
+  autoDrafting: boolean
   error: string | null
   discussionChanged: boolean
   discussionTooLong: boolean
@@ -51,7 +52,7 @@ export function useSpecificationGeneration({
   const [generated, setGenerated] = useState<SpecificationProposal | null>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const attempted = useRef('')
+  const [attemptedKey, setAttemptedKey] = useState('')
   const discussionKey = conversations
     .flatMap(({ turns }) => turns.filter(({ status }) => status === 'completed'))
     .map(({ id }) => id)
@@ -70,10 +71,10 @@ export function useSpecificationGeneration({
   const baseRevisionId = revision?.id ?? null
   const generate = useCallback(async (): Promise<void> => {
     if (blocked) return
-    attempted.current = discussionKey
+    setAttemptedKey(discussionKey)
     setPending(true)
     setError(null)
-    try {
+    return await (async () => {
       const reply = await window.api.ideas.request({
         action: 'generateSpecification',
         ideaId: idea.id,
@@ -84,22 +85,26 @@ export function useSpecificationGeneration({
       if (reply.ok)
         setGenerated({ id: crypto.randomUUID(), content: reply.generatedContent, discussionKey })
       else setError(reply.error)
-    } catch {
-      setError('Specification generation failed.')
-    } finally {
-      setPending(false)
-    }
+    })()
+      .catch(() => {
+        setError('Specification generation failed.')
+      })
+      .finally(() => {
+        setPending(false)
+      })
   }, [blocked, idea.id, conversationId, baseRevisionId, discussionKey, target])
   const wanted = active && !discussing && !!discussionKey && (!revision || !!generated)
+  const autoDrafting = wanted && !blocked && attemptedKey !== discussionKey
   useEffect(() => {
-    if (!wanted || blocked || attempted.current === discussionKey) return
+    if (!autoDrafting) return
     const timer = setTimeout(() => void generate(), 0)
     return () => clearTimeout(timer)
-  }, [wanted, blocked, discussionKey, generate])
+  }, [autoDrafting, generate])
   return {
     stage,
     generated,
     pending,
+    autoDrafting,
     error,
     discussionChanged: !!generated && generated.discussionKey !== discussionKey,
     discussionTooLong,

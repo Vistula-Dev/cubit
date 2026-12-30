@@ -147,12 +147,17 @@ function BrowserIssueRow({
     <Group wrap="nowrap" justify="space-between">
       <Text size="sm">
         #{issue.number} · {issue.title} · {issue.state}
+        {issue.imported && ' · Imported'}
       </Text>
       <IconButton
-        label={`Preview Issue #${issue.number}`}
+        label={
+          issue.imported
+            ? `Issue #${issue.number} is already imported`
+            : `Preview Issue #${issue.number}`
+        }
         icon={<DownloadSimpleIcon size={16} />}
         className={secondaryClass}
-        disabled={busy}
+        disabled={busy || issue.imported}
         onClick={() => onSelect(issue.id)}
       />
     </Group>

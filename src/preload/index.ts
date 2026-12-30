@@ -1,209 +1,125 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { z } from 'zod'
+import type { ClickUpRequest } from '../shared/integrations/clickup/contracts'
+import type { GitHubIssuesRequest } from '../shared/integrations/github/issues'
 import type { AppApi } from '../shared/appApi'
-import { appUpdateReplySchema, appUpdateStateSchema } from '../shared/appUpdates'
-import {
-  conversationEventSchema,
-  conversationStreamEventSchema,
-  conversationReplySchema,
-  conversationRequestSchema,
-  conversationSkillsEventSchema
-} from '../shared/conversations'
-import { diagnosticReplySchema } from '../shared/diagnostics'
-import { editingRequestSchema, textContextMenuSchema } from '../shared/editing'
-import { ideaReplySchema, ideaRequestSchema } from '../shared/ideas/ideas'
-import {
-  clickUpReplySchema,
-  clickUpRequestSchema,
-  type ClickUpAPI,
-  type ClickUpRequest
-} from '../shared/integrations/clickup/contracts'
-import { githubReplySchema, githubRequestSchema } from '../shared/integrations/github/contracts'
-import {
-  githubIssuesReplySchema,
-  githubIssuesRequestSchema,
-  type GitHubIssuesAPI,
-  type GitHubIssuesRequest
-} from '../shared/integrations/github/issues'
-import { projectReplySchema, projectRequestSchema } from '../shared/projects'
-import { providerReplySchema } from '../shared/providers'
-import { settingsReplySchema } from '../shared/settings'
-import { terminalEventSchema, terminalReplySchema, terminalRequestSchema } from '../shared/terminal'
-import {
-  workbenchWindowReplySchema,
-  workbenchWindowRequestSchema
-} from '../shared/workbenchWindows'
-import { workspaceToolReplySchema, workspaceToolRequestSchema } from '../shared/workspaceTools'
 
-/** Calls a channel that answers every request, even an invalid one, with its current state. */
-async function invoke<Reply>(
-  channel: string,
-  reply: z.ZodType<Reply>,
-  input: unknown
-): Promise<Reply> {
-  return reply.parse(await ipcRenderer.invoke(channel, input))
-}
-
-/** Calls a channel that has no state to answer with, so an invalid request never reaches it. */
-async function ask<Reply>(
-  channel: string,
-  subject: string,
-  request: z.ZodType,
-  reply: z.ZodType<Reply>,
-  input: unknown
-): Promise<Reply> {
-  const parsed = request.safeParse(input)
-  if (!parsed.success)
-    return reply.parse({
-      ok: false,
-      error: `Invalid ${subject} request. Fully restart Cubit to reload its controls, then retry.`
-    })
-  return reply.parse(await ipcRenderer.invoke(channel, parsed.data))
-}
-
-/** Passes each valid event of a channel to the listener until the returned function is called. */
-function listen<Event>(
-  channel: string,
-  schema: z.ZodType<Event>,
-  listener: (event: Event) => void
-): () => void {
-  const receive = (_event: Electron.IpcRendererEvent, input: unknown): void => {
-    const result = schema.safeParse(input)
-    if (result.success) listener(result.data)
-  }
+function listen<Event>(channel: string, listener: (event: Event) => void): () => void {
+  const receive = (_event: Electron.IpcRendererEvent, input: Event): void => listener(input)
   ipcRenderer.on(channel, receive)
   return () => ipcRenderer.removeListener(channel, receive)
 }
 
-const signalSchema = z.unknown()
+const invoke = (channel: string) => (request: unknown) => ipcRenderer.invoke(channel, request)
 
 const api: AppApi = {
+  activeWork: {
+    request: invoke('active-work:request'),
+    onChanged: (listener) => listen('active-work:changed', listener)
+  },
   appUpdates: {
-    request: (request) => invoke('app-updates:request', appUpdateReplySchema, request),
-    onState: (listener) => listen('app-updates:state', appUpdateStateSchema, listener)
+    request: invoke('app-updates:request'),
+    onState: (listener) => listen('app-updates:state', listener)
+  },
+  attention: {
+    request: invoke('attention:request'),
+    onChanged: (listener) => listen('attention:changed', listener)
   },
   diagnostics: {
-    request: (request) => invoke('diagnostics:request', diagnosticReplySchema, request)
+    onChanged: (listener) => listen('diagnostics:changed', listener),
+    request: invoke('diagnostics:request')
+  },
+  drafts: {
+    request: invoke('drafts:request'),
+    onChanged: (listener) => listen('drafts:changed', listener)
+  },
+  liveDrafts: {
+    request: invoke('live-drafts:request'),
+    onChanged: (listener) => listen('live-drafts:changed', listener)
   },
   editing: {
-    execute: async (request) =>
-      ipcRenderer.invoke('editing:execute', editingRequestSchema.parse(request)),
-    onContextMenu: (listener) =>
-      listen('editing:context-menu', textContextMenuSchema.nullable(), listener)
+    execute: (request) => ipcRenderer.invoke('editing:execute', request),
+    onContextMenu: (listener) => listen('editing:context-menu', listener)
   },
   ideas: {
-    request: (request) =>
-      ask('ideas:request', 'Idea', ideaRequestSchema, ideaReplySchema(request), request),
-    onChanged: (listener) => listen('ideas:changed', ideaReplySchema({ action: 'state' }), listener)
+    request: invoke('ideas:request'),
+    onChanged: (listener) => listen('ideas:changed', listener)
   },
   integrations: {
     githubIssues: {
-      request: ((request: GitHubIssuesRequest) =>
-        ask(
-          'integrations:github-issues',
-          'GitHub Issues',
-          githubIssuesRequestSchema,
-          githubIssuesReplySchema(request),
-          request
-        )) as GitHubIssuesAPI['request'],
-      onChanged: (listener) =>
-        listen('integrations:github-issues-changed', signalSchema, () => listener())
+      request: (request: GitHubIssuesRequest) =>
+        ipcRenderer.invoke('integrations:github-issues', request),
+      onChanged: (listener) => listen('integrations:github-issues-changed', () => listener())
     },
     clickup: {
-      request: ((request: ClickUpRequest) =>
-        ask(
-          'integrations:clickup',
-          'ClickUp',
-          clickUpRequestSchema,
-          clickUpReplySchema(request),
-          request
-        )) as ClickUpAPI['request'],
-      onChanged: (listener) =>
-        listen('integrations:clickup-changed', signalSchema, () => listener())
+      request: (request: ClickUpRequest) => ipcRenderer.invoke('integrations:clickup', request),
+      onChanged: (listener) => listen('integrations:clickup-changed', () => listener())
     },
     github: {
-      request: (request) =>
-        ask(
-          'integrations:github',
-          'GitHub',
-          githubRequestSchema,
-          githubReplySchema(request),
-          request
-        ),
-      onChanged: (listener) => listen('integrations:github-changed', signalSchema, () => listener())
+      request: invoke('integrations:github'),
+      onChanged: (listener) => listen('integrations:github-changed', () => listener()),
+      onPushesChanged: (listener) => listen('integrations:github-pushes', listener)
     }
   },
+  operations: {
+    request: invoke('operations:request'),
+    onChanged: (listener) => listen('operations:changed', listener)
+  },
   settings: {
-    request: (request) => invoke('settings:request', settingsReplySchema, request),
-    onChanged: (listener) => listen('settings:changed', settingsReplySchema, listener)
+    colorScheme: () => ipcRenderer.invoke('settings:colorScheme'),
+    onColorScheme: (listener) => listen('settings:colorSchemeChanged', listener),
+    request: invoke('settings:request'),
+    onChanged: (listener) => listen('settings:changed', listener)
+  },
+  performance: {
+    request: invoke('performance:request')
   },
   workspaceTools: {
-    request: (request) =>
-      ask(
-        'workspace-tools:request',
-        'Workspace',
-        workspaceToolRequestSchema,
-        workspaceToolReplySchema(request),
-        request
-      )
+    request: invoke('workspace-tools:request')
   },
   workspace: {
-    open: (request) =>
-      ask(
-        'workspace:open-window',
-        'Workspace window',
-        workbenchWindowRequestSchema,
-        workbenchWindowReplySchema,
-        request
-      ),
-    close: async () =>
-      workbenchWindowReplySchema.parse(await ipcRenderer.invoke('workspace:close-window')),
-    onCloseRequested: (listener) =>
-      listen('workspace:close-requested', signalSchema, () => listener())
+    transfer: (request) => ipcRenderer.invoke('workspace:transfer', request),
+    confirmViews: (shown) => ipcRenderer.invoke('workspace:views-shown', shown),
+    onViewsUpdated: (listener) => listen('workspace:views-updated', listener),
+    close: () => ipcRenderer.invoke('workspace:close-window'),
+    list: () => ipcRenderer.invoke('workspace:list-windows'),
+    focus: (id) => ipcRenderer.invoke('workspace:focus-window', id),
+    reportViews: (report) => ipcRenderer.invoke('workspace:report-views', report),
+    onCloseRequested: (listener) => listen('workspace:close-requested', () => listener()),
+    onWindowsChanged: (listener) => listen('workspace:windows-changed', listener)
+  },
+  history: {
+    scan: () => ipcRenderer.invoke('history:scan'),
+    cancel: async () => {
+      await ipcRenderer.invoke('history:cancel')
+    },
+    onProgress: (listener) => listen('history:progress', listener)
   },
   projects: {
-    request: (request) =>
-      ask(
-        'projects:request',
-        'Project',
-        projectRequestSchema,
-        projectReplySchema(request),
-        request
-      ),
-    selectRepository: async () =>
-      z
-        .string()
-        .nullable()
-        .parse(await ipcRenderer.invoke('projects:select-repository')),
-    onChanged: (listener) =>
-      listen('projects:changed', projectReplySchema({ action: 'state' }), listener)
+    request: invoke('projects:request'),
+    selectRepository: () => ipcRenderer.invoke('projects:select-repository'),
+    onChanged: (listener) => listen('projects:changed', listener)
   },
   providers: {
-    request: (request) => invoke('providers:request', providerReplySchema, request)
+    onChanged: (listener) => listen('providers:changed', listener),
+    request: invoke('providers:request')
   },
   conversations: {
-    request: (request) =>
-      ask(
-        'conversations:request',
-        'Conversation',
-        conversationRequestSchema,
-        conversationReplySchema(request),
-        request
-      ),
-    onEvent: (listener) => listen('conversations:event', conversationEventSchema, listener),
-    onStream: (listener) => listen('conversations:stream', conversationStreamEventSchema, listener),
-    onSkills: (listener) => listen('conversations:skills', conversationSkillsEventSchema, listener)
+    request: invoke('conversations:request'),
+    subscribe: (conversationId) => {
+      void ipcRenderer.invoke('conversations:subscription', { conversationId, subscribe: true })
+      return () => {
+        void ipcRenderer.invoke('conversations:subscription', { conversationId, subscribe: false })
+      }
+    },
+    onSummary: (listener) => listen('conversations:summary', listener),
+    onEvent: (listener) => listen('conversations:event', listener),
+    onStream: (listener) => listen('conversations:stream', listener),
+    onSkills: (listener) => listen('conversations:skills', listener)
   },
   terminal: {
-    request: (request) =>
-      ask(
-        'terminal:request',
-        'Terminal',
-        terminalRequestSchema,
-        terminalReplySchema(request),
-        request
-      ),
-    onEvent: (listener) => listen('terminal:event', terminalEventSchema, listener)
+    request: invoke('terminal:request'),
+    onSessions: (listener) => listen('terminal:sessions', listener),
+    onEvent: (listener) => listen('terminal:event', listener)
   }
 }
 

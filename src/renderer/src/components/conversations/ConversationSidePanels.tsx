@@ -1,19 +1,28 @@
 import { ConversationTime } from './TurnTime'
 import { Badge, Button, Divider, Group, Stack, Text } from '@mantine/core'
 import { CpuIcon, FoldersIcon, GitDiffIcon, PaperclipIcon, type Icon } from '@phosphor-icons/react'
-import { useEffect, useState } from 'react'
-import type { Conversation, ConversationReply } from '../../../../shared/conversations'
+import { lazy, Suspense, useEffect, useState } from 'react'
+import {
+  steeredMessages,
+  type Conversation,
+  type ConversationReply
+} from '../../../../shared/conversations'
 import { providerNames } from '../../../../shared/providers'
 import type { Project } from '../../../../shared/projects'
 import type { WorkItem } from '../../models/WorkItem'
 import { getKanbanColumn } from '../../models/kanban'
 import { AttachmentPreview } from './AttachmentPreview'
-import { GitDiff } from '../GitDiff'
 import { FileTypeIcon, FileViewerRow } from '../FileViewerRow'
 import { useSupportingPanel } from '../workbench/supportingPanelContext'
 import type { WorkspaceScope } from '../workspaceTools/useWorkspaceQuery'
 import { WorkspaceFiles } from '../workspaceTools/WorkspaceFiles'
-import { WorkspaceDiff } from '../workspaceTools/WorkspaceDiff'
+
+const GitDiff = lazy(() => import('../GitDiff').then(({ GitDiff }) => ({ default: GitDiff })))
+const WorkspaceDiff = lazy(() =>
+  import('../workspaceTools/WorkspaceDiff').then(({ WorkspaceDiff }) => ({
+    default: WorkspaceDiff
+  }))
+)
 
 export function SavedAttachmentPreview({
   conversationId,
@@ -111,7 +120,7 @@ function TaskContextHeading({
             className="self-start"
             style={{
               backgroundColor: column.badgeColor ?? column.color,
-              color: 'var(--color-foreground)'
+              color: 'var(--color-on-accent)'
             }}
           >
             {workItem.lifecycleState}
@@ -185,7 +194,11 @@ function ChangesByTurn({ conversation }: { conversation?: Conversation }): React
               show({
                 id: `turn:${conversation!.id}:${turn.id}`,
                 title: `Turn ${number} diff`,
-                content: <GitDiff diff={turn.diff!} empty="No diff." fileName={`Turn ${number}`} />
+                content: (
+                  <Suspense fallback={<Text>Loading diff...</Text>}>
+                    <GitDiff diff={turn.diff!} empty="No diff." fileName={`Turn ${number}`} />
+                  </Suspense>
+                )
               })
             }
             size="xs"
@@ -209,7 +222,11 @@ export function ConversationChanges({
 }): React.JSX.Element {
   return (
     <Stack gap="xs">
-      {scope && <WorkspaceDiff scope={scope} hasBase={hasBase} />}
+      {scope && (
+        <Suspense fallback={<Text>Loading diff...</Text>}>
+          <WorkspaceDiff scope={scope} hasBase={hasBase} />
+        </Suspense>
+      )}
       <ChangesByTurn conversation={conversation} />
     </Stack>
   )
@@ -219,7 +236,9 @@ function AttachmentList({ conversation }: { conversation?: Conversation }): Reac
   const { show } = useSupportingPanel()
   const attachments =
     conversation?.turns.flatMap((turn) =>
-      turn.attachmentNames.map((name, index) => ({ turnId: turn.id, name, index }))
+      [turn, ...steeredMessages(turn)].flatMap(({ id, attachmentNames = [] }) =>
+        attachmentNames.map((name, index) => ({ turnId: id, name, index }))
+      )
     ) ?? []
   return (
     <Stack gap="xs">

@@ -60,7 +60,7 @@ afterEach(async () => {
 async function request(input: IdeaRequest): Promise<Idea> {
   const reply = await ideas.request(input)
   if (!reply.ok) throw Error(reply.error)
-  return reply.ideas[0]
+  return (await state()).ideas[0]
 }
 async function reviewedIdea(): Promise<Idea> {
   let idea = await request({
@@ -84,9 +84,12 @@ async function reviewedIdea(): Promise<Idea> {
       requirements: [
         {
           id: randomUUID(),
+          number: 1,
           text: 'A working behavior',
-          acceptanceCriteria: ['Verify it'],
-          sources: []
+          acceptanceCriteria: [{ id: randomUUID(), number: 1, text: 'Verify it', sources: [] }],
+          sources: [],
+          decisionIds: [],
+          questionIds: []
         }
       ],
       decisionIds: [],
@@ -185,6 +188,27 @@ test('separate exact revision reviews precede one atomic repeat-safe batch and r
   expect((await state()).workItems).toHaveLength(1)
 })
 
+test('creating Work Items keeps a specification draft that was saved in the meantime', async () => {
+  let idea = await savedBreakdown(await reviewedIdea())
+  idea = await request({
+    action: 'reviewBreakdown',
+    ideaId: idea.id,
+    breakdownId: idea.breakdowns![0].id
+  })
+  const { content } = idea.revisions[0]
+  jest.spyOn(conversations.ideaAgents, 'captureExecutionMethods').mockImplementation(async () => {
+    await persistence.update((s) => ({
+      ok: true,
+      value: { ...s, ideas: s.ideas.map((i) => ({ ...i, generatedSpecification: { content } })) }
+    }))
+    return methods
+  })
+  expect(await createBatch(idea)).toMatchObject({ ok: true })
+  const saved = (await state()).ideas.find(({ id }) => id === idea.id)
+  expect(saved?.generatedSpecification?.content).toEqual(content)
+  expect(saved?.breakdowns?.[0].batch).toHaveLength(1)
+})
+
 test('stale reviews, invalid graphs, uncovered scope, and incompatible attachment cannot create work', async () => {
   let idea = await reviewedIdea()
   const invalid = breakdown(idea)
@@ -210,9 +234,12 @@ test('stale reviews, invalid graphs, uncovered scope, and incompatible attachmen
         ...idea.revisions[0].content.requirements,
         {
           id: missingId,
+          number: 2,
           text: 'Another behavior',
-          acceptanceCriteria: ['Verify it too'],
-          sources: []
+          acceptanceCriteria: [{ id: randomUUID(), number: 2, text: 'Verify it too', sources: [] }],
+          sources: [],
+          decisionIds: [],
+          questionIds: []
         }
       ]
     }
@@ -358,7 +385,7 @@ async function deliveredBatch(): Promise<Idea> {
   jest.spyOn(conversations.ideaAgents, 'captureExecutionMethods').mockResolvedValue(methods)
   const result = await createBatch(idea)
   if (!result.ok) throw Error(result.error)
-  return result.ideas[0]
+  return (await state()).ideas[0]
 }
 async function revised(idea: Idea): Promise<Idea> {
   const revision = idea.revisions.at(-1)!
@@ -371,7 +398,9 @@ async function revised(idea: Idea): Promise<Idea> {
       requirements: revision.content.requirements.map((r) => ({
         ...r,
         text: 'Updated behavior',
-        acceptanceCriteria: ['Verify the updated behavior']
+        acceptanceCriteria: r.acceptanceCriteria.map((criterion, index) =>
+          index === 0 ? { ...criterion, text: 'Verify the updated behavior' } : criterion
+        )
       }))
     }
   })
@@ -450,4 +479,76 @@ test('adoption invalidates unstarted plans while active scopes stay immutable an
     specificationRevisionId: idea.revisions.at(-1)!.id
   })
   expect(all[1].workspace).toBeNull()
+})
+
+test('removed linked references block adoption by name and accept an explicitly chosen replacement without renaming work', async () => {
+  let idea = await deliveredBatch()
+  const item = (await state()).workItems[0]
+  const original = structuredClone(item.executionInput!)
+  const replacementReqId = randomUUID()
+  const rev = idea.revisions.at(-1)!
+  idea = await request({
+    action: 'saveSpecification',
+    ideaId: idea.id,
+    baseRevisionId: rev.id,
+    content: {
+      ...rev.content,
+      requirements: [
+        {
+          id: replacementReqId,
+          number: 2,
+          text: 'Replacement behavior',
+          acceptanceCriteria: [
+            { id: randomUUID(), number: 2, text: 'Verify replacement behavior', sources: [] }
+          ],
+          sources: [],
+          decisionIds: [],
+          questionIds: []
+        }
+      ]
+    }
+  })
+  idea = await request({
+    action: 'reviewSpecification',
+    ideaId: idea.id,
+    revisionId: idea.revisions.at(-1)!.id
+  })
+  const removedReqId = original.requirements[0].id
+  const baseCommand = {
+    action: 'adoptSpecification' as const,
+    ideaId: idea.id,
+    revisionId: idea.revisions.at(-1)!.id,
+    workItemId: item.id,
+    inputId: original.id,
+    mode: 'adopt' as const,
+    conversationId: idea.conversationIds[0]
+  }
+
+  expect(await ideas.request(baseCommand)).toMatchObject({
+    ok: false,
+    error: expect.stringMatching(/A working behavior/)
+  })
+  expect(
+    await ideas.request({
+      ...baseCommand,
+      replacements: { requirements: { [removedReqId]: randomUUID() } }
+    })
+  ).toMatchObject({
+    ok: false,
+    error: expect.stringMatching(/A working behavior/)
+  })
+  const unchanged = (await state()).workItems[0]
+  expect(unchanged.name).toBe(item.name)
+  expect(unchanged.executionInput).toEqual(original)
+
+  expect(
+    await ideas.request({
+      ...baseCommand,
+      replacements: { requirements: { [removedReqId]: replacementReqId } }
+    })
+  ).toMatchObject({ ok: true })
+  const replaced = (await state()).workItems[0]
+  expect(replaced.name).toBe(item.name)
+  expect(replaced.executionInput?.ticket.requirementIds).toEqual([replacementReqId])
+  expect(replaced.executionInput?.requirements.map((r) => r.text)).toEqual(['Replacement behavior'])
 })

@@ -4,31 +4,37 @@
 
 The release workflow builds Windows x64 (NSIS installer), Linux x64 (AppImage and deb), and macOS x64 and arm64 (DMG and ZIP). It uses Windows, Ubuntu 22.04, and macOS 15 GitHub runners. Both Mac architectures are built together so their update metadata is generated together. Architecture-specific filenames keep assets distinct.
 
-1. Update `package.json` to the intended version and commit the release changes.
-2. Push a version tag such as `0.2.0` or `v0.2.0` pointing to that commit. The tag push starts the workflow. Tags that are not a plain `X.Y.Z` version, with or without a leading `v`, never start a release.
-3. Every platform builds. The final job checks that every installer and every updater feed (`latest.yml`, `latest-linux.yml`, `latest-mac.yml`) exists. Then it creates a draft release in the public [Vistula-Dev/cubit-releases](https://github.com/Vistula-Dev/cubit-releases/releases) repository, uploads everything, and publishes the release last. A release that is missing assets is never visible to installed apps. Edit the release notes afterwards if needed.
-4. To retry, run the release workflow manually from the default branch with the tag. It re-uploads the assets with `--clobber` and publishes again. The tag must match the package version.
+1. Merge a pull request into `main`. The merge starts the release workflow; there are no tags to push.
+2. The workflow takes the highest version tag and adds one to the patch number, so `0.1.2` is followed by `0.1.3`. To start a new series, set a higher `version` in `package.json`, for example `0.2.0`, before merging. Otherwise leave `package.json` alone: the tags record what was released, and CI writes the chosen version only into the packaged build.
+3. Every platform builds. The final job checks that every installer and every updater feed (`latest.yml`, `latest-linux.yml`, `latest-mac.yml`) exists. Then it creates a draft [release in this repository](https://github.com/Vistula-Dev/cubit/releases) with generated notes, uploads everything, and publishes the release last, which also creates the tag. A release that is missing assets is never visible to installed apps. Edit the release notes afterwards if needed.
+4. If a job fails, use **Re-run failed jobs** on that run, or merge a fix. Do not use **Re-run all jobs** on an old run: it would publish old code under a new version.
+
+Merges made while a release is running wait for it. If several are waiting, only the newest runs, and it contains the others.
 
 The public maintainer contact in package metadata is `itrujnara@wp.pl`.
 
-### Release repository
+### Moving from cubit-releases
 
-The source repository is private. Installed apps cannot read private releases without a token built into the app, so the update feed lives in a separate public repository that holds only release assets. One-time setup:
+Cubit 0.1.2 and earlier read updates from [Vistula-Dev/cubit-releases](https://github.com/Vistula-Dev/cubit-releases/releases). Copy the first release made by this workflow there once, so those installs move to this repository:
 
-1. Create the public `Vistula-Dev/cubit-releases` repository with at least one commit, for example a README, so releases can create tags.
-2. Create a fine-grained token limited to that repository with **Contents: Read and write**. Store it as the `RELEASES_TOKEN` Actions secret in the source repository.
+```sh
+gh release download <version> -R Vistula-Dev/cubit -D bridge
+gh release create <version> bridge/* -R Vistula-Dev/cubit-releases --latest --title "Cubit <version>" --notes "Updates now come from Vistula-Dev/cubit."
+```
 
-`electron-builder.yml` `publish` and `RELEASES_REPO` in the workflow must name the same repository. electron-builder writes `publish` into the packaged `app-update.yml`, so changing the feed only reaches users who install a build made after the change.
+Then delete the `RELEASES_TOKEN` secret. Keep the `cubit-releases` repository, so installs that have not updated yet still can.
+
+electron-builder writes `publish` from `electron-builder.yml` into the packaged `app-update.yml`, so changing the feed only reaches users who install a build made after the change.
 
 ## In-app updates
 
 Cubit checks the latest published release at launch and every four hours using `electron-updater`. A newer version downloads in the background. A restart button then appears in the sidebar and under **Settings → Updates**. Restarting goes through Cubit's normal shutdown: it asks before stopping an active Implementation Run, stops providers, and saves conversations. Then it installs silently and relaunches. If the user ignores the update, it installs on the next quit. Development builds (`pnpm dev`) never check.
 
-There is a single stable channel, so every published release is an update for everyone. Do not publish test builds to the releases repository. To pull a bad release, delete it (or turn it back into a draft) so the previous release becomes latest again. Apps that already installed it stay on it until a newer version ships, so fix forward with a higher version.
+There is a single stable channel, so every merge into `main` is an update for everyone. To pull a bad release, turn it back into a draft, or delete it but keep its tag, so the previous release becomes latest again and the version number is not reused. Apps that already installed it stay on it until a newer version ships, so fix forward with a higher version.
 
 macOS can only apply updates to a signed app. Unsigned Mac builds download updates but fail to install them. Windows installs work unsigned, with the SmartScreen warnings described below.
 
-GitHub provides native Windows, Linux, and macOS runners for private repositories. `macos-15` is arm64; `macos-15-intel` is available if a separate native Intel build becomes necessary. Private repository jobs consume the account's included compute and then incur usage charges. [GitHub runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
+GitHub provides native Windows, Linux, and macOS runners, free for public repositories. `macos-15` is arm64; `macos-15-intel` is available if a separate native Intel build becomes necessary. [GitHub runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
 
 ## Building from Windows
 

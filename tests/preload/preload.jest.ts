@@ -1,6 +1,11 @@
+import type { ActiveWorkAPI } from '../../src/shared/activeWork.ts'
+import type { AttentionAPI } from '../../src/shared/attention.ts'
 import { conversationSchema, type ConversationAPI } from '../../src/shared/conversations.ts'
+import type { DraftsAPI } from '../../src/shared/drafts.ts'
 import type { EditingAPI } from '../../src/shared/editing.ts'
+import type { LiveDraftsAPI } from '../../src/shared/liveDrafts.ts'
 import type { GitHubAPI, GitHubRequest } from '../../src/shared/integrations/github/contracts.ts'
+import type { OperationsAPI } from '../../src/shared/operationReceipt.ts'
 
 const invoke = jest.fn()
 const exposeInMainWorld = jest.fn()
@@ -13,25 +18,47 @@ jest.mock('electron', () => ({
 }))
 
 describe('Conversation preload boundary', () => {
+  let activeWork: ActiveWorkAPI
+  let attention: AttentionAPI
   let conversations: ConversationAPI
+  let drafts: DraftsAPI
   let editing: EditingAPI
+  let liveDrafts: LiveDraftsAPI
   let github: GitHubAPI
+  let operations: OperationsAPI
 
   beforeAll(async () => {
     await import('../../src/preload/index.ts')
+    activeWork = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].activeWork
+    attention = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].attention
     conversations = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].conversations
+    drafts = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].drafts
+    liveDrafts = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].liveDrafts
     editing = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].editing
     github = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].integrations.github
+    operations = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].operations
   })
 
   beforeEach(() => invoke.mockReset())
 
-  test('validates context-menu events and removes its subscription', () => {
+  test('lists active work, forwards its changes and removes the subscription', async () => {
+    const reply = { ok: true, work: [] }
+    invoke.mockResolvedValue(reply)
+    await expect(activeWork.request({ action: 'list' })).resolves.toEqual(reply)
+    expect(invoke).toHaveBeenCalledWith('active-work:request', { action: 'list' })
+    const listener = jest.fn()
+    const unsubscribe = activeWork.onChanged(listener)
+    const receive = on.mock.calls.at(-1)![1]
+    receive({}, [])
+    expect(listener).toHaveBeenCalledWith([])
+    unsubscribe()
+    expect(removeListener).toHaveBeenCalledWith('active-work:changed', receive)
+  })
+
+  test('forwards context-menu events and removes its subscription', () => {
     const listener = jest.fn()
     const unsubscribe = editing.onContextMenu(listener)
     const receive = on.mock.calls.at(-1)![1]
-    receive({}, { items: 'invalid' })
-    expect(listener).not.toHaveBeenCalled()
     const menu = {
       id: crypto.randomUUID(),
       x: 12,
@@ -45,13 +72,10 @@ describe('Conversation preload boundary', () => {
     expect(removeListener).toHaveBeenCalledWith('editing:context-menu', receive)
   })
 
-  test('validates context-menu action indexes before IPC', async () => {
+  test('forwards context-menu actions for main-process validation', async () => {
     const request = { action: 'menu' as const, menuId: crypto.randomUUID(), index: 0 }
     await editing.execute(request)
     expect(invoke).toHaveBeenCalledWith('editing:execute', request)
-    invoke.mockClear()
-    await expect(editing.execute({ ...request, index: -1 })).rejects.toThrow()
-    expect(invoke).not.toHaveBeenCalled()
   })
 
   test('forwards repository branch discovery through the real preload boundary', async () => {
@@ -71,21 +95,11 @@ describe('Conversation preload boundary', () => {
     expect(invoke).toHaveBeenCalledWith('integrations:github', request)
   })
 
-  test('GitHub rejects unknown controls with recovery instructions instead of a schema dump', async () => {
-    await expect(
-      github.request({ action: 'unknownControl' } as unknown as GitHubRequest)
-    ).resolves.toEqual({
-      ok: false,
-      error: expect.stringContaining('Fully restart Cubit')
-    })
-    expect(invoke).not.toHaveBeenCalled()
-  })
-
   test('forwards a valid planning request with both model targets to the main process', async () => {
     const request = {
       action: 'startPlanning',
       workItemId: crypto.randomUUID(),
-      estimateTarget: { providerId: 'ollama', modelId: 'estimator', effort: null },
+      estimateTarget: { providerId: 'opencode', modelId: 'estimator', effort: null },
       planningTarget: { providerId: 'codex', modelId: 'planner', effort: 'high' }
     } as const
     const now = new Date().toISOString()
@@ -110,39 +124,12 @@ describe('Conversation preload boundary', () => {
     expect(invoke).toHaveBeenCalledWith('conversations:request', request)
   })
 
-  test('returns a short failure for invalid requests without throwing a Zod union dump', async () => {
-    const request = {
-      action: 'startPlanning',
-      workItemId: 'invalid',
-      estimateTarget: { providerId: 'codex', modelId: 'estimator', effort: null },
-      planningTarget: { providerId: 'codex', modelId: 'planner', effort: null }
-    } as const
-
-    const reply = await conversations.request(request)
-    expect(reply.ok).toBe(false)
-    if (reply.ok) throw new Error('Invalid request was accepted.')
-    expect(reply.error).toContain('Fully restart Cubit')
-    expect(reply.error.length).toBeLessThan(150)
-    expect(reply.error).not.toContain('invalid_union')
-    expect(invoke).not.toHaveBeenCalled()
-  })
-
-  test('returns a structured failure for excessive attachments without invoking the main process', async () => {
-    const reply = await conversations.request({
-      action: 'send',
-      projectId: crypto.randomUUID(),
-      prompt: 'Inspect files',
-      attachments: Array.from({ length: 9 }, (_, index) => ({
-        name: `note-${index}.txt`,
-        mimeType: 'text/plain',
-        data: 'YQ=='
-      }))
-    })
-    expect(reply).toMatchObject({
-      ok: false,
-      error: expect.stringContaining('Invalid Conversation request.')
-    })
-    expect(invoke).not.toHaveBeenCalled()
+  test('leaves validation to main and forwards its reply without cloning', async () => {
+    const request = { action: 'unknownControl' } as unknown as GitHubRequest
+    const failure = { ok: false, error: 'Invalid GitHub request.' }
+    invoke.mockResolvedValue(failure)
+    expect(await github.request(request)).toBe(failure)
+    expect(invoke).toHaveBeenCalledWith('integrations:github', request)
   })
 
   test('preserves the main-process failure for valid requests', async () => {
@@ -150,5 +137,81 @@ describe('Conversation preload boundary', () => {
     await expect(
       conversations.request({ action: 'read', conversationId: crypto.randomUUID() })
     ).resolves.toEqual({ ok: false, error: 'Choose an available Model Target.' })
+  })
+
+  test('forwards operation requests and receipt changes', async () => {
+    const request = { action: 'check', id: crypto.randomUUID() } as const
+    const reply = { ok: false, error: 'This operation is no longer recorded.' }
+    invoke.mockResolvedValue(reply)
+    expect(await operations.request(request)).toBe(reply)
+    expect(invoke).toHaveBeenCalledWith('operations:request', request)
+
+    const listener = jest.fn()
+    const unsubscribe = operations.onChanged(listener)
+    const receive = on.mock.calls.at(-1)![1]
+    receive({}, { receipts: [] })
+    expect(listener.mock.calls).toEqual([[{ receipts: [] }]])
+    unsubscribe()
+    expect(removeListener).toHaveBeenCalledWith('operations:changed', receive)
+  })
+
+  test('forwards attention list requests and change events', async () => {
+    const reply = { ok: true, entries: [], incomplete: false }
+    invoke.mockResolvedValue(reply)
+    await expect(attention.request({ action: 'list' })).resolves.toBe(reply)
+    expect(invoke).toHaveBeenCalledWith('attention:request', { action: 'list' })
+
+    const listener = jest.fn()
+    const unsubscribe = attention.onChanged(listener)
+    const receive = on.mock.calls.at(-1)![1]
+    const event = { entries: [], incomplete: true }
+    receive({}, event)
+    expect(listener).toHaveBeenCalledWith(event)
+    unsubscribe()
+    expect(removeListener).toHaveBeenCalledWith('attention:changed', receive)
+  })
+
+  test('forwards draft requests and subscribes to draft changes without cloning', async () => {
+    const request = { action: 'list' as const }
+    const reply = { ok: true, drafts: [] }
+    invoke.mockResolvedValue(reply)
+    expect(await drafts.request(request)).toBe(reply)
+    expect(invoke).toHaveBeenCalledWith('drafts:request', request)
+
+    const listener = jest.fn()
+    const unsubscribe = drafts.onChanged(listener)
+    const receive = on.mock.calls.at(-1)![1]
+    const event = {
+      drafts: [
+        {
+          key: 'form:new',
+          kind: 'form' as const,
+          title: 'Untitled',
+          baseRevision: null,
+          updatedAt: '2026-06-01T10:00:00.000Z'
+        }
+      ]
+    }
+    receive({}, event)
+    expect(listener.mock.calls).toEqual([[event]])
+    unsubscribe()
+    expect(removeListener).toHaveBeenCalledWith('drafts:changed', receive)
+  })
+
+  test('forwards live draft requests and changes', async () => {
+    const document = { kind: 'workItem' as const, id: crypto.randomUUID() }
+    const draft = { document, revision: 0, fields: {} }
+    const reply = { ok: true, draft }
+    invoke.mockResolvedValue(reply)
+    expect(await liveDrafts.request({ action: 'read', document })).toBe(reply)
+    expect(invoke).toHaveBeenCalledWith('live-drafts:request', { action: 'read', document })
+
+    const listener = jest.fn()
+    const unsubscribe = liveDrafts.onChanged(listener)
+    const receive = on.mock.calls.at(-1)![1]
+    receive({}, draft)
+    expect(listener.mock.calls).toEqual([[draft]])
+    unsubscribe()
+    expect(removeListener).toHaveBeenCalledWith('live-drafts:changed', receive)
   })
 })

@@ -19,6 +19,9 @@ import type { SkillCatalog } from './skills/SkillCatalog.ts'
 import { SkillMethodError } from './skills/SkillMethodError.ts'
 import { SkillMethods } from './skills/SkillMethods.ts'
 
+/** Gives the installed skills, which every step of one dispatch may share. */
+type ReadSkills = () => Promise<InstalledSkill[]>
+
 interface MethodRequest {
   cwd: string
   /** The Stage whose preset method applies, or null for skills chosen by the user alone. */
@@ -28,6 +31,8 @@ interface MethodRequest {
   /** A method accepted earlier, which replaces the preset. */
   pinned?: SkillMethod
   target?: Conversation['target']
+  /** Shares the skills with the other steps of the dispatch. Without it they are read again. */
+  readSkills?: ReadSkills
 }
 
 /** Selects, pins and checks the skills with which a Conversation works. */
@@ -41,6 +46,7 @@ export class ConversationMethods {
   private readonly workItemDirectory: ConversationDependencies['workItemDirectory']
 
   constructor(
+    captures: ConversationDependencies['persistence']['captures'],
     catalog: SkillCatalog,
     store: SavedState,
     directories: ConversationDirectories,
@@ -50,7 +56,7 @@ export class ConversationMethods {
     this.store = store
     this.directories = directories
     this.workItemDirectory = workItemDirectory
-    this.skillMethods = new SkillMethods((skills) => catalog.toolsFor(skills))
+    this.skillMethods = new SkillMethods(captures, (skills) => catalog.toolsFor(skills))
   }
 
   block(conversationId: string): void {
@@ -61,15 +67,21 @@ export class ConversationMethods {
     this.blocked.delete(conversationId)
   }
 
-  /** The skills written as `$name` or `$name@id` in a prompt. */
-  async mentioned(
+  /** Reads the installed skills when they are first needed, and once for all steps of a dispatch. */
+  skillsReader(
     session: RuntimeConversation,
-    prompt: string,
-    cwd: string
-  ): Promise<InstalledSkill[]> {
+    cwd: string,
+    target = session.projection().target
+  ): ReadSkills {
+    let skills: Promise<InstalledSkill[]> | undefined
+    return () => (skills ??= this.reload(session.id, target, cwd))
+  }
+
+  /** The skills written as `$name` or `$name@id` in a prompt. */
+  async mentioned(prompt: string, readSkills: ReadSkills): Promise<InstalledSkill[]> {
     const mentions = [...prompt.matchAll(/(?:^|\s)\$([\w:-]+)(?:@([a-f0-9]{64}))?(?=\s|$)/g)]
     if (!mentions.length) return []
-    const catalog = await this.reload(session.id, session.projection().target, cwd)
+    const catalog = await readSkills()
     return mentions.map(([, name, id]) => {
       const matching = catalog.filter(
         (skill) => skill.userInvocable !== false && skill.name === name && (!id || skill.id === id)
@@ -95,19 +107,21 @@ export class ConversationMethods {
     }
   }
 
-  /** The Turn options that dispatch a method and check it again just before the Turn starts. */
+  /**
+   * The Turn options that dispatch a method and check it again just before the Turn starts. The
+   * content of its packages is always read again, whoever read the list of skills.
+   */
   turnOptions(
     session: RuntimeConversation,
     method: SkillMethod | undefined,
-    cwd: string,
-    target = session.projection().target
+    readSkills: ReadSkills
   ): { method?: SkillMethod; validateMethod?: () => Promise<void> } {
     if (!method?.selected.length) return { method }
     return {
       method,
       validateMethod: async () => {
         try {
-          await this.validate(session.id, method, target, cwd)
+          await this.skillMethods.validate(method, await readSkills())
         } catch (error) {
           this.block(session.id)
           throw error
@@ -154,7 +168,7 @@ export class ConversationMethods {
         ? await this.directories.forConversation(conversation)
         : await this.workItemDirectory(item.id)
       return await this.skillMethods.hasChanged(
-        relocateMethod(pinned, project?.repositoryLocation, cwd)
+        await relocateMethod(this.skillMethods.captures, pinned, project?.repositoryLocation, cwd)
       )
     } catch {
       // A package that cannot be read counts as changed.
@@ -172,15 +186,22 @@ export class ConversationMethods {
 
   private async usePinned(
     session: RuntimeConversation,
-    { cwd, direct = [], target = session.projection().target }: MethodRequest,
+    {
+      cwd,
+      direct = [],
+      target,
+      readSkills = this.skillsReader(session, cwd, target)
+    }: MethodRequest,
     pinned: SkillMethod
   ): Promise<SkillMethod> {
     if (!pinned.selected.length && !direct.length) return { ...pinned, dispatched: [] }
-    const catalog = await this.reload(session.id, target, cwd)
+    const catalog = await readSkills()
     const repository = (await this.store.state()).projects.find(
       ({ id }) => id === session.projectId
     )?.repositoryLocation
-    const selected = relocateMethod(pinned, repository, cwd).selected.map((skill, index) => {
+    const selected = (
+      await relocateMethod(this.skillMethods.captures, pinned, repository, cwd)
+    ).selected.map((skill, index) => {
       if (skill.path === pinned.selected[index].path) return skill
       const current = catalog.find(
         ({ scope, name, path }) =>
@@ -210,7 +231,13 @@ export class ConversationMethods {
 
   private async usePreset(
     session: RuntimeConversation,
-    { cwd, slot, direct = [], target = session.projection().target }: MethodRequest
+    {
+      cwd,
+      slot,
+      direct = [],
+      target,
+      readSkills = this.skillsReader(session, cwd, target)
+    }: MethodRequest
   ): Promise<SkillMethod | undefined> {
     if (!direct.length && !slot) return undefined
     const state = await this.store.state()
@@ -220,7 +247,7 @@ export class ConversationMethods {
     const project = state.projects.find(({ id }) => id === projectId)
     const preset = project?.skillPreset
     if (!direct.length && !preset) return emptySkillMethod(slot)
-    const catalog = await this.reload(session.id, target, cwd)
+    const catalog = await readSkills()
     const skills =
       slot && project && preset
         ? [presetSkill(slot, preset.selections[slot], catalog, project.repositoryLocation, cwd)]

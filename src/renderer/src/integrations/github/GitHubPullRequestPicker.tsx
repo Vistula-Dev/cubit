@@ -25,7 +25,7 @@ function PullRequestSelection({
   return (
     <Select
       label="Repository pull requests"
-      description="Search open, closed and merged PRs by number, title or branch."
+      description="Search this task’s PR and the 100 latest updated PRs by number, title or branch."
       searchable
       clearable
       clearButtonProps={{

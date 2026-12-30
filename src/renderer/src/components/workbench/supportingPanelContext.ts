@@ -18,6 +18,7 @@ export interface SupportingPanelControls {
   clear: () => void
 }
 
+export const SupportingPanelVisible = createContext(false)
 export const SupportingPanelContext = createContext<SupportingPanelControls | null>(null)
 
 export function useSupportingPanel(): SupportingPanelControls {

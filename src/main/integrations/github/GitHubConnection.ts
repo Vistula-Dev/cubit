@@ -94,7 +94,8 @@ export class GitHubConnection {
       remote: request.remote,
       baseBranch: request.baseBranch,
       mergeMethod: request.mergeMethod,
-      autoMerge: request.autoMerge
+      autoMerge: request.autoMerge,
+      pushTimeoutMinutes: request.pushTimeoutMinutes
     }
     if ((await this.client.account()).id !== account.id)
       throw new GitHubError('GitHub CLI account changed. Connect the repository again.')
@@ -119,7 +120,7 @@ export class GitHubConnection {
   async binding(projectId: string): Promise<GitHubBinding> {
     const binding = (await this.store.read()).projects[projectId]
     if (!binding) throw new GitHubError('Connect this Project to GitHub in Project settings.')
-    if (binding.accountId !== (await this.client.account()).id)
+    if (binding.accountId !== (await this.client.recentAccount()).id)
       throw new GitHubError(
         'This Project belongs to another GitHub account. Reconnect its repository in Project settings.'
       )
@@ -146,7 +147,7 @@ export class GitHubConnection {
 
   /** The repository of a connection, if it is still the one that was connected. */
   private async repositoryOf(binding: GitHubBinding): Promise<RemoteRepository> {
-    const repository = await this.client.api(repositoryPath(binding), remoteRepositorySchema)
+    const repository = await this.client.repository(repositoryPath(binding))
     if (repository.id !== binding.repositoryId)
       throw new GitHubError(
         'The GitHub repository changed. Reconnect this Project in Project settings.'

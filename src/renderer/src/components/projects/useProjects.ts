@@ -1,16 +1,19 @@
+import { conversationStore, projectStore, workItemStore } from '../workbench/entityStores'
+import { useEntityList } from '../workbench/useEntityStore'
 import { unavailableMessage } from '../../utils/useTrackedRequest'
 import { useEffect, useState } from 'react'
 import { replyError } from '../../../../shared/actionReply'
 import type {
   CreateWorkItemRequest,
   Project,
+  ProjectChanges,
   ProjectReply,
-  ProjectRequest
+  ProjectRequest,
+  WorkItemChanges
 } from '../../../../shared/projects'
 import { kanbanColumns, type KanbanColumnId, type KanbanItemOrder } from '../../models/kanban'
+import { ownedConversations } from '../conversations/ownedConversations'
 import { toWorkItem, type WorkItem } from '../../models/WorkItem'
-import type { ProjectDraft } from './useProjectEditor'
-import type { WorkItemDraft } from '../workItems/useWorkItemEditor'
 import type { CreateProject } from './NewProjectModal'
 
 export interface ProjectsState {
@@ -18,8 +21,16 @@ export interface ProjectsState {
   createWorkItem: (request: CreateWorkItemRequest) => Promise<string | null>
   deleteProject: (project: Project) => Promise<void>
   deleteWorkItem: (workItem: WorkItem) => Promise<void>
-  editProject: (project: Project, draft: ProjectDraft) => Promise<string | null>
-  editWorkItem: (workItem: WorkItem, draft: WorkItemDraft) => Promise<string | null>
+  editProject: (
+    project: Project,
+    changes: ProjectChanges,
+    base: ProjectChanges
+  ) => Promise<ProjectReply<'edit'>>
+  editWorkItem: (
+    workItem: WorkItem,
+    changes: WorkItemChanges,
+    base: WorkItemChanges
+  ) => Promise<ProjectReply<'editWorkItem'>>
   moveWorkItem: (
     workItemId: string,
     columnId: KanbanColumnId,
@@ -33,15 +44,19 @@ export interface ProjectsState {
 
 /** The renderer's copy of saved Projects and Work Items, kept current by main-process events. */
 export function useProjects(): ProjectsState {
-  const [projects, setProjects] = useState<Project[]>([])
-  const [workItems, setWorkItems] = useState<WorkItem[]>([])
+  const projects = useEntityList(projectStore)
+  const workItems = useEntityList(workItemStore)
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const applyReply = (reply: ProjectReply): void => {
+  const applyReply = (reply: ProjectReply<'state'>): void => {
     if (!reply.ok) return setError(reply.error)
-    setProjects(reply.projects)
-    setWorkItems(reply.workItems.filter((item) => !item.externalTask?.archived).map(toWorkItem))
+    projectStore.replace(reply.projects)
+    workItemStore.replace(reply.workItems.map(toWorkItem))
+    // Archived Work Items are hidden but still own their Conversations.
+    conversationStore.update((current) =>
+      ownedConversations(current, reply.projects, reply.workItems)
+    )
     setLoaded(true)
   }
 
@@ -50,9 +65,7 @@ export function useProjects(): ProjectsState {
     input: Request
   ): Promise<ProjectReply<Request['action']>> => {
     try {
-      const reply = await window.api.projects.request(input)
-      if (reply.ok) applyReply(reply)
-      return reply
+      return await window.api.projects.request(input)
     } catch {
       return { ok: false, error: unavailableMessage }
     }
@@ -81,14 +94,14 @@ export function useProjects(): ProjectsState {
     createProject: async (request, onCreated) => {
       const reply = await submit(request)
       if (reply.ok) onCreated?.(reply.project.id)
-      return replyError(reply)
+      return reply.ok ? null : reply
     },
-    editProject: (project, draft) =>
-      submit({ action: 'edit', projectId: project.id, ...draft }).then(replyError),
+    editProject: (project, changes, base) =>
+      submit({ action: 'edit', projectId: project.id, ...changes, base }),
     deleteProject: (project) => run({ action: 'delete', projectId: project.id }),
     createWorkItem: (request) => submit(request).then(replyError),
-    editWorkItem: (workItem, draft) =>
-      submit({ action: 'editWorkItem', workItemId: workItem.id, ...draft }).then(replyError),
+    editWorkItem: (workItem, changes, base) =>
+      submit({ action: 'editWorkItem', workItemId: workItem.id, ...changes, base }),
     deleteWorkItem: (workItem) => run({ action: 'deleteWorkItem', workItemId: workItem.id }),
     moveWorkItem: async (workItemId, columnId, itemOrder) => {
       const column = kanbanColumns.find(({ id }) => id === columnId)

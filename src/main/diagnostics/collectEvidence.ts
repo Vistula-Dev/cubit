@@ -4,6 +4,7 @@ import { git } from '../repository/git.ts'
 import type { PersistedAppState } from '../persistence/schemas.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
 import type { ConversationRecord } from '../../shared/conversations.ts'
+import type { PerformanceSnapshot } from '../../shared/performance.ts'
 
 interface GitChanges {
   status: string
@@ -19,6 +20,7 @@ interface WorkItemEvidence extends WorkItemData {
 export interface DiagnosticEvidence {
   workItems: WorkItemEvidence[]
   conversations: ConversationRecord[]
+  performance?: PerformanceSnapshot
   limitations: string[]
 }
 
@@ -82,7 +84,8 @@ async function gitChanges(cwd: string, base: string): Promise<GitChanges> {
 export async function collectEvidence(
   state: PersistedAppState,
   ids: string[],
-  directory: DiagnosticDirectory
+  directory: DiagnosticDirectory,
+  performanceSnapshot?: () => PerformanceSnapshot
 ): Promise<DiagnosticEvidence> {
   const workItems = await Promise.all(
     state.workItems
@@ -131,6 +134,7 @@ export async function collectEvidence(
     conversations: state.conversations.filter(
       ({ workItemId }) => workItemId && ids.includes(workItemId)
     ),
+    ...(performanceSnapshot ? { performance: performanceSnapshot() } : {}),
     limitations: [
       'Saved evidence may lag streamed activity. Git snapshots are not atomic with saved evidence.'
     ]

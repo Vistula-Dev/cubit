@@ -11,11 +11,13 @@ _Avoid_: Board, arbitrary directory, non-Git workspace
 
 **Conversation**:
 A durable, Project-scoped exchange between a human and an Agent Runtime that may bind to one Work
-Item and its Runs.
+Item and its Runs. An archived Conversation leaves the list but keeps everything else, and its next
+Turn restores it.
 _Avoid_: Chat thread, Run, Agent Session
 
 **Conversation Turn**:
-One user request and the resulting Agent Runtime activity within a Conversation.
+One user request and the resulting Agent Runtime activity within a Conversation. Messages that steer
+it while it runs belong to it, use its branch and permission, and start no other Turn or Run.
 _Avoid_: Run, Agent Session, message
 
 **Conversation Promotion**:
@@ -28,6 +30,12 @@ _Avoid_: Automatic implementation, implicit Run start
 A human's early objective, explored in one or more Conversations before any Work Item exists. It
 collects findings, questions, and decisions, and may be personal or attached to a Project.
 _Avoid_: Work Item, draft ticket, backlog entry
+
+**Research Baseline**:
+The Project, repository, branch, commit, and uncommitted files that one Turn of an Idea read, saved on
+that Turn. A finding takes it from its source Turn. It is marked as changed during research if the
+commit or the local changes differ when the Turn ends, and is unknown where Git cannot tell.
+_Avoid_: Copy on the finding, Workspace base commit
 
 **Specification**:
 The problem, intended behavior, and testable requirements of an Idea, saved as numbered revisions.
@@ -67,8 +75,15 @@ _Avoid_: Stage, Work Item lifecycle
 
 **Work Item Workspace**:
 The dedicated Git branch and worktree in which a Work Item's Runs modify the Project. It begins
-from an explicit committed base ref.
+from an explicit committed base ref: the checked-out branch of the Project, first fast-forwarded to
+its upstream if it is only behind.
 _Avoid_: Project's primary checkout, dirty implicit baseline
+
+**Change Set**:
+The files that differ from the base commit of a Work Item Workspace, identified by their exact
+content. New changes are those since the last acceptance; the rest is already accepted. If they
+cannot be read, they are unavailable, which never means that there are none.
+_Avoid_: Diff, uncommitted changes
 
 **Stage**:
 A phase of a Work Item's workflow, such as Planning or Implementation, that may contain multiple
@@ -86,8 +101,11 @@ profile creates another Run rather than mutating an attempt already in progress.
 _Avoid_: Provider default, automatic model switch
 
 **Agent Session**:
-The provider's own thread behind a Conversation. If the provider loses it, Cubit starts another one
-and repeats the retained Conversation history.
+The provider's own thread behind a Conversation. If the provider loses it or cannot make room in it,
+Cubit starts another one once and hands over the retained records: accepted plans and decisions
+always, other messages whole while they fit, and the rest in a file that exists while a Turn runs.
+A rewind, a restored attempt, or a provider switch starts a new one with the same handover.
+Records from before a reset, such as a new planning attempt or Run, are never handed over.
 _Avoid_: Run, stage
 
 **Action Ledger**:
@@ -110,7 +128,7 @@ Codex is one Agent Runtime.
 _Avoid_: Provider, model provider
 
 **Model Provider**:
-The service that hosts and samples models used by an Agent Runtime; Ollama and LM Studio are Model
+The service that hosts and samples models used by an Agent Runtime; OpenAI and Anthropic are Model
 Providers.
 _Avoid_: Agent runtime, harness
 
@@ -128,6 +146,7 @@ _Avoid_: Run-wide access mode, sandbox setting
 **Permission Request**:
 A request by an agent for one action that its Conversation Permission does not already allow. The
 Turn pauses until the human allows it once, allows it for the rest of the Run, or denies it.
+It expires if the Turn ends first, and can then never be answered.
 _Avoid_: Stage acceptance, generic blocker
 
 **Publication Approval**:
@@ -167,9 +186,15 @@ _Avoid_: Guessed monetary cost, unbounded retry loop
 ## Current Invariants
 
 **Execution Slot**:
-The MVP permits one active Run application-wide. User-configurable concurrency is a later product
-capability, not part of the current Run contract.
+Work Item Runs share an application-wide capacity, configurable from 1 to 16 and defaulting to 4.
+Lowering the limit leaves active Runs uninterrupted and prevents new claims until capacity is available.
+A place is one unit of this capacity. A refused start names the Runs that hold the places.
+Project and Idea Conversations do not consume this capacity.
 _Avoid_: Per-modal runner, implicit global lock
+
+**Active Work**:
+Everything Cubit is doing now: Runs, Conversation Turns, pushes and provider updates. It is derived
+from the services that do the work, never stored, and sent to every window when it changes.
 
 **MVP Workflow**:
 Every Work Item follows one product-defined Stage sequence. Custom workflows and workflow editing
@@ -212,7 +237,11 @@ _Avoid_: Treating session completion as Run completion
 
 **Run Continuity**:
 Human answers and resolved blockers resume the same Run. A changed Execution Profile or Git base
-creates another Run.
+creates another Run. When a full or lost Agent Session is replaced, the new one continues the same Run
+from the state that Cubit holds now: the accepted plan, the Workspace and its branch, recorded actions,
+and current Review evidence. A Turn that already started to work is not sent again, and a Workspace on
+another branch pauses the Run until a person returns to the right one. No record that is handed over
+grants a permission, accepts a plan, or approves work.
 _Avoid_: Mutating a terminal Run, treating every continuation as a new Run
 
 **Application Closure**:
@@ -225,7 +254,8 @@ Implementation and Review Conversations may edit and test only in their Work Ite
 Planning Turns are read-only. A Project Conversation without a Work Item works in the Project checkout
 with the Conversation Permission chosen for each Turn.
 Agents never create commits; the application commits on human Implementation acceptance and when
-preparing Review changes for publication or local completion. For Projects without a valid GitHub
+preparing Review changes for publication or local completion. It also makes the first commit of a
+Project's repository in the primary checkout when the user asks for it on the board. For Projects without a valid GitHub
 remote, human Review completion merges the verified commit into the clean source branch in the
 primary checkout. Review preparation reruns checks. Externally visible mutations require Publication
 Approval.

@@ -1,3 +1,4 @@
+import { assertUnchanged } from '../EditConflict.ts'
 import { UserFacingError } from '../UserFacingError.ts'
 import { randomUUID } from 'node:crypto'
 import { isConversationTurnActive } from '../../shared/conversations.ts'
@@ -13,10 +14,32 @@ import {
 } from '../../shared/workItems/workItemTimeline.ts'
 import type { PersistedAppState } from '../persistence/PersistenceService.ts'
 
+// Checks and pushes can outlive a Conversation Turn. Track only live operations.
+const busyItems = new Map<string, number>()
+export async function trackWorkItemOperation<T>(
+  id: string,
+  operation: () => Promise<T>
+): Promise<T> {
+  busyItems.set(id, (busyItems.get(id) ?? 0) + 1)
+  try {
+    return await operation()
+  } finally {
+    const remaining = (busyItems.get(id) ?? 1) - 1
+    if (remaining) busyItems.set(id, remaining)
+    else busyItems.delete(id)
+  }
+}
+
 type WorkItemCommand = Extract<
   ProjectRequest,
   {
-    action: 'createWorkItem' | 'editWorkItem' | 'deleteWorkItem' | 'moveWorkItem'
+    action:
+      | 'archiveWorkItem'
+      | 'restoreWorkItem'
+      | 'createWorkItem'
+      | 'editWorkItem'
+      | 'deleteWorkItem'
+      | 'moveWorkItem'
   }
 >
 type Command<Action extends WorkItemCommand['action']> = Extract<
@@ -70,6 +93,12 @@ export function applyWorkItemCommand(
   const item = state.workItems.find(({ id }) => id === command.workItemId)
   if (!item) throw new UserFacingError('Work Item was not found.')
   switch (command.action) {
+    case 'archiveWorkItem':
+      if (item.archivedAt) throw new UserFacingError('Work Item is already archived.')
+      assertCanArchive(item, state)
+      return replaceItem(state, { ...item, archivedAt: new Date().toISOString() })
+    case 'restoreWorkItem':
+      return replaceItem(state, restoreItem(item, state, command.undo))
     case 'editWorkItem':
       return editWorkItem(command, item, state)
     case 'deleteWorkItem':
@@ -118,7 +147,8 @@ function editWorkItem(
   item: WorkItemData,
   state: PersistedAppState
 ): PersistedAppState {
-  if (item.name !== command.name || item.description !== command.description) {
+  const { name = item.name, description = item.description } = command
+  if (item.name !== name || item.description !== description) {
     if (
       item.clickUpPublication?.state === 'uncertain' ||
       item.githubIssuePublication?.state === 'uncertain'
@@ -129,12 +159,51 @@ function editWorkItem(
     if (item.externalTask)
       throw new UserFacingError('Edit shared content through the external task controls.')
   }
+  const { assistanceMode } = command
+  assertUnchanged(
+    { name: item.name, description: item.description, assistanceMode: item.assistanceMode },
+    { name, description, assistanceMode },
+    command.base
+  )
   return replaceItem(state, {
     ...item,
-    name: command.name,
-    description: command.description,
-    assistanceMode: lifecycleOf(item) === 'draft' ? command.assistanceMode : item.assistanceMode
+    name,
+    description,
+    assistanceMode:
+      lifecycleOf(item) === 'draft'
+        ? (command.assistanceMode ?? item.assistanceMode)
+        : item.assistanceMode
   })
+}
+
+export function assertCanArchive(item: WorkItemData, state: PersistedAppState): void {
+  if (
+    busyItems.has(item.id) ||
+    isPlanningEstimatePending(item) ||
+    [...item.implementationRuns, ...item.reviewRuns].some(
+      ({ status }) => status === 'starting' || status === 'active'
+    ) ||
+    state.conversations.some(
+      ({ workItemId, turns }) => workItemId === item.id && isConversationTurnActive(turns.at(-1))
+    )
+  )
+    throw new UserFacingError('Stop the agent first')
+}
+
+export function restoreItem(
+  item: WorkItemData,
+  state: PersistedAppState,
+  undo = false
+): WorkItemData {
+  if (!item.archivedAt) return item
+  const ordering = undo
+    ? item.ordering
+    : nextOrdering(
+        lifecyclePeers(state, item.projectId, lifecycleOf(item)).filter((peer) => !peer.archivedAt)
+      )
+  const restored = { ...item, ordering }
+  delete restored.archivedAt
+  return restored
 }
 
 function deleteWorkItem(item: WorkItemData, state: PersistedAppState): PersistedAppState {
@@ -170,9 +239,10 @@ function moveWorkItem(
   const columns = Object.values(command.itemOrder)
   const ordering = new Map(columns.flatMap((ids) => ids.map((id, index) => [id, index] as const)))
   const visible = state.workItems.filter(
-    ({ projectId, externalTask }) => projectId === moved.projectId && !externalTask?.archived
+    ({ projectId, archivedAt }) => projectId === moved.projectId && !archivedAt
   )
   if (
+    moved.archivedAt ||
     columns.flat().length !== visible.length ||
     ordering.size !== visible.length ||
     visible.some(({ id }) => !ordering.has(id))

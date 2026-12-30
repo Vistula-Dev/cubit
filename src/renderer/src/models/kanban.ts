@@ -12,6 +12,13 @@ export interface KanbanColumn {
   badgeColor?: string
 }
 
+export function columnColors(column: KanbanColumn): { backgroundColor: string; color: string } {
+  return {
+    backgroundColor: column.color,
+    color: column.id === 'backlog' ? 'var(--color-foreground)' : 'var(--color-on-accent)'
+  }
+}
+
 export interface KanbanDropTarget {
   columnId: KanbanColumnId
   index: number

@@ -9,11 +9,37 @@ import { openSettings } from '../../support/settings.ts'
 import { ProviderStore } from '../../../src/main/providers/ProviderStore.ts'
 import {
   defaultSettings,
+  settingsPatchSchema,
   settingsRequestSchema,
   settingsSchema
 } from '../../../src/shared/settings.ts'
 import { defaultProviderConfig } from '../../../src/shared/providers.ts'
 import { waitFor } from '../../support/waitFor.ts'
+
+test('Run capacity validates, persists through patch and JSON edits, and defaults for older files', async () => {
+  const key = 'agents.maxConcurrentRuns'
+  assert.equal(settingsSchema.parse({})[key], 4)
+  for (let value = 1; value <= 16; value++) {
+    assert.equal(settingsSchema.safeParse({ [key]: value }).success, true)
+    assert.equal(settingsPatchSchema.safeParse({ [key]: value }).success, true)
+  }
+  for (const value of [0, 17, 1.5, '4']) {
+    assert.equal(settingsSchema.safeParse({ [key]: value }).success, false)
+    assert.equal(settingsPatchSchema.safeParse({ [key]: value }).success, false)
+  }
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-settings-'))
+  try {
+    const store = await openSettings(directory)
+    await store.patch({ [key]: 16 })
+    assert.equal((await openSettings(directory)).snapshot().settings[key], 16)
+    await store.write(JSON.stringify({ [key]: 1 }), store.snapshot().text)
+    assert.equal((await openSettings(directory)).snapshot().settings[key], 1)
+    await store.write('{"search.fuzzy":false}', store.snapshot().text)
+    assert.equal((await openSettings(directory)).snapshot().settings[key], 4)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
 
 test('font preferences have independent defaults and persist selected families and manual fallbacks', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-settings-'))
@@ -62,14 +88,14 @@ test('settings validate known keys, use defaults, and patch without resetting ot
     await Promise.all([
       store.patch({ 'appearance.fontSize': 18 }),
       store.patch({ 'terminal.fontSize': 20 }),
-      store.patch({ providers: { ollama: { ...defaultProviderConfig('ollama'), port: 11435 } } })
+      store.patch({ providers: { claude: { ...defaultProviderConfig(), enabled: false } } })
     ])
     assert.equal(store.snapshot().settings['search.fuzzy'], false)
     assert.equal(store.snapshot().settings['workItem.richTextControls'], false)
     assert.equal(store.snapshot().settings['appearance.fontSize'], 18)
     assert.equal(store.snapshot().settings['terminal.fontSize'], 20)
-    assert.equal(store.snapshot().settings.providers.ollama.port, 11435)
-    assert.equal(store.snapshot().settings.providers.codex.port, 11434)
+    assert.equal(store.snapshot().settings.providers.claude.enabled, false)
+    assert.equal(store.snapshot().settings.providers.codex.enabled, true)
     await assert.rejects(store.patch({ 'appearance.fontSize': 0 }))
     assert.equal(
       settingsRequestSchema.safeParse({ action: 'openFile', path: 'arbitrary' }).success,
@@ -77,7 +103,7 @@ test('settings validate known keys, use defaults, and patch without resetting ot
     )
     assert.equal(settingsSchema.safeParse({ credential: 'secret' }).success, false)
     assert.equal(settingsSchema.safeParse({ 'terminal.scrollback': 1.5 }).success, false)
-    const estimateTarget = { providerId: 'ollama', modelId: 'estimate', effort: null } as const
+    const estimateTarget = { providerId: 'opencode', modelId: 'estimate', effort: null } as const
     const planningTarget = { providerId: 'codex', modelId: 'planner', effort: 'high' } as const
     await store.patch({
       'planning.estimateTarget': estimateTarget,
@@ -161,10 +187,10 @@ test('provider choices stay in settings and the encrypted credential stays out o
       ['credential']
     )
     assert.equal(settings.snapshot().text.includes('test-secret'), false)
-    await providers.configure('ollama', { ...providers.config('ollama'), port: 11437 })
-    assert.equal(settings.snapshot().settings.providers.ollama.port, 11437)
+    await providers.configure('claude', { ...providers.config('claude'), enabled: false })
+    assert.equal(settings.snapshot().settings.providers.claude.enabled, false)
     const restored = await openSettings(directory)
-    assert.equal(restored.snapshot().settings.providers.ollama.port, 11437)
+    assert.equal(restored.snapshot().settings.providers.claude.enabled, false)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
@@ -181,7 +207,7 @@ test('rejected runtime changes preserve accepted settings and malformed startup 
     })
     const original = store.snapshot().text
     await assert.rejects(
-      store.patch({ providers: { codex: { ...defaultProviderConfig('codex'), enabled: false } } }),
+      store.patch({ providers: { codex: { ...defaultProviderConfig(), enabled: false } } }),
       /busy/
     )
     assert.equal(await readFile(store.path, 'utf8'), original)
@@ -224,6 +250,85 @@ test('settings refuse changes until the services that must accept them are conne
     await store.load()
     await assert.rejects(store.patch({ 'search.fuzzy': false }), /until Cubit has started/)
     assert.equal(store.snapshot().settings['search.fuzzy'], true)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('unknown settings at both levels are ignored, kept through patches, and listed', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-settings-'))
+  try {
+    const codex = { ...defaultProviderConfig(), model: 'chosen', transport: { kind: 'socket' } }
+    const gemini = { enabled: true }
+    const file = {
+      'appearance.fontSize': 20,
+      'removed.setting': ['kept'],
+      providers: { codex, gemini }
+    }
+    await writeFile(join(directory, 'settings.json'), JSON.stringify(file))
+    const store = await openSettings(directory)
+    const names = ['providers.codex.transport', 'providers.gemini', 'removed.setting']
+    assert.equal(store.snapshot().ok, true)
+    assert.equal(store.snapshot().settings['appearance.fontSize'], 20)
+    assert.equal(store.snapshot().settings.providers.codex.model, 'chosen')
+    assert.deepEqual(store.snapshot().unknownKeys, names)
+    assert.equal(settingsSchema.safeParse(store.snapshot().settings).success, true)
+
+    await store.patch({ 'search.fuzzy': false })
+    await store.patch({ providers: { codex: { ...defaultProviderConfig(), model: 'other' } } })
+    assert.deepEqual(JSON.parse(await readFile(store.path, 'utf8')), {
+      ...file,
+      'search.fuzzy': false,
+      providers: { codex: { ...codex, model: 'other' }, gemini }
+    })
+    assert.deepEqual(store.snapshot().unknownKeys, names)
+
+    await store.write('{}', store.snapshot().text)
+    assert.deepEqual(store.snapshot().unknownKeys, [])
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('unknown settings added by another editor reach subscribers and do not excuse invalid values', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-settings-'))
+  try {
+    const store = await openSettings(directory)
+    let listed: string[] = []
+    store.subscribe((reply) => (listed = reply.unknownKeys))
+    await writeFile(store.path, '{"appearance.fontSize":20,"removed.setting":1}')
+    await store.refresh()
+    assert.deepEqual(listed, ['removed.setting'])
+
+    const invalid = '{"appearance.fontSize":99,"other.setting":1}'
+    await writeFile(store.path, invalid)
+    await store.refresh()
+    const error = replyError(store.snapshot()) ?? ''
+    assert.match(error, /^appearance\.fontSize: /)
+    assert.doesNotMatch(error, /other\.setting/)
+    assert.equal(store.snapshot().settings['appearance.fontSize'], 20)
+    assert.deepEqual(listed, ['other.setting'])
+    await assert.rejects(store.patch({ 'search.fuzzy': false }), /appearance\.fontSize/)
+    assert.equal(await readFile(store.path, 'utf8'), invalid)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('a window can save only known settings', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-settings-'))
+  try {
+    const store = await openSettings(directory)
+    const original = store.snapshot().text
+    for (const patch of [
+      { 'removed.setting': 1 },
+      { providers: { gemini: defaultProviderConfig() } },
+      { providers: { codex: { ...defaultProviderConfig(), transport: 'socket' } } }
+    ]) {
+      assert.equal(settingsRequestSchema.safeParse({ action: 'patch', patch }).success, false)
+      await assert.rejects(store.patch(patch))
+    }
+    assert.equal(await readFile(store.path, 'utf8'), original)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

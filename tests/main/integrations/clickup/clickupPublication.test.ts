@@ -1,3 +1,4 @@
+import type { TaskEdit } from '../../../../src/shared/integrations/taskSources/metadata.ts'
 import { afterEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -78,6 +79,7 @@ async function fixture(): Promise<PublicationFixture> {
           color: 'theme',
           repositoryLocation: directory,
           commitInstructions: '',
+          branchInstructions: '',
           checks: [],
           taskSource: binding
         }
@@ -268,6 +270,58 @@ test('preview publishes local Work Items once under repeated concurrent requests
   assert.equal(item.description, 'Only the accepted scope.')
   assert.equal(item.externalTask?.id, 'created1')
   assert.equal(item.clickUpPublication?.state, 'published')
+})
+
+test('a batch checks its account, List and parent once and still refuses items that changed', async (t) => {
+  const f = await fixture()
+  const parent = await f.client.create('100', { name: 'Parent', description: '', parentId: null })
+  await f.persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      workItems: ['A', 'B', 'C'].map((name) => ({ ...state.workItems[0], id: randomUUID(), name }))
+    }
+  }))
+  const workItemIds = (await savedState(f.persistence)).workItems.map(({ id }) => id)
+  const preview = await f.service.request({
+    action: 'previewPublish',
+    projectId: f.projectId,
+    listId: '100',
+    workItemIds,
+    parentId: parent.id
+  })
+  assert.ok(preview.ok)
+  const checks = [
+    t.mock.method(f.client, 'account'),
+    t.mock.method(f.client, 'list'),
+    t.mock.method(f.client, 'task')
+  ]
+  const create = f.client.create.bind(f.client)
+  t.mock.method(f.client, 'create', async (...input: Parameters<typeof create>) => {
+    if (input[1].name === 'B')
+      await f.persistence.update((state) => ({
+        ok: true,
+        value: {
+          ...state,
+          workItems: state.workItems.map((item) =>
+            item.name === 'C' ? { ...item, description: 'Edited meanwhile' } : item
+          )
+        }
+      }))
+    return create(...input)
+  })
+  refused(
+    await f.service.request({ action: 'publish', previews: preview.publicationPreviews! }),
+    /Work Item or destination changed/
+  )
+  assert.deepEqual(
+    checks.map((check) => check.mock.callCount()),
+    [1, 1, 1]
+  )
+  assert.deepEqual(
+    (await savedState(f.persistence)).workItems.map((item) => item.clickUpPublication?.state),
+    ['published', 'published', undefined]
+  )
 })
 
 test('timeout after create reconciles across restart and ambiguous matches never create replacements', async () => {
@@ -585,7 +639,12 @@ test('task options follow the remote List, Workspace members, and multiple-assig
   )
 })
 
-test('date-only edits retain offline commands, detect remote conflicts, and verify saved dates', async () => {
+async function linkedTaskForDateEdit(): Promise<{
+  f: PublicationFixture
+  task: ClickUpTask
+  dueDate: number
+  command: TaskEdit
+}> {
   const f = await fixture()
   const task: ClickUpTask = {
     id: 'incoming',
@@ -607,7 +666,7 @@ test('date-only edits retain offline commands, detect remote conflicts, and veri
   await f.service.request({ action: 'link', preview: preview.linkPreview })
   const dueDate = new Date('2026-11-12T04:00:00').getTime()
   const command = {
-    action: 'edit',
+    action: 'edit' as const,
     workItemId: f.workItemId,
     association: { taskId: task.id, accountId: 7, listId: '100' },
     baseline: { name: task.name, description: 'Team scope', status: 'open', dueDate: null },
@@ -615,6 +674,38 @@ test('date-only edits retain offline commands, detect remote conflicts, and veri
     description: 'Team scope',
     dueDate
   }
+
+  return { f, task, dueDate, command }
+}
+
+test('retry after a lost reply skips the received title and uploads only the added date', async () => {
+  const { f, task, dueDate, command } = await linkedTaskForDateEdit()
+  const title = { ...command, name: 'Scheduled', dueDate: undefined }
+  f.remote.afterUpdate = () => {
+    throw new Error('lost response')
+  }
+  assert.equal((await f.service.request(title)).ok, false)
+  assert.equal(task.name, 'Scheduled')
+  await f.service.close()
+  const restarted = new ClickUpService(f.persistence, f.credentials, f.client)
+  cleanup.push(() => restarted.close())
+  f.remote.afterUpdate = undefined
+  assert.deepEqual(f.remote.updates, [{ name: 'Scheduled' }])
+  const reply = await restarted.request({ ...title, dueDate })
+  assert.ok(reply.ok)
+  assert.deepEqual(reply.fields, [
+    { field: 'name', result: 'alreadyUpdated' },
+    { field: 'dueDate', result: 'uploaded' }
+  ])
+  assert.deepEqual(f.remote.updates, [
+    { name: 'Scheduled' },
+    { due_date: dueDate, due_date_time: false }
+  ])
+  assert.equal(reply.items[0].task.pendingEdit, undefined)
+})
+
+test('date-only edits retain offline commands, detect remote conflicts, and verify saved dates', async () => {
+  const { f, task, dueDate, command } = await linkedTaskForDateEdit()
   f.remote.offline = true
   refused(await f.service.request(command), /ClickUp could not be reached/)
   assert.equal(

@@ -18,7 +18,9 @@ import {
   type BreakdownContent
 } from '../../../../shared/ideas/ideaDelivery'
 import type { Idea, IdeaRequest, SpecificationRevision } from '../../../../shared/ideas/ideas'
-import { mergeTickets, readBreakdown } from './breakdownForms'
+import { breakdownChanges, mergeTickets, readBreakdown } from './breakdownForms'
+import { discardedRevisionNote } from './ideaForms'
+import { projectStore } from '../workbench/entityStores'
 import { useTabGuard } from '../workbench/tabContext'
 import type { IdeaState } from './useIdeas'
 import { BreakdownCoverage, TicketFields } from './BreakdownFields'
@@ -41,11 +43,11 @@ function useBreakdownRequest(props: BreakdownProps): {
   const [pending, setPending] = useState(false)
   const request = async (input: IdeaRequest): Promise<boolean> => {
     setPending(true)
-    try {
+    return await (async () => {
       return Boolean(await props.state.request(input))
-    } finally {
+    })().finally(() => {
       setPending(false)
-    }
+    })
   }
   return { pending, request }
 }
@@ -419,7 +421,22 @@ function useBreakdownEditor(
     discard()
     return null
   }
-  useTabGuard(`breakdown:${props.idea.id}`, { dirty, save, discard })
+  useTabGuard(`breakdown:${props.idea.id}`, {
+    dirty,
+    describe: () => ({
+      id: `breakdown:${props.idea.id}`,
+      name: props.idea.title,
+      type: 'Task breakdown',
+      project: projectStore.get(props.idea.projectId ?? '')?.name,
+      changes: breakdownChanges(current?.content ?? { tickets: [], deferrals: [] }, read()),
+      discardNote: discardedRevisionNote('task breakdown', latest?.number)
+    }),
+    transferError: dirty
+      ? 'Save or discard the breakdown draft before opening a floating window.'
+      : undefined,
+    save,
+    discard
+  })
   return {
     form,
     content,

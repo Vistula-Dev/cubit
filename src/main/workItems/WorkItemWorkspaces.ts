@@ -1,4 +1,4 @@
-import { mkdir, realpath } from 'node:fs/promises'
+import { mkdir, readFile, realpath } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import type { WorkItemData, WorkItemWorkspace } from '../../shared/projects.ts'
 import { getWorkItemLifecycle } from '../../shared/workItems/workItemLifecycle.ts'
@@ -6,8 +6,11 @@ import {
   createWorkItemTimelineEntry,
   getCompletedWorkItemCommit
 } from '../../shared/workItems/workItemTimeline.ts'
+import { errorCode } from '../errorCode.ts'
+import { ExpiringCache } from '../ExpiringCache.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import { SavedState } from '../persistence/SavedState.ts'
+import { discoverProjectStandards, resolveStandardFile } from '../projects/projectStandards.ts'
 import {
   currentBranch,
   descendsFrom,
@@ -16,11 +19,20 @@ import {
   headCommit,
   localBranches
 } from '../repository/git.ts'
+import { updateFromUpstream } from '../repository/updateFromUpstream.ts'
 import { hasUncommittedChanges } from '../repository/workspaceChanges.ts'
 import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { WorkspaceGitError } from '../repository/WorkspaceGitError.ts'
 import {
+  buildBranchNamePrompt,
+  createWorkspaceBranch,
+  fallbackBranchName,
+  parseGeneratedBranchName,
+  type BranchNameGenerator
+} from './branchName.ts'
+import {
   assertCodeDependencyBase,
+  type CodeDependencyEvidence,
   type CodeDependencyEvidenceProvider
 } from './codeDependencyReadiness.ts'
 
@@ -30,21 +42,12 @@ export interface WorkspaceHooks {
   codeDependencyEvidence: CodeDependencyEvidenceProvider
 }
 
-function branchSlug(name: string): string {
-  return (
-    name
-      .normalize('NFKD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '')
-      .slice(0, 48)
-      .replace(/-$/g, '') || 'implementation'
-  )
-}
-
 async function sharedGitDirectory(cwd: string): Promise<string> {
   return realpath(resolve(cwd, (await git(cwd, ['rev-parse', '--git-common-dir'])).trim()))
+}
+
+function mismatchedWorkspace(): UserFacingError {
+  return new UserFacingError('Work Item Workspace no longer matches its recorded branch and base.')
 }
 
 /** The Git Worktrees in which Work Items are implemented and reviewed. */
@@ -53,6 +56,10 @@ export class WorkItemWorkspaces {
   private readonly store: SavedState
   private readonly projectDirectory: (projectId: string) => Promise<string>
   private readonly hooks: () => WorkspaceHooks
+  /** Delivery evidence that let a Work Item go on, which rapid follow-up Turns share. */
+  private readonly evidence = new ExpiringCache<CodeDependencyEvidence>(30_000)
+  /** Work Items that start together share one update of their Project repository. */
+  private readonly updates = new Map<string, Promise<void>>()
 
   constructor(
     persistence: PersistenceService,
@@ -83,6 +90,14 @@ export class WorkItemWorkspaces {
 
   /** The directory of an existing Workspace, once it is known to be the recorded one. */
   async directory(workItemId: string): Promise<string> {
+    const path = await this.locate(workItemId)
+    const { workspace } = await this.store.item(workItemId)
+    if (!workspace || !(await this.matchesRecord(path, workspace))) throw mismatchedWorkspace()
+    return path
+  }
+
+  /** The directory of an existing Workspace, whatever it has checked out. */
+  async locate(workItemId: string): Promise<string> {
     const { workspace, projectId } = await this.store.item(workItemId)
     if (!workspace) throw new UserFacingError('Create a Work Item Workspace before execution.')
     const main = await this.projectDirectory(projectId)
@@ -92,37 +107,75 @@ export class WorkItemWorkspaces {
       const topLevel = await git(path, ['rev-parse', '--show-toplevel'])
       if ((await realpath(topLevel.trim())) !== path) throw new Error('Not a Worktree root.')
     } catch (cause) {
-      throw new UserFacingError('Work Item Workspace is unavailable.', { cause })
-    }
-    if (!(await this.matchesRecord(path, main, workspace)))
       throw new UserFacingError(
-        'Work Item Workspace no longer matches its recorded branch and base.'
+        errorCode(cause) === 'ENOENT'
+          ? 'Work Item Workspace is unavailable. Its folder was moved, renamed or deleted.'
+          : 'Work Item Workspace is unavailable.',
+        { cause }
       )
+    }
+    const [worktreeGit, mainGit] = await Promise.all([
+      sharedGitDirectory(path),
+      sharedGitDirectory(main)
+    ])
+    if (worktreeGit !== mainGit) throw mismatchedWorkspace()
     return path
   }
 
   /** The directory of the Workspace, which is created on first use. */
-  async prepare(workItemId: string): Promise<string> {
+  async prepare(workItemId: string, generate?: BranchNameGenerator): Promise<string> {
     const item = await this.store.item(workItemId)
     if (item.workspace) return this.directory(workItemId)
     const cwd = await this.projectDirectory(item.projectId)
-    if (await hasUncommittedChanges(cwd))
-      throw new UserFacingError(
-        'The Project repository has uncommitted changes. Commit or discard them before starting an Implementation Run.'
-      )
+    await this.updateRepository(cwd)
+    // The update can take long enough for the Work Item to be removed.
+    await this.store.item(workItemId)
 
-    const baseCommit = await headCommit(cwd)
+    const baseCommit = await headCommit(cwd).catch((error) => {
+      throw new WorkspaceGitError('find the starting commit', error)
+    })
     await this.assertCodeDependencies(item, cwd, baseCommit, true)
     const sourceBranch = (await currentBranch(cwd)) || undefined
     const branches = await localBranches(cwd)
-    const name = `cubit/${branchSlug(item.name)}`
-    let branch = name
-    for (let suffix = 2; branches.includes(branch); suffix++) branch = `${name}-${suffix}`
-    const path = this.location(workItemId, branch)
-    await mkdir(dirname(path), { recursive: true })
-    await git(cwd, ['worktree', 'add', '-b', branch, path, baseCommit]).catch((error) => {
-      throw new WorkspaceGitError('create the Workspace', error)
-    })
+    const fallback = fallbackBranchName(item.name)
+    let name = fallback
+    if (generate) {
+      const project = await this.store.project(item.projectId)
+      try {
+        const result = await generate({
+          projectId: item.projectId,
+          cwd,
+          prompt: buildBranchNamePrompt(item.name, project.branchInstructions)
+        })
+        name =
+          (await parseGeneratedBranchName(result, project.branchInstructions, async (file) => {
+            const allowedFiles = new Set([
+              ...(project.standardsFiles ?? []),
+              ...(await discoverProjectStandards(cwd))
+            ])
+            if (!allowedFiles.has(file)) return null
+            return readFile(await resolveStandardFile(cwd, file), 'utf8')
+          })) ?? fallback
+      } catch {
+        // Naming must not prevent implementation when the model is unavailable.
+      }
+    }
+    if (
+      !(await git(cwd, ['check-ref-format', '--branch', name]).then(
+        () => true,
+        () => false
+      ))
+    )
+      name = fallback
+    const { branch, path } = await createWorkspaceBranch(
+      name,
+      branches,
+      (branch) => this.location(workItemId, branch),
+      async (branch, path) => {
+        await mkdir(dirname(path), { recursive: true })
+        await git(cwd, ['worktree', 'add', '-b', branch, path, baseCommit])
+      }
+    )
     try {
       await this.record(workItemId, path, { baseCommit, sourceBranch, branch })
     } catch (cause) {
@@ -135,21 +188,29 @@ export class WorkItemWorkspaces {
     return this.directory(workItemId)
   }
 
+  private updateRepository(cwd: string): Promise<void> {
+    const current = this.updates.get(cwd)
+    if (current) return current
+    const update = this.updateCleanRepository(cwd).finally(() => this.updates.delete(cwd))
+    this.updates.set(cwd, update)
+    return update
+  }
+
+  private async updateCleanRepository(cwd: string): Promise<void> {
+    if (await hasUncommittedChanges(cwd))
+      throw new UserFacingError(
+        'The Project repository has uncommitted changes. Commit or discard them before starting an Implementation Run.'
+      )
+    await updateFromUpstream(cwd)
+  }
+
   private location(workItemId: string, branch: string): string {
     return this.persistence.workspaceDirectory(workItemId, branch.split('/').at(-1)!)
   }
 
-  private async matchesRecord(
-    path: string,
-    main: string,
-    workspace: WorkItemWorkspace
-  ): Promise<boolean> {
-    const [worktreeGit, mainGit, branch] = await Promise.all([
-      sharedGitDirectory(path),
-      sharedGitDirectory(main),
-      currentBranch(path)
-    ])
-    if (!branch || worktreeGit !== mainGit) return false
+  private async matchesRecord(path: string, workspace: WorkItemWorkspace): Promise<boolean> {
+    const branch = await currentBranch(path)
+    if (!branch) return false
     return (
       branch === workspace.branch ||
       workspace.approvedBranches?.includes(branch) ||
@@ -200,8 +261,18 @@ export class WorkItemWorkspaces {
         'A code prerequisite is missing or belongs to another Project. Review the breakdown.'
       )
     if ((await gitHubRemotes(cwd)).length) {
-      const evidence = await this.hooks().codeDependencyEvidence(item.projectId, blockerIds)
-      await assertCodeDependencyBase(cwd, baseCommit, blockerIds, evidence, requireCurrentTarget)
+      const key = JSON.stringify([item.projectId, blockerIds])
+      if (requireCurrentTarget) this.evidence.delete(key)
+      const evidence = await this.evidence.get(key, () =>
+        this.hooks().codeDependencyEvidence(item.projectId, blockerIds)
+      )
+      try {
+        await assertCodeDependencyBase(cwd, baseCommit, blockerIds, evidence, requireCurrentTarget)
+      } catch (error) {
+        // The user may deliver what is missing and retry at once.
+        this.evidence.delete(key)
+        throw error
+      }
       return
     }
     if (!(await descendsFrom(cwd, baseCommit, 'HEAD')))

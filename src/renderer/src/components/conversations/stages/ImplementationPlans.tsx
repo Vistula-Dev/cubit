@@ -1,8 +1,7 @@
 import { useOpenConversation } from '../conversationNavigationContext'
 import { Badge, Button, Group, Stack, Text } from '@mantine/core'
-import { ArrowClockwiseIcon, ArrowRightIcon, FileTextIcon } from '@phosphor-icons/react'
+import { ArrowRightIcon, FileTextIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
-import { useWorkbenchCommands } from '../../workbench/useWorkbenchCommands'
 import { StartImplementationModal } from './StartImplementationModal'
 import { isConversationTurnActive, type Conversation } from '../../../../../shared/conversations'
 import {
@@ -10,6 +9,7 @@ import {
   getPlanningProposal,
   getAcceptedPlans
 } from '../../../../../shared/workItems/planning'
+import type { ReportError } from '../useConversation'
 import { useConversationAction } from '../useConversationAction'
 import { useLiveConversation } from '../useLiveConversation'
 import { AssistantMarkdown } from '../../AssistantMarkdown'
@@ -33,11 +33,12 @@ function useOpenPlan(
 
 function usePlanAcceptance(
   conversationId: string,
-  proposalId: string
+  proposalId: string,
+  onError?: ReportError
 ): { accept: () => void; busy: boolean; feedback: React.ReactNode } {
   const openConversation = useOpenConversation()
   const [opened, setOpened] = useState(false)
-  const { busy, error, run } = useConversationAction()
+  const { busy, error, run } = useConversationAction(onError)
   const accept = async (): Promise<void> => {
     if (busy) return
     const reply = await run({ action: 'acceptPlan', conversationId, proposalId })
@@ -56,7 +57,7 @@ function usePlanAcceptance(
             onClose={() => setOpened(false)}
           />
         )}
-        {error && (
+        {error && !onError && (
           <Text role="alert" className="text-danger">
             {error}
           </Text>
@@ -149,63 +150,20 @@ function PlanActionButtons({
 
 export function PlanActionGroup({
   conversation,
-  proposalId
+  proposalId,
+  onError
 }: {
   conversation: Conversation
   proposalId: string
+  onError: ReportError
 }): React.JSX.Element {
   const open = useOpenPlan(conversation, proposalId)
-  const { accept, busy, feedback } = usePlanAcceptance(conversation.id, proposalId)
+  const { accept, busy, feedback } = usePlanAcceptance(conversation.id, proposalId, onError)
   return (
     <Stack align="center" gap="xs" className="py-2">
       {feedback}
       <PlanActionButtons conversation={conversation} busy={busy} open={open} accept={accept} />
     </Stack>
-  )
-}
-
-export function RetryConversationButton({
-  retry,
-  disabled,
-  label = 'Retry planning'
-}: {
-  retry: () => Promise<unknown>
-  disabled: boolean
-  label?: string
-}): React.JSX.Element {
-  const [busy, setBusy] = useState(false)
-  const run = async (): Promise<void> => {
-    setBusy(true)
-    try {
-      await retry().catch(() => undefined)
-    } finally {
-      setBusy(false)
-    }
-  }
-  useWorkbenchCommands([
-    {
-      id: 'run.retry',
-      enabled: !disabled && !busy,
-      run: () => {
-        void run()
-      }
-    }
-  ])
-  return (
-    <Group justify="center" className="py-2">
-      <Button
-        variant="subtle"
-        size="xs"
-        radius="xl"
-        className="!bg-transparent !text-foreground-secondary hover:!bg-background-secondary"
-        leftSection={<ArrowClockwiseIcon aria-hidden size={14} />}
-        disabled={disabled || busy}
-        loading={busy}
-        onClick={() => void run()}
-      >
-        {label}
-      </Button>
-    </Group>
   )
 }
 

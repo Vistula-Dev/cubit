@@ -1,18 +1,21 @@
+import { randomUUID } from 'node:crypto'
+import { DEFAULT_GITHUB_PUSH_TIMEOUT_MINUTES } from '../../../shared/integrations/github/contracts.ts'
 import type {
   GitHubApproval,
   GitHubCommit,
   GitHubBinding
 } from '../../../shared/integrations/github/contracts.ts'
 import { parseGitNumstat } from './parseGitNumstat.ts'
-import { git, parseGitHubRemote } from '../../repository/git.ts'
+import { descendsFrom, git, parseGitHubRemote, remoteOptions } from '../../repository/git.ts'
 import { GitHubError } from './GitHubError.ts'
 
-/** Remote commands fail rather than wait for credentials that nobody can type. */
-function remoteOptions(timeout = 120_000): { timeout: number; env: NodeJS.ProcessEnv } {
-  return {
-    timeout,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }
-  }
+class PushTimeoutError extends Error {}
+
+/** What GitHub has of a branch. */
+export interface RemoteBranch {
+  head: string | null
+  /** Whether the branch contains the commit that was asked for. */
+  hasCommit: boolean
 }
 
 export class GitHubWorkspace {
@@ -56,14 +59,48 @@ export class GitHubWorkspace {
     }
   }
 
+  async remoteBranch(
+    cwd: string,
+    target: string,
+    branch: string,
+    commit: string
+  ): Promise<RemoteBranch> {
+    const head = await this.remoteHead(cwd, target, branch)
+    if (!head || head === commit) return { head, hasCommit: head === commit }
+    const known = await git(cwd, ['cat-file', '-e', `${head}^{commit}`]).then(
+      () => true,
+      () => false
+    )
+    if (!known)
+      try {
+        // Someone else pushed. Only their objects are downloaded; no branch changes.
+        await git(
+          cwd,
+          ['fetch', '--no-tags', '--no-write-fetch-head', '--', target, `refs/heads/${branch}`],
+          remoteOptions()
+        )
+      } catch (cause) {
+        throw new GitHubError('Could not read the newer commits of the remote branch.', 'failed', {
+          cause
+        })
+      }
+    return { head, hasCommit: await descendsFrom(cwd, commit, head) }
+  }
+
+  /** How many commits `commit` adds to `since`. */
+  async countCommits(cwd: string, since: string, commit: string): Promise<number> {
+    return Number(await this.git(cwd, ['rev-list', '--count', `${since}..${commit}`]))
+  }
+
   async createBranch(
     cwd: string,
     target: string,
     branch: string,
-    baseCommit: string
+    baseCommit: string,
+    timeoutMinutes = DEFAULT_GITHUB_PUSH_TIMEOUT_MINUTES
   ): Promise<void> {
     try {
-      await git(
+      await this.pushGit(
         cwd,
         [
           'push',
@@ -73,20 +110,21 @@ export class GitHubWorkspace {
           target,
           `${baseCommit}:refs/heads/${branch}`
         ],
-        remoteOptions()
+        timeoutMinutes
       )
     } catch (cause) {
+      if (cause instanceof PushTimeoutError) throw this.timeoutError(timeoutMinutes, cause)
       throw new GitHubError(
-        'Branch publication did not complete. Check Git credentials, push hooks, network, and whether this branch already exists. For HTTPS credentials, run gh auth setup-git. Refresh before retrying; local work is preserved.',
+        'Branch publication did not complete. Check Git credentials, push hooks, network, and whether this branch already exists. For HTTPS credentials, run gh auth setup-git. Local work is preserved.',
         'failed',
         { cause }
       )
     }
   }
 
-  async git(cwd: string, args: string[]): Promise<string> {
+  async git(cwd: string, args: string[], maxBuffer = 2_000_000): Promise<string> {
     try {
-      return (await git(cwd, args, { timeout: 20_000, maxBuffer: 2_000_000 })).trim()
+      return (await git(cwd, args, { timeout: 20_000, maxBuffer })).trim()
     } catch (cause) {
       throw new GitHubError(
         'Git operation failed. Check the workspace, branch, and repository configuration.',
@@ -124,35 +162,38 @@ export class GitHubWorkspace {
     commits: GitHubCommit[]
   }> {
     const inspected = await this.inspectBranch(cwd, baseCommit)
-    const hashes = (
-      await this.git(cwd, ['log', '--format=%H', `${baseCommit}..${inspected.headCommit}`, '--'])
+    // File names can contain anything, so a value that nobody can know separates the commits.
+    const separator = randomUUID()
+    const log = await this.git(
+      cwd,
+      [
+        'log',
+        `--format=${separator}%H%x00%s`,
+        '--numstat',
+        '-z',
+        // Compares a merge with its first parent, but unlike --first-parent also lists what it merged.
+        '--diff-merges=first-parent',
+        '--no-ext-diff',
+        '--no-textconv',
+        `${baseCommit}..${inspected.headCommit}`,
+        '--'
+      ],
+      10_000_000
     )
-      .split(/\r?\n/)
-      .filter(Boolean)
-    const commits: GitHubCommit[] = []
-    for (const hash of hashes) {
-      const [title, statistics] = await Promise.all([
-        this.git(cwd, ['show', '-s', '--format=%s', hash, '--']),
-        this.git(cwd, [
-          'show',
-          '--format=',
-          '--numstat',
-          '-z',
-          '--first-parent',
-          '--no-ext-diff',
-          '--no-textconv',
-          hash,
-          '--'
-        ])
-      ])
-      commits.push({ hash, title, files: parseGitNumstat(statistics) })
-    }
+    const commits = log
+      .split(separator)
+      .slice(1)
+      .map((commit): GitHubCommit => {
+        const [hash, title] = commit.split('\0', 2)
+        const statistics = commit.slice(hash.length + title.length + 2).replace(/^\n/, '')
+        return { hash, title, files: parseGitNumstat(statistics) }
+      })
     return { ...inspected, commits }
   }
 
   async push(cwd: string, approval: GitHubApproval): Promise<void> {
     try {
-      await git(
+      await this.pushGit(
         cwd,
         [
           'push',
@@ -161,14 +202,39 @@ export class GitHubWorkspace {
           approval.binding.remote,
           `${approval.headCommit}:refs/heads/${approval.branch}`
         ],
-        remoteOptions()
+        approval.binding.pushTimeoutMinutes ?? DEFAULT_GITHUB_PUSH_TIMEOUT_MINUTES
       )
     } catch (cause) {
+      if (cause instanceof PushTimeoutError)
+        throw this.timeoutError(
+          approval.binding.pushTimeoutMinutes ?? DEFAULT_GITHUB_PUSH_TIMEOUT_MINUTES,
+          cause
+        )
       throw new GitHubError(
-        'Push did not complete. Check Git credentials, local push hooks, network, and non-fast-forward changes. For GitHub CLI HTTPS credentials, run gh auth setup-git. The remote may already have received the commit; refresh before retrying. Cubit never force-pushes.',
+        'Push did not complete. Check Git credentials, local push hooks, network, and non-fast-forward changes. For GitHub CLI HTTPS credentials, run gh auth setup-git. Cubit never force-pushes.',
         'failed',
         { cause }
       )
     }
+  }
+  private async pushGit(cwd: string, args: string[], timeoutMinutes: number): Promise<void> {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMinutes * 60_000)
+    try {
+      await git(cwd, args, { ...remoteOptions(0), signal: controller.signal })
+    } catch (cause) {
+      if (controller.signal.aborted) throw new PushTimeoutError('Push timed out', { cause })
+      throw cause
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  private timeoutError(minutes: number, cause: unknown): GitHubError {
+    return new GitHubError(
+      `Push timed out after reaching the configured limit of ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}. If a longer push routine is expected, increase the limit in Project GitHub settings. Local work is preserved.`,
+      'failed',
+      { cause }
+    )
   }
 }

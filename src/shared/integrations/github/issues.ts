@@ -30,7 +30,9 @@ export const issueSummarySchema = z.object({
   number: z.number().int().positive(),
   title: z.string(),
   url: z.url(),
-  state: z.enum(['open', 'closed'])
+  state: z.enum(['open', 'closed']),
+  /** Whether any saved Work Item, in any Project or archived, is linked to the Issue. */
+  imported: z.boolean()
 })
 const issueRemoteSchema = z.object({ id: z.string(), name: z.string(), remote: z.string() })
 export type IssueRemote = z.infer<typeof issueRemoteSchema>
@@ -40,6 +42,10 @@ const issuePageSchema = z.object({
   hasNext: z.boolean()
 })
 export type IssuePage = z.infer<typeof issuePageSchema>
+/** A page as GitHub returns it, before it is compared with saved Work Items. */
+export type RemoteIssuePage = Omit<IssuePage, 'issues'> & {
+  issues: Omit<IssuePage['issues'][number], 'imported'>[]
+}
 const githubIssuesReplies = {
   ...taskSourceReplies,
   actions: {

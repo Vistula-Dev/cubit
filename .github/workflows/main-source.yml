@@ -1,0 +1,20 @@
+name: Main source
+
+on:
+  pull_request:
+    # `edited` re-runs the check when a pull request is retargeted.
+    types: [opened, synchronize, reopened, edited]
+
+permissions: {}
+
+jobs:
+  main-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Only dev may be merged into main
+        # The repository comparison rejects a fork's own dev branch.
+        if: github.base_ref == 'main' && (github.head_ref != 'dev' || github.event.pull_request.head.repo.full_name != github.repository)
+        run: |
+          echo "::error::Pull requests to main must come from this repository's dev branch."
+          exit 1

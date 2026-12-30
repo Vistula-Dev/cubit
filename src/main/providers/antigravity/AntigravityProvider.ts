@@ -1,11 +1,11 @@
 import type { Allowance } from '../../../shared/providers.ts'
 import { antigravityEnvironment } from '../discovery.ts'
-import type { HostedProvider, ProviderHost, ProviderInspection } from '../HostedProvider.ts'
+import type { Provider, ProviderHost, ProviderInspection } from '../Provider.ts'
 import { requireExecutable } from '../ProviderRuntime.ts'
 import { AntigravityProcess } from './AntigravityProcess.ts'
 import { readAntigravityUsage } from './antigravityUsage.ts'
 
-export class AntigravityProvider implements HostedProvider {
+export class AntigravityProvider implements Provider {
   readonly signInMessage =
     'Antigravity is not signed in. Run agy login in a terminal, then refresh.'
   private readonly host: ProviderHost

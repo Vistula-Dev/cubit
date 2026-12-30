@@ -1,9 +1,9 @@
 import { useEffect, useEffectEvent } from 'react'
-import { isMac } from '../../utils/platform'
 import type { TerminalScope } from '../../../../shared/terminal'
 import { workbenchCommands } from '../workbench/WorkbenchCommands'
 import type { WorkbenchCommandId } from '../workbench/workbenchCommandDefinitions'
 import { terminalScrollActions } from './terminalScrollActions'
+import { globalTerminalCommand } from './terminalShortcuts'
 import { focusedTerminal } from './useTerminalMenuCommands'
 import type { Terminals } from './useTerminals'
 
@@ -32,21 +32,16 @@ const focusedPanelKeys: CommandKeys = {
   BracketRight: 'terminal.nextPane'
 }
 
-function isPanelToggle({ code, ctrlKey, metaKey }: KeyboardEvent): boolean {
-  if (code === 'Backquote') return ctrlKey && !metaKey
-  return code === 'KeyJ' && (isMac ? metaKey && !ctrlKey : ctrlKey && !metaKey)
-}
-
 function shortcutCommand(
   event: KeyboardEvent,
   open: boolean,
   inPanel: boolean
 ): WorkbenchCommandId | undefined {
   const { code, shiftKey } = event
-  if (!shiftKey && isPanelToggle(event)) return 'view.terminal'
+  const globalCommand = globalTerminalCommand(event)
+  if (globalCommand) return globalCommand
   if (!event.ctrlKey && !event.metaKey) return undefined
   if (shiftKey) {
-    if (code === 'Backquote') return 'terminal.new'
     return (
       (open ? openPanelKeys[code] : undefined) ?? (inPanel ? focusedPanelKeys[code] : undefined)
     )

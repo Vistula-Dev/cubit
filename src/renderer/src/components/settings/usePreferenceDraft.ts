@@ -37,14 +37,14 @@ export function usePreferenceDraft(): PreferenceDraft {
     if (saving || !valid) return false
     if (!dirty) return true
     setSaving(true)
-    try {
+    return await (async () => {
       const next = await request({ action: 'patch', patch })
       if (!next.ok) return false
       setEdits({})
       return true
-    } finally {
+    })().finally(() => {
       setSaving(false)
-    }
+    })
   }
   return { values, change, dirty, valid, saving, save }
 }

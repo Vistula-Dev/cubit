@@ -1,12 +1,14 @@
+import { trackWorkItemOperation } from '../../workItems/workItemCommands.ts'
 import type { ConversationModelTarget } from '../../../shared/modelTargets.ts'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { getAttachmentPolicy } from '../../../shared/attachmentPolicy.ts'
-import type { ProjectCheck } from '../../../shared/workItems/checks.ts'
+import type { CheckResult, ProjectCheck } from '../../../shared/workItems/checks.ts'
 import type {
   Conversation,
+  ConversationPermission,
   ConversationReply,
   OpenConversationReply,
   ConversationRequest
@@ -16,7 +18,8 @@ import { getCurrentAcceptedPlan } from '../../../shared/workItems/planning.ts'
 import type { Project, WorkItemData, WorkItemWorkspace } from '../../../shared/projects.ts'
 import {
   getReviewChecks,
-  reviewNeedsImplementationChanges
+  reviewChangeRequestReasons,
+  type ReviewChangeRequestReason
 } from '../../../shared/workItems/review.ts'
 import { getWorkItemLifecycle } from '../../../shared/workItems/workItemLifecycle.ts'
 import type { WorkItemTimelineEntryInput } from '../../../shared/workItems/workItemTimeline.ts'
@@ -33,11 +36,18 @@ import {
   snapshotTree
 } from '../../repository/workspaceChanges.ts'
 import { UserFacingError, reportUnexpectedError, userMessage } from '../../UserFacingError.ts'
-import { appendToTimeline, changeRun, newRun } from '../../workItems/WorkItemRuns.ts'
+import {
+  appendToTimeline,
+  appendToTimelineAt,
+  changeRun,
+  newRun
+} from '../../workItems/WorkItemRuns.ts'
 import { generateReviewChanges } from './generateReviewChanges.ts'
 import { mergeLocalReview } from './mergeLocalReview.ts'
 import type { RuntimeConversation } from '../RuntimeConversation.ts'
 import { commitWorkspace } from './commitWorkspace.ts'
+import { withoutLargeDiff } from '../continuationRecords.ts'
+import { workspaceProgress } from './stageContinuity.ts'
 import type { WorkflowContext } from './WorkflowContext.ts'
 
 type SendRequest = Extract<ConversationRequest, { action: 'send' }>
@@ -55,6 +65,8 @@ interface FinishedReview {
 export class ReviewWorkflow {
   private readonly controllers = new Map<string, AbortController>()
   private readonly tasks = new Map<string, Promise<void>>()
+  private readonly draftControllers = new Map<string, AbortController>()
+  private readonly draftTasks = new Map<string, Promise<unknown>>()
   private readonly checkRunner = new CheckRunner()
   private readonly context: WorkflowContext
 
@@ -64,11 +76,22 @@ export class ReviewWorkflow {
 
   cancel(conversationId: string): void {
     this.controllers.get(conversationId)?.abort()
+    this.cancelChanges(conversationId)
+  }
+
+  /** Stops only an in-flight change-request draft for this Review Conversation. */
+  cancelChanges(conversationId: string): void {
+    this.draftControllers.get(conversationId)?.abort()
+  }
+
+  isStarting(conversationId: string): boolean {
+    return this.tasks.has(conversationId)
   }
 
   async flush(): Promise<void> {
     for (const controller of this.controllers.values()) controller.abort()
-    await Promise.all(this.tasks.values())
+    for (const controller of this.draftControllers.values()) controller.abort()
+    await Promise.allSettled([...this.tasks.values(), ...this.draftTasks.values()])
   }
 
   /** Runs the Project checks and then the first Turn of a new Review Run in the background. */
@@ -101,6 +124,7 @@ export class ReviewWorkflow {
           { type: 'review_requested', agentRunId: run.id, description: 'Review requested.' }
         )
       )
+      runs.describe(run.id, () => session.work('checking', null))
       sessions.beginChange(session.id)
       const controller = new AbortController()
       this.controllers.set(session.id, controller)
@@ -119,7 +143,8 @@ export class ReviewWorkflow {
   /** Continues the Review Conversation with a message from the user. */
   async followUp(
     session: RuntimeConversation,
-    request: SendRequest
+    request: SendRequest,
+    remember: boolean
   ): Promise<OpenConversationReply> {
     const { sessions, store, models, runs } = this.context
     const conversation = await sessions.describe(session.projection())
@@ -128,16 +153,22 @@ export class ReviewWorkflow {
       throw new UserFacingError('Retry Review before continuing.')
     const item = await store.item(workItemId)
     assertInReview(item, 'Accept implementation before continuing Review.')
-    if (request.permission === 'restricted')
+    const permission = request.permission ?? conversation.permission ?? 'allowAll'
+    if (permission === 'restricted')
       throw new UserFacingError('Review requires workspace-write access.')
     if (request.branch && request.branch !== item.workspace?.branch)
       throw new UserFacingError('Review must stay on the Work Item branch.')
     models.require(run.profile.target)
-    await runs.continue(session, workItemId, run, () => this.send(session, run, request))
+    await runs.continue(session, workItemId, run, () =>
+      this.send(session, run, request, permission, remember && Boolean(request.permission))
+    )
     return sessions.reply(session)
   }
 
-  async retry(conversationId: string): Promise<OpenConversationReply> {
+  async retry(
+    conversationId: string,
+    expectedTurnId?: string | null
+  ): Promise<OpenConversationReply> {
     const { sessions, store, models } = this.context
     const session = sessions.get(conversationId)
     const conversation = session?.projection()
@@ -149,6 +180,8 @@ export class ReviewWorkflow {
       sessions.isChanging(conversationId)
     )
       throw new UserFacingError('Review cannot restart now.')
+    if (expectedTurnId !== undefined && (conversation.turns.at(-1)?.id ?? null) !== expectedTurnId)
+      throw new UserFacingError('Review already continued in another window.')
     assertInReview(
       await store.item(conversation.workItemId),
       'Accept implementation before reviewing.'
@@ -160,15 +193,23 @@ export class ReviewWorkflow {
   }
 
   /** A finished Review that still asks for changes, with the implementation that must make them. */
-  async requireUnresolvedReview(
-    conversationId: string
-  ): Promise<{ review: FinishedReview; implementation: RuntimeConversation }> {
-    const { sessions } = this.context
+  async requireUnresolvedReview(conversationId: string): Promise<{
+    review: FinishedReview
+    implementation: RuntimeConversation
+    reasons: ReviewChangeRequestReason[]
+  }> {
+    const { sessions, dependencies } = this.context
     const review = await this.requireFinishedReview(
       conversationId,
       'Finish the Review report before generating implementation changes.'
     )
-    if (!reviewNeedsImplementationChanges(review.conversation))
+    const pullRequestConflict = (await dependencies.hasPullRequestConflict?.(review.item)) ?? false
+    const reasons = reviewChangeRequestReasons(
+      review.conversation,
+      review.item.timeline,
+      pullRequestConflict
+    )
+    if (reasons.length === 0)
       throw new UserFacingError('Review has no unresolved implementation changes.')
     const implementation = sessions.forWorkItem(review.item.id, 'implementation')
     if (!implementation || review.item.implementationRuns.at(-1)?.status !== 'completed')
@@ -180,23 +221,24 @@ export class ReviewWorkflow {
       sessions.isChanging(implementation.id)
     )
       throw new UserFacingError('Wait for the active workflow to finish.')
-    return { review, implementation }
+    return { review, implementation, reasons }
   }
 
   /** Writes a prompt that asks the implementation for the unresolved changes. */
   async generateChanges(
     conversationId: string
   ): Promise<ConversationReply<'generateReviewChanges'>> {
-    const { models, dependencies } = this.context
-    const { review, implementation } = await this.requireUnresolvedReview(conversationId)
+    const { models, runs, dependencies } = this.context
+    const { review, implementation, reasons } = await this.requireUnresolvedReview(conversationId)
     const { conversation, run, item, project } = review
     const { target } = run.profile
     models.require(target)
-    const implementationChangePrompt = await this.exclusively(
+    const task = this.exclusively(
       [conversationId, implementation.id],
       run.id,
-      async (signal) =>
-        generateReviewChanges(
+      async (signal) => {
+        runs.describe(run.id, () => review.session.work('generating', target.providerId))
+        return generateReviewChanges(
           {
             projectId: item.projectId,
             cwd: await dependencies.workItemDirectory(item.id),
@@ -209,12 +251,21 @@ export class ReviewWorkflow {
             plan: getCurrentAcceptedPlan(item),
             review: conversation,
             checks: getReviewChecks(item.timeline),
+            pullRequestConflict: reasons.includes('pullRequestConflict'),
             standardsFiles:
               project.standardsFiles ?? (await discoverProjectStandards(project.repositoryLocation))
           }
         )
+      },
+      this.draftControllers
     )
-    return { ok: true, implementationChangePrompt }
+    this.draftTasks.set(conversationId, task)
+    try {
+      const implementationChangePrompt = await task
+      return { ok: true, implementationChangePrompt }
+    } finally {
+      if (this.draftTasks.get(conversationId) === task) this.draftTasks.delete(conversationId)
+    }
   }
 
   /**
@@ -263,7 +314,7 @@ export class ReviewWorkflow {
           description: 'Implementation accepted after Review.'
         })
       await this.context.store.updateItem(review.item.id, (item) =>
-        changeRun(appendToTimeline(item, ...entries), review.run.id, (run) => ({
+        changeRun(appendToTimelineAt(item, acceptedAt, ...entries), review.run.id, (run) => ({
           ...run,
           status: 'completed',
           finishedAt: acceptedAt,
@@ -271,6 +322,7 @@ export class ReviewWorkflow {
         }))
       )
       await sessions.announce(session)
+      if (outcome === 'pullRequest') dependencies.emitPublicationChanged?.()
     })
     return sessions.reply(session)
   }
@@ -304,18 +356,19 @@ export class ReviewWorkflow {
   private async exclusively<T>(
     conversationIds: [string, ...string[]],
     runId: string,
-    operation: (signal: AbortSignal) => Promise<T>
+    operation: (signal: AbortSignal) => Promise<T>,
+    controllers: Map<string, AbortController> = this.controllers
   ): Promise<T> {
     const { sessions, runs } = this.context
     runs.claim(runId)
     const controller = new AbortController()
-    this.controllers.set(conversationIds[0], controller)
+    controllers.set(conversationIds[0], controller)
     for (const id of conversationIds) sessions.beginChange(id)
     try {
       return await operation(controller.signal)
     } finally {
       for (const id of conversationIds) sessions.endChange(id)
-      this.controllers.delete(conversationIds[0])
+      controllers.delete(conversationIds[0])
       runs.release(runId)
     }
   }
@@ -331,7 +384,9 @@ export class ReviewWorkflow {
       await sessions.announce(session)
       const { checks } = await store.project(session.projectId)
       const cwd = await dependencies.workItemDirectory(workItemId)
-      await this.runChecks(workItemId, run.id, checks, cwd, signal)
+      await trackWorkItemOperation(workItemId, () =>
+        this.runChecks(workItemId, run.id, checks, cwd, signal)
+      )
       if (signal.aborted) throw new UserFacingError('Review interrupted during automated checks.')
       await this.record(workItemId, {
         type: 'review_started',
@@ -347,24 +402,30 @@ export class ReviewWorkflow {
   }
 
   private async commitAndVerify(
-    { item, workspace, project, run }: FinishedReview,
+    { session, item, workspace, project, run }: FinishedReview,
     cwd: string,
     signal: AbortSignal
   ): Promise<string> {
-    const { models, dependencies } = this.context
+    const { models, runs, dependencies } = this.context
+    const target = models.commitMessages ?? run.profile.target
+    runs.describe(run.id, () => session.work('committing', target.providerId))
     if ((await currentBranch(cwd)) !== workspace.branch)
       throw new UserFacingError('Return to the Work Item branch before completing Review.')
     if (await hasUncommittedChanges(cwd))
       await commitWorkspace({
         cwd,
         project,
-        target: models.commitMessages ?? run.profile.target,
+        target,
         dependencies,
         subject: 'Review changes',
-        retry: 'Retry Review completion.'
+        retry: 'Retry Review completion.',
+        beforeSave: dependencies.beforeSave
       })
     const tree = await snapshotTree(cwd)
-    await this.runChecks(item.id, run.id, project.checks, cwd, signal)
+    runs.describe(run.id, () => session.work('checking', null))
+    await trackWorkItemOperation(item.id, () =>
+      this.runChecks(item.id, run.id, project.checks, cwd, signal)
+    )
     if (signal.aborted) throw new UserFacingError('Review verification interrupted.')
     if (tree !== (await snapshotTree(cwd)) || (await hasUncommittedChanges(cwd)))
       throw new UserFacingError(
@@ -373,58 +434,110 @@ export class ReviewWorkflow {
     return headCommit(cwd)
   }
 
-  private async send(session: RuntimeConversation, run: Run, request?: SendRequest): Promise<void> {
-    const { store, models, dependencies } = this.context
+  private async send(
+    session: RuntimeConversation,
+    run: Run,
+    request?: SendRequest,
+    permission?: ConversationPermission,
+    rememberPermission = false
+  ): Promise<void> {
+    const { store, models, runs, dependencies } = this.context
+    runs.describe(run.id, () => session.work('reviewing', run.profile.target.providerId))
     const conversation = session.projection()
-    const { conversations } = await store.state()
+    const nextPermission = permission ?? conversation.permission ?? 'allowAll'
     const item = await store.item(conversation.workItemId)
-    const project = await store.project(conversation.projectId)
     const cwd = await dependencies.workItemDirectory(item.id)
-    if ((await currentBranch(cwd)) !== item.workspace?.branch)
+    const { workspace } = item
+    if (!workspace || (await currentBranch(cwd)) !== workspace.branch)
       throw new UserFacingError('Return to the Work Item branch before reviewing.')
-    const checks = getReviewChecks(item.timeline)
-    const results = checks.flatMap(({ result }) => (result ? [result] : []))
+    const results = checkResults(item)
     const directory = await mkdtemp(join(tmpdir(), 'cubit-review-'))
     const discard = (): Promise<void> => rm(directory, { recursive: true, force: true })
     try {
       const contextFile = join(directory, 'context.json')
-      const evidence = {
-        standards: await readStandards(project, cwd),
-        checks: checks.map(({ check }) => check),
-        results,
-        priorReview: conversation.turns,
-        conversations: conversations.filter(
-          ({ workItemId, purpose }) => workItemId === item.id && purpose !== 'review'
-        )
-      }
-      await writeFile(contextFile, JSON.stringify(evidence, null, 2))
       const prompt = request
-        ? `${request.prompt}\n\nCurrent review evidence (including full prior conversations and check outputs): ${JSON.stringify(contextFile)}`
+        ? `${request.prompt}\n\nCurrent review evidence (including prior conversations and check outputs, excluding large historical diffs): ${JSON.stringify(contextFile)}`
         : buildReviewPrompt({
             workItem: item,
             plan: getCurrentAcceptedPlan(item),
-            changedFiles: (await repositoryChanges(cwd, item.workspace.baseCommit)).changedFiles,
+            changedFiles: (await repositoryChanges(cwd, workspace.baseCommit)).changedFiles,
             results,
             contextFile
           })
+      const capabilities = models.find(run.profile.target)?.capabilities
       await session.send({
         prompt,
         cwd,
         connect: dependencies.connect,
-        permission: request?.permission ?? 'allowAll',
+        permission: nextPermission,
+        rememberPermission,
         run: { id: run.id, target: run.profile.target },
         ...(request ? {} : { promptOrigin: 'injected' }),
         developerInstructions: reviewConversationInstructions,
+        validateContext: async () => {
+          const current = await store.item(item.id)
+          assertInReview(current, 'Accept implementation before reviewing.')
+          const latest = current.reviewRuns.at(-1)
+          if (latest?.id !== run.id || latest.finishedAt)
+            throw new UserFacingError('The Review changed before the Turn could start. Retry it.')
+          if ((await currentBranch(cwd)) !== workspace.branch)
+            throw new UserFacingError('Return to the Work Item branch before reviewing.')
+          await this.writeEvidence(contextFile, current, conversation, cwd)
+        },
+        stageRecord: async () => {
+          const current = await store.item(item.id)
+          return JSON.stringify({
+            stage: 'review',
+            run: run.id,
+            workItem: { name: current.name, description: current.description },
+            acceptedPlan: getCurrentAcceptedPlan(current),
+            workspace: {
+              branch: workspace.branch,
+              ...(await workspaceProgress(cwd, workspace.baseCommit))
+            },
+            checks: checkResults(current).map(
+              ({ checkId, name, command, outcome, finishedAt }) => ({
+                checkId,
+                name,
+                command,
+                outcome,
+                finishedAt
+              })
+            ),
+            evidenceFile: contextFile
+          })
+        },
+        contextTokens: capabilities?.configuredContextTokens ?? capabilities?.maxContextTokens,
+        context: request?.context,
         attachments: request?.attachments,
-        attachmentPolicy: getAttachmentPolicy(models.find(run.profile.target)?.capabilities),
-        saveAttachments: (turnId, attachments) =>
-          dependencies.persistence.saveAttachments(session.id, turnId, attachments)
+        attachmentPolicy: getAttachmentPolicy(capabilities)
       })
       void session.whenFinished().finally(discard).catch(reportUnexpectedError)
     } catch (error) {
       await discard().catch(reportUnexpectedError)
       throw error
     }
+  }
+
+  /** Collects what a Review relies on from its sources, never from what a session remembers. */
+  private async writeEvidence(
+    path: string,
+    item: WorkItemData,
+    review: Conversation,
+    cwd: string
+  ): Promise<void> {
+    const { store } = this.context
+    const { conversations } = await store.state()
+    const evidence = {
+      standards: await readStandards(await store.project(item.projectId), cwd),
+      checks: getReviewChecks(item.timeline).map(({ check }) => check),
+      results: checkResults(item),
+      priorReview: review.turns.map(withoutLargeDiff),
+      conversations: conversations
+        .filter(({ workItemId, purpose }) => workItemId === item.id && purpose !== 'review')
+        .map((record) => ({ ...record, turns: record.turns.map(withoutLargeDiff) }))
+    }
+    await writeFile(path, JSON.stringify(evidence))
   }
 
   private async runChecks(
@@ -471,6 +584,10 @@ export class ReviewWorkflow {
     await store.updateItem(workItemId, (item) => appendToTimeline(item, entry))
     await sessions.announceWhere((conversation) => conversation.workItemId === workItemId)
   }
+}
+
+function checkResults(item: WorkItemData): CheckResult[] {
+  return getReviewChecks(item.timeline).flatMap(({ result }) => (result ? [result] : []))
 }
 
 function assertInReview(item: WorkItemData, message: string): void {

@@ -1,13 +1,15 @@
 import { TurnClock } from '../workItems/TurnClock.ts'
 import { randomUUID } from 'node:crypto'
 import type { z } from 'zod'
+import type { ContextChip } from '../../shared/contextChips.ts'
 import {
   conversationActivityTitleMax,
   conversationTextMax,
   type ConversationActivity,
   type ConversationMessage,
   type ConversationPermission,
-  type ConversationTurnRecord
+  type ConversationTurnRecord,
+  type TurnEnd
 } from '../../shared/conversations.ts'
 import {
   implementationPlanSchema,
@@ -20,8 +22,49 @@ import type {
   runtimeMessageSchema
 } from '../providers/runtimeMessages.ts'
 import { isInsideWorkspace } from '../repository/isInsideWorkspace.ts'
-import { describeActivityItem, type ActivityDescription } from './describeActivityItem.ts'
-import type { TurnRequest } from './TurnRequest.ts'
+import {
+  describeActivityItem,
+  fileChangePaths,
+  type ActivityDescription
+} from './describeActivityItem.ts'
+import type {
+  ContextBudgetEstimate,
+  ContinuationRequirement,
+  TurnFailureKind
+} from './CompactionPolicy.ts'
+import type { AttachmentPaths } from './continuationRecords.ts'
+import type { SteerRequest, TurnRequest } from './TurnRequest.ts'
+import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
+import type { RuntimeConnection } from '../providers/RuntimeConnection.ts'
+import type { RuntimeInput } from '../providers/AgentRuntimeProcess.ts'
+import type { ThreadContext } from '../providers/threadContext.ts'
+import type { ConversationSkill } from '../../shared/conversations.ts'
+
+export interface PreparedAttachments {
+  /** Images of this Turn, which are sent inline. */
+  readonly inputs: RuntimeInput[]
+  /** The path of every file of this Turn, so that the agent also finds an image again later. */
+  readonly paths: string[]
+  /** The saved files of every Turn by its ID. The agent may read exactly these. */
+  readonly saved: AttachmentPaths
+}
+
+export interface PreparedTurnDispatch {
+  readonly request: TurnRequest
+  readonly connection: RuntimeConnection
+  readonly threadId: string
+  readonly existing: boolean
+  readonly target: ConversationModelTarget | null
+  readonly epoch: number
+  readonly input: RuntimeInput[]
+  readonly attachments: PreparedAttachments
+  /** Set if the input hands retained records to a new session. */
+  readonly handoff?: { revision: string | null }
+  readonly skills: readonly (ConversationSkill & { path: string })[]
+  context: ThreadContext
+  pending: ContextBudgetEstimate
+  readonly budget: (existing: boolean) => ContextBudgetEstimate
+}
 
 type RequestId = number | string
 type MessagePhase = 'commentary' | 'final_answer'
@@ -53,32 +96,56 @@ export class ActiveTurn {
   readonly pendingPermissions = new Map<string, { requestId: RequestId; key: string }>()
   /** Cancels the steps before the provider has the Turn. */
   startup?: AbortController
-  /** Set once a stop was asked for. An error means that Cubit, not the user, stopped the Turn. */
-  stop?: { error: unknown }
+  /** Cancels an asynchronous overflow recovery attempt for this Turn. */
+  recoveryController?: AbortController
+  /** Tracks an in-flight asynchronous overflow recovery before `finishTurn` runs. */
+  recovery?: Promise<void>
+  /** Set once the Turn has to end early. An error means that it failed. */
+  stop?: { endedBy?: TurnEnd; error?: unknown }
   finishing?: Promise<void>
-  attachmentDirectory?: string
+  /** A message being delivered must finish before the Turn finishes. */
+  steering?: Promise<void>
+  hasContextFile = false
   outputLimitExceeded = false
+  compactionAttempts = 0
+  recoveryAttempts = 0
+  continuationRequirement?: ContinuationRequirement
+  lastFailureKind?: TurnFailureKind
+  dispatchState?: PreparedTurnDispatch
+  private executed = false
   private readonly planningIsAbsurd: boolean
   private readonly assistantItems = new Map<string, string>()
+  private lastAssistantItem?: string
+  private readonly activitiesByItem = new Map<string, ConversationActivity>()
   private readonly messagePhases = new Map<string, MessagePhase>()
-  /** The files that each announced file change writes to. */
-  private readonly changedPaths = new Map<string, string[]>()
+  /** The latest announced runtime item for each provider item ID. */
+  private readonly announcedItems = new Map<string, RuntimeActivityItem>()
   private finalItemId?: string
   private planError?: string
 
   constructor(request: TurnRequest) {
-    const { prompt, run, attachments = [], executionInput, method } = request
+    const {
+      prompt,
+      run,
+      attachments = [],
+      context,
+      executionInput,
+      method,
+      researchBaseline
+    } = request
     const now = new Date().toISOString()
     this.permission = request.permission
     this.directory = request.cwd
     this.planningIsAbsurd = request.planningIsAbsurd ?? false
     this.record = {
       id: randomUUID(),
-      messages: [newMessage('user', prompt, now)],
+      messages: [newMessage('user', prompt, now, context)],
       activities: [],
       ...(executionInput ? { executionInput: structuredClone(executionInput) } : {}),
       ...(method ? { method: { ...method, dispatched: [] } } : {}),
+      ...(researchBaseline !== undefined ? { researchBaseline } : {}),
       promptOrigin: request.promptOrigin ?? 'user',
+      permission: request.permission,
       attachmentNames: attachments.map(({ name }) => name),
       attachmentMimeTypes: attachments.map(({ mimeType }) => mimeType),
       timing: this.clock.snapshot,
@@ -90,6 +157,20 @@ export class ActiveTurn {
     }
   }
 
+  get hasAssistantMessage(): boolean {
+    return this.assistantItems.size > 0
+  }
+
+  /** Whether this Turn already produced output, tool activity, or interactive requests. */
+  get hasExecutionEvidence(): boolean {
+    return this.executed
+  }
+
+  /** Records that the runtime already started executing or producing output for this Turn. */
+  noteExecution(): void {
+    this.executed = true
+  }
+
   get finalAssistantText(): string {
     const id =
       this.finalItemId ??
@@ -97,6 +178,22 @@ export class ActiveTurn {
         .reverse()
         .find((itemId) => this.messagePhases.get(itemId) !== 'commentary')
     return id ? (this.assistantItems.get(id) ?? '') : ''
+  }
+
+  /** Adds a message that the runtime accepted while the Turn was running. */
+  addSteeredMessage({ id, prompt, context, attachments = [] }: SteerRequest): void {
+    // Starting the Turn over, as after an overflow, would send only its first message again.
+    this.executed = true
+    this.record.messages.push({
+      ...newMessage('user', prompt, undefined, context),
+      id,
+      ...(attachments.length
+        ? {
+            attachmentNames: attachments.map(({ name }) => name),
+            attachmentMimeTypes: attachments.map(({ mimeType }) => mimeType)
+          }
+        : {})
+    })
   }
 
   /** Notes which part of the answer a message is. */
@@ -114,26 +211,30 @@ export class ActiveTurn {
     text: string,
     append: boolean
   ): { append: boolean; text: string } | null {
-    const lastItem = [...this.assistantItems.keys()].at(-1)
-    const isAppend = append && (!this.assistantItems.has(itemId) || lastItem === itemId)
-    const next = append ? (this.assistantItems.get(itemId) ?? '') + text : text
-    const content = [...new Map(this.assistantItems).set(itemId, next).values()].join('\n\n')
-    if (content.length > conversationTextMax) {
+    this.executed = true
+    const previous = this.assistantItems.get(itemId)
+    const assistant = this.assistantMessage
+    const separator = previous === undefined && assistant ? '\n\n' : ''
+    const delta = separator + text
+    const removed = append ? 0 : (previous?.length ?? 0)
+    // The saved message already tracks the combined length, including paragraph breaks.
+    if ((assistant?.content.length ?? 0) - removed + delta.length > conversationTextMax) {
       this.outputLimitExceeded = true
       return null
     }
-    this.assistantItems.set(itemId, next)
-    const assistant = this.assistantMessage
-    const previous = assistant?.content ?? ''
+    if (previous === undefined) this.lastAssistantItem = itemId
+    this.assistantItems.set(itemId, append ? (previous ?? '') + text : text)
+    const isAppend = append && this.lastAssistantItem === itemId
+    const content = isAppend
+      ? (assistant?.content ?? '') + delta
+      : [...this.assistantItems.values()].join('\n\n')
     if (assistant) assistant.content = content
     else this.record.messages.push(newMessage('assistant', content))
-    return {
-      append: isAppend,
-      text: isAppend ? content.slice(previous.length) : content
-    }
+    return { append: isAppend, text: isAppend ? delta : content }
   }
 
   recordPlan(text: string): void {
+    this.executed = true
     const plan = implementationPlanSchema.safeParse(text)
     this.planError = plan.success
       ? undefined
@@ -166,16 +267,18 @@ export class ActiveTurn {
   }
 
   recordItem(item: RuntimeActivityItem, completed: boolean): void {
-    if (item.type === 'fileChange')
-      this.changedPaths.set(
-        item.id,
-        item.changes.flatMap(({ path, kind }) => (kind.move_path ? [path, kind.move_path] : [path]))
-      )
+    this.executed = true
+    this.announcedItems.set(item.id, item)
     const existing = this.findActivity(item.id)
     const description = describeActivityItem(item, completed, existing?.detail)
     if (existing)
       Object.assign(existing, limited(description), { updatedAt: new Date().toISOString() })
     else this.addActivity({ providerItemId: item.id, ...description })
+  }
+
+  /** Returns the latest announced runtime item for a provider item ID. */
+  announcedItem(itemId: string): RuntimeActivityItem | undefined {
+    return this.announcedItems.get(itemId)
   }
 
   /** Whether a file change is known to write inside the workspace only. */
@@ -186,18 +289,20 @@ export class ActiveTurn {
     itemId: string
     grantRoot?: string | null
   }): boolean {
-    const paths = this.changedPaths.get(itemId)
+    const paths = fileChangePaths(this.announcedItems.get(itemId))
     return (
-      !!paths?.length &&
+      paths.length > 0 &&
       [...paths, ...(grantRoot ? [grantRoot] : [])].every((path) =>
         isInsideWorkspace(this.directory, path)
       )
     )
   }
 
-  appendActivity({ method, params }: ProgressMessage): void {
-    const text = 'delta' in params ? params.delta : `\n${params.message}`
+  appendActivity({ method, params }: ProgressMessage): boolean {
+    this.executed = true
     const existing = this.findActivity(params.itemId)
+    if (existing && existing.detail.length >= conversationTextMax) return false
+    const text = 'delta' in params ? params.delta : `\n${params.message}`
     if (existing) {
       existing.detail = `${existing.detail}${text}`.slice(0, conversationTextMax)
       existing.updatedAt = new Date().toISOString()
@@ -208,6 +313,7 @@ export class ActiveTurn {
         status: 'inProgress',
         detail: text
       })
+    return true
   }
 
   addActivity({
@@ -222,6 +328,8 @@ export class ActiveTurn {
       createdAt: now,
       updatedAt: now
     }
+    if (providerItemId !== null && !this.activitiesByItem.has(providerItemId))
+      this.activitiesByItem.set(providerItemId, activity)
     this.record.activities.push(activity)
     return activity
   }
@@ -230,7 +338,7 @@ export class ActiveTurn {
     const now = new Date().toISOString()
     for (const activity of this.record.activities)
       if (activity.status === 'pending')
-        Object.assign(activity, { status: 'declined', updatedAt: now })
+        Object.assign(activity, { status: 'expired', updatedAt: now })
       else if (status !== 'completed' && activity.status === 'inProgress')
         Object.assign(activity, { status: 'failed', updatedAt: now })
   }
@@ -240,7 +348,7 @@ export class ActiveTurn {
   }
 
   private findActivity(providerItemId: string): ConversationActivity | undefined {
-    return this.record.activities.find((activity) => activity.providerItemId === providerItemId)
+    return this.activitiesByItem.get(providerItemId)
   }
 }
 
@@ -256,7 +364,14 @@ function limited(description: ActivityDescription): ActivityDescription {
 function newMessage(
   role: ConversationMessage['role'],
   content: string,
-  createdAt = new Date().toISOString()
+  createdAt = new Date().toISOString(),
+  context?: ContextChip[]
 ): ConversationMessage {
-  return { id: randomUUID(), role, content, createdAt }
+  return {
+    id: randomUUID(),
+    role,
+    content,
+    ...(context?.length ? { context: structuredClone(context) } : {}),
+    createdAt
+  }
 }
