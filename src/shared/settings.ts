@@ -32,6 +32,7 @@ export const preferenceSchema = z
     'sidebar.split': z.number().min(15).max(85).default(50),
     'terminal.fontFamily': z.string().trim().min(1).max(200).default('monospace'),
     'terminal.fontSize': z.number().int().min(8).max(32).default(15),
+    'terminal.askBeforeMultilinePaste': z.boolean().default(true),
     'terminal.cursorBlink': z.boolean().default(true),
     'terminal.scrollback': z.number().int().min(0).max(100000).default(1000),
     'workItem.richTextControls': z.boolean().default(true),
