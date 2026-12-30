@@ -13,10 +13,12 @@ import type { PersistedAppState, PersistenceService } from '../persistence/Persi
 import { SavedState } from '../persistence/SavedState.ts'
 import { ExpiringCache } from '../ExpiringCache.ts'
 import { assertUnchanged, EditConflict } from '../EditConflict.ts'
-import { UserFacingError } from '../UserFacingError.ts'
+import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { applyWorkItemCommand } from '../workItems/workItemCommands.ts'
 import { WorkItemWorkspaces, type WorkspaceHooks } from '../workItems/WorkItemWorkspaces.ts'
-import { initializeRepository, resolveRepository } from './projectRepository.ts'
+import { makeFirstCommit } from './firstCommit.ts'
+import { createRepository, repositoryState, resolveRepository } from './projectRepository.ts'
+import { RepositoryRecoveryError } from './RepositoryRecoveryError.ts'
 import { discoverProjectStandards, resolveStandardFile } from './projectStandards.ts'
 
 export interface ProjectHooks extends WorkspaceHooks {
@@ -116,7 +118,23 @@ export class ProjectService {
   ): Promise<ProjectReply> {
     switch (command.action) {
       case 'create':
-        return { ok: true, project: await this.create(command) }
+        try {
+          return { ok: true, project: await this.create(command) }
+        } catch (error) {
+          if (!(error instanceof RepositoryRecoveryError)) throw error
+          return { ok: false, error: userMessage(error, error.message), recovery: error.recovery }
+        }
+      case 'repositoryState': {
+        const { repositoryLocation } = await this.store.project(command.projectId)
+        return { ok: true, repository: await repositoryState(repositoryLocation) }
+      }
+      case 'makeFirstCommit': {
+        const directory = await this.executionDirectory(command.projectId)
+        return {
+          ok: true,
+          created: await makeFirstCommit(directory, command.message, command.files)
+        }
+      }
       case 'edit': {
         const { action: _action, projectId, base, ...changes } = command
         void _action
@@ -139,7 +157,11 @@ export class ProjectService {
 
   private async create(command: CreateProjectRequest): Promise<Project> {
     const repositoryLocation = command.newRepositoryName
-      ? await initializeRepository(command.repositoryLocation, command.newRepositoryName)
+      ? await createRepository(
+          command.repositoryLocation,
+          command.newRepositoryName,
+          command.recovery
+        )
       : await resolveRepository(command.repositoryLocation)
     const project: Project = {
       id: randomUUID(),
@@ -156,8 +178,9 @@ export class ProjectService {
       await this.store.update((state) => ({ ...state, projects: [...state.projects, project] }))
     } catch (cause) {
       if (!command.newRepositoryName) throw cause
-      throw new UserFacingError(
-        'The repository was created, but the Project could not be saved. Use its folder as an existing repository to retry.',
+      throw new RepositoryRecoveryError(
+        'The repository is ready, but the Project could not be saved.',
+        'use',
         { cause }
       )
     }

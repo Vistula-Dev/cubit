@@ -885,7 +885,12 @@ test('Accepted work classifies exact differences, new uncovered scope, evidence-
       workItemId: historyItem.id,
       name: historyItem.name,
       description: historyItem.description,
-      assistanceMode: false
+      assistanceMode: false,
+      base: {
+        name: historyItem.name,
+        description: historyItem.description,
+        assistanceMode: historyItem.assistanceMode
+      }
     })
     if (!manual.ok) throw Error(manual.error)
     const complete = await window.api.projects.request({

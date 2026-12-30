@@ -94,7 +94,7 @@ export function useProjects(): ProjectsState {
     createProject: async (request, onCreated) => {
       const reply = await submit(request)
       if (reply.ok) onCreated?.(reply.project.id)
-      return replyError(reply)
+      return reply.ok ? null : reply
     },
     editProject: (project, changes, base) =>
       submit({ action: 'edit', projectId: project.id, ...changes, base }),

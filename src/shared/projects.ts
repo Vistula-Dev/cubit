@@ -88,6 +88,27 @@ export const workItemSchema = z
   .strict()
 export type WorkItemData = z.infer<typeof workItemSchema>
 
+/** How to go on when the folder of a new repository already exists. */
+export const repositoryRecoverySchema = z.enum(['use', 'initialize'])
+export type RepositoryRecovery = z.infer<typeof repositoryRecoverySchema>
+
+/** Whether agents can start from a Project's repository: they need a commit on its branch. */
+export const repositoryStateSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('ready') }).strict(),
+  z.object({ status: z.literal('unreachable'), reason: z.string() }).strict(),
+  z
+    .object({
+      status: z.literal('noCommit'),
+      folder: z.string(),
+      branch: z.string(),
+      /** The files that are not ignored, or null when they could not be listed. */
+      files: z.array(z.string()).nullable()
+    })
+    .strict()
+])
+export type RepositoryState = z.infer<typeof repositoryStateSchema>
+export type RepositoryWithoutCommit = Extract<RepositoryState, { status: 'noCommit' }>
+
 const { commitInstructions, branchInstructions, checks } = projectSchema.shape
 const projectChangesSchema = projectSchema
   .omit({
@@ -138,7 +159,11 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
       taskSource: true,
       githubIssuesSource: true
     })
-    .extend({ action: z.literal('create'), newRepositoryName: repositoryNameSchema.optional() })
+    .extend({
+      action: z.literal('create'),
+      newRepositoryName: repositoryNameSchema.optional(),
+      recovery: repositoryRecoverySchema.optional()
+    })
     .strict(),
   projectChangesSchema
     .extend({
@@ -149,6 +174,16 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
     })
     .strict(),
   z.object({ action: z.literal('delete'), projectId: z.uuid() }).strict(),
+  z.object({ action: z.literal('repositoryState'), projectId: z.uuid() }).strict(),
+  z
+    .object({
+      action: z.literal('makeFirstCommit'),
+      projectId: z.uuid(),
+      message: z.string().trim().min(1).max(10_000),
+      /** The listed files to include. Without any the commit is empty. */
+      files: z.array(z.string())
+    })
+    .strict(),
   z
     .object({
       action: z.literal('createWorkItem'),
@@ -191,12 +226,18 @@ export type ProjectRequest = z.infer<typeof projectRequestSchema>
 
 const projectReplies = {
   success: {},
-  /** `conflict` names the edited fields that were saved with other values in the meantime. */
-  failure: { conflict: z.array(z.string()).optional() },
+  failure: {
+    recovery: repositoryRecoverySchema.optional(),
+    /** `conflict` names the edited fields that were saved with other values in the meantime. */
+    conflict: z.array(z.string()).optional()
+  },
   actions: {
     state: { projects: z.array(projectSchema), workItems: z.array(workItemSchema) },
     create: { project: projectSchema },
-    edit: { project: projectSchema }
+    edit: { project: projectSchema },
+    repositoryState: { repository: repositoryStateSchema },
+    /** `created` is false when the repository already had a commit. */
+    makeFirstCommit: { created: z.boolean() }
   }
 } satisfies ReplyContract
 export type ProjectReply<Action extends ProjectRequest['action'] = ProjectRequest['action']> =
