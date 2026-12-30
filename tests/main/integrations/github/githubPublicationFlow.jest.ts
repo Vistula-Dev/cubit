@@ -48,7 +48,8 @@ test('accepted Work Item publishes, creates a draft PR, recovers a timeout, and 
   )
   if (!preview.ok || !preview.preview) throw new Error('Missing preview')
   expect(summarize).toHaveBeenCalledWith(
-    expect.objectContaining({ implementation: 'Feature implemented', review: 'Reviewed' })
+    expect.objectContaining({ implementation: 'Feature implemented', review: 'Reviewed' }),
+    f.workItemId
   )
   expect(preview.preview.body).toContain('Implemented the requested feature.')
   expect(preview.preview.body).toContain('Reviewed compliance and fulfillment.')

@@ -1,7 +1,9 @@
 import { draftRequestSchema, type DraftReply } from '../../shared/drafts.ts'
+import { liveDraftRequestSchema, type LiveDraftReply } from '../../shared/liveDrafts.ts'
 import type { TrustedIpc } from '../TrustedIpc.ts'
 import { userMessage } from '../UserFacingError.ts'
 import type { DraftStore } from './DraftStore.ts'
+import type { LiveDrafts } from './LiveDrafts.ts'
 
 export function registerDrafts(ipc: TrustedIpc, store: DraftStore): void {
   store.subscribe((drafts) => ipc.broadcast('drafts:changed', { drafts }))
@@ -41,5 +43,12 @@ export function registerDrafts(ipc: TrustedIpc, store: DraftStore): void {
         )
       }
     }
+  })
+}
+
+export function registerLiveDrafts(ipc: TrustedIpc, drafts: LiveDrafts): void {
+  ipc.handle('live-drafts:request', async (input): Promise<LiveDraftReply> => {
+    const { data: request } = liveDraftRequestSchema.safeParse(input)
+    return request ? drafts.request(request) : { ok: false, error: 'Invalid draft request.' }
   })
 }

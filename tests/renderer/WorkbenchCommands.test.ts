@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { WorkbenchCommands } from '../../src/renderer/src/components/workbench/WorkbenchCommands.ts'
+import {
+  getCommandDefinition,
+  isStopShortcut,
+  stopShortcutLabel
+} from '../../src/renderer/src/components/workbench/workbenchCommandDefinitions.ts'
 
 test('unavailable commands never execute and replacements use the latest state', () => {
   const commands = new WorkbenchCommands()
@@ -50,4 +55,33 @@ test('unrelated command updates and replacement handlers do not redraw a command
   assert.equal(called, 2)
   commands.register(owner, [{ id: 'go.search', enabled: false, run: () => {} }])
   assert.equal(changed, 1)
+})
+
+test('run.stop defines VS Code platform shortcuts and matches exact modifiers only', () => {
+  const definition = getCommandDefinition('run.stop')
+  assert.equal(definition.shortcut, 'Alt+Backspace')
+  assert.equal(definition.macShortcut, 'Ctrl+Esc')
+  assert.equal(stopShortcutLabel(false), 'Alt+Backspace')
+  assert.equal(stopShortcutLabel(true), 'Ctrl+Esc')
+
+  const base = {
+    key: 'Backspace',
+    altKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: false,
+    repeat: false,
+    isComposing: false
+  }
+  assert.equal(isStopShortcut({ ...base, altKey: true }, false), true)
+  assert.equal(isStopShortcut({ ...base, altKey: true, ctrlKey: true }, false), false)
+  assert.equal(isStopShortcut({ ...base, altKey: true, shiftKey: true }, false), false)
+  assert.equal(isStopShortcut({ ...base, altKey: true, repeat: true }, false), false)
+  assert.equal(isStopShortcut({ ...base, altKey: true, isComposing: true }, false), false)
+  assert.equal(isStopShortcut({ ...base, key: 'Escape', ctrlKey: true }, false), false)
+
+  assert.equal(isStopShortcut({ ...base, key: 'Escape', ctrlKey: true }, true), true)
+  assert.equal(isStopShortcut({ ...base, key: 'Escape', metaKey: true }, true), false)
+  assert.equal(isStopShortcut({ ...base, altKey: true }, true), false)
+  assert.equal(isStopShortcut({ ...base, key: 'Escape', ctrlKey: true, repeat: true }, true), false)
 })

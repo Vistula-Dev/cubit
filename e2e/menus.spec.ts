@@ -3,8 +3,13 @@ import { once } from 'node:events'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { app, page, test, userData } from './support/app'
-import { createAndOpenProject, openProjectCreation, topMenuAction } from './support/steps'
+import { app, launchApp, page, test, userData } from './support/app'
+import {
+  createAndOpenProject,
+  createWorkItem,
+  openProjectCreation,
+  topMenuAction
+} from './support/steps'
 
 async function compactMenuAction(menu: string, action: string): Promise<void> {
   await page.getByRole('button', { name: 'Application menu', exact: true }).click()
@@ -245,6 +250,9 @@ test('top menus expose existing actions, keyboard navigation and hidden-sidebar 
   await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
   await menu('Go').click()
+  await expect(item('Inbox')).toContainText(
+    process.platform === 'darwin' ? '⌘+Shift+Y' : 'Ctrl+Shift+Y'
+  )
   await item('Search…').click()
   await expect(
     page.getByRole('textbox', { name: 'Search projects, work items, and conversations' })
@@ -272,6 +280,8 @@ test('top menus expose existing actions, keyboard navigation and hidden-sidebar 
 })
 
 test('top menus remain accessible in narrow windows', async () => {
+  await createAndOpenProject()
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(600, 670))
   await page.getByRole('button', { name: 'Application menu', exact: true }).click()
   await page.getByRole('menuitem', { name: 'Go', exact: true }).hover()
@@ -279,13 +289,14 @@ test('top menus remain accessible in narrow windows', async () => {
   await expect(page.getByRole('heading', { name: 'Ideas', exact: true })).toBeAttached()
   await compactMenuAction('View', 'Left Sidebar')
   await compactMenuAction('View', 'Right Sidebar')
-  const title = page.getByRole('textbox', { name: 'Idea title', exact: true })
-  await title.fill('Narrow title')
+  await page.getByRole('tab', { name: 'Edit E2E project', exact: true }).click()
+  const name = page.getByRole('textbox', { name: 'Name', exact: true })
+  await name.fill('Narrow title')
   await compactMenuAction('Edit', 'Select All')
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
-  await expect(title).toBeFocused()
+  await expect(name).toBeFocused()
   await page.keyboard.type('Replacement')
-  await expect(title).toHaveValue('Replacement')
+  await expect(name).toHaveValue('Replacement')
   await page.getByRole('button', { name: 'Application menu', exact: true }).click()
   await page.getByRole('menuitem', { name: 'File', exact: true }).hover()
   await page.getByRole('menuitem', { name: 'New Project…', exact: true }).click()
@@ -294,13 +305,13 @@ test('top menus remain accessible in narrow windows', async () => {
 
 test('top menus preserve focused text selection and rich editor history', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 800))
-  await topMenuAction('File', 'New Idea…')
-  const title = page.getByRole('textbox', { name: 'Idea title', exact: true })
-  await title.fill('Original title')
+  await createAndOpenProject()
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  const name = page.getByRole('textbox', { name: 'Name', exact: true })
+  await name.fill('Original title')
   await topMenuAction('Edit', 'Select All')
   await page.keyboard.type('Replacement title')
-  await expect(title).toHaveValue('Replacement title')
-  await createAndOpenProject()
+  await expect(name).toHaveValue('Replacement title')
   await topMenuAction('File', 'New Work Item…')
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Menu work item')
@@ -327,13 +338,20 @@ test('top menus run controls follow the focused pane and terminal actions use ex
   await createAndOpenProject()
   await topMenuAction('Terminal', 'New Terminal')
   const panel = page.getByRole('region', { name: 'Terminal panel' })
-  await expect(panel.locator('.xterm:visible')).toHaveCount(1)
+  const terminals = panel.locator('.xterm:visible')
+  await expect(terminals).toHaveCount(1)
   await topMenuAction('Terminal', 'Clear Terminal')
   await expect(panel.locator('.xterm:visible .xterm-helper-textarea')).toBeFocused()
   await topMenuAction('Terminal', 'Split Terminal')
-  await expect(panel.locator('.xterm:visible')).toHaveCount(2)
+  await expect(terminals).toHaveCount(2)
   await topMenuAction('Terminal', 'Close Active Terminal')
-  await expect(panel.locator('.xterm:visible')).toHaveCount(1)
+  const confirmation = page.getByRole('dialog', { name: 'Terminate session?' })
+  await expect
+    .poll(async () => (await confirmation.isVisible()) || (await terminals.count()) === 1)
+    .toBe(true)
+  if (await confirmation.isVisible())
+    await confirmation.getByRole('button', { name: 'Terminate session', exact: true }).click()
+  await expect(terminals).toHaveCount(1)
   await topMenuAction('Terminal', 'Select Shell…')
   await expect(page.getByRole('menu')).toContainText(/PowerShell|Command Prompt|bash|zsh/)
   await page.keyboard.press('Escape')
@@ -355,6 +373,7 @@ test('top menus run controls follow the focused pane and terminal actions use ex
 })
 
 test('workbench panels toggle with VS Code shortcuts and resize by dragging', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1100, 750))
   await createAndOpenProject()
   await expect(page.getByRole('banner', { name: 'Window title bar' })).toBeVisible()
   const left = page.getByRole('complementary', { name: 'Main navigation' })
@@ -430,6 +449,13 @@ test('workbench panels toggle with VS Code shortcuts and resize by dragging', as
     await page.getByRole('button', { name: restore }).click()
     await expect(handle).toHaveAttribute('aria-valuenow', previousSize!)
   }
+  const leftHandle = page.getByRole('separator', { name: 'Resize left side bar' })
+  const rightHandle = page.getByRole('separator', { name: 'Resize right side bar' })
+  const leftWidth = await leftHandle.getAttribute('aria-valuenow')
+  await rightHandle.dblclick()
+  await expect(rightHandle).toHaveAttribute('aria-valuenow', '288')
+  await expect(leftHandle).toHaveAttribute('aria-valuenow', leftWidth!)
+  await expect(bottomHandle).toHaveAttribute('aria-valuenow', restoredHeight!)
 })
 
 test('left sidebar keeps its controls visible at its minimum width', async () => {
@@ -545,4 +571,193 @@ test('search fuzzy toggle resets to the saved preference on every opening', asyn
     await expect(result).toHaveCount(preferred ? 1 : 0)
     await page.keyboard.press('Escape')
   }
+})
+
+test('File New Idea opens capture above the current view while Go Ideas returns to the library scroll position', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 720))
+  await createAndOpenProject()
+  await page.evaluate(async () => {
+    for (let index = 1; index <= 25; index++) {
+      const reply = await window.api.ideas.request({
+        action: 'create',
+        title: `Library idea ${index}`,
+        objective: `Objective for library idea ${index}`
+      })
+      if (!reply.ok) throw new Error(reply.error)
+    }
+  })
+
+  // File -> New Idea opens capture above the Project tab without leaving it.
+  await topMenuAction('File', 'New Idea…')
+  const dialog = page.getByRole('dialog', { name: 'New Idea', exact: true })
+  await expect(dialog).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'E2E project', exact: true })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Ideas', exact: true })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+
+  // Go -> Ideas opens the library, and returning to it preserves scroll position.
+  await topMenuAction('Go', 'Ideas')
+  const ideasPanel = page.getByRole('tabpanel', { name: 'Ideas', exact: true })
+  await expect(ideasPanel.getByRole('heading', { name: 'Ideas', exact: true })).toBeVisible()
+  await expect(ideasPanel.getByRole('button', { name: 'New Idea', exact: true })).toBeVisible()
+  await ideasPanel.click({ position: { x: 10, y: 10 } })
+  const scrolled = await ideasPanel.evaluate((element) => {
+    element.scrollTop = 320
+    element.dispatchEvent(new Event('scroll'))
+    return element.scrollTop
+  })
+  expect(scrolled).toBeGreaterThan(200)
+
+  await page.getByRole('tab', { name: 'E2E project', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'E2E project', exact: true })).toBeVisible()
+  await topMenuAction('Go', 'Ideas')
+  await expect.poll(() => ideasPanel.evaluate((element) => element.scrollTop)).toBeGreaterThan(200)
+})
+
+async function openWindowMenu(target: Page): Promise<void> {
+  const desktopButton = target.getByRole('button', { name: 'Window', exact: true })
+  if (await desktopButton.isVisible()) {
+    await desktopButton.click()
+    return
+  }
+  await target.getByRole('button', { name: 'Application menu', exact: true }).click()
+  await target.getByRole('menuitem', { name: 'Window', exact: true }).hover()
+}
+
+test('Window menu lists all windows, focuses and restores them, tracks renames and closes, and rescues off-edge windows on restart', async () => {
+  test.setTimeout(60_000)
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 800))
+  await createWorkItem('Review')
+  await page.getByRole('tab', { name: 'Review', exact: true }).dblclick()
+  await topMenuAction('File', 'New Work Item…')
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Logs')
+  await dialog.getByRole('button', { name: 'Create Work Item', exact: true }).click()
+  await page.getByRole('tab', { name: 'E2E project', exact: true }).click()
+  await page.getByRole('main').getByText('Logs', { exact: true }).click()
+  await expect(page.getByRole('tab', { name: 'Logs', exact: true })).toBeVisible()
+
+  const reviewOpened = app!.waitForEvent('window')
+  await page.getByRole('tab', { name: 'Review', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Move into New Window', exact: true }).click()
+  const reviewPage = await reviewOpened
+  await reviewPage.waitForLoadState('domcontentloaded')
+
+  const logsOpened = app!.waitForEvent('window')
+  await page.getByRole('tab', { name: 'Logs', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Move into New Window', exact: true }).click()
+  const logsPage = await logsOpened
+  await logsPage.waitForLoadState('domcontentloaded')
+
+  // System window titles match the Window menu names.
+  await expect
+    .poll(() =>
+      app!.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows().map((window) => window.getTitle())
+      )
+    )
+    .toEqual(expect.arrayContaining(['Main Window', 'Review', 'Logs']))
+
+  // Main Window menu lists all three windows and marks Main Window as current.
+  await openWindowMenu(page)
+  await expect(page.getByRole('menuitem', { name: 'Main Window', exact: true })).toHaveAttribute(
+    'aria-current',
+    'true'
+  )
+  await expect(page.getByRole('menuitem', { name: 'Review', exact: true })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Logs', exact: true })).toBeVisible()
+  await page.getByRole('menuitem', { name: 'Logs', exact: true }).click()
+
+  // Choosing Logs brings it to the front.
+  await expect
+    .poll(() =>
+      app!.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.getTitle() ?? null)
+    )
+    .toBe('Logs')
+
+  // Floating window menu marks Logs as current and can focus Main Window.
+  await openWindowMenu(logsPage)
+  await expect(logsPage.getByRole('menuitem', { name: 'Logs', exact: true })).toHaveAttribute(
+    'aria-current',
+    'true'
+  )
+  await expect(logsPage.getByRole('menuitem', { name: 'Main Window', exact: true })).toBeVisible()
+  await expect(logsPage.getByRole('menuitem', { name: 'Review', exact: true })).toBeVisible()
+  await logsPage.getByRole('menuitem', { name: 'Main Window', exact: true }).click()
+  await expect
+    .poll(() =>
+      app!.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.getTitle() ?? null)
+    )
+    .toBe('Main Window')
+
+  // Renaming Review updates its name in all windows and its system window title.
+  const reviewName = reviewPage.getByRole('textbox', { name: 'Name', exact: true })
+  await reviewName.fill('Review renamed')
+  await reviewName.blur()
+  await expect
+    .poll(() =>
+      app!.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows().map((window) => window.getTitle())
+      )
+    )
+    .toContain('Review renamed')
+  await openWindowMenu(page)
+  await expect(page.getByRole('menuitem', { name: 'Review renamed', exact: true })).toBeVisible()
+  // Escape from inside the menu: focus may not have moved off the Window button yet.
+  await page.getByRole('menuitem', { name: 'Review renamed', exact: true }).press('Escape')
+  await expect(page.getByRole('menu')).toHaveCount(0)
+
+  // Closing Logs removes it from the Window menu in remaining windows.
+  await app!.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()
+      .find((window) => window.getTitle() === 'Logs')!
+      .close()
+  )
+  await expect.poll(() => app!.windows().length).toBe(2)
+  await openWindowMenu(page)
+  await expect(page.getByRole('menuitem', { name: 'Logs', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('menuitem', { name: 'Review renamed', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  // Save Review 20 px inside the right edge of the rightmost screen, quit and restart:
+  // Review returns with reachable controls while Logs stays closed.
+  const workArea = await app!.evaluate(({ screen }) =>
+    screen
+      .getAllDisplays()
+      .map((display) => display.workArea)
+      .reduce((rightmost, candidate) =>
+        candidate.x + candidate.width > rightmost.x + rightmost.width ? candidate : rightmost
+      )
+  )
+  await app!.evaluate(
+    ({ BrowserWindow }, rect) => {
+      const review = BrowserWindow.getAllWindows().find(
+        (window) => window.getTitle() === 'Review renamed'
+      )!
+      review.setBounds(rect)
+    },
+    { x: workArea.x + workArea.width - 20, y: workArea.y + 100, width: 900, height: 670 }
+  )
+  await app!.close()
+  await launchApp()
+
+  await expect.poll(() => app!.windows().length).toBe(2)
+  await expect
+    .poll(() =>
+      app!.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows().map((window) => window.getTitle())
+      )
+    )
+    .toEqual(expect.arrayContaining(['Main Window', 'Review renamed']))
+  const restoredBounds = await app!.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()
+      .find((window) => window.getTitle() === 'Review renamed')!
+      .getBounds()
+  )
+  expect(restoredBounds.x + restoredBounds.width).toBeLessThanOrEqual(
+    workArea.x + workArea.width + 8
+  )
+  expect(restoredBounds.x).toBeGreaterThanOrEqual(workArea.x)
+  expect(restoredBounds.y).toBeGreaterThanOrEqual(workArea.y)
 })

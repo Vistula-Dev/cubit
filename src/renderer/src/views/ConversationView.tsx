@@ -1,9 +1,10 @@
 import { Stack, Text } from '@mantine/core'
-import { lazy, Suspense, useCallback, useEffect, useMemo } from 'react'
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo } from 'react'
 import {
   isConversationTurnActive,
   type Conversation,
   type ConversationAttachment,
+  type ConversationEarlierAttempt,
   type ConversationTurn
 } from '../../../shared/conversations'
 import { availableModelTargets } from '../../../shared/modelTargets'
@@ -19,6 +20,7 @@ import {
 } from '../components/conversations/ConversationHeader'
 import { ConversationScrollArea } from '../components/conversations/ConversationScrollArea'
 import { SavedAttachmentPreview } from '../components/conversations/ConversationSidePanels'
+import { EarlierAttempt } from '../components/conversations/EarlierAttempt'
 import { ConversationStageActions } from '../components/conversations/stages/ConversationStageActions'
 import { PlanningEstimate } from '../components/conversations/stages/PlanningEstimate'
 import { ReviewChecks } from '../components/conversations/stages/ReviewChecks'
@@ -43,27 +45,80 @@ interface ConversationViewProps {
   conversationId: string | null
   onConversationChange: (selection: ConversationSelection) => void
   onOpenWorkItem: (workItemId: string) => void
+  onOpenIdea?: (ideaId: string) => void
   disabled?: boolean
   onSaveFinding?: (turn: ConversationTurn) => void
   resultActions?: React.ReactNode
   advisory?: boolean
   project?: Project
+  focusComposer?: boolean
+  onComposerFocused?: () => void
 }
 
-function ConversationTurns({
-  conversation,
-  turns,
-  sentAt,
-  workItem,
-  onSaveFinding,
-  onPermission
-}: Pick<ConversationViewProps, 'onSaveFinding'> &
-  Pick<ConversationController, 'conversation' | 'turns' | 'sentAt'> & {
-    workItem: WorkItem | null
-    onPermission: ConversationController['respondToPermission']
-  }): React.JSX.Element {
+function groupEarlierAttempts(
+  turns: readonly ConversationTurn[],
+  earlierAttempts: readonly ConversationEarlierAttempt[]
+): {
+  byAnchor: Map<string | null, ConversationEarlierAttempt[]>
+  unanchored: ConversationEarlierAttempt[]
+} {
+  const knownTurns = new Set<string>(turns.map(({ id }) => id))
+  for (const attempt of earlierAttempts) for (const turn of attempt.turns) knownTurns.add(turn.id)
+  const byAnchor = new Map<string | null, ConversationEarlierAttempt[]>()
+  const unanchored: ConversationEarlierAttempt[] = []
+  for (const attempt of earlierAttempts) {
+    if (attempt.afterTurnId !== null && !knownTurns.has(attempt.afterTurnId)) {
+      unanchored.push(attempt)
+      continue
+    }
+    const list = byAnchor.get(attempt.afterTurnId) ?? []
+    list.push(attempt)
+    byAnchor.set(attempt.afterTurnId, list)
+  }
+  return { byAnchor, unanchored }
+}
+
+function EarlierAttemptList({
+  attempts,
+  byAnchor,
+  conversationId,
+  purpose,
+  hasWorkItem,
+  onOpenDiff,
+  onOpenAttachment
+}: {
+  attempts: readonly ConversationEarlierAttempt[]
+  byAnchor: ReadonlyMap<string | null, readonly ConversationEarlierAttempt[]>
+  conversationId: string
+  purpose?: Conversation['purpose']
+  hasWorkItem: boolean
+  onOpenDiff: (diff: string, file?: string) => void
+  onOpenAttachment?: (turnId: string, index: number, name: string) => void
+}): React.JSX.Element | null {
+  if (!attempts.length) return null
+  return (
+    <>
+      {attempts.map((attempt) => (
+        <EarlierAttempt
+          key={attempt.id}
+          attempt={attempt}
+          nestedByAnchor={byAnchor}
+          conversationId={conversationId}
+          purpose={purpose}
+          hasWorkItem={hasWorkItem}
+          onOpenDiff={onOpenDiff}
+          onOpenAttachment={onOpenAttachment}
+        />
+      ))}
+    </>
+  )
+}
+
+function useConversationPanelOpeners(conversationId: string | undefined): {
+  openAttachment: (turnId: string, index: number, name: string) => void
+  openDiff: (diff: string, file?: string) => void
+} {
   const { show } = useSupportingPanel()
-  const conversationId = conversation?.id
   const openAttachment = useCallback(
     (turnId: string, index: number, name: string): void => {
       if (!conversationId) return
@@ -89,30 +144,65 @@ function ConversationTurns({
       }),
     [show]
   )
+  return { openAttachment, openDiff }
+}
+
+function ConversationTurns({
+  conversation,
+  turns,
+  sentAt,
+  workItem,
+  onSaveFinding,
+  onPermission
+}: Pick<ConversationViewProps, 'onSaveFinding'> &
+  Pick<ConversationController, 'conversation' | 'turns' | 'sentAt'> & {
+    workItem: WorkItem | null
+    onPermission: ConversationController['respondToPermission']
+  }): React.JSX.Element {
+  const conversationId = conversation?.id
+  const { openAttachment, openDiff } = useConversationPanelOpeners(conversationId)
+  const { byAnchor, unanchored } = useMemo(
+    () => groupEarlierAttempts(turns, conversation?.earlierAttempts ?? []),
+    [turns, conversation?.earlierAttempts]
+  )
+  const purpose = workItem ? conversation?.purpose : undefined
+  const hasWorkItem = Boolean(workItem && conversation)
+  const sharedAttemptProps = {
+    byAnchor,
+    conversationId: conversationId ?? '',
+    purpose,
+    hasWorkItem,
+    onOpenDiff: openDiff,
+    onOpenAttachment: conversationId ? openAttachment : undefined
+  }
   return (
     <Stack aria-live="polite">
+      <EarlierAttemptList attempts={byAnchor.get(null) ?? []} {...sharedAttemptProps} />
       {turns.map((turn, index) => (
-        <div
-          key={turn.id}
-          data-turn-id={turn.id}
-          className={isConversationTurnActive(turn) ? undefined : 'completed-turn'}
-        >
-          <TurnView
-            purpose={workItem ? conversation?.purpose : undefined}
-            hasWorkItem={Boolean(workItem && conversation)}
-            conversationId={conversationId ?? ''}
-            streamRevision={
-              isConversationTurnActive(turn) ? (conversation?.streamRevision ?? 0) : 0
-            }
-            onPermission={onPermission}
-            onOpenDiff={openDiff}
-            onOpenAttachment={conversation?.turns.includes(turn) ? openAttachment : undefined}
-            sentAt={index === turns.length - 1 ? sentAt : undefined}
-            turn={turn}
-            onSaveFinding={onSaveFinding}
-          />
-        </div>
+        <Fragment key={turn.id}>
+          <div
+            data-turn-id={turn.id}
+            className={isConversationTurnActive(turn) ? undefined : 'completed-turn'}
+          >
+            <TurnView
+              purpose={purpose}
+              hasWorkItem={hasWorkItem}
+              conversationId={conversationId ?? ''}
+              streamRevision={
+                isConversationTurnActive(turn) ? (conversation?.streamRevision ?? 0) : 0
+              }
+              onPermission={onPermission}
+              onOpenDiff={openDiff}
+              onOpenAttachment={conversation?.turns.includes(turn) ? openAttachment : undefined}
+              sentAt={index === turns.length - 1 ? sentAt : undefined}
+              turn={turn}
+              onSaveFinding={onSaveFinding}
+            />
+          </div>
+          <EarlierAttemptList attempts={byAnchor.get(turn.id) ?? []} {...sharedAttemptProps} />
+        </Fragment>
       ))}
+      <EarlierAttemptList attempts={unanchored} {...sharedAttemptProps} />
     </Stack>
   )
 }
@@ -152,8 +242,19 @@ function ConversationComposerSection({
   targets,
   providerError,
   resultActions,
+  onOpenIdea,
+  focusComposer,
+  onComposerFocused,
   onPreviewAttachment
-}: Pick<ConversationViewProps, 'project' | 'resultActions' | 'conversationId'> & {
+}: Pick<
+  ConversationViewProps,
+  | 'project'
+  | 'resultActions'
+  | 'conversationId'
+  | 'onOpenIdea'
+  | 'focusComposer'
+  | 'onComposerFocused'
+> & {
   advisory: boolean
   stage: ConversationStage
   busy: boolean
@@ -178,7 +279,7 @@ function ConversationComposerSection({
   return (
     <section
       aria-label="Message composer"
-      className={`mt-4 flex min-h-0 flex-col [&_[role=textbox]]:max-h-40 [&_[role=textbox]]:overflow-y-auto ${workItem ? 'max-h-[50%] shrink-0 overflow-y-auto' : ''}`}
+      className={`mt-4 flex min-h-0 flex-col [&_[role=textbox]]:max-h-40 [&_[role=textbox]]:overflow-y-auto ${workItem ? 'overflow-y-auto' : ''}`}
     >
       {conversation && (
         <ConversationStageActions
@@ -188,9 +289,10 @@ function ConversationComposerSection({
           busy={busy}
           modelBlocked={modelBlocked}
           planningBlocked={planningBlocked}
-          send={send}
           onError={controller.reportError}
-          onRestartMethod={() => void controller.restartMethod()}
+          onRetryPlanning={controller.retryPlanning}
+          onRestartMethod={controller.restartMethod}
+          onOpenIdea={onOpenIdea}
         />
       )}
       {!active && resultActions}
@@ -198,6 +300,8 @@ function ConversationComposerSection({
         stage={stage}
         active={busy}
         advisory={advisory}
+        autoFocus={focusComposer}
+        onAutoFocused={onComposerFocused}
         blocked={modelBlocked || planningBlocked}
         access={access}
         disabled={disabled || !!conversation?.sourceIdeaId || (!project && !advisory)}
@@ -211,6 +315,9 @@ function ConversationComposerSection({
         onError={controller.reportError}
         onSend={send}
         onStop={controller.stop}
+        queuedMessages={conversation?.queuedMessages ?? []}
+        onRemoveQueued={controller.removeQueuedMessage}
+        onResumeQueue={controller.resumeQueue}
         onPreviewAttachment={onPreviewAttachment}
       />
     </section>
@@ -221,11 +328,14 @@ export default function ConversationView({
   conversationId,
   onConversationChange,
   onOpenWorkItem,
+  onOpenIdea,
   project,
   advisory = false,
   onSaveFinding,
   resultActions,
-  disabled = false
+  disabled = false,
+  focusComposer = false,
+  onComposerFocused
 }: ConversationViewProps): React.JSX.Element {
   const controller = useConversation(project?.id, conversationId, onConversationChange)
   const { active, conversation, turns, target } = controller
@@ -293,6 +403,9 @@ export default function ConversationView({
         targets={targets}
         providerError={providerError}
         resultActions={resultActions}
+        onOpenIdea={onOpenIdea}
+        focusComposer={focusComposer}
+        onComposerFocused={onComposerFocused}
         onPreviewAttachment={(attachment) =>
           show({
             title: attachment.name,

@@ -261,3 +261,19 @@ test('a read-only run uses the runtime that the provider already started', async
   assert.equal(await manager.connectReadOnly(opus, tmpdir(), signal), process)
   assert.equal(inspections(), 1)
 })
+
+test('an update is listed as active work until it ends, also when it fails', async (t) => {
+  const { manager, status } = await claudeFixture(t)
+  await manager.check('claude')
+  await manager.findUpdate('claude')
+  await rm(status().executable!)
+  manager.connect({ conversationActive: () => false, codexExited: () => {} })
+  const lists: string[][] = []
+  manager.onChanged = () => {
+    lists.push(manager.activeWork().map(({ activity, providerId }) => `${activity} ${providerId}`))
+  }
+  await manager.update('claude')
+  assert.ok(status().lastFailure)
+  assert.ok(lists.some(([work]) => work === 'updating claude'))
+  assert.deepEqual(lists.at(-1), [])
+})

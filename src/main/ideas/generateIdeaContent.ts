@@ -133,7 +133,10 @@ async function runIdeaPromptOnce<T extends z.ZodType>(
   const generator = kept ?? new RuntimeConversation(null, () => {}, undefined, input.target)
   input.active?.assertActive()
   if (input.active) input.active.generator = generator
-  const timer = setTimeout(() => void generator.stop('Timed out after 90 seconds.'), 90_000)
+  const timer = setTimeout(
+    () => void generator.stop('timeLimit', 'Timed out after 90 seconds.'),
+    90_000
+  )
   timer.unref()
   try {
     await generator.send({
@@ -154,7 +157,7 @@ async function runIdeaPromptOnce<T extends z.ZodType>(
       // A cancellation requested before the turn became active could not stop it.
       input.active?.assertActive()
     } catch (error) {
-      await generator.stop('Idea generation was cancelled.')
+      await generator.stop('user', 'Idea generation was cancelled.')
       throw error
     }
     await generator.whenFinished()

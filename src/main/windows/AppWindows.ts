@@ -3,7 +3,10 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { is } from '@electron-toolkit/utils'
 import icon from '../../../resources/favicon.png?asset'
-import type { WorkbenchWindowRequest } from '../../shared/workbenchWindows.ts'
+import {
+  formatWorkbenchWindowName,
+  type WorkbenchWindowRequest
+} from '../../shared/workbenchWindows.ts'
 import { registerWorkspaceBrowser } from './registerWorkspaceBrowser.ts'
 import { registerSpellchecking } from './registerSpellchecking.ts'
 
@@ -17,7 +20,7 @@ interface TitleBarColors {
 interface AppWindowHooks {
   /** Runs before the main window closes; floating windows have their own close protocol. */
   onMainClose: (event: Event, window: BrowserWindow) => void
-  onRendererGone: (details: RenderProcessGoneDetails, floating: boolean) => void
+  onRendererGone: (details: RenderProcessGoneDetails, floating: boolean, windowId: number) => void
   onMainWindowReadyToShow?: () => void
 }
 
@@ -36,13 +39,15 @@ export class AppWindows {
 
   trusted = (window: BrowserWindow, url: string): boolean => url === this.urls.get(window.id)
 
-  create = (workspace?: WorkbenchWindowRequest): BrowserWindow => {
+  /** A hidden window stays so until its creator shows it. */
+  create = (workspace?: WorkbenchWindowRequest, hidden = false): BrowserWindow => {
     const window = new BrowserWindow({
       width: 900,
       height: 670,
       minWidth: 400,
       minHeight: 300,
       ...workspace?.bounds,
+      title: formatWorkbenchWindowName(!workspace, []),
       show: false,
       autoHideMenuBar: true,
       titleBarStyle: 'hidden',
@@ -58,14 +63,15 @@ export class AppWindows {
     })
     const url = workspace ? `${this.rendererUrl}#workspace=${workspace.id}` : this.rendererUrl
     this.urls.set(window.id, url)
+    window.on('page-title-updated', (event) => event.preventDefault())
     window.on('closed', () => this.urls.delete(window.id))
     window.on('ready-to-show', () => {
       if (!workspace) this.hooks.onMainWindowReadyToShow?.()
-      window.show()
+      if (!hidden) window.show()
     })
     if (!workspace) window.on('close', (event) => this.hooks.onMainClose(event, window))
     window.webContents.on('render-process-gone', (_event, details) =>
-      this.hooks.onRendererGone(details, Boolean(workspace))
+      this.hooks.onRendererGone(details, Boolean(workspace), window.id)
     )
 
     registerSpellchecking(window.webContents)
@@ -79,9 +85,12 @@ export class AppWindows {
   }
 
   /** On macOS, clicking the dock icon reopens the main window. */
-  reopenOnActivate(): void {
+  reopenOnActivate(onMainWindowCreated?: (window: BrowserWindow) => void): void {
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) this.create()
+      if (BrowserWindow.getAllWindows().length === 0) {
+        const window = this.create()
+        onMainWindowCreated?.(window)
+      }
     })
   }
 

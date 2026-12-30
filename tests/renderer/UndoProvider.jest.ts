@@ -32,8 +32,11 @@ jest.mock('react/jsx-runtime', () => ({
   jsx: (type: unknown, props: unknown) => ({ type, props }),
   jsxs: (type: unknown, props: unknown) => ({ type, props })
 }))
-jest.mock('@mantine/core', () => ({ Button: 'button', Text: 'text' }))
-jest.mock('../../src/renderer/src/components/GlobalNoticeStack', () => ({ GlobalNotice: 'notice' }))
+jest.mock('@mantine/core', () => ({ Text: 'text' }))
+jest.mock('../../src/renderer/src/components/GlobalNoticeStack', () => ({
+  GlobalNotice: 'notice',
+  NoticeAction: 'button'
+}))
 jest.mock('../../src/renderer/src/components/workbench/useEditingRequest', () => ({}))
 jest.mock('../../src/renderer/src/utils/platform', () => mockPlatform)
 

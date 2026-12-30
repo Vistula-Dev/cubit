@@ -3,8 +3,10 @@ import { release } from 'node:os'
 import { join } from 'node:path'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import { appUpdateRequestSchema, type AppUpdateReply } from '../shared/appUpdates.ts'
+import { activeWorkRequestSchema, type ActiveWorkReply } from '../shared/activeWork.ts'
 import { attentionRequestSchema, type AttentionReply } from '../shared/attention.ts'
 import { editingRequestSchema } from '../shared/editing.ts'
+import { ActiveWorkRegistry } from './activeWork/ActiveWorkRegistry.ts'
 import { AgentRunSlot } from './AgentRunSlot.ts'
 import { AppLifecycle } from './AppLifecycle.ts'
 import { AttentionRegistry } from './attention/AttentionRegistry.ts'
@@ -14,11 +16,15 @@ import { registerConversations } from './conversations/registerConversations.ts'
 import { DiagnosticService } from './diagnostics/DiagnosticService.ts'
 import { registerDiagnostics } from './diagnostics/registerDiagnostics.ts'
 import { DraftStore } from './drafts/DraftStore.ts'
-import { registerDrafts } from './drafts/registerDrafts.ts'
+import { LiveDrafts } from './drafts/LiveDrafts.ts'
+import { registerDrafts, registerLiveDrafts } from './drafts/registerDrafts.ts'
 import { registerIdeas } from './ideas/registerIdeas.ts'
 import { registerIntegrations } from './integrations/registerIntegrations.ts'
+import { OperationReceipts } from './operations/OperationReceipts.ts'
+import { registerOperations } from './operations/registerOperations.ts'
 import { broadcastSavedState } from './persistence/broadcastSavedState.ts'
 import { PersistenceService } from './persistence/PersistenceService.ts'
+import { persistenceFailure } from './persistence/SavedState.ts'
 import { resetPersistentState } from './persistence/resetPersistentState.ts'
 import { PerformanceTracker } from './performance/PerformanceTracker.ts'
 import { registerPerformance } from './performance/registerPerformance.ts'
@@ -26,13 +32,13 @@ import { ProjectService, type ProjectHooks } from './projects/ProjectService.ts'
 import { connectProviders, registerProviders } from './providers/registerProviders.ts'
 import { setGitObserver } from './repository/git.ts'
 import { executeContextMenu } from './windows/registerSpellchecking.ts'
-import { WorkspaceToolsService } from './repository/WorkspaceToolsService.ts'
+import type { WorkspaceToolsService } from './repository/WorkspaceToolsService.ts'
 import { registerSettings } from './settings/registerSettings.ts'
 import { SettingsStore } from './settings/SettingsStore.ts'
 import { TerminalService, type TerminalTarget } from './terminal/TerminalService.ts'
 import { TrustedIpc } from './TrustedIpc.ts'
 import { AppUpdater } from './updates/AppUpdater.ts'
-import { reportUnexpectedErrors, userMessage } from './UserFacingError.ts'
+import { reportUnexpectedError, reportUnexpectedErrors, userMessage } from './UserFacingError.ts'
 import { WorkbenchWindows } from './windows/WorkbenchWindows.ts'
 
 app.setName('Cubit')
@@ -103,6 +109,31 @@ async function startDiagnostics(
   return service
 }
 
+/** Live drafts name their saved record and are deleted with it. */
+function createLiveDrafts(
+  drafts: DraftStore,
+  persistence: PersistenceService,
+  ipc: TrustedIpc
+): LiveDrafts {
+  const liveDrafts = new LiveDrafts(
+    drafts,
+    async ({ id }) => {
+      const item = await persistence.loadItem(id)
+      if (!item.ok) throw persistenceFailure(item.error)
+      return item.value?.name ?? null
+    },
+    (draft) => ipc.broadcast('live-drafts:changed', draft)
+  )
+  persistence.onSaved(({ workItems }, previous) => {
+    if (workItems === previous.workItems) return
+    const kept = new Set(workItems.map(({ id }) => id))
+    for (const { id } of previous.workItems)
+      if (!kept.has(id))
+        void liveDrafts.remove({ kind: 'workItem', id }).catch(reportUnexpectedError)
+  })
+  return liveDrafts
+}
+
 async function start(): Promise<void> {
   const performanceTracker = new PerformanceTracker()
   performanceTracker.markStartup('appReady')
@@ -135,15 +166,14 @@ async function start(): Promise<void> {
   const windows = new AppWindows({
     onMainClose: (event, window) => lifecycle?.beforeMainWindowClose(event, window),
     onMainWindowReadyToShow: () => performanceTracker.markStartup('windowReadyToShow'),
-    onRendererGone: (details, floating) => {
+    onRendererGone: (details, floating, windowId) => {
       if (!lifecycle?.closing && details.reason !== 'clean-exit')
         void diagnostics?.capture(
           'renderer-crash',
           `Renderer process exited: ${details.reason}; exit code ${details.exitCode}.`
         )
-      if (floating) return
-      void providers.stopAll()
-      terminals.closeAll()
+      terminals.closeWindow(windowId)
+      if (!floating) void providers.stopAll()
     }
   })
   const ipc = new TrustedIpc(windows.trusted, performanceTracker)
@@ -155,17 +185,40 @@ async function start(): Promise<void> {
 
   const settings = new SettingsStore(directory)
   const drafts = new DraftStore(directory)
+  const liveDrafts = createLiveDrafts(drafts, persistence, ipc)
   await settings.load()
   performanceTracker.markStartup('settingsLoaded')
-  const runs = new AgentRunSlot(() => settings.snapshot().settings['agents.maxConcurrentRuns'])
-  const providers = await registerProviders(ipc, directory, settings, runs, performanceTracker)
+  const activeWork = new ActiveWorkRegistry((work) => ipc.broadcast('active-work:changed', work))
+  const runs = new AgentRunSlot(
+    () => settings.snapshot().settings['agents.maxConcurrentRuns'],
+    {
+      project: (id) =>
+        persistence.cachedState()?.projects.find((project) => project.id === id)?.name,
+      workItem: (id) => persistence.cachedState()?.workItems.find((item) => item.id === id)?.name
+    },
+    activeWork.changed
+  )
+  activeWork.addSource(() => runs.activeWork())
+  const providers = await registerProviders(
+    ipc,
+    directory,
+    settings,
+    runs,
+    activeWork,
+    performanceTracker
+  )
   performanceTracker.markStartup('providersRegistered')
-  const services = { ipc, directory, persistence, projects, settings, providers, runs }
-  const conversations = await registerConversations(services, () => attention.changed())
+  const services = { ipc, directory, persistence, projects, settings, providers, runs, activeWork }
+  const integrations = registerIntegrations(services)
+  const conversations = await registerConversations(
+    services,
+    () => attention.changed(),
+    integrations.hasPullRequestConflict
+  )
   attention.addSource(permissionEntries(conversations))
   performanceTracker.markStartup('conversationsRegistered')
   const ideas = registerIdeas(services, conversations)
-  const integrations = registerIntegrations(services)
+  const operations = new OperationReceipts(directory)
   providers.connect({
     conversationActive: () => conversations.hasActiveTurn(),
     codexExited: () => {
@@ -199,10 +252,14 @@ async function start(): Promise<void> {
     closeIntegrations: () => integrations.close(),
     stopAgents: async () => {
       runs.close()
-      await providers.shutdown()
+      conversations.expectEnd('quit')
       await ideas.generation.cancelAll()
-      await conversations.flush()
+      // Finished Turns may still be saving versions through the provider.
+      await conversations.flush('quit')
+      await providers.shutdown()
       await persistence.flush()
+      await liveDrafts.flush()
+      await operations.flush()
       await drafts.flush()
     },
     preserveWindows: () => workbenchWindows.preserveForQuit(),
@@ -219,19 +276,38 @@ async function start(): Promise<void> {
     quit: () => app.quit(),
     installUpdate: () => updater.install()
   })
-  app.on('will-quit', () => settings.close())
+  let draftsWritten = false
+  app.on('will-quit', (event) => {
+    settings.close()
+    if (draftsWritten) return
+    // Closing windows send their last typing, which must reach the disk before the process ends.
+    event.preventDefault()
+    void liveDrafts.flush().finally(() => {
+      draftsWritten = true
+      // Electron ignores a quit requested while it still handles this event.
+      setImmediate(() => app.quit())
+    })
+  })
 
   registerDiagnostics(ipc, diagnostics)
+  registerOperations(ipc, operations)
   registerDrafts(ipc, drafts)
+  registerLiveDrafts(ipc, liveDrafts)
   registerPerformance(ipc, performanceTracker)
   registerSettings(ipc, settings, () => lifecycle!.reset())
   registerWorkspaceRequests(ipc, projects, terminals, updater, attention)
+  ipc.handle('active-work:request', (input): ActiveWorkReply =>
+    activeWorkRequestSchema.safeParse(input).success
+      ? { ok: true, work: activeWork.snapshot() }
+      : { ok: false, error: 'Invalid active work request.' }
+  )
   await diagnostics.watch()
   settings.watch()
 
   const mainWindow = windows.create()
+  workbenchWindows.registerMainWindow(mainWindow)
   performanceTracker.markStartup('windowCreated')
-  windows.reopenOnActivate()
+  windows.reopenOnActivate((window) => workbenchWindows.registerMainWindow(window))
   let deferredStarted = false
   const startDeferredWork = (): void => {
     if (deferredStarted) return
@@ -264,10 +340,16 @@ function registerWorkspaceRequests(
     const snapshot = await attention.snapshot()
     return { ok: true, ...snapshot }
   })
-  const workspaceTools = new WorkspaceToolsService((projectId, workItemId) =>
-    projects.supportingDirectory(projectId, workItemId)
-  )
-  ipc.handle('workspace-tools:request', (input) => workspaceTools.request(input))
+  let workspaceTools: Promise<WorkspaceToolsService> | undefined
+  ipc.handle('workspace-tools:request', async (input) => {
+    workspaceTools ??= import('./repository/WorkspaceToolsService.ts').then(
+      ({ WorkspaceToolsService }) =>
+        new WorkspaceToolsService((projectId, workItemId) =>
+          projects.supportingDirectory(projectId, workItemId)
+        )
+    )
+    return (await workspaceTools).request(input)
+  })
   ipc.handle('projects:request', (input) => projects.request(input))
   ipc.handle('projects:select-repository', async (_input, window) => {
     const result = await dialog.showOpenDialog(window, {
@@ -281,6 +363,8 @@ function registerWorkspaceRequests(
     let target = terminalTargets.get(window)
     if (!target) {
       target = {
+        windowId: window.id,
+        sendSessions: (sessions) => ipc.send(window, 'terminal:sessions', sessions),
         send: (event) => ipc.send(window, 'terminal:event', event),
         isDestroyed: () => window.isDestroyed() || window.webContents.isDestroyed(),
         onDestroyed: (listener) => {

@@ -3,8 +3,8 @@ import { Badge, Group, Text } from '@mantine/core'
 import type { ReactNode } from 'react'
 import type { WorkItem } from '../../models/WorkItem'
 import { getKanbanColumn } from '../../models/kanban'
+import { saveOnBlur } from '../workbench/autosave'
 import { useSettings } from '../workbench/useSettings'
-import { WorkItemNameInput } from './WorkItemNameInput'
 import { RichTextEditor } from '../richTextEditor/RichTextEditor'
 
 export interface WorkItemContentEditor {
@@ -52,23 +52,21 @@ function WorkItemStatus({
   )
 }
 
-function WorkItemDescriptionField({
-  editor,
+export function WorkItemDescriptionField({
+  value,
+  onChange,
   onSave
 }: {
-  editor: WorkItemContentEditor
+  value: string
+  onChange: (description: string) => void
   onSave?: () => void
 }): React.JSX.Element {
   const { reply } = useSettings()
   return (
-    <div
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) onSave?.()
-      }}
-    >
+    <div onBlur={onSave && saveOnBlur(onSave)}>
       <RichTextEditor
-        description={editor.description}
-        onDescriptionChange={editor.setDescription}
+        description={value}
+        onDescriptionChange={onChange}
         hideLabel
         inline
         hideToolbar={!reply.settings['workItem.richTextControls']}
@@ -79,16 +77,16 @@ function WorkItemDescriptionField({
 
 export function WorkItemContentFields({
   workItem,
-  editor,
-  onSave,
+  nameField,
+  descriptionField,
   metadata,
   ideaName,
   onOpenIdea,
   children
 }: {
   workItem: WorkItem
-  editor: WorkItemContentEditor
-  onSave?: () => void
+  nameField: ReactNode
+  descriptionField: ReactNode
   metadata?: ReactNode
   ideaName?: string
   onOpenIdea?: (id: string) => void
@@ -96,10 +94,10 @@ export function WorkItemContentFields({
 }): React.JSX.Element {
   return (
     <>
-      <WorkItemNameInput value={editor.name} onChange={editor.setName} onBlur={onSave} />
+      {nameField}
       <WorkItemStatus workItem={workItem} ideaName={ideaName} onOpenIdea={onOpenIdea} />
       {metadata}
-      <WorkItemDescriptionField editor={editor} onSave={onSave} />
+      {descriptionField}
       {children}
     </>
   )

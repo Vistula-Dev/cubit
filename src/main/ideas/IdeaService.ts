@@ -3,7 +3,13 @@ import { randomUUID } from 'node:crypto'
 import type { ActiveGeneration } from './ActiveGeneration.ts'
 import { IdeaGeneration } from './IdeaGeneration.ts'
 import { IdeaDeliveryService, isDeliveryRequest } from './IdeaDeliveryService.ts'
-import { addDiscussion, applyIdeaEdit, type IdeaEdit } from './ideaChanges.ts'
+import {
+  addDiscussion,
+  allocateSpecificationIds,
+  applyIdeaEdit,
+  finalizeGeneratedSpecification,
+  type IdeaEdit
+} from './ideaChanges.ts'
 import {
   discussionBusyMessage,
   discussionIsUnchanged,
@@ -28,9 +34,15 @@ type GenerationRequest = Extract<
   { action: 'generateSpecification' | 'extract' | 'projectDefaults' }
 >
 type DiscoveryRequest =
-  IdeaEdit | Extract<IdeaRequest, { action: 'state' | 'create' | 'startDiscussion' }>
+  | IdeaEdit
+  | Extract<
+      IdeaRequest,
+      { action: 'state' | 'create' | 'startDiscussion' | 'allocateSpecificationIds' }
+    >
 
 const busyMessage = 'Stop active Idea Turns before changing Project context.'
+
+class ProjectUnavailableError extends UserFacingError {}
 
 /** Answers Idea requests: discovery here, generation and delivery through their own parts. */
 export class IdeaService {
@@ -119,16 +131,24 @@ export class IdeaService {
     }
     const generated = await this.generation.draftSpecification(active, request)
     await settled()
+    let generatedContent = generated.content
     await this.store.update((state) => {
       assertUnchanged(state)
       return {
         ...state,
-        ideas: state.ideas.map((record) =>
-          record.id === idea.id ? { ...record, generatedSpecification: generated } : record
-        )
+        ideas: state.ideas.map((record) => {
+          if (record.id !== idea.id) return record
+          const finalized = finalizeGeneratedSpecification(record, generated.content)
+          generatedContent = finalized.content
+          return {
+            ...record,
+            specificationCounters: finalized.counters,
+            generatedSpecification: { ...generated, content: finalized.content }
+          }
+        })
       }
     })
-    return { generatedContent: generated.content }
+    return { generatedContent }
   }
 
   /** The Idea and everything that was said in it, once that is saved. */
@@ -156,6 +176,16 @@ export class IdeaService {
   private async execute(command: DiscoveryRequest): Promise<IdeaReply> {
     try {
       if (command.action === 'state') return { ok: true, ideas: (await this.store.state()).ideas }
+      if (command.action === 'allocateSpecificationIds') {
+        let allocated:
+          Pick<ReturnType<typeof allocateSpecificationIds>, 'requirements' | 'criteria'> | undefined
+        await this.store.update((state) => {
+          const next = allocateSpecificationIds(command, state)
+          allocated = { requirements: next.requirements, criteria: next.criteria }
+          return next.state
+        })
+        return { ok: true, ...allocated! }
+      }
       if (command.action === 'saveSpecification') {
         let revision: Idea['revisions'][number] | undefined
         await this.store.update((state) => {
@@ -173,18 +203,41 @@ export class IdeaService {
       else await this.edit(command)
       return { ok: true, ...added }
     } catch (error) {
-      return { ok: false, error: userMessage(error, 'Idea operation failed.') }
+      return {
+        ok: false,
+        error: userMessage(error, 'Idea operation failed.'),
+        ...(error instanceof ProjectUnavailableError ? { projectUnavailable: true as const } : {})
+      }
     }
   }
 
   /** Creates an Idea with its first discussion and returns its ID. */
   private async create(command: Extract<IdeaRequest, { action: 'create' }>): Promise<string> {
-    if (command.projectId) await this.projects.executionDirectory(command.projectId)
+    const state = await this.store.state()
+    const existing = command.id
+      ? state.ideas.find((candidate) => candidate.id === command.id)
+      : undefined
+    if (existing) {
+      const record = state.conversations.find(
+        (candidate) => candidate.id === existing.conversationIds[0]
+      )
+      if (record) await this.conversations.ensureOpen(record)
+      return existing.id
+    }
+    if (command.projectId) {
+      try {
+        await this.projects.executionDirectory(command.projectId)
+      } catch (error) {
+        if (error instanceof UserFacingError)
+          throw new ProjectUnavailableError(error.message, { cause: error.cause })
+        throw new ProjectUnavailableError('Selected Project is unavailable.', { cause: error })
+      }
+    }
     const title = command.title ?? conversationTitleFromPrompt(command.objective)
     const record = this.conversations.newDiscussion(title)
     const now = new Date().toISOString()
     const idea: Idea = {
-      id: randomUUID(),
+      id: command.id ?? randomUUID(),
       title,
       objective: command.objective,
       projectId: command.projectId ?? null,
@@ -196,10 +249,10 @@ export class IdeaService {
       createdAt: now,
       updatedAt: now
     }
-    await this.store.update((state) => ({
-      ...state,
-      ideas: [...state.ideas, idea],
-      conversations: [...state.conversations, record]
+    await this.store.update((current) => ({
+      ...current,
+      ideas: [...current.ideas, idea],
+      conversations: [...current.conversations, record]
     }))
     await this.conversations.open(record)
     return idea.id
@@ -216,7 +269,10 @@ export class IdeaService {
         this.store.update(change)
       )
     await this.projects.executionDirectory(command.projectId)
-    await this.conversations.changeContext(conversationIds, busyMessage, change)
+    await this.conversations.changeContext(conversationIds, busyMessage, change, (state) => {
+      const previous = state.ideas.find(({ id }) => id === command.ideaId)?.projectId
+      return previous === null || previous === command.projectId
+    })
   }
 
   /** Opens another discussion of an Idea and returns its ID. */

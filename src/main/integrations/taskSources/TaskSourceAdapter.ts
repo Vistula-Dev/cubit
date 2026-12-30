@@ -58,7 +58,7 @@ export interface TaskSourceClient {
   /** Finds the assigned tasks of Lists, for trackers whose Lists contain unlinked work. */
   assigned?(listIds: string[], accountId: number): Promise<Map<string, DiscoveredTask>>
   /** Comments a pull request link, for trackers that do not find it themselves. */
-  postPR?(id: string, url: string): Promise<void>
+  postPR?(id: string, url: string): Promise<'posted' | 'existing'>
 }
 
 export interface TaskSourceCredentials {

@@ -110,13 +110,98 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:bundle
-      - run: pnpm perf:bundles
+      - name: Cache dev measurements for subsequent pull requests
+        if: github.event_name == 'push'
+        uses: actions/cache/save@v4
+        with:
+          path: output/bundle-metrics.json
+          key: bundle-base-${{ runner.os }}-${{ github.sha }}-${{ hashFiles('scripts/perf/build.ts', 'scripts/perf/rendererEntryModules.ts') }}
       - name: Upload built app for E2E shards
         uses: actions/upload-artifact@v4
         with:
           name: app-build
           path: out
+          if-no-files-found: error
           retention-days: 1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundle-metrics
+          path: output/bundle-metrics.json
+          if-no-files-found: error
+          retention-days: 30
+
+  bundles:
+    needs: [changes, build]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: bundle-metrics
+          path: current
+      - name: Restore measurements for the exact base and analyzer
+        id: baseline
+        uses: actions/cache@v4
+        with:
+          path: output/bundle-metrics.json
+          key: bundle-base-${{ runner.os }}-${{ env.BASE_SHA }}-${{ hashFiles('scripts/perf/build.ts', 'scripts/perf/rendererEntryModules.ts') }}
+      - uses: actions/checkout@v4
+        if: steps.baseline.outputs.cache-hit != 'true'
+        with:
+          ref: ${{ env.BASE_SHA }}
+          path: baseline
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        if: steps.baseline.outputs.cache-hit != 'true'
+        with:
+          version: 12.7.0
+      - name: Measure base using its own locked dependencies and the same analyzer
+        if: steps.baseline.outputs.cache-hit != 'true'
+        working-directory: baseline
+        run: |
+          pnpm install --frozen-lockfile
+          cp ../scripts/perf/{build,rendererEntryModules}.ts scripts/perf/
+          node scripts/perf/build.ts
+          mkdir -p ../output
+          cp output/bundle-metrics.json ../output/bundle-metrics.json
+      - run: node scripts/perf/check-bundles.ts --current current/bundle-metrics.json --base output/bundle-metrics.json
+
+  runtime:
+    needs: [changes, build]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.7.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-build
+          path: out
+      - run: xvfb-run --auto-servernum pnpm perf:e2e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: runtime-performance
+          path: |
+            output/playwright/performance-metrics.json
+            output/playwright/test-results
+          retention-days: 30
 
   e2e:
     needs: [changes, build]
@@ -143,7 +228,7 @@ jobs:
           name: app-build
           path: out
       - name: Playwright Electron smoke test (shard ${{ matrix.shard }})
-        run: xvfb-run --auto-servernum pnpm exec playwright test --grep-invert @local-model --shard=${{ matrix.shard }} --retries 1
+        run: xvfb-run --auto-servernum pnpm exec playwright test --grep-invert "@local-model|performance.spec.ts|@stress" --shard=${{ matrix.shard }} --retries 1
       - name: Upload Playwright failure artifacts
         if: failure()
         uses: actions/upload-artifact@v4

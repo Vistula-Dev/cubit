@@ -1,19 +1,23 @@
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, type Locator } from '@playwright/test'
+import { GitHubStore } from '../src/main/integrations/github/GitHubStore'
+import { PersistenceService } from '../src/main/persistence/PersistenceService'
 import type { WorkItemData } from '../src/shared/projects'
 import type { ClickUpTask } from '../src/main/integrations/clickup/clickUpTask'
 import {
   changeFakeClickUp,
   importFakeClickUpTask,
   installFakeClickUp,
-  readFakeClickUp
+  readFakeClickUp,
+  readFakeClickUpComments,
+  readFakeClickUpUpdates
 } from './support/fakeClickUp'
 import { installFakeGitHub } from './support/fakeGitHub'
 import { createRepository, git } from './support/repository'
 import type { ClickUpReply, ClickUpRequest } from '../src/shared/integrations/clickup/contracts'
 import type { TaskSourceBinding } from '../src/shared/integrations/taskSources/externalTask'
-import { app, page, test } from './support/app'
+import { app, closeApp, launchApp, page, test, userData } from './support/app'
 import { createAndOpenProject, createWorkItem, openProjectSection } from './support/steps'
 
 test('ClickUp journey connects, previews publication and import, and retains offline conflicts and scope proposals', async () => {
@@ -30,7 +34,13 @@ test('ClickUp journey connects, previews publication and import, and retains off
       return reply.ok && reply.workItems[0].description
     })
     .toContain('Only the accepted local scope.')
-  await installFakeClickUp(app!)
+  await installFakeClickUp(app!, {}, [
+    {
+      id: 'board1',
+      name: 'Kanban incoming work',
+      markdown_description: 'Reviewed Kanban scope'
+    }
+  ])
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
   await settings.getByRole('tab', { name: 'Integrations', exact: true }).click()
@@ -107,9 +117,25 @@ test('ClickUp journey connects, previews publication and import, and retains off
   await expect(page.getByRole('menuitem', { name: 'From GitHub', exact: true })).toHaveCount(0)
   await page.getByRole('menuitem', { name: 'From ClickUp', exact: true }).click()
   const boardImport = page.getByRole('dialog', { name: 'Import ClickUp task', exact: true })
-  await expect(boardImport.getByLabel('ClickUp task URL or ID')).toBeVisible()
-  await page.keyboard.press('Escape')
+  await boardImport.getByLabel('ClickUp task URL or ID').fill('board1')
+  await boardImport.getByRole('button', { name: 'Preview task import', exact: true }).click()
+  const boardPreview = boardImport.getByLabel('ClickUp linking preview')
+  await expect(boardPreview).toContainText('Reviewed Kanban scope')
+  const boardImportButton = boardPreview.getByRole('button', {
+    name: 'Import reviewed task',
+    exact: true
+  })
+  await expect(boardImportButton).toBeDisabled()
+  await boardPreview.getByRole('checkbox').check()
+  await boardImportButton.click()
   await expect(boardImport).toHaveCount(0)
+  await page.getByRole('main').getByText('Kanban incoming work', { exact: true }).click()
+  const boardDetails = page.getByRole('region', { name: 'Work item details', exact: true })
+  await expect(boardDetails.getByRole('link', { name: 'Open in ClickUp' })).toHaveAttribute(
+    'href',
+    'https://app.clickup.com/t/board1'
+  )
+  await page.getByRole('tab', { name: 'E2E project', exact: true }).click()
   await refreshClickUp.click()
   await expect(refreshClickUp).toBeEnabled()
   await page.getByRole('main').getByText('Publish my local work', { exact: true }).click()
@@ -118,7 +144,7 @@ test('ClickUp journey connects, previews publication and import, and retains off
   const name = details.getByRole('textbox', { name: 'Name', exact: true })
   await name.fill('Approved offline title')
   await changeFakeClickUp(app!, { offline: true })
-  await details.getByRole('button', { name: 'Upload ClickUp task changes', exact: true }).click()
+  await details.getByRole('button', { name: 'Upload to ClickUp', exact: true }).click()
   await expect(details.getByLabel('Pending ClickUp edit')).toContainText('pending')
   await changeFakeClickUp(app!, {
     offline: false,
@@ -152,7 +178,7 @@ test('ClickUp journey connects, previews publication and import, and retains off
   ).toBeHidden()
   await scopeCard.locator('summary').click()
   const reply = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
-  expect(reply.ok && reply.workItems.length).toBe(2)
+  expect(reply.ok && reply.workItems.length).toBe(3)
   if (!reply.ok) throw new Error(reply.error)
   const item = reply.workItems.find((item) => item.externalTask?.id === 'created1')!
   expect(item.description).not.toContain('Do not execute')
@@ -171,12 +197,12 @@ test('ClickUp journey connects, previews publication and import, and retains off
   await expect(scopeCard.getByRole('status')).toHaveCount(0)
   const resolved = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
   if (!resolved.ok) throw new Error(resolved.error)
-  expect(resolved.workItems).toHaveLength(3)
+  expect(resolved.workItems).toHaveLength(4)
   expect(resolved.workItems.find(({ id }) => id === item.id)?.description).toBe(item.description)
   expect(
     resolved.workItems.find(({ name }) => name === 'Follow-up: Teammate title')?.description
   ).toContain('Do not execute this new remote scope.')
-  await details.getByRole('button', { name: 'Discard ClickUp task changes', exact: true }).click()
+  await details.getByRole('button', { name: 'Discard', exact: true }).click()
   const unlink = details
     .getByLabel('ClickUp task controls')
     .getByRole('button', { name: 'Unlink ClickUp task', exact: true })
@@ -235,12 +261,32 @@ async function openImportedTask(): Promise<
   const details = page.getByRole('region', { name: 'Work item details', exact: true })
   const name = details.getByRole('textbox', { name: 'Name', exact: true })
   const description = details.getByRole('textbox', { name: 'Description', exact: true })
-  const upload = details.getByRole('button', { name: 'Upload ClickUp task changes', exact: true })
-  const discard = details.getByRole('button', { name: 'Discard ClickUp task changes', exact: true })
+  const upload = details.getByRole('button', { name: 'Upload to ClickUp', exact: true })
+  const discard = details.getByRole('button', { name: 'Discard', exact: true })
   const status = details.getByRole('combobox', { name: 'ClickUp status', exact: true })
   await expect(status).toBeEnabled()
   return { details, name, description, upload, discard, status }
 }
+
+test('ClickUp uploads a title and date together and preserves other fields', async () => {
+  const { details, name, upload } = await openImportedTask()
+  await name.fill('Scheduled task')
+  const date = details.locator('input[type=date]')
+  await date.fill('2026-11-12')
+  await date.press('Tab')
+  await expect(details.getByText('Draft for ClickUp \u00b7 Title, Due date')).toBeVisible()
+  expect((await remoteTask()).due_date).toBeUndefined()
+  expect((await remoteTask()).name).toBe('Imported task')
+  await changeFakeClickUp(app!, { status: 'done' }, 'incoming1')
+  await upload.press('Enter')
+  await expect(upload).toHaveCount(0)
+  await expect(date).toBeFocused()
+  expect(await remoteTask()).toMatchObject({
+    name: 'Scheduled task',
+    due_date: String(new Date('2026-11-12T04:00:00').getTime()),
+    status: { status: 'done' }
+  })
+})
 
 test('ClickUp editors share local fields and upload only reviewed changes', async () => {
   const { details, name, description, upload, discard, status } = await openImportedTask()
@@ -255,8 +301,8 @@ test('ClickUp editors share local fields and upload only reviewed changes', asyn
     'href',
     'https://app.clickup.com/t/incoming1'
   )
-  await expect(upload).toBeDisabled()
-  await expect(discard).toBeDisabled()
+  await expect(upload).toHaveCount(0)
+  await expect(discard).toHaveCount(0)
   await expect(status).toHaveValue('Open')
   const freshness = details.getByLabel('ClickUp task controls').getByRole('status')
   await expect(freshness).toHaveText(/^ClickUp: stale · Last refreshed: /)
@@ -300,11 +346,13 @@ test('ClickUp editors share local fields and upload only reviewed changes', asyn
   await name.fill('Uploaded title')
   await description.fill('Uploaded description')
   await upload.click()
-  await expect(upload).toBeDisabled()
+  await expect(upload).toHaveCount(0)
   await expect.poll(async () => (await savedItem()).name).toBe('Uploaded title')
   const uploaded = await remoteTask()
   expect(uploaded.name).toBe('Uploaded title')
   expect(uploaded.markdown_description!.trim()).toBe('Uploaded description')
+  // Start the metadata edits in a fresh ClickUp request window.
+  await shiftMainClock(2)
   await status.click()
   await page.getByRole('option', { name: 'Building', exact: true }).click()
   await status.blur()
@@ -326,7 +374,15 @@ test('ClickUp editors share local fields and upload only reviewed changes', asyn
   expect(beforeUpload.due_date).toBeUndefined()
   expect(beforeUpload.assignees.map(({ id }) => id)).toEqual([7])
   expect(beforeUpload.priority?.priority).toBe('high')
-  await upload.click()
+  await details.getByRole('button', { name: 'View changes' }).press('Enter')
+  const review = details.getByRole('region', { name: 'ClickUp changes' })
+  await expect(review).toContainText('Before: Alex')
+  await expect(review).toContainText('After: Alex, Pat')
+  await expect(review.getByRole('img', { name: 'Account', exact: true })).toBeVisible()
+  await expect(review).toContainText('Visible to everyone with access to Team delivery')
+  await review.getByRole('button', { name: 'Upload to ClickUp' }).press('Enter')
+  await expect(priority).toBeFocused()
+  await expect(details.getByText('Uploaded to ClickUp', { exact: true })).toHaveCount(1)
   await expect.poll(async () => (await remoteTask()).status.status).toBe('building')
   await expect(status).toHaveValue('Building')
   const uploadedMetadata = await remoteTask()
@@ -346,7 +402,7 @@ test('ClickUp editors share local fields and upload only reviewed changes', asyn
   await expect(status).toHaveValue('Building')
   await expect(details.getByRole('button', { name: 'Assignees', exact: true })).toContainText('Pat')
   await expect(name).toHaveValue('Uploaded title')
-  await expect(upload).toBeDisabled()
+  await expect(upload).toHaveCount(0)
   await expect(details.getByRole('button', { name: 'Save metadata', exact: true })).toHaveCount(0)
   await expect(details.getByText(/Last successful refresh:/)).toHaveCount(0)
 })
@@ -407,12 +463,12 @@ test('ClickUp drafts survive a failed upload on closing and follow a mapped stag
     if (!moved.ok) throw new Error(moved.error)
   })
   await expect(status).toBeDisabled()
-  await expect(upload).toBeDisabled()
+  await expect(upload).toHaveCount(0)
   await details.getByRole('img', { name: 'ClickUp status', exact: true }).hover()
   await expect(page.getByRole('tooltip', { name: /controlled by the mapping/ })).toBeVisible()
   await name.fill('Mapped content edit')
   await upload.click()
-  await expect(upload).toBeDisabled()
+  await expect(upload).toHaveCount(0)
   await expect.poll(async () => (await remoteTask()).name).toBe('Mapped content edit')
   // ClickUp learns the mapped status on the next refresh.
   expect((await remoteTask()).status.status).toBe('open')
@@ -467,7 +523,6 @@ test('ClickUp project settings add and remove lists in a table and save independ
             notice: null,
             keptAssignment: null,
             touched: false,
-            archived: false,
             lastEvent: null,
             postedPRs: [],
             writeError: null
@@ -713,7 +768,15 @@ test('GitHub Issues journey connects upstream, browses and imports reviewed work
   await expect(details.getByRole('combobox', { name: 'Priority', exact: true })).toHaveCount(0)
   await expect(details.locator('input[type="date"]')).toHaveCount(0)
   await details.getByRole('textbox', { name: 'Name', exact: true }).fill('Reviewed GitHub title')
-  await details.getByRole('button', { name: 'Upload GitHub Issue changes', exact: true }).click()
+  await expect(details.getByText('Draft for GitHub \u00b7 Title')).toBeVisible()
+  await details.getByRole('button', { name: 'View changes' }).press('Enter')
+  const review = details.getByRole('region', { name: 'GitHub changes' })
+  await expect(review).toContainText('Before: Incoming GitHub work')
+  await expect(review).toContainText('After: Reviewed GitHub title')
+  await expect(review).toContainText('team/upstream')
+  await review.getByRole('button', { name: 'Upload to GitHub' }).press('Enter')
+  await expect(details.getByRole('textbox', { name: 'Name', exact: true })).toBeFocused()
+  await expect(review).toHaveCount(0)
   await expect(details.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
     'Reviewed GitHub title'
   )
@@ -728,4 +791,133 @@ test('GitHub Issues journey connects upstream, browses and imports reviewed work
   await page.screenshot({
     path: join(process.cwd(), 'output/playwright/github-issues-journey.png')
   })
+})
+
+test('ClickUp timeline records status and PR comment separately and retries failed or unconfirmed entries', async () => {
+  test.setTimeout(90_000)
+  await createAndOpenProject()
+  await installFakeClickUp(app!, {
+    name: 'Timeline task',
+    markdown_description: 'Track updates in the timeline.'
+  })
+  await importFakeClickUpTask(page, 'incoming1', { review: 'building', completed: 'done' }, true)
+
+  // Attach a branch and linked pull request so commentFallback posts its link.
+  const prUrl = 'https://github.com/octocat/repo/pull/42'
+  await closeApp()
+  const persistence = new PersistenceService(userData)
+  const loaded = await persistence.load()
+  if (!loaded.ok) throw new Error(loaded.error.message)
+  const project = loaded.value.projects[0]
+  const workItem = loaded.value.workItems[0]
+  const saved = await persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      workItems: state.workItems.map((item) =>
+        item.id === workItem.id
+          ? {
+              ...item,
+              assistanceMode: false,
+              workspace: {
+                branch: 'cubit/timeline-task',
+                sourceBranch: 'main',
+                baseCommit: 'a'.repeat(40)
+              }
+            }
+          : item
+      )
+    }
+  }))
+  if (!saved.ok) throw new Error(saved.error.message)
+  await new GitHubStore(userData).update((doc) => ({
+    ...doc,
+    projects: {
+      ...doc.projects,
+      [project.id]: {
+        accountId: 7,
+        remote: 'origin',
+        repositoryId: 5,
+        owner: 'octocat',
+        repository: 'repo',
+        baseBranch: 'main',
+        mergeMethod: 'squash',
+        autoMerge: false,
+        pushTimeoutMinutes: 10
+      }
+    },
+    workItems: {
+      ...doc.workItems,
+      [workItem.id]: {
+        projectId: project.id,
+        repositoryId: 5,
+        number: 42,
+        cached: {
+          number: 42,
+          title: 'Timeline task PR',
+          body: 'Summary',
+          url: prUrl,
+          state: 'open',
+          draft: false,
+          headBranch: 'cubit/timeline-task',
+          headCommit: 'a'.repeat(40),
+          baseBranch: 'main',
+          mergeState: null,
+          autoMerge: false,
+          syncedAt: new Date().toISOString()
+        }
+      }
+    }
+  }))
+  await launchApp()
+  await installFakeClickUp(app!, {
+    name: 'Timeline task',
+    markdown_description: 'Track updates in the timeline.'
+  })
+  await page.getByRole('main').getByText('Timeline task', { exact: true }).click()
+  const details = page.getByRole('region', { name: 'Work item details', exact: true })
+  const timeline = page.getByRole('region', { name: 'Work item timeline', exact: true })
+
+  // Move to Review while ClickUp loses the answer after saving the PR comment.
+  await changeFakeClickUp(app!, { commentTimeout: true }, 'incoming1')
+  await page.evaluate(async (id) => {
+    const moved = await window.api.projects.request({
+      action: 'moveWorkItem',
+      workItemId: id,
+      lifecycleState: 'review',
+      itemOrder: { review: [id] }
+    })
+    if (!moved.ok) throw new Error(moved.error)
+  }, workItem.id)
+  await details.getByRole('button', { name: 'Refresh ClickUp task' }).click()
+
+  // Two separate entries: status Sent (open -> building) and PR comment Not confirmed.
+  await expect(timeline).toContainText('Task Progress Update')
+  await expect(timeline).toContainText('open → building')
+  await expect(timeline).toContainText('Sent')
+  await expect(timeline).toContainText('Pull Request Comment')
+  await expect(timeline).toContainText('Not confirmed')
+  await expect(timeline.getByRole('link', { name: prUrl, exact: true })).toBeVisible()
+  expect(await readFakeClickUpUpdates(app!)).toEqual([{ status: 'building' }])
+  expect(await readFakeClickUpComments(app!, 'incoming1')).toHaveLength(1)
+
+  // Retry the unconfirmed comment: reads comments first, leaves 1 comment, updates entry to Posted.
+  await changeFakeClickUp(app!, { commentTimeout: false }, 'incoming1')
+  await timeline.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(timeline).toContainText('Posted')
+  await expect(timeline.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0)
+  expect(await readFakeClickUpUpdates(app!)).toEqual([{ status: 'building' }])
+  expect(await readFakeClickUpComments(app!, 'incoming1')).toHaveLength(1)
+
+  // Entries persist across restart (the Work Item tab is restored automatically).
+  await closeApp()
+  await launchApp()
+  await installFakeClickUp(app!, {
+    name: 'Timeline task',
+    markdown_description: 'Track updates in the timeline.',
+    status: { status: 'building' }
+  })
+  const reopenedTimeline = page.getByRole('region', { name: 'Work item timeline', exact: true })
+  await expect(reopenedTimeline).toContainText('open → building')
+  await expect(reopenedTimeline).toContainText('Posted')
 })

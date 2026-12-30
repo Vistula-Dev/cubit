@@ -17,6 +17,7 @@ export type TurnFailureKind =
 export type ContinuationReason =
   | 'oversized_first_request'
   | 'oversized_request'
+  | 'oversized_handoff'
   | 'native_compaction_unsupported'
   | 'native_compaction_failed'
   | 'native_compaction_cancelled'
@@ -118,6 +119,8 @@ const textMimeRe = /json|xml|javascript|typescript|yaml|markdown|csv|svg/i
 const msgs: Record<ContinuationReason, string> = {
   oversized_first_request: 'Request exceeds the available context window for a new session.',
   oversized_request: 'Request exceeds the available context window even after compaction.',
+  oversized_handoff:
+    'The decisions and records that this Conversation must keep do not fit in a new session with this request. Shorten the request or choose a model with a larger context.',
   native_compaction_unsupported:
     'Session exceeds the available context window; native compaction is unsupported.',
   native_compaction_failed: 'Native compaction failed.',
@@ -187,23 +190,36 @@ export function buildCapacitySnapshot(
 export function classifyTurnError(err: unknown): TurnFailureKind {
   if (isContinuationRequiredError(err)) return 'context_overflow'
   if (err instanceof Error && err.name === 'AbortError') return 'cancelled'
-  const t =
-    typeof err === 'string'
-      ? err
-      : err instanceof Error
-        ? `${err.message} ${typeof err.cause === 'string' ? err.cause : err.cause instanceof Error ? err.cause.message : ''}`
-        : typeof err === 'object' &&
-            err !== null &&
-            'message' in err &&
-            typeof (err as { message: unknown }).message === 'string'
-          ? (err as { message: string }).message
-          : ''
+  const t = errorText(err)
   if (!t) return 'other'
   if (authRe.test(t)) return 'authentication'
   if (quotaRe.test(t)) return 'quota'
   if (outputRe.test(t)) return 'output'
   if (overflowRe.test(t)) return 'context_overflow'
   return cancelRe.test(t) ? 'cancelled' : 'other'
+}
+
+export function isLostSessionError(error: unknown): boolean {
+  const kind = classifyTurnError(error)
+  return (
+    kind === 'other' &&
+    /\b(?:(?:thread|session|conversation)(?: (?:id )?\S+)? (?:was )?(?:not found|does not exist|lost)|no (?:conversation|session) found with session id|no rollout found for thread)\b/i.test(
+      errorText(error)
+    )
+  )
+}
+
+function errorText(err: unknown): string {
+  return typeof err === 'string'
+    ? err
+    : err instanceof Error
+      ? `${err.message} ${typeof err.cause === 'string' ? err.cause : err.cause instanceof Error ? err.cause.message : ''}`
+      : typeof err === 'object' &&
+          err !== null &&
+          'message' in err &&
+          typeof (err as { message: unknown }).message === 'string'
+        ? (err as { message: string }).message
+        : ''
 }
 
 export const isContextOverflowError = (err: unknown): boolean =>
@@ -222,7 +238,10 @@ export function continuationDecision(
     action: 'require_continuation',
     reason,
     freshSessionEligible:
-      !partiallyExecuted && reason !== 'oversized_first_request' && reason !== 'oversized_request',
+      !partiallyExecuted &&
+      reason !== 'oversized_first_request' &&
+      reason !== 'oversized_request' &&
+      reason !== 'oversized_handoff',
     partiallyExecuted,
     message: continuationMessage(reason, detail),
     ...(detail ? { detail } : {}),

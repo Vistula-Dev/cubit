@@ -1,6 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { getAcceptedPlans } from '../../../src/shared/workItems/planning.ts'
+import { getSavedVersions } from '../../../src/shared/workItems/savedVersions.ts'
 import { ImplementationFixture, otherTarget, target } from '../../support/implementationFixture.ts'
 import { waitFor } from '../../support/waitFor.ts'
 
@@ -22,6 +23,7 @@ test('accepting the implementation commits all work and reviews it with check re
     reviewRun: { profile: { target } }
   })
   expect(fixture.latest(reviewId).turns[0].assistantText).toContain('## Fulfillment')
+  expect(fixture.activities).toEqual(['implementing', 'committing', 'checking', 'reviewing'])
   const stages = ['review_requested', 'checks_started', 'checks_complete', 'review_started']
   const { timeline } = await fixture.workItem()
   expect(timeline.map(({ type }) => type).filter((type) => stages.includes(type))).toEqual(stages)
@@ -32,7 +34,52 @@ test('accepting the implementation commits all work and reviews it with check re
   expect(await fixture.refusal({ action: 'finishImplementation', conversationId: id })).toContain(
     'no changes'
   )
-  expect(await fixture.git(['rev-list', '--count', 'HEAD'], workspace)).toBe('2')
+  expect(await fixture.git(['rev-list', '--count', 'HEAD'], workspace)).toBe('3')
+})
+
+test('saved versions with a clean worktree can be accepted and reviewed together', async () => {
+  const id = await fixture.implement()
+  const workspace = await fixture.workspace()
+  await fixture.run({
+    action: 'send',
+    conversationId: id,
+    prompt: 'write file second.txt: version two',
+    permission: 'allowSafe'
+  })
+  await fixture.finished(id, 2)
+
+  expect(await fixture.git(['status', '--porcelain'], workspace)).toBe('')
+  expect(getSavedVersions((await fixture.workItem()).timeline)).toHaveLength(2)
+  expect(await fixture.lifecycle()).toBe('implementing')
+  expect(await fixture.run({ action: 'implementationStatus', conversationId: id })).toEqual({
+    ok: true,
+    hasChanges: true,
+    hasDiff: true,
+    hasUnsavedChanges: false
+  })
+  const changes = await fixture.run({ action: 'implementationChanges', conversationId: id })
+  expect(changes.hasChanges).toBe(true)
+  expect(changes.diff).toContain('implementation.txt')
+  expect(changes.diff).toContain('second.txt')
+
+  const headBeforeAccept = await fixture.git(['rev-parse', 'HEAD'], workspace)
+  const commitCountBeforeAccept = await fixture.git(['rev-list', '--count', 'HEAD'], workspace)
+  const reviewId = await fixture.review(id)
+
+  // Accepting an already-saved clean worktree creates no extra commit and records HEAD.
+  expect(await fixture.git(['rev-list', '--count', 'HEAD'], workspace)).toBe(
+    commitCountBeforeAccept
+  )
+  const item = await fixture.workItem()
+  const accepted = item.timeline.findLast((entry) => entry.type === 'implementation_accepted')
+  expect(accepted?.payload?.commit).toBe(headBeforeAccept)
+  expect(item.implementationRuns.at(-1)?.stageResult?.changedFiles).toEqual(
+    expect.arrayContaining(['implementation.txt', 'second.txt'])
+  )
+  expect(fixture.latest(reviewId).turns[0].assistantText).toContain('## Fulfillment')
+  expect(await fixture.refusal({ action: 'finishImplementation', conversationId: id })).toContain(
+    'no changes'
+  )
 })
 
 test('a revised plan continues the same implementation and Review', async () => {
@@ -119,6 +166,135 @@ test('a message to an accepted implementation reopens it', async () => {
   })
   expect((await fixture.finished(id, 2)).turns.at(-1)!.promptOrigin).toBe('user')
   expect(await fixture.lifecycle()).toBe('implementing')
+})
+
+test('summary of a stopped Run describes kept work, attachments, skill changes, restart approvals, and stale windows', async () => {
+  const id = await fixture.implement()
+  const runId = fixture.latest(id).implementationRun!.id
+  await fixture.run({
+    action: 'send',
+    conversationId: id,
+    prompt: 'fail turn',
+    permission: 'allowSafe',
+    attachments: [
+      {
+        name: 'spec.txt',
+        mimeType: 'text/plain',
+        data: Buffer.from('Attachment details').toString('base64')
+      }
+    ]
+  })
+  const failed = await fixture.finished(id, 2)
+  expect(failed.status).toBe('failed')
+  const failedTurnId = failed.turns.at(-1)!.id
+
+  // Opening the summary starts nothing and changes nothing.
+  const beforeWorkItem = await fixture.workItem()
+  const { summary } = await fixture.run({
+    action: 'retrySummary',
+    conversationId: id,
+    mode: 'resume'
+  })
+  expect(summary).toMatchObject({
+    mode: 'resume',
+    stage: 'implementation',
+    expectedTurnId: failedTurnId,
+    available: true,
+    blockers: [],
+    workspaceChangesNote: 'Files changed so far are kept.',
+    history: { retainedTurns: 2, continuesRun: true },
+    attachments: { files: ['spec.txt'], resent: false },
+    model: { label: 'test-model', available: true, reason: null },
+    method: { label: 'method', skills: ['method'], changes: [], available: true, reason: null },
+    branch: { name: 'cubit/yellow-interface', available: true, reason: null },
+    accessLevel: { permission: 'allowSafe', label: 'Allow safe' },
+    timeLimit: { wallClockMinutes: 90, restartsPerTurn: true }
+  })
+  expect(summary.timeLimit.label).toContain('90 minutes')
+  expect(summary.approvals.message).toContain('Allow for Run')
+  expect(summary.approvals.status).not.toBe('lostAfterRestart')
+  expect(fixture.slot).toBeNull()
+  expect(fixture.latest(id).turns).toHaveLength(2)
+  expect((await fixture.workItem()).implementationRuns).toEqual(beforeWorkItem.implementationRuns)
+
+  // Editing the pinned skill blocks Resume and lists the changed skill under Restart with current skills.
+  const workspace = await fixture.workspace()
+  const methodPath = join(workspace, 'method', 'SKILL.md')
+  const originalSkill = await readFile(methodPath, 'utf8')
+  await writeFile(methodPath, '# Updated implementation skill')
+  const blockedResume = (
+    await fixture.run({ action: 'retrySummary', conversationId: id, mode: 'resume' })
+  ).summary
+  expect(blockedResume.available).toBe(false)
+  expect(blockedResume.method.available).toBe(false)
+  expect(blockedResume.method.changes).toEqual([{ name: 'method', kind: 'updated' }])
+  expect(blockedResume.blockers.join(' ')).toContain('method')
+
+  const restartSummary = (
+    await fixture.run({ action: 'retrySummary', conversationId: id, mode: 'restartMethod' })
+  ).summary
+  expect(restartSummary.available).toBe(true)
+  expect(restartSummary.history.continuesRun).toBe(false)
+  expect(restartSummary.method.changes).toEqual([{ name: 'method', kind: 'updated' }])
+  await writeFile(methodPath, originalSkill)
+
+  // After a restart of Cubit, earlier approvals no longer apply.
+  await fixture.reopenWith((state) => state)
+  const afterRestart = (
+    await fixture.run({ action: 'retrySummary', conversationId: id, mode: 'resume' })
+  ).summary
+  expect(afterRestart.approvals.status).toBe('lostAfterRestart')
+  expect(afterRestart.approvals.message).toContain('Earlier approvals no longer apply')
+
+  // An unavailable model is named and disables Resume.
+  await fixture.reopenWith((state) => ({
+    ...state,
+    workItems: state.workItems.map((item) => ({
+      ...item,
+      implementationRuns: item.implementationRuns.map((run) => ({
+        ...run,
+        profile: {
+          ...run.profile,
+          target: { providerId: 'codex', modelId: 'retired-model', effort: null }
+        }
+      }))
+    }))
+  }))
+  const unavailableModel = (
+    await fixture.run({ action: 'retrySummary', conversationId: id, mode: 'resume' })
+  ).summary
+  expect(unavailableModel.available).toBe(false)
+  expect(unavailableModel.model.available).toBe(false)
+  expect(unavailableModel.model.label).toContain('retired-model')
+  expect(unavailableModel.blockers.join(' ')).toContain('retired-model')
+
+  // Restore the available target and resume once; a stale window cannot start a second Turn.
+  await fixture.reopenWith((state) => ({
+    ...state,
+    workItems: state.workItems.map((item) => ({
+      ...item,
+      implementationRuns: item.implementationRuns.map((run) => ({
+        ...run,
+        profile: { ...run.profile, target }
+      }))
+    }))
+  }))
+  await fixture.run({
+    action: 'retryImplementation',
+    conversationId: id,
+    expectedTurnId: failedTurnId
+  })
+  const resumed = await fixture.finished(id, 3)
+  expect(resumed.status).toBe('completed')
+  expect(resumed.turns[2].runId).toBe(runId)
+  expect((await fixture.workItem()).implementationRuns).toHaveLength(1)
+  expect(
+    await fixture.refusal({
+      action: 'retryImplementation',
+      conversationId: id,
+      expectedTurnId: failedTurnId
+    })
+  ).toContain('cannot be retried')
 })
 
 test('retrying an implementation uses the selected permission level and keeps pending requests open if raised', async () => {
@@ -213,4 +389,23 @@ test('retrying an implementation uses the selected permission level and keeps pe
   await fixture.run({ action: 'send', conversationId: id, prompt: 'continue with raised level' })
   const next = await fixture.finished(id, 4)
   expect(next.turns[3].permission).toBe('allowAll')
+})
+
+test('a queued message runs at its own level without replacing a later choice', async () => {
+  const id = await fixture.implement()
+  await fixture.run({ action: 'send', conversationId: id, prompt: 'wait to stop' })
+  await fixture.run({
+    action: 'send',
+    conversationId: id,
+    prompt: 'queued change',
+    permission: 'allowSafe'
+  })
+  await fixture.run({ action: 'stop', conversationId: id })
+  await fixture.finished(id, 2)
+  await fixture.run({ action: 'selectPermission', conversationId: id, permission: 'alwaysAsk' })
+
+  await fixture.run({ action: 'resumeQueue', conversationId: id })
+
+  expect((await fixture.finished(id, 3)).turns[2].permission).toBe('allowSafe')
+  expect(fixture.latest(id).permission).toBe('alwaysAsk')
 })

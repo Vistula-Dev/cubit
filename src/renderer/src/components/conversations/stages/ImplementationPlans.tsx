@@ -1,8 +1,7 @@
 import { useOpenConversation } from '../conversationNavigationContext'
 import { Badge, Button, Group, Stack, Text } from '@mantine/core'
-import { ArrowClockwiseIcon, ArrowRightIcon, FileTextIcon } from '@phosphor-icons/react'
+import { ArrowRightIcon, FileTextIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
-import { useWorkbenchCommands } from '../../workbench/useWorkbenchCommands'
 import { StartImplementationModal } from './StartImplementationModal'
 import { isConversationTurnActive, type Conversation } from '../../../../../shared/conversations'
 import {
@@ -165,51 +164,6 @@ export function PlanActionGroup({
       {feedback}
       <PlanActionButtons conversation={conversation} busy={busy} open={open} accept={accept} />
     </Stack>
-  )
-}
-
-export function RetryConversationButton({
-  retry,
-  disabled,
-  label = 'Retry planning'
-}: {
-  retry: () => Promise<unknown>
-  disabled: boolean
-  label?: string
-}): React.JSX.Element {
-  const [busy, setBusy] = useState(false)
-  const run = async (): Promise<void> => {
-    setBusy(true)
-    return await (async () => {
-      await retry().catch(() => undefined)
-    })().finally(() => {
-      setBusy(false)
-    })
-  }
-  useWorkbenchCommands([
-    {
-      id: 'run.retry',
-      enabled: !disabled && !busy,
-      run: () => {
-        void run()
-      }
-    }
-  ])
-  return (
-    <Group justify="center" className="py-2">
-      <Button
-        variant="subtle"
-        size="xs"
-        radius="xl"
-        className="!bg-transparent !text-foreground-secondary hover:!bg-background-secondary"
-        leftSection={<ArrowClockwiseIcon aria-hidden size={14} />}
-        disabled={disabled || busy}
-        loading={busy}
-        onClick={() => void run()}
-      >
-        {label}
-      </Button>
-    </Group>
   )
 }
 

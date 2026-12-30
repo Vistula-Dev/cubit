@@ -1,36 +1,50 @@
-import { Button, Group, Text } from '@mantine/core'
-import { ArrowClockwiseIcon } from '@phosphor-icons/react'
+import { Group, Text } from '@mantine/core'
 import type { Conversation, ConversationPermission } from '../../../../../shared/conversations'
 import { getPlanningProposal } from '../../../../../shared/workItems/planning'
 import { getWorkItemLifecycle } from '../../../../../shared/workItems/workItemLifecycle'
 import type { WorkItem } from '../../../models/WorkItem'
+import { ideaStore } from '../../workbench/entityStores'
 import { useSupportingPanel } from '../../workbench/supportingPanelContext'
+import { useTabActive } from '../../workbench/tabContext'
+import { useEntity } from '../../workbench/useEntityStore'
 import { DiffPreview } from '../DiffPreview'
 import { ImplementationActions } from './ImplementationActions'
-import { PlanActionGroup, RetryConversationButton } from './ImplementationPlans'
+import { PlanActionGroup } from './ImplementationPlans'
+import { RetrySummary } from './RetrySummary'
 import { ReviewActions } from './ReviewActions'
-import type { ReportError, SendMessage } from '../useConversation'
+import type { ReportError } from '../useConversation'
 
-function MethodRestartButton({
-  disabled,
-  onRestart
+function SourceIdeaNotice({
+  ideaId,
+  onOpenIdea
 }: {
-  disabled: boolean
-  onRestart: () => void
+  ideaId: string
+  onOpenIdea?: (ideaId: string) => void
 }): React.JSX.Element {
+  const idea = useEntity(ideaStore, ideaId, useTabActive())
   return (
-    <Group justify="center" className="py-2">
-      <Button
-        disabled={disabled}
-        variant="subtle"
-        size="xs"
-        radius="xl"
-        className="!bg-transparent !text-foreground-secondary hover:!bg-background-secondary"
-        leftSection={<ArrowClockwiseIcon aria-hidden size={14} />}
-        onClick={onRestart}
-      >
-        Restart with current skills
-      </Button>
+    <Group justify="center" gap="xs" className="py-2">
+      <Text size="sm" className="!text-foreground-secondary">
+        Generation method history is read-only.{' '}
+        {idea && onOpenIdea ? (
+          <>
+            Continue in{' '}
+            <a
+              href="#"
+              className="text-foreground underline"
+              onClick={(event) => {
+                event.preventDefault()
+                onOpenIdea(ideaId)
+              }}
+            >
+              {idea.title}
+            </a>
+            .
+          </>
+        ) : (
+          'Continue the original Idea Conversation.'
+        )}
+      </Text>
     </Group>
   )
 }
@@ -50,12 +64,12 @@ function PlanningActions({
   busy,
   modelBlocked,
   planningBlocked,
-  send,
+  onRetryPlanning,
   onError
 }: StageActionsProps & {
   workItem: WorkItem
   planningBlocked: boolean
-  send: SendMessage
+  onRetryPlanning: (expectedTurnId?: string | null) => Promise<void>
 }): React.JSX.Element {
   const proposal = getPlanningProposal(conversation, workItem)
   const interrupted = ['failed', 'interrupted'].includes(conversation.turns.at(-1)?.status ?? '')
@@ -65,14 +79,14 @@ function PlanningActions({
         <PlanActionGroup conversation={conversation} proposalId={proposal.id} onError={onError} />
       )}
       {interrupted && !planningBlocked && (
-        <RetryConversationButton
-          disabled={busy || modelBlocked}
-          retry={() =>
-            send(
-              'Please retry the interrupted planning turn. Use our conversation and repository findings so far, resolve any outstanding questions with me, and finish generating the implementation plan using the required framework. Do not implement it.',
-              { permission: 'restricted', attachments: [] }
-            )
-          }
+        <RetrySummary
+          conversation={conversation}
+          mode="resume"
+          actionLabel="Retry planning"
+          disabled={busy}
+          modelBlocked={modelBlocked}
+          registerRetryCommand
+          onRun={onRetryPlanning}
         />
       )}
     </>
@@ -83,14 +97,16 @@ function PlanningActions({
 export function ConversationStageActions({
   permission,
   planningBlocked,
-  send,
+  onRetryPlanning,
   onRestartMethod,
+  onOpenIdea,
   ...props
 }: StageActionsProps & {
   permission: ConversationPermission
   planningBlocked: boolean
-  send: SendMessage
-  onRestartMethod: () => void
+  onRetryPlanning: (expectedTurnId?: string | null) => Promise<void>
+  onRestartMethod: (expectedTurnId?: string | null) => Promise<void>
+  onOpenIdea?: (ideaId: string) => void
 }): React.JSX.Element {
   const { conversation, workItem, busy, modelBlocked, onError } = props
   const { show } = useSupportingPanel()
@@ -104,7 +120,7 @@ export function ConversationStageActions({
           {...props}
           workItem={workItem}
           planningBlocked={planningBlocked}
-          send={send}
+          onRetryPlanning={onRetryPlanning}
         />
       )}
       {purpose === 'implementation' && (
@@ -126,23 +142,26 @@ export function ConversationStageActions({
           conversation={conversation}
           workItem={workItem}
           active={busy}
+          modelBlocked={modelBlocked}
           onError={onError}
         />
       )}
       {conversation.methodRestartAvailable && (
-        <MethodRestartButton
+        <RetrySummary
+          conversation={conversation}
+          mode="restartMethod"
+          actionLabel="Restart with current skills"
           disabled={
             busy ||
             !workItem ||
             getWorkItemLifecycle(workItem.timeline, workItem.implementationRuns) !== stage
           }
-          onRestart={onRestartMethod}
+          modelBlocked={modelBlocked}
+          onRun={onRestartMethod}
         />
       )}
       {conversation.sourceIdeaId && (
-        <Text size="sm">
-          Generation method history is read-only. Continue the original Idea Conversation.
-        </Text>
+        <SourceIdeaNotice ideaId={conversation.sourceIdeaId} onOpenIdea={onOpenIdea} />
       )}
     </>
   )

@@ -9,6 +9,7 @@ export interface DurableDraftResult<T> {
   value: T
   setValue: (next: T | ((current: T) => T)) => void
   clear: () => Promise<void>
+  flush: () => Promise<void>
   state: DraftSaveState
   conflict: Draft | null
 }
@@ -45,6 +46,7 @@ export function useDurableDraft<T>(
     value: snapshot.value,
     setValue: controller.setValue,
     clear: controller.clear,
+    flush: controller.flush,
     state: snapshot.state,
     conflict: snapshot.conflict
   }

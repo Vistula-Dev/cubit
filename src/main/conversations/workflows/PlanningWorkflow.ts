@@ -8,6 +8,7 @@ import {
 } from '../../../shared/conversations.ts'
 import { executionInputContext, type ExecutionInput } from '../../../shared/ideas/executionInput.ts'
 import {
+  canContinuePlanning,
   extractImplementationPlan,
   isPlanningEstimatePending
 } from '../../../shared/workItems/planning.ts'
@@ -37,6 +38,9 @@ interface PlanningTask {
   /** Where the difficulty estimate runs, until it is ready. */
   estimatesOn?: ProviderId
 }
+
+const planningRetryPrompt =
+  'Please retry the interrupted planning turn. Use our conversation and repository findings so far, resolve any outstanding questions with me, and finish generating the implementation plan using the required framework. Do not implement it.'
 
 /** Binds Conversations to Work Items and runs the Planning Stage. */
 export class PlanningWorkflow {
@@ -165,6 +169,7 @@ export class PlanningWorkflow {
       estimatesOn: request.estimateTarget.providerId
     }
     this.tasks.set(session.id, task)
+    runs.describe(runId, () => session.work('estimating', request.estimateTarget.providerId))
     try {
       await sessions.announce(session)
       const reply = await sessions.reply(session)
@@ -175,6 +180,69 @@ export class PlanningWorkflow {
       runs.release(runId)
       throw error
     }
+  }
+
+  /** Continues an interrupted or failed Planning Turn without repeating earlier files. */
+  async retry(
+    conversationId: string,
+    expectedTurnId?: string | null
+  ): Promise<OpenConversationReply> {
+    const { sessions, store, directories, models, methods, diffs, dependencies } = this.context
+    return sessions.change(conversationId, 'Planning is changing. Retry this action.', async () => {
+      const session = sessions.get(conversationId)
+      if (!session || session.active || this.isStarting(conversationId))
+        throw new UserFacingError('A Conversation Turn is already active.')
+      await diffs.settled(conversationId)
+      const conversation = session.projection()
+      const latest = conversation.turns.at(-1)
+      if (
+        !conversation.workItemId ||
+        !isPlanningConversation(conversation) ||
+        !latest ||
+        (latest.status !== 'failed' && latest.status !== 'interrupted')
+      )
+        throw new UserFacingError('Planning cannot be retried now.')
+      if (expectedTurnId !== undefined && latest.id !== expectedTurnId)
+        throw new UserFacingError('Planning already continued in another window.')
+      const item = await store.item(conversation.workItemId)
+      if (!canContinuePlanning(item))
+        throw new UserFacingError(
+          'Start planning from the Work Item to generate a difficulty estimate.'
+        )
+      const target = conversation.target
+      if (!target) throw new UserFacingError('Choose an available Model Target.')
+      const available = models.require(
+        target,
+        'The selected Model Target is unavailable. Retry or choose another target.'
+      )
+      const cwd = await directories.forConversation(conversation)
+      const readSkills = methods.skillsReader(session, cwd)
+      const pinned =
+        item.executionInput?.methods.planning ??
+        conversation.turns.findLast((turn) => turn.method)?.method
+      const method = await methods.prepare(session, {
+        cwd,
+        readSkills,
+        slot: 'planning',
+        pinned
+      })
+      await session.send({
+        prompt: planningRetryPrompt,
+        cwd,
+        connect: dependencies.connect,
+        permission: 'restricted',
+        promptOrigin: 'injected',
+        ...methods.turnOptions(session, method, readSkills),
+        executionInput: item.executionInput,
+        developerInstructions: planningConversationInstructions,
+        contextTokens:
+          available.capabilities?.configuredContextTokens ??
+          available.capabilities?.maxContextTokens,
+        planningIsAbsurd:
+          latestTimelineEntry(item.timeline, 'planning_started')?.payload.difficulty === 'absurd'
+      })
+      return sessions.reply(session)
+    })
   }
 
   /** Starts Planning again with the method that is selected now. */
@@ -282,7 +350,7 @@ export class PlanningWorkflow {
     const { runs, sessions } = this.context
     try {
       await this.estimateAndSend(session, request, runId, signal)
-      if (signal.aborted) await session.stop()
+      if (signal.aborted) await session.stop('user')
       await session.whenFinished()
     } catch (error) {
       await this.record(request.workItemId, {
@@ -308,7 +376,7 @@ export class PlanningWorkflow {
     runId: string,
     signal: AbortSignal
   ): Promise<void> {
-    const { store, directories, models, methods, dependencies } = this.context
+    const { store, directories, models, methods, runs, dependencies } = this.context
     const capabilities = models.find(request.planningTarget)?.capabilities
     const item = await store.item(request.workItemId)
     const cwd = await directories.forConversation(session.projection())
@@ -331,6 +399,7 @@ export class PlanningWorkflow {
     signal.throwIfAborted()
     const task = this.tasks.get(session.id)
     if (task) task.estimatesOn = undefined
+    runs.describe(runId, () => session.work('planning'))
     await this.record(item.id, {
       type: 'planning_started',
       description: 'Difficulty estimate ready; planning conversation started.',

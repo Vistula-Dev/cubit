@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import type { z } from 'zod'
+import type { ContextChip } from '../../shared/contextChips.ts'
 import {
   conversationActivityTitleMax,
   conversationTextMax,
   type ConversationActivity,
   type ConversationMessage,
   type ConversationPermission,
-  type ConversationTurnRecord
+  type ConversationTurnRecord,
+  type TurnEnd
 } from '../../shared/conversations.ts'
 import {
   implementationPlanSchema,
@@ -19,7 +21,11 @@ import type {
   runtimeMessageSchema
 } from '../providers/runtimeMessages.ts'
 import { isInsideWorkspace } from '../repository/isInsideWorkspace.ts'
-import { describeActivityItem, type ActivityDescription } from './describeActivityItem.ts'
+import {
+  describeActivityItem,
+  fileChangePaths,
+  type ActivityDescription
+} from './describeActivityItem.ts'
 import type {
   ContextBudgetEstimate,
   ContinuationRequirement,
@@ -32,6 +38,11 @@ import type { RuntimeInput } from '../providers/AgentRuntimeProcess.ts'
 import type { ThreadContext } from '../providers/threadContext.ts'
 import type { ConversationSkill } from '../../shared/conversations.ts'
 
+export interface PreparedAttachments {
+  readonly inputs: RuntimeInput[]
+  readonly paths: string[]
+}
+
 export interface PreparedTurnDispatch {
   readonly request: TurnRequest
   readonly connection: RuntimeConnection
@@ -40,6 +51,9 @@ export interface PreparedTurnDispatch {
   readonly target: ConversationModelTarget | null
   readonly epoch: number
   readonly input: RuntimeInput[]
+  readonly attachments: PreparedAttachments
+  /** Set if the input hands retained records to a new session. */
+  readonly handoff?: { revision: string | null }
   readonly skills: readonly (ConversationSkill & { path: string })[]
   context: ThreadContext
   pending: ContextBudgetEstimate
@@ -79,10 +93,11 @@ export class ActiveTurn {
   recoveryController?: AbortController
   /** Tracks an in-flight asynchronous overflow recovery before `finishTurn` runs. */
   recovery?: Promise<void>
-  /** Set once a stop was asked for. An error means that Cubit, not the user, stopped the Turn. */
-  stop?: { error: unknown }
+  /** Set once the Turn has to end early. An error means that it failed. */
+  stop?: { endedBy?: TurnEnd; error?: unknown }
   finishing?: Promise<void>
   attachmentDirectory?: string
+  hasContextFile = false
   outputLimitExceeded = false
   compactionAttempts = 0
   recoveryAttempts = 0
@@ -95,20 +110,20 @@ export class ActiveTurn {
   private lastAssistantItem?: string
   private readonly activitiesByItem = new Map<string, ConversationActivity>()
   private readonly messagePhases = new Map<string, MessagePhase>()
-  /** The files that each announced file change writes to. */
-  private readonly changedPaths = new Map<string, string[]>()
+  /** The latest announced runtime item for each provider item ID. */
+  private readonly announcedItems = new Map<string, RuntimeActivityItem>()
   private finalItemId?: string
   private planError?: string
 
   constructor(request: TurnRequest) {
-    const { prompt, run, attachments = [], executionInput, method } = request
+    const { prompt, run, attachments = [], context, executionInput, method } = request
     const now = new Date().toISOString()
     this.permission = request.permission
     this.directory = request.cwd
     this.planningIsAbsurd = request.planningIsAbsurd ?? false
     this.record = {
       id: randomUUID(),
-      messages: [newMessage('user', prompt, now)],
+      messages: [newMessage('user', prompt, now, context)],
       activities: [],
       ...(executionInput ? { executionInput: structuredClone(executionInput) } : {}),
       ...(method ? { method: { ...method, dispatched: [] } } : {}),
@@ -219,16 +234,17 @@ export class ActiveTurn {
 
   recordItem(item: RuntimeActivityItem, completed: boolean): void {
     this.executed = true
-    if (item.type === 'fileChange')
-      this.changedPaths.set(
-        item.id,
-        item.changes.flatMap(({ path, kind }) => (kind.move_path ? [path, kind.move_path] : [path]))
-      )
+    this.announcedItems.set(item.id, item)
     const existing = this.findActivity(item.id)
     const description = describeActivityItem(item, completed, existing?.detail)
     if (existing)
       Object.assign(existing, limited(description), { updatedAt: new Date().toISOString() })
     else this.addActivity({ providerItemId: item.id, ...description })
+  }
+
+  /** Returns the latest announced runtime item for a provider item ID. */
+  announcedItem(itemId: string): RuntimeActivityItem | undefined {
+    return this.announcedItems.get(itemId)
   }
 
   /** Whether a file change is known to write inside the workspace only. */
@@ -239,9 +255,9 @@ export class ActiveTurn {
     itemId: string
     grantRoot?: string | null
   }): boolean {
-    const paths = this.changedPaths.get(itemId)
+    const paths = fileChangePaths(this.announcedItems.get(itemId))
     return (
-      !!paths?.length &&
+      paths.length > 0 &&
       [...paths, ...(grantRoot ? [grantRoot] : [])].every((path) =>
         isInsideWorkspace(this.directory, path)
       )
@@ -288,7 +304,7 @@ export class ActiveTurn {
     const now = new Date().toISOString()
     for (const activity of this.record.activities)
       if (activity.status === 'pending')
-        Object.assign(activity, { status: 'declined', updatedAt: now })
+        Object.assign(activity, { status: 'expired', updatedAt: now })
       else if (status !== 'completed' && activity.status === 'inProgress')
         Object.assign(activity, { status: 'failed', updatedAt: now })
   }
@@ -314,7 +330,14 @@ function limited(description: ActivityDescription): ActivityDescription {
 function newMessage(
   role: ConversationMessage['role'],
   content: string,
-  createdAt = new Date().toISOString()
+  createdAt = new Date().toISOString(),
+  context?: ContextChip[]
 ): ConversationMessage {
-  return { id: randomUUID(), role, content, createdAt }
+  return {
+    id: randomUUID(),
+    role,
+    content,
+    ...(context?.length ? { context: structuredClone(context) } : {}),
+    createdAt
+  }
 }

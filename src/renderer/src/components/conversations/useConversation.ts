@@ -16,6 +16,7 @@ import {
   type ConversationTurn,
   type PermissionDecision
 } from '../../../../shared/conversations'
+import type { ContextChip } from '../../../../shared/contextChips'
 import { useTabActive, useTabValue } from '../workbench/tabContext'
 
 type OpenConversationRequest = Extract<
@@ -26,8 +27,11 @@ type OpenConversationRequest = Extract<
       | 'send'
       | 'stop'
       | 'selectPermission'
+      | 'removeQueuedMessage'
+      | 'resumeQueue'
       | 'selectTarget'
       | 'respondToPermission'
+      | 'retryPlanning'
       | 'restartMethod'
   }
 >
@@ -47,6 +51,7 @@ export type SendMessage = (
     branch?: string
     confirmUnownedBranch?: boolean
     attachments: ConversationAttachment[]
+    context?: ContextChip[]
   }
 ) => Promise<string | null>
 
@@ -74,18 +79,24 @@ export interface ConversationController {
   selectTarget: (target: ConversationModelTarget) => Promise<void>
   send: SendMessage
   stop: () => Promise<void>
-  restartMethod: () => Promise<void>
+  removeQueuedMessage: (messageId: string) => Promise<void>
+  resumeQueue: (confirmReopenImplementation?: boolean) => Promise<void>
+  retryPlanning: (expectedTurnId?: string | null) => Promise<void>
+  restartMethod: (expectedTurnId?: string | null) => Promise<void>
 }
 
 function startingTurn(
   prompt: string,
   attachments: ConversationAttachment[],
-  permission: ConversationPermission
+  permission: ConversationPermission,
+  context?: ContextChip[]
 ): ConversationTurn {
   const now = new Date().toISOString()
   return {
     id: crypto.randomUUID(),
-    messages: [],
+    messages: context?.length
+      ? [{ id: crypto.randomUUID(), role: 'user', content: prompt, context, createdAt: now }]
+      : [],
     activities: [],
     promptOrigin: 'user',
     permission,
@@ -183,9 +194,10 @@ export function useConversation(
   )
 
   const turns = conversation?.turns ?? []
+  const active = isConversationTurnActive(conversation?.turns.at(-1))
 
   return {
-    active: isConversationTurnActive(conversation?.turns.at(-1)),
+    active,
     conversation,
     turns: starting && starting.previousTurnId === latestTurnId ? [...turns, starting.turn] : turns,
     sentAt: starting?.turn.createdAt,
@@ -222,10 +234,12 @@ export function useConversation(
             setConversation((previous) => preserveUnchangedTurns(previous, reply.conversation))
             selectionChanged.current({ conversationId: id, projectId })
           })
-      setStarting({
-        turn: startingTurn(prompt, options.attachments, options.permission),
-        previousTurnId: latestTurnId
-      })
+      if (!active) {
+        setStarting({
+          turn: startingTurn(prompt, options.attachments, options.permission, options.context),
+          previousTurnId: latestTurnId
+        })
+      }
       return request(
         selectedId
           ? { action: 'send', conversationId: selectedId, prompt, ...options }
@@ -239,14 +253,43 @@ export function useConversation(
             }
       ).finally(() => {
         unwatch?.()
-        setStarting(null)
+        if (!active) setStarting(null)
       })
     },
-    restartMethod: async () => {
-      if (conversation) await request({ action: 'restartMethod', conversationId: conversation.id })
+    retryPlanning: async (expectedTurnId) => {
+      if (conversation)
+        await request({
+          action: 'retryPlanning',
+          conversationId: conversation.id,
+          ...(expectedTurnId === undefined ? {} : { expectedTurnId })
+        })
+    },
+    restartMethod: async (expectedTurnId) => {
+      if (conversation)
+        await request({
+          action: 'restartMethod',
+          conversationId: conversation.id,
+          ...(expectedTurnId === undefined ? {} : { expectedTurnId })
+        })
     },
     stop: async () => {
       if (conversation) await request({ action: 'stop', conversationId: conversation.id })
+    },
+    removeQueuedMessage: async (messageId) => {
+      if (conversation)
+        await request({
+          action: 'removeQueuedMessage',
+          conversationId: conversation.id,
+          messageId
+        })
+    },
+    resumeQueue: async (confirmReopenImplementation) => {
+      if (conversation)
+        await request({
+          action: 'resumeQueue',
+          conversationId: conversation.id,
+          ...(confirmReopenImplementation ? { confirmReopenImplementation: true } : {})
+        })
     }
   }
 }

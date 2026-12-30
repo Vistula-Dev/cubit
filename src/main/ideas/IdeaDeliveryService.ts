@@ -32,7 +32,7 @@ import {
   discussionIsUnchanged,
   discussionRecords
 } from './ideaDiscussion.ts'
-import { specificationIsStale } from './specificationIsStale.ts'
+import { specificationReadiness } from '../../shared/ideas/specificationReadiness.ts'
 
 export type DeliveryRequest = Extract<
   IdeaRequest,
@@ -75,7 +75,7 @@ function reviewedSpecification(idea: Idea, revisionId: string): SpecificationRev
   const revision = idea.revisions.at(-1)
   if (!revision || revision.id !== revisionId || !revision.reviewedAt)
     throw new UserFacingError('Review the current specification revision first.')
-  if (specificationIsStale(revision, idea))
+  if (!specificationReadiness(idea, revision).ready)
     throw new UserFacingError(
       'Decisions or questions changed. Save and review an updated specification.'
     )

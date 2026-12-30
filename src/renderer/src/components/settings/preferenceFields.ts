@@ -70,6 +70,7 @@ export const preferenceFields: PreferenceField[] = [
   },
   {
     key: 'git.removeAgentCredits',
+    section: 'github',
     label: 'Remove agent credits',
     description:
       'Remove agent co-author trailers and “generated with” footers from commit messages, pull request descriptions, and squash or merge commit messages. GitHub auto-merge and rebase merges keep GitHub’s own message.'

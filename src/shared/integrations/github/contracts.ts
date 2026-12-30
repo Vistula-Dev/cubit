@@ -39,6 +39,37 @@ export const githubBindingSchema = z
     pushTimeoutMinutes: githubPushTimeoutMinutesSchema
   })
   .strict()
+export const githubPullRequestCheckSchema = z
+  .object({
+    name: z.string().min(1),
+    result: z.enum(['passed', 'running', 'failed']),
+    url: z.url().nullable()
+  })
+  .strict()
+export const githubPullRequestApprovalsSchema = z
+  .object({
+    /** Approving reviews still missing, or null when GitHub requires review without a count. */
+    missing: z.number().int().nonnegative().nullable(),
+    changesRequested: z.boolean()
+  })
+  .strict()
+export const githubPullRequestRequirementsSchema = z.discriminatedUnion('status', [
+  z
+    .object({
+      status: z.literal('available'),
+      required: z.array(githubPullRequestCheckSchema),
+      optional: z.array(githubPullRequestCheckSchema),
+      approvals: githubPullRequestApprovalsSchema,
+      conflicts: z.boolean(),
+      checksUrl: z.url().nullable()
+    })
+    .strict(),
+  z
+    .object({
+      status: z.literal('unavailable')
+    })
+    .strict()
+])
 export const githubPullRequestSchema = z
   .object({
     number: z.number().int().positive(),
@@ -233,7 +264,9 @@ const githubReplies = {
           defaultMethod: githubMergeMethodSchema,
           reviewedCommit: z.string().nullable()
         })
-        .optional()
+        .optional(),
+      /** What GitHub still requires and which optional checks have not passed. */
+      requirements: githubPullRequestRequirementsSchema.optional()
     },
     branchStatus: { publication: githubBranchPublicationStatusSchema },
     pullRequests: { pullRequests: z.array(githubPullRequestOptionSchema) },
@@ -249,6 +282,9 @@ export type GitHubMergeMethod = z.infer<typeof githubMergeMethodSchema>
 export type GitHubMergeOptions = z.infer<typeof githubMergeOptionsSchema>
 export type GitHubAccount = z.infer<typeof githubAccountSchema>
 export type GitHubBinding = z.infer<typeof githubBindingSchema>
+export type GitHubPullRequestCheck = z.infer<typeof githubPullRequestCheckSchema>
+export type GitHubPullRequestApprovals = z.infer<typeof githubPullRequestApprovalsSchema>
+export type GitHubPullRequestRequirements = z.infer<typeof githubPullRequestRequirementsSchema>
 export type GitHubPullRequest = z.infer<typeof githubPullRequestSchema>
 export type GitHubPullRequestOption = z.infer<typeof githubPullRequestOptionSchema>
 export type GitHubApproval = z.infer<typeof githubApprovalSchema>

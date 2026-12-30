@@ -87,8 +87,11 @@ profile creates another Run rather than mutating an attempt already in progress.
 _Avoid_: Provider default, automatic model switch
 
 **Agent Session**:
-The provider's own thread behind a Conversation. If the provider loses it, Cubit starts another one
-and repeats the retained Conversation history.
+The provider's own thread behind a Conversation. If the provider loses it or cannot make room in it,
+Cubit starts another one once and hands over the retained records: accepted plans and decisions
+always, other messages whole while they fit, and the rest in a file that exists while a Turn runs.
+A rewind, a restored attempt, or a provider switch starts a new one with the same handover.
+Records from before a reset, such as a new planning attempt or Run, are never handed over.
 _Avoid_: Run, stage
 
 **Action Ledger**:
@@ -129,6 +132,7 @@ _Avoid_: Run-wide access mode, sandbox setting
 **Permission Request**:
 A request by an agent for one action that its Conversation Permission does not already allow. The
 Turn pauses until the human allows it once, allows it for the rest of the Run, or denies it.
+It expires if the Turn ends first, and can then never be answered.
 _Avoid_: Stage acceptance, generic blocker
 
 **Publication Approval**:
@@ -170,8 +174,13 @@ _Avoid_: Guessed monetary cost, unbounded retry loop
 **Execution Slot**:
 Work Item Runs share an application-wide capacity, configurable from 1 to 16 and defaulting to 4.
 Lowering the limit leaves active Runs uninterrupted and prevents new claims until capacity is available.
+A place is one unit of this capacity. A refused start names the Runs that hold the places.
 Project and Idea Conversations do not consume this capacity.
 _Avoid_: Per-modal runner, implicit global lock
+
+**Active Work**:
+Everything Cubit is doing now: Runs, Conversation Turns, pushes and provider updates. It is derived
+from the services that do the work, never stored, and sent to every window when it changes.
 
 **MVP Workflow**:
 Every Work Item follows one product-defined Stage sequence. Custom workflows and workflow editing

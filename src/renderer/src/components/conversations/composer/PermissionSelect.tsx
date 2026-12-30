@@ -1,23 +1,11 @@
 import { Group, Select, Text, Tooltip } from '@mantine/core'
-import {
-  LockSimpleIcon,
-  LockSimpleOpenIcon,
-  QuestionIcon,
-  ShieldCheckIcon,
-  WarningIcon
-} from '@phosphor-icons/react'
+import { LockSimpleIcon, WarningIcon } from '@phosphor-icons/react'
 import type { ConversationPermission } from '../../../../../shared/conversations'
 import {
   conversationSelectAppearance,
   conversationSelectWidth
 } from '../../modelTargets/conversationSelectAppearance'
-
-const permissions = {
-  restricted: { label: 'Restricted', icon: LockSimpleIcon },
-  alwaysAsk: { label: 'Always ask', icon: QuestionIcon },
-  allowSafe: { label: 'Allow safe', icon: ShieldCheckIcon },
-  allowAll: { label: 'Allow all', icon: LockSimpleOpenIcon }
-} satisfies Record<ConversationPermission, unknown>
+import { permissions } from './permissions'
 
 const permissionLevels = Object.keys(permissions) as ConversationPermission[]
 

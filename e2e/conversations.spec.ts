@@ -6,7 +6,12 @@ import { expect } from '@playwright/test'
 import { restoreProjectConversation } from './support/restoreProjectConversation'
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
 import { openPlace } from './support/openPlace'
-import { createAndOpenProject, createProject, openIdeas, openProjectSection } from './support/steps'
+import {
+  createAndOpenProject,
+  createIdea,
+  createProject,
+  openProjectSection
+} from './support/steps'
 
 test('Codex search citations resolve, persist, and recover from retained thread history', async () => {
   const iconRequests: string[] = []
@@ -19,10 +24,7 @@ test('Codex search citations resolve, persist, and recover from retained thread 
   const origin = `http://127.0.0.1:${(iconServer.address() as { port: number }).port}`
   await writeFile(join(userData, 'citation-icon-origin'), origin)
   try {
-    await openIdeas()
-    await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Citation check')
-    await page.getByRole('textbox', { name: 'Objective', exact: true }).fill('Verify source links')
-    await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+    await createIdea('Verify source links', 'Citation check')
     await page.getByRole('textbox', { name: 'Message', exact: true }).fill('WEB_CITATIONS')
     await page.getByRole('button', { name: 'Send', exact: true }).click()
     const messages = page.getByRole('region', { name: 'Conversation messages' })
@@ -57,16 +59,16 @@ test('Codex search citations resolve, persist, and recover from retained thread 
         firstSource.locator('span').evaluate((element) => element.scrollWidth > element.clientWidth)
       )
       .toBe(true)
+    const sourceTooltip = page.getByRole('tooltip', {
+      name: 'First source with a very long title that should be truncated in the citation pill',
+      exact: true
+    })
     await firstSource.hover()
-    await expect(page.getByRole('tooltip')).toHaveText(
-      'First source with a very long title that should be truncated in the citation pill'
-    )
+    await expect(sourceTooltip).toBeVisible()
     await page.mouse.move(0, 0)
     await firstSource.focus()
     await expect(firstSource).toBeFocused()
-    await expect(page.getByRole('tooltip')).toHaveText(
-      'First source with a very long title that should be truncated in the citation pill'
-    )
+    await expect(sourceTooltip).toBeVisible()
     await page.screenshot({ path: join(process.cwd(), 'output/playwright/search-citations.png') })
     await expect(
       messages.getByRole('link', {
@@ -626,7 +628,7 @@ test('a place opens its request or message once per call and leaves the view to 
   }
 
   await page.getByRole('button', { name: 'Stop', exact: true }).click()
-  await expect(messages.getByText(/^Worked for/)).toBeAttached()
+  await expect(messages.getByText(/^Stopped after/)).toBeAttached()
   await expect(messages.getByText('Activity', { exact: true })).toHaveCount(0)
   expect(await openPlace(page, requestPlace)).toBe('opened')
   await expect(messages.locator('details:focus')).toBeInViewport()
@@ -634,4 +636,76 @@ test('a place opens its request or message once per call and leaves the view to 
   expect(await openPlace(page, { ...message, messageId: crypto.randomUUID() })).toBe('missing')
   await expect(page.getByRole('status').getByText('This place no longer exists.')).toBeVisible()
   await expect(messages).toBeVisible()
+})
+
+test('permission requests show the real command, files with proposed change, and missing details', async () => {
+  await createProject()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await restoreProjectConversation(page)
+
+  const permissionPicker = page.getByRole('combobox', { name: 'Permission level' })
+  await permissionPicker.click()
+  await page.getByRole('option', { name: 'Always ask', exact: true }).click()
+
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true })
+  const messages = page.getByRole('region', { name: 'Conversation messages' })
+
+  // 1. Command request shows exact command, directory, and explanation; Allow once runs once and next command asks again.
+  const projectDirectory = await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    return state.projects[0].repositoryLocation
+  })
+  await composer.fill('PERMISSION_COMMAND')
+  await composer.press('Enter')
+  const firstCard = messages.locator('details[open]', { hasText: 'Run command' })
+  await expect(firstCard).toBeVisible()
+  await expect(firstCard.getByText('pnpm test -- first-launch', { exact: true })).toBeVisible()
+  await expect(firstCard.getByText(projectDirectory, { exact: true })).toBeVisible()
+  await expect(firstCard.getByText("Agent's explanation", { exact: true })).toBeVisible()
+  await expect(firstCard.getByText('Run the unit tests', { exact: true })).toBeVisible()
+
+  await firstCard.getByRole('button', { name: 'Allow once', exact: true }).click()
+
+  const secondCard = messages.locator('details[open]', { hasText: 'Re-run the unit tests' })
+  await expect(secondCard).toBeVisible()
+  await expect(secondCard.getByText('pnpm test -- first-launch', { exact: true })).toBeVisible()
+  await secondCard.getByRole('button', { name: 'Deny', exact: true }).click()
+
+  await expect(messages.getByText('Commands finished', { exact: true })).toBeVisible()
+  await messages
+    .getByText(/^Worked for/)
+    .first()
+    .click()
+  const historyCard = messages.locator('details details', { hasText: 'Allowed once' })
+  await expect(historyCard).toContainText('Run command')
+  await historyCard.locator('summary').click()
+  await expect(historyCard.getByText('pnpm test -- first-launch', { exact: true })).toBeVisible()
+
+  // 2. File change of two files shows both paths and opens the proposed change diff.
+  await composer.fill('PERMISSION_FILES')
+  await composer.press('Enter')
+  const filesCard = messages.locator('details[open]', { hasText: 'Change files' })
+  await expect(filesCard).toBeVisible()
+  await expect(filesCard.getByRole('button', { name: 'src/first.ts', exact: true })).toBeVisible()
+  await expect(filesCard.getByRole('button', { name: 'src/second.ts', exact: true })).toBeVisible()
+  await expect(filesCard.getByText('Update both modules', { exact: true })).toBeVisible()
+  await filesCard.getByRole('button', { name: 'View proposed change', exact: true }).click()
+  await expect(page.getByText('export const first = 2')).toBeVisible()
+  await expect(page.getByText('export const second = 2')).toBeVisible()
+  await filesCard.getByRole('button', { name: 'Allow once', exact: true }).click()
+  await expect(messages.getByText('Files updated', { exact: true })).toBeVisible()
+
+  // 3. Request without details says so and still shows the explanation as such.
+  await composer.fill('PERMISSION_NO_DETAILS')
+  await composer.press('Enter')
+  const emptyCard = messages.locator('details[open]', { hasText: 'Details are not available' })
+  await expect(emptyCard).toBeVisible()
+  await expect(emptyCard.getByText("Agent's explanation", { exact: true })).toBeVisible()
+  await expect(emptyCard.getByText('Check system health', { exact: true })).toBeVisible()
+  await emptyCard.getByRole('button', { name: 'Deny', exact: true }).click()
+  await expect(messages.getByText('Health check handled', { exact: true })).toBeVisible()
 })
