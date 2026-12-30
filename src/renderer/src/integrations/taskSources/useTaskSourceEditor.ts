@@ -31,6 +31,7 @@ export interface TaskSourceEditor extends WorkItemContentEditor {
   dirty: boolean
   remoteChanges: RemoteChange[]
   uploaded: TaskUploadField[]
+  retry: boolean
   uploading: boolean
   error: string | null
   upload: () => Promise<string | null>
@@ -139,16 +140,18 @@ export function useTaskSourceEditor(
       )
     : []
   const lastField = useRef('name')
+  const isDirty = useRef(dirty)
   const latest = useRef(draft)
   useLayoutEffect(() => {
     latest.current = draft
-  }, [draft])
+    isDirty.current = dirty
+  }, [draft, dirty])
   const [error, setError] = useState<string | null>(null)
   const [uploading, setUploading] = useState(false)
   const pending = useRef<Promise<string | null> | null>(null)
   const base = {
     ...draft,
-    content: taskEditorContent(draft.baseline),
+    content: dirty ? baselineContent : current.content,
     metadata: draft.initialMetadata
   }
   const local = differences(draft, base)
@@ -181,8 +184,7 @@ export function useTaskSourceEditor(
       seconds: 30,
       run: discard,
       undo: async () => {
-        if (latest.current !== current && differences(latest.current, current).size)
-          return 'Another draft is open.'
+        if (isDirty.current) return 'Another draft is open.'
         update(removed)
         return null
       }
@@ -272,7 +274,13 @@ export function useTaskSourceEditor(
     remoteChanges,
     uploaded,
     uploading,
-    error: error ?? waiting?.error ?? null,
+    retry: Boolean(waiting || error),
+    error:
+      waiting?.state === 'conflict' &&
+      !remoteChanges.some((change) => change.conflict) &&
+      waiting.error?.startsWith('This task changed in ')
+        ? null
+        : (error ?? waiting?.error ?? null),
     upload,
     discard: discardWithUndo
   }

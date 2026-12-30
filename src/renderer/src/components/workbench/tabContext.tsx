@@ -42,7 +42,7 @@ export interface TabGuard {
   changeLabels?: string[]
   transferError?: string
   save?: () => Promise<string | null>
-  discard: () => void
+  discard: () => void | Promise<string | null>
 }
 
 export interface TabControls {

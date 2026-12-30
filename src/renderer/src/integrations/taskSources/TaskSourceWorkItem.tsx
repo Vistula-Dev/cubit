@@ -120,7 +120,9 @@ function TaskSourceEditorView({
         actions={ScopeActions && <ScopeActions {...part} />}
       />
       {Delivery && <Delivery {...part} />}
-      {error && error !== editor.error && <Text role="alert">{error}</Text>}
+      {error && error !== item.task.pendingEdit?.error && error !== editor.error && (
+        <Text role="alert">{error}</Text>
+      )}
     </>
   )
 }

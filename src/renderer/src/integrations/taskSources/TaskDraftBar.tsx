@@ -26,7 +26,7 @@ function UploadButton({
     <Button size="xs" className={buttonClass} disabled={disabled} onClick={upload}>
       {editor.uploading
         ? 'Uploading to ' + site + '…'
-        : editor.error
+        : editor.retry
           ? 'Upload again'
           : 'Upload to ' + site}
     </Button>
@@ -58,7 +58,7 @@ function DraftActions({
       <Button size="xs" className={secondaryClass} aria-expanded={expanded} onClick={toggle}>
         {expanded ? 'Hide changes' : 'View changes'}
       </Button>
-      {editor.changes.some((change) => change.label === 'Description') && (
+      {editor.changes.some((change) => change.field === 'description') && (
         <CopyDescription html={editor.description} />
       )}
       <Button size="xs" className={secondaryClass} disabled={disabled} onClick={discard}>

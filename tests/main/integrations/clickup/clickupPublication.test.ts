@@ -638,7 +638,7 @@ test('task options follow the remote List, Workspace members, and multiple-assig
   )
 })
 
-test('retry after a lost reply skips the received title and uploads only the added date', async () => {
+async function linkedTaskForDateEdit() {
   const f = await fixture()
   const task: ClickUpTask = {
     id: 'incoming',
@@ -669,6 +669,11 @@ test('retry after a lost reply skips the received title and uploads only the add
     dueDate
   }
 
+  return { f, task, dueDate, command }
+}
+
+test('retry after a lost reply skips the received title and uploads only the added date', async () => {
+  const { f, task, dueDate, command } = await linkedTaskForDateEdit()
   const title = { ...command, name: 'Scheduled', dueDate: undefined }
   f.remote.afterUpdate = () => {
     throw new Error('lost response')
@@ -694,35 +699,7 @@ test('retry after a lost reply skips the received title and uploads only the add
 })
 
 test('date-only edits retain offline commands, detect remote conflicts, and verify saved dates', async () => {
-  const f = await fixture()
-  const task: ClickUpTask = {
-    id: 'incoming',
-    name: 'Incoming',
-    markdown_description: 'Team scope',
-    status: { status: 'open' },
-    assignees: [{ id: 7 }],
-    list: { id: '100' },
-    due_date: null
-  }
-  f.remote.tasks.set(task.id, task)
-  const preview = await f.service.request({
-    action: 'previewLink',
-    projectId: f.projectId,
-    taskId: task.id,
-    workItemId: f.workItemId
-  })
-  assert.ok(preview.ok && preview.linkPreview)
-  await f.service.request({ action: 'link', preview: preview.linkPreview })
-  const dueDate = new Date('2026-11-12T04:00:00').getTime()
-  const command = {
-    action: 'edit',
-    workItemId: f.workItemId,
-    association: { taskId: task.id, accountId: 7, listId: '100' },
-    baseline: { name: task.name, description: 'Team scope', status: 'open', dueDate: null },
-    name: task.name,
-    description: 'Team scope',
-    dueDate
-  }
+  const { f, task, dueDate, command } = await linkedTaskForDateEdit()
   f.remote.offline = true
   refused(await f.service.request(command), /ClickUp could not be reached/)
   assert.equal(

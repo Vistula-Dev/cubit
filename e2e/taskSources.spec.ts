@@ -148,6 +148,7 @@ test('ClickUp journey connects, previews publication and import, and retains off
   await expect(details.getByRole('alert')).toContainText(
     'Not uploaded: ClickUp could not be reached'
   )
+  await page.screenshot({ path: join(process.cwd(), 'output/playwright/draft-after.png') })
   await changeFakeClickUp(app!, {
     offline: false,
     name: 'Teammate title',
