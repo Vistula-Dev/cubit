@@ -1,5 +1,5 @@
 import { Button, Group, Loader, Stack, Text } from '@mantine/core'
-import { memo, useEffect, useRef, useState, type RefObject } from 'react'
+import { memo, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import {
   isConversationTurnActive,
   steeredMessages,
@@ -7,6 +7,7 @@ import {
   type ConversationTurn,
   type PermissionDecision
 } from '../../../../shared/conversations'
+import type { SavedVersion } from '../../../../shared/workItems/savedVersions'
 import { getPlanningMessage } from '../../../../shared/workItems/planning'
 import { getReviewMessage } from '../../../../shared/workItems/review'
 import { splitGitDiffSections, summarizeGitDiff } from '../../utils/diffExpansion'
@@ -21,9 +22,11 @@ import { usePlaceTarget } from '../navigation/usePlaceTarget'
 import { ConversationActivityTimeline, type ActivityOwner } from './ConversationActivityTimeline'
 import { ConversationMethod } from './ConversationMethod'
 import { MessageActions } from './MessageActions'
+import { SavedVersionLine } from './SavedVersionLine'
 import { SteeredMessage } from './SteeredMessage'
 import { TurnEnding, TurnEndingLabel } from './TurnEnding'
 import { UserMessage } from './UserMessage'
+import type { GoBackControls } from './useGoBack'
 
 function TurnDiff({
   diff,
@@ -278,6 +281,31 @@ function TurnAssistantContent({
   )
 }
 
+interface TurnVersionsProps {
+  /** The saved versions of the Turn, shown beside the time of the response. */
+  versions?: readonly SavedVersion[]
+  /** Missing where the messages of the versions are not active. */
+  goBack?: GoBackControls
+}
+
+function TurnFooter({
+  versions,
+  goBack,
+  children
+}: TurnVersionsProps & { children: ReactNode }): React.JSX.Element | null {
+  if (!versions) return <>{children}</>
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-3">
+      {children}
+      <Stack align="flex-end" className="ml-auto" gap={2} mt="xs">
+        {versions.map((version) => (
+          <SavedVersionLine key={version.number} version={version} controls={goBack} />
+        ))}
+      </Stack>
+    </div>
+  )
+}
+
 function TurnResponse({
   turn,
   purpose,
@@ -285,8 +313,10 @@ function TurnResponse({
   conversationId,
   streamRevision,
   onOpenDiff,
-  onSaveFinding
-}: {
+  onSaveFinding,
+  versions,
+  goBack
+}: TurnVersionsProps & {
   onSaveFinding?: (turn: ConversationTurn) => void
   turn: ConversationTurn
   purpose?: Conversation['purpose']
@@ -310,16 +340,18 @@ function TurnResponse({
       {!active && turn.diff && <TurnDiff diff={turn.diff} onOpen={onOpenDiff} />}
       <ChangedDuringResearch baseline={turn.researchBaseline} />
       {turn.error && <Text role="alert">{turn.error}</Text>}
-      {!active && assistantText && (
-        <MessageActions
-          content={assistantText}
-          label="agent"
-          time={turn.updatedAt}
-          onSaveFinding={
-            onSaveFinding && turn.status === 'completed' ? () => onSaveFinding(turn) : undefined
-          }
-        />
-      )}
+      <TurnFooter versions={versions} goBack={goBack}>
+        {!active && assistantText && (
+          <MessageActions
+            content={assistantText}
+            label="agent"
+            time={turn.updatedAt}
+            onSaveFinding={
+              onSaveFinding && turn.status === 'completed' ? () => onSaveFinding(turn) : undefined
+            }
+          />
+        )}
+      </TurnFooter>
     </>
   )
 }
@@ -359,8 +391,10 @@ export const TurnView = memo(function TurnView({
   conversationId,
   streamRevision,
   onSaveFinding,
+  versions,
+  goBack,
   readOnly = false
-}: {
+}: TurnVersionsProps & {
   onSaveFinding?: (turn: ConversationTurn) => void
   onPermission?: (activityId: string, decision: PermissionDecision) => Promise<void>
   onOpenDiff: (diff: string, file?: string) => void
@@ -415,6 +449,8 @@ export const TurnView = memo(function TurnView({
           conversationId={conversationId}
           streamRevision={readOnly ? 0 : streamRevision}
           onOpenDiff={onOpenDiff}
+          versions={versions}
+          goBack={goBack}
         />
       </div>
     </Stack>

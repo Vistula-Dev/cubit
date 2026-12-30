@@ -2,6 +2,7 @@ import { Group } from '@mantine/core'
 import { SidebarSimpleIcon, SquaresFourIcon, TerminalWindowIcon } from '@phosphor-icons/react'
 import type { ComponentProps } from 'react'
 import { IconButton } from '../components/IconButton'
+import { useCommandLabel } from '../components/workbench/useWorkbenchCommands'
 import { isMac } from '../utils/platform'
 import { TopMenus } from './TopMenus'
 import type { WorkbenchPanels } from './useWorkbenchPanels'
@@ -26,25 +27,37 @@ function PanelToggle({
 }
 
 function TitleBarControls({ navigation, support, terminal }: WorkbenchPanels): React.JSX.Element {
+  const navigationLabel = useCommandLabel(
+    `${navigation.open ? 'Hide' : 'Show'} left side bar`,
+    'view.navigation'
+  )
+  const supportLabel = useCommandLabel(
+    `${support.open ? 'Hide' : 'Show'} right side bar`,
+    'view.support'
+  )
+  const terminalLabel = useCommandLabel(
+    `${terminal.open ? 'Hide' : 'Show'} terminal panel`,
+    'view.terminal'
+  )
   return (
     <Group className="[app-region:no-drag]" gap={2}>
       <PanelToggle
         active={navigation.open}
         icon={<SidebarSimpleIcon aria-hidden size={18} />}
-        label={`${navigation.open ? 'Hide' : 'Show'} left side bar (${isMac ? '⌘B' : 'Ctrl+B'})`}
+        label={navigationLabel}
         onClick={navigation.toggle}
       />
       <PanelToggle
         active={support.open}
         icon={<SidebarSimpleIcon aria-hidden className="rotate-180" size={18} />}
-        label={`${support.open ? 'Hide' : 'Show'} right side bar (${isMac ? '⌥⌘B' : 'Ctrl+Alt+B'})`}
+        label={supportLabel}
         onClick={support.toggle}
       />
       <PanelToggle
         active={terminal.open}
         disabled={!terminal.available}
         icon={<TerminalWindowIcon aria-hidden size={18} />}
-        label={`${terminal.open ? 'Hide' : 'Show'} terminal panel (Ctrl+\`)`}
+        label={terminalLabel}
         onClick={terminal.toggle}
       />
     </Group>

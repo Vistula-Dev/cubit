@@ -4,7 +4,6 @@ import { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
 import type { AttentionEntry } from '../../../../shared/attention'
 import { startWorkbenchDrag } from '../../models/workbenchDrag'
 import type { TabContent } from '../../models/workbenchTabs'
-import { isMac } from '../../utils/platform'
 import { inboxBellLabel, inboxEntryPlace, inboxEntryTarget } from '../inbox/inboxEntry'
 import { InboxPopover } from '../inbox/InboxPopover'
 import { useAttention } from '../inbox/useAttention'
@@ -13,21 +12,13 @@ import { AppUpdateButton } from '../settings/AppUpdateButton'
 import { SettingsDialog } from '../settings/SettingsDialog'
 import { UsagePanel } from '../settings/UsagePanel'
 import { ideaStore } from '../workbench/entityStores'
-import {
-  formatCommandShortcut,
-  getCommandDefinition
-} from '../workbench/workbenchCommandDefinitions'
+import { useCommandLabel } from '../workbench/useWorkbenchCommands'
 
 export interface SidebarFooterProps {
   inboxSelected: boolean
   onOpenInbox: (permanent?: boolean) => void
   onOpenTab?: (content: TabContent, permanent?: boolean) => void
 }
-
-const inboxShortcut = getCommandDefinition('go.inbox').shortcut
-const inboxTooltipLabel = inboxShortcut
-  ? `Inbox (${formatCommandShortcut(inboxShortcut, isMac)})`
-  : 'Inbox'
 
 function openAttentionEntry(
   entry: AttentionEntry,
@@ -210,6 +201,7 @@ function InboxBellTarget({
   inboxSelected: boolean
   opened: boolean
 }): React.JSX.Element {
+  const inboxTooltipLabel = useCommandLabel('Inbox', 'go.inbox')
   return (
     <Tooltip
       disabled={opened}

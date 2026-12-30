@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { isMac } from '../../utils/platform'
+import { hasOpenDialog } from '../workbench/keybindings/whenConditions'
 import { ownsUndoShortcut } from '../workbench/useWorkbenchEditing'
 import { UndoNotice } from './UndoNotice'
 import { UndoTimer } from './UndoTimer'
@@ -20,7 +21,7 @@ function useUndoShortcut(undo: (() => void) | undefined): void {
     const onKeyDown = (event: KeyboardEvent): void => {
       const command = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
       if (!command || event.key.toLowerCase() !== 'z' || event.shiftKey || event.altKey) return
-      if (event.repeat || event.defaultPrevented) return
+      if (event.repeat || event.defaultPrevented || hasOpenDialog()) return
       if (event.target instanceof Element && ownsUndoShortcut(event.target)) return
       // Chromium would otherwise undo the last typing in a field that no longer has the focus.
       event.preventDefault()

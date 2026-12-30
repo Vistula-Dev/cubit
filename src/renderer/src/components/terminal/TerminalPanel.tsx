@@ -30,15 +30,7 @@ import { hasUserInput } from '../../utils/userInput'
 import { useTerminalKeyboard, type TerminalPanelProps } from './useTerminalKeyboard'
 import { TerminalCommandsMenu } from './TerminalCommandsMenu'
 import { useTerminalMenuCommands } from './useTerminalMenuCommands'
-import {
-  getCommandDefinition,
-  type WorkbenchCommandId
-} from '../workbench/workbenchCommandDefinitions'
-
-function terminalControlLabel(label: string, id: WorkbenchCommandId): string {
-  const shortcut = getCommandDefinition(id).shortcut
-  return shortcut ? `${label} (${shortcut})` : label
-}
+import { useCommandLabel } from '../workbench/useWorkbenchCommands'
 
 function TerminalAction(
   props: Pick<ComponentProps<typeof IconButton>, 'label' | 'icon' | 'onClick' | 'disabled'>
@@ -166,22 +158,18 @@ function TerminalTargetActions({
   pane?: TerminalInstance
   navigation?: boolean
 }): React.JSX.Element {
+  const splitLabel = useCommandLabel('Split terminal', 'terminal.split')
+  const closeLabel = useCommandLabel('Close active terminal', 'terminal.close')
   return (
     <>
       <TerminalAction
-        label={
-          navigation ? 'Split terminal' : terminalControlLabel('Split terminal', 'terminal.split')
-        }
+        label={navigation ? 'Split terminal' : splitLabel}
         icon={<ColumnsIcon />}
         disabled={terminals.busy || !pane}
         onClick={() => void terminals.create(true, pane?.shell.id, pane)}
       />
       <TerminalAction
-        label={
-          navigation
-            ? 'Close terminal'
-            : terminalControlLabel('Close active terminal', 'terminal.close')
-        }
+        label={navigation ? 'Close terminal' : closeLabel}
         icon={<TrashIcon />}
         disabled={!pane}
         onClick={() => {
@@ -309,6 +297,7 @@ function TerminalSessionActions({
   terminals,
   ...shellMenu
 }: { terminals: Terminals } & ShellMenuControls): React.JSX.Element {
+  const newLabel = useCommandLabel('New terminal', 'terminal.new')
   return (
     <>
       <Group
@@ -319,7 +308,7 @@ function TerminalSessionActions({
         className="rounded-sm hover:bg-background-secondary focus-within:bg-background-secondary [&_button]:!bg-transparent"
       >
         <TerminalAction
-          label={terminalControlLabel('New terminal', 'terminal.new')}
+          label={newLabel}
           icon={<PlusIcon />}
           disabled={terminals.busy || !terminals.shellId}
           onClick={() => void terminals.create()}
@@ -338,21 +327,19 @@ function TerminalPanelActions({
   onClose,
   onMaximize
 }: Pick<TerminalPanelProps, 'maximized' | 'onClose' | 'onMaximize'>): React.JSX.Element {
+  const maximizeLabel = useCommandLabel(
+    `${maximized ? 'Restore' : 'Maximize'} panel`,
+    'terminal.maximize'
+  )
+  const hideLabel = useCommandLabel('Hide terminal panel', 'view.terminal')
   return (
     <>
       <TerminalAction
-        label={terminalControlLabel(
-          `${maximized ? 'Restore' : 'Maximize'} panel`,
-          'terminal.maximize'
-        )}
+        label={maximizeLabel}
         icon={maximized ? <ArrowsInSimpleIcon /> : <ArrowsOutSimpleIcon />}
         onClick={onMaximize}
       />
-      <TerminalAction
-        label={terminalControlLabel('Hide terminal panel', 'view.terminal')}
-        icon={<XIcon />}
-        onClick={onClose}
-      />
+      <TerminalAction label={hideLabel} icon={<XIcon />} onClick={onClose} />
     </>
   )
 }
@@ -381,7 +368,7 @@ function TerminalToolbar({
         )}
       </div>
       <TerminalSessionActions terminals={terminals} {...shellMenu} />
-      <TerminalCommandsMenu active={terminals.active} />
+      <TerminalCommandsMenu />
       <TerminalPanelActions maximized={maximized} onClose={onClose} onMaximize={onMaximize} />
     </Group>
   )
@@ -437,7 +424,7 @@ export function TerminalPanel(
     available: !!props.scope,
     onSelectShell: () => setShellMenuOpen(true)
   })
-  useTerminalKeyboard(terminals, props, root)
+  useTerminalKeyboard(terminals, props)
   return (
     <section
       aria-label="Terminal panel"

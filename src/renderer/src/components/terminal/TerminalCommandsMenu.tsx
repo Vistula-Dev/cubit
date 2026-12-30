@@ -5,8 +5,7 @@ import {
   getCommandDefinition,
   type WorkbenchCommandId
 } from '../workbench/workbenchCommandDefinitions'
-import { useWorkbenchCommand } from '../workbench/useWorkbenchCommands'
-import type { TerminalInstance } from './TerminalInstance'
+import { useCommandShortcut, useWorkbenchCommand } from '../workbench/useWorkbenchCommands'
 import { terminalScrollActions } from './terminalScrollActions'
 
 const editingCommands: WorkbenchCommandId[] = [
@@ -22,46 +21,29 @@ const navigationCommands: WorkbenchCommandId[] = [
   'terminal.nextPane'
 ]
 
-function TerminalMenuItem({
-  label,
-  shortcut,
-  disabled,
-  onClick
-}: {
-  label: string
-  shortcut?: string
-  disabled: boolean
-  onClick: () => void
-}): React.JSX.Element {
+function TerminalCommandItem({ id }: { id: WorkbenchCommandId }): React.JSX.Element {
+  const { label } = getCommandDefinition(id)
+  const shortcut = useCommandShortcut(id)
+  const command = useWorkbenchCommand(id)
   return (
     <Menu.Item
       className="!text-foreground hover:!bg-background-secondary"
-      disabled={disabled}
-      onClick={onClick}
+      disabled={!command?.enabled}
+      onClick={() => workbenchCommands.execute(id)}
       rightSection={
-        <Text className="!text-foreground-secondary" size="xs">
-          {shortcut}
-        </Text>
+        shortcut ? (
+          <Text className="!text-foreground-secondary" size="xs">
+            {shortcut}
+          </Text>
+        ) : undefined
       }
     >
-      {label}
+      {label.charAt(0) + label.slice(1).toLowerCase()}
     </Menu.Item>
   )
 }
 
-function TerminalCommandItem({ id }: { id: WorkbenchCommandId }): React.JSX.Element {
-  const { label, shortcut } = getCommandDefinition(id)
-  return (
-    <TerminalMenuItem
-      label={label.charAt(0) + label.slice(1).toLowerCase()}
-      shortcut={shortcut}
-      disabled={!useWorkbenchCommand(id)?.enabled}
-      onClick={() => workbenchCommands.execute(id)}
-    />
-  )
-}
-
-export function TerminalCommandsMenu({ active }: { active?: TerminalInstance }): React.JSX.Element {
+export function TerminalCommandsMenu(): React.JSX.Element {
   return (
     // Every item focuses a terminal, and returning focus to the button would take it away again.
     <Menu position="bottom-end" returnFocus={false}>
@@ -79,18 +61,8 @@ export function TerminalCommandsMenu({ active }: { active?: TerminalInstance }):
         {editingCommands.map((id) => (
           <TerminalCommandItem key={id} id={id} />
         ))}
-        {terminalScrollActions.map(({ label, shortcut, run }) => (
-          <TerminalMenuItem
-            key={label}
-            label={label}
-            shortcut={shortcut}
-            disabled={!active}
-            onClick={() => {
-              if (!active) return
-              run(active)
-              active.terminal.focus()
-            }}
-          />
+        {terminalScrollActions.map(({ id }) => (
+          <TerminalCommandItem key={id} id={id} />
         ))}
         {navigationCommands.map((id) => (
           <TerminalCommandItem key={id} id={id} />
