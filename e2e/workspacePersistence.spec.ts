@@ -9,7 +9,6 @@ import {
   createProject,
   createWorkItem,
   editIdeaSpecification,
-  openIdeaSpecification,
   openInboxMenu
 } from './support/steps'
 
@@ -101,7 +100,9 @@ test('a message and a specification kept from a closed floating window open in t
     'Compare the options'
   )
   await expect(tab).toHaveCount(0)
-  await openIdeaSpecification(true, floating)
+  // A floating window can hide its supporting panel, so this uses the button of the Conversation.
+  await floating.getByRole('tabpanel').getByRole('button', { name: 'Open specification' }).click()
+  await editIdeaSpecification(floating)
   await floating.getByRole('textbox', { name: 'Constraints', exact: true }).fill('No new packages')
   // Without its problem, the specification cannot be saved.
   await floating.getByRole('textbox', { name: 'Problem', exact: true }).fill('')

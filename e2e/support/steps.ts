@@ -36,11 +36,11 @@ export async function editIdeaSpecification(window: Page = page): Promise<void> 
   await showSpecificationView('Structured', window)
 }
 
-export async function openIdeaSpecification(edit = false, window: Page = page): Promise<void> {
-  const sidebar = window.getByRole('complementary', { name: 'Supporting panel', exact: true })
+export async function openIdeaSpecification(edit = false): Promise<void> {
+  const sidebar = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
   await sidebar.getByRole('tab', { name: 'Idea', exact: true }).click()
   await sidebar.getByRole('button', { name: /^(Draft|Open) specification$/ }).click()
-  if (edit) await editIdeaSpecification(window)
+  if (edit) await editIdeaSpecification()
 }
 
 export async function openIdeas(): Promise<void> {
