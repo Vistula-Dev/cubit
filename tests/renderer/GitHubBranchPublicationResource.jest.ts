@@ -4,6 +4,7 @@ import { defaultSettings, settingsPatchSchema } from '../../src/shared/settings'
 
 const request = jest.fn()
 let pushEnded: () => void
+let pushesChanged: (pushes: unknown[]) => void
 const publication: GitHubBranchPublicationStatus = {
   state: 'unpublished',
   branch: 'cubit/task',
@@ -23,6 +24,10 @@ beforeEach(() => {
             request,
             onChanged: (listener: () => void) => {
               pushEnded = listener
+              return jest.fn()
+            },
+            onPushesChanged: (listener: typeof pushesChanged) => {
+              pushesChanged = listener
               return jest.fn()
             }
           }
@@ -81,6 +86,18 @@ test('a push that ends during a read is followed by a new read', async () => {
   await resource.refresh()
   expect(request).toHaveBeenCalledTimes(2)
   expect(resource.getSnapshot().publication).toEqual(publication)
+  unsubscribe()
+})
+
+test('the branch is read again only when the push of its Work Item changes', async () => {
+  const resource = new GitHubBranchPublicationResource('project', 'task')
+  const unsubscribe = resource.subscribe(jest.fn())
+  await resource.refresh()
+  const push = { workItemId: 'task', step: null, receipt: { state: 'confirmed' } }
+  pushesChanged([push])
+  await resource.refresh()
+  pushesChanged([push, { ...push, workItemId: 'other' }])
+  expect(request).toHaveBeenCalledTimes(2)
   unsubscribe()
 })
 
