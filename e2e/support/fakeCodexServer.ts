@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { promptTasks } from '../../src/main/conversations/prompts/promptTasks.ts'
 import { reviewConversationInstructions } from '../../src/main/conversations/prompts/reviewConversationPrompt.ts'
+import { implementationPlanSections } from '../../src/shared/workItems/implementationPlan.ts'
 import { FakeRefusal, serveFakeCodex, type FakeTurn } from '../../tests/support/fakeCodex.ts'
 import { difficultyProposal } from '../../tests/support/fakes/difficultyProposal.ts'
 import {
@@ -118,6 +119,11 @@ function ideaReply(prompt: string): string | null {
 
 const codeBlockSource = `if (ready) {\n    start()\n\n\tlog('${'long '.repeat(80)}')\n}`
 
+/** The first planning Turn of this Work Item proposes a plan. */
+const plannedWorkItem = 'Push loses its answer'
+const plansWorkItem = (prompt: string): boolean =>
+  prompt.startsWith('Plan this Work Item') && prompt.includes(`Work Item: ${plannedWorkItem}\n`)
+
 let workspace = ''
 let reviewing = false
 const running = new Map<string, { turn: FakeTurn; timers: NodeJS.Timeout[] }>()
@@ -144,6 +150,8 @@ function reply(prompt: string): string {
     ? prompt.replace(/^[\s\S]*?\n\nCurrent request:\n/, '')
     : prompt
   if (request.startsWith('PLAN_RESPONSE:')) return request.slice('PLAN_RESPONSE:'.length)
+  if (plansWorkItem(prompt))
+    return implementationPlanSections.map((heading) => `## ${heading}\n\nDetails.`).join('\n\n')
   if (prompt.startsWith(promptTasks.commitMessage)) return 'Implement the scoped change'
   const generated = ideaReply(prompt)
   if (generated) return generated

@@ -1,4 +1,3 @@
-import { trackWorkItemOperation } from '../../workItems/workItemCommands.ts'
 import { z } from 'zod'
 import { isConversationTurnActive } from '../../../shared/conversations.ts'
 import type {
@@ -8,6 +7,7 @@ import type {
   GitHubPullRequestRequest,
   GitHubReply
 } from '../../../shared/integrations/github/contracts.ts'
+import type { OperationReceipt } from '../../../shared/operationReceipt.ts'
 import type { Preferences } from '../../../shared/settings.ts'
 import { getWorkItemLifecycle } from '../../../shared/workItems/workItemLifecycle.ts'
 import { latestTimelineEntry } from '../../../shared/workItems/workItemTimeline.ts'
@@ -15,6 +15,7 @@ import type { ProjectService } from '../../projects/ProjectService.ts'
 import { gitHubRemotes } from '../../repository/git.ts'
 import { removeAgentCredits } from '../../repository/removeAgentCredits.ts'
 import { userMessage } from '../../UserFacingError.ts'
+import type { BranchPushes } from './BranchPushes.ts'
 import {
   remotePullRequestSchema,
   repositoryPath,
@@ -37,6 +38,7 @@ import type { PullRequestRequirements } from './PullRequestRequirements.ts'
 
 export interface PullRequestOptions {
   workspace: GitHubWorkspace
+  pushes: BranchPushes
   runActive: () => boolean
   pullRequestTarget: () => Preferences['github.pullRequestTarget']
   removeCredits: () => boolean
@@ -52,6 +54,13 @@ const pullRequestStatesSchema = z.object({
     )
   })
 })
+
+/** Only a push that GitHub shows is a success. The receipt keeps every other result. */
+function pushReply(receipt: OperationReceipt | null): GitHubReply<'publish'> {
+  return !receipt || receipt.state === 'confirmed'
+    ? { ok: true }
+    : { ok: false, error: receipt.error ?? 'The push did not complete.' }
+}
 
 /** Publishes the accepted work of Work Items and follows their pull requests. */
 export class GitHubPullRequests {
@@ -343,7 +352,8 @@ export class GitHubPullRequests {
     }
   }
 
-  private async validateApproval(request: ItemRequest, approval: GitHubApproval): Promise<void> {
+  /** Refuses an approval that no longer describes what would be published. */
+  async validateApproval(request: ItemRequest, approval: GitHubApproval): Promise<void> {
     // The approval does not contain the description, so none is generated for the comparison.
     const { approval: current } = await this.preview(request, {
       skipReview: approval.skipReview,
@@ -356,9 +366,14 @@ export class GitHubPullRequests {
   async publish(
     request: Extract<GitHubPullRequestRequest, { action: 'publish' }>
   ): Promise<GitHubReply<'publish'>> {
-    return trackWorkItemOperation(request.workItemId, async () =>
-      this.pushBranch(request, await this.approvedBinding(request))
+    const { projectId, workItemId, approval } = request
+    return pushReply(
+      await this.options.pushes.push({ projectId, workItemId, approval, createsBranch: false })
     )
+  }
+
+  async retryPush(request: ItemRequest): Promise<GitHubReply<'retryPush'>> {
+    return pushReply(await this.options.pushes.retry(request))
   }
 
   async create(
@@ -401,36 +416,6 @@ export class GitHubPullRequests {
   ): Promise<GitHubBinding> {
     await this.validateApproval(request, request.approval)
     return this.connection.writableBinding(request.projectId)
-  }
-
-  private async pushBranch(
-    request: Extract<GitHubPullRequestRequest, { action: 'publish' }>,
-    binding: GitHubBinding
-  ): Promise<GitHubReply<'publish'>> {
-    const { branch, headCommit } = request.approval
-    await this.options.workspace.push(
-      await this.projects.workspaces.directory(request.workItemId),
-      request.approval
-    )
-    const payload = { repositoryId: binding.repositoryId, branch, commit: headCommit }
-    await this.links.record(request, (item) =>
-      item.timeline.some(
-        (entry) =>
-          entry.type === 'changes_pushed_to_github' &&
-          entry.payload.repositoryId === payload.repositoryId &&
-          entry.payload.branch === branch &&
-          entry.payload.commit === headCommit
-      )
-        ? []
-        : [
-            {
-              type: 'changes_pushed_to_github',
-              description: 'Changes pushed to GitHub.',
-              payload
-            }
-          ]
-    )
-    return { ok: true }
   }
 
   private async createPullRequest(

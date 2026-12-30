@@ -123,8 +123,6 @@ test.each(['initial', 'subsequent'])(
       const message = await result
       expect(message).toContain('5 minutes')
       expect(message).toContain('increase the limit')
-      expect(message).toContain('remote may already have received the commit')
-      expect(message).toContain('refresh before retrying')
       expect(message).not.toContain('private-token')
     } finally {
       jest.useRealTimers()
