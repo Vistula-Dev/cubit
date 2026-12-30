@@ -13,8 +13,14 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ComponentProps 
 import '@xterm/xterm/css/xterm.css'
 import { TerminateSessionQuestion } from './TerminateSessionQuestion'
 import type { TerminalInstance } from './TerminalInstance'
-import { useTerminals, type Terminals, type TerminalGroup } from './useTerminals'
+import {
+  useTerminals,
+  type SelectedShellAccess,
+  type Terminals,
+  type TerminalGroup
+} from './useTerminals'
 import { IconButton } from '../IconButton'
+import { hasUserInput } from '../../utils/userInput'
 import { useTerminalKeyboard, type TerminalPanelProps } from './useTerminalKeyboard'
 import { TerminalCommandsMenu } from './TerminalCommandsMenu'
 import { useTerminalMenuCommands } from './useTerminalMenuCommands'
@@ -60,7 +66,8 @@ function TerminalPane({
   useEffect(() => {
     instance.setVisible(visible)
     if (visible) {
-      if (active) instance.terminal.focus()
+      // A terminal that opens with the window leaves the focus where the window restores it.
+      if (active && hasUserInput()) instance.terminal.focus()
     }
   }, [instance, active, visible])
   return (
@@ -382,9 +389,12 @@ function TerminalGroups({
 }
 
 export function TerminalPanel(
-  props: TerminalPanelProps & { initialShellMenuOpen?: boolean }
+  props: TerminalPanelProps & {
+    initialShellMenuOpen?: boolean
+    windowState: SelectedShellAccess
+  }
 ): React.JSX.Element {
-  const terminals = useTerminals(props.scope, props.open, props.onClose)
+  const terminals = useTerminals(props.scope, props.open, props.onClose, props.windowState)
   const root = useRef<HTMLElement>(null)
   const [shellMenuOpen, setShellMenuOpen] = useState(props.initialShellMenuOpen ?? false)
   useTerminalMenuCommands(terminals, {

@@ -12,7 +12,12 @@ import {
 import { PanelResizeHandles } from './PanelResizeHandles'
 import { TitleBar } from './TitleBar'
 import { useSupportingTabs } from './useSupportingTabs'
-import { fitPanels, useWorkbenchPanels, type WorkbenchPanels } from './useWorkbenchPanels'
+import {
+  fitPanels,
+  useWorkbenchPanels,
+  type WindowStateAccess,
+  type WorkbenchPanels
+} from './useWorkbenchPanels'
 
 const TerminalPanel = lazy(() =>
   import('../components/terminal/TerminalPanel').then(({ TerminalPanel }) => ({
@@ -55,6 +60,9 @@ interface WorkbenchLayoutProps {
   supportingSections?: SupportingPanelSection[]
   terminalScope?: TerminalScope
   hasContent: boolean
+  windowState: WindowStateAccess
+  /** False while the saved panels of this window are still loading. */
+  restored: boolean
 }
 
 function SupportingPanel({
@@ -69,6 +77,7 @@ function SupportingPanel({
   return (
     <aside
       aria-label="Supporting panel"
+      data-window-region="support"
       className="flex min-h-0 flex-col overflow-hidden rounded-sm border border-foreground-secondary/20 surface-secondary p-4"
       style={{ gridColumn: column, gridRow: '1 / -1', display: hidden ? 'none' : undefined }}
     >
@@ -80,9 +89,11 @@ function SupportingPanel({
 function TerminalRow({
   terminal,
   scope,
-  column
+  column,
+  windowState
 }: {
   terminal: WorkbenchPanels['terminal']
+  windowState: WindowStateAccess
   scope?: TerminalScope
   column: number
 }): React.JSX.Element {
@@ -99,6 +110,7 @@ function TerminalRow({
   return (
     <div
       className="min-h-0 overflow-hidden"
+      data-window-region="terminal"
       style={{ gridColumn: column, gridRow: 2, display: terminal.open ? undefined : 'none' }}
     >
       {!started && <TerminalBootstrap scope={scope} onStart={start} />}
@@ -107,6 +119,7 @@ function TerminalRow({
           <TerminalPanel
             initialShellMenuOpen={selectShell}
             scope={scope}
+            windowState={windowState}
             open={terminal.open}
             maximized={maximized}
             onClose={close}
@@ -136,10 +149,12 @@ export function WorkbenchLayout({
   supportingContextKey = context,
   hasContent,
   terminalScope,
-  supportingSections = []
+  supportingSections = [],
+  windowState,
+  restored
 }: WorkbenchLayoutProps): React.JSX.Element {
   const layout = useRef<HTMLDivElement>(null)
-  const preferences = useWorkbenchPanels(!!terminalScope)
+  const preferences = useWorkbenchPanels(!!terminalScope, windowState)
   const [bounds, setBounds] = useState({ width: window.innerWidth, height: window.innerHeight })
   useEffect(() => {
     const element = layout.current
@@ -183,15 +198,17 @@ export function WorkbenchLayout({
         <div
           className="relative grid min-h-0 flex-1 gap-1 overflow-hidden p-1"
           ref={layout}
-          style={gridTemplate(panels)}
+          style={{ ...gridTemplate(panels), visibility: restored ? undefined : 'hidden' }}
         >
           <div
             className="row-span-2 flex min-h-0 [&>aside]:w-full"
+            data-window-region="navigation"
             style={{ display: panels.navigation.open ? undefined : 'none' }}
           >
             {navigation}
           </div>
           <section
+            data-window-region="editor"
             className={`row-start-1 flex min-h-0 flex-col overflow-hidden rounded-sm border ${hasContent ? 'border-foreground-secondary/20 surface-primary' : 'border-transparent'}`}
             style={{ gridColumn: editorColumn }}
           >
@@ -200,7 +217,12 @@ export function WorkbenchLayout({
           <SupportingPanel column={editorColumn + 1} hidden={!panels.support.open}>
             <SupportingPanelVisible value={panels.support.open}>{tabs}</SupportingPanelVisible>
           </SupportingPanel>
-          <TerminalRow terminal={panels.terminal} scope={terminalScope} column={editorColumn} />
+          <TerminalRow
+            terminal={panels.terminal}
+            scope={terminalScope}
+            column={editorColumn}
+            windowState={windowState}
+          />
           <PanelResizeHandles
             panels={panels}
             layout={layout}

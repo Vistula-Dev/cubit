@@ -5,6 +5,7 @@ import {
   type WorkbenchSession,
   type WorkbenchTab
 } from '../../models/workbenchTabs'
+import { floatingWindowState } from '../../models/windowState'
 import type { ViewTransferReply } from '../../../../shared/workbenchWindows'
 import type { TabGuards } from './useTabGuards'
 import { returnTabs } from './workbenchActions'
@@ -86,7 +87,8 @@ export async function transferTabs(
     await saveWorkbenchSession(windowId, {
       tabs: views,
       layout: { kind: 'group', id: groupId, activeId },
-      activeGroupId: groupId
+      activeGroupId: groupId,
+      windowState: floatingWindowState
     })
     signal.throwIfAborted()
     transferId = transferIdOf(

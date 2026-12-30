@@ -42,6 +42,8 @@ export interface WorkbenchTabs
   getValue: WorkbenchSessionStore['getValue']
   getLatestValue: WorkbenchSessionStore['getLatestValue']
   setValue: WorkbenchSessionStore['setValue']
+  getWindowState: WorkbenchSessionStore['getWindowState']
+  setWindowState: WorkbenchSessionStore['setWindowState']
   queueValue: WorkbenchSessionStore['queueValue']
   subscribeValues: WorkbenchSessionStore['subscribeValues']
   setSession: React.Dispatch<React.SetStateAction<WorkbenchSession>>
