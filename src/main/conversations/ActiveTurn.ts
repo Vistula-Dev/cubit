@@ -128,6 +128,7 @@ export class ActiveTurn {
       ...(executionInput ? { executionInput: structuredClone(executionInput) } : {}),
       ...(method ? { method: { ...method, dispatched: [] } } : {}),
       promptOrigin: request.promptOrigin ?? 'user',
+      permission: request.permission,
       attachmentNames: attachments.map(({ name }) => name),
       attachmentMimeTypes: attachments.map(({ mimeType }) => mimeType),
       runId: run?.id ?? null,

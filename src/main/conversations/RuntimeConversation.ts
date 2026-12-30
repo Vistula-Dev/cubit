@@ -614,6 +614,13 @@ export class RuntimeConversation {
     await this.changed()
   }
 
+  async selectPermission(permission: ConversationPermission): Promise<void> {
+    if (this.record.permission === permission) return
+    this.record.permission = permission
+    this.record.updatedAt = new Date().toISOString()
+    await this.changed()
+  }
+
   async selectTarget(target: ConversationModelTarget): Promise<void> {
     if (this.active || this.sending || this.rewinding)
       throw new UserFacingError('Model Target cannot change during an active Turn.')
@@ -754,6 +761,7 @@ export class RuntimeConversation {
     this.record.status = 'starting'
     this.record.error = null
     this.record.provider.turnId = null
+    if (request.rememberPermission) this.record.permission = request.permission
     if (request.newAttempt || (run && this.record.turns.at(-2)?.runId !== run.id)) {
       turn.record.startsContext = true
       this.record.provider = { threadId: null, turnId: null }

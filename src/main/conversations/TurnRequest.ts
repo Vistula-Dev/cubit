@@ -18,6 +18,8 @@ export interface TurnRequest {
   connect: ConnectRuntime
   /** The one source of what the agent may do. */
   permission: ConversationPermission
+  /** Whether to also save this permission as the Conversation's choice for later Turns. */
+  rememberPermission?: boolean
   /** The Work Item Run that this Turn belongs to. */
   run?: { id: string; target: ConversationModelTarget }
   /** Skills that the user mentioned, used when no method dispatches its own. */
