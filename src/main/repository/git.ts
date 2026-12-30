@@ -65,6 +65,17 @@ export async function headCommit(cwd: string): Promise<string> {
   return (await git(cwd, ['rev-parse', 'HEAD'])).trim()
 }
 
+/** Whether the checked-out branch has a commit. */
+export async function hasCommit(cwd: string): Promise<boolean> {
+  try {
+    await git(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD'])
+    return true
+  } catch (error) {
+    if (errorCode(error) === 1) return false
+    throw error
+  }
+}
+
 export async function commitMessageOf(cwd: string, commit = 'HEAD'): Promise<string> {
   return (await git(cwd, ['log', '-1', '--format=%B', commit])).trim()
 }

@@ -5,9 +5,10 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { getAttachmentPolicy } from '../../../shared/attachmentPolicy.ts'
-import type { ProjectCheck } from '../../../shared/workItems/checks.ts'
+import type { CheckResult, ProjectCheck } from '../../../shared/workItems/checks.ts'
 import type {
   Conversation,
+  ConversationPermission,
   ConversationReply,
   OpenConversationReply,
   ConversationRequest
@@ -46,6 +47,7 @@ import { mergeLocalReview } from './mergeLocalReview.ts'
 import type { RuntimeConversation } from '../RuntimeConversation.ts'
 import { commitWorkspace } from './commitWorkspace.ts'
 import { withoutLargeDiff } from '../continuationRecords.ts'
+import { workspaceProgress } from './stageContinuity.ts'
 import type { WorkflowContext } from './WorkflowContext.ts'
 
 type SendRequest = Extract<ConversationRequest, { action: 'send' }>
@@ -141,7 +143,8 @@ export class ReviewWorkflow {
   /** Continues the Review Conversation with a message from the user. */
   async followUp(
     session: RuntimeConversation,
-    request: SendRequest
+    request: SendRequest,
+    remember: boolean
   ): Promise<OpenConversationReply> {
     const { sessions, store, models, runs } = this.context
     const conversation = await sessions.describe(session.projection())
@@ -150,12 +153,15 @@ export class ReviewWorkflow {
       throw new UserFacingError('Retry Review before continuing.')
     const item = await store.item(workItemId)
     assertInReview(item, 'Accept implementation before continuing Review.')
-    if (request.permission === 'restricted')
+    const permission = request.permission ?? conversation.permission ?? 'allowAll'
+    if (permission === 'restricted')
       throw new UserFacingError('Review requires workspace-write access.')
     if (request.branch && request.branch !== item.workspace?.branch)
       throw new UserFacingError('Review must stay on the Work Item branch.')
     models.require(run.profile.target)
-    await runs.continue(session, workItemId, run, () => this.send(session, run, request))
+    await runs.continue(session, workItemId, run, () =>
+      this.send(session, run, request, permission, remember && Boolean(request.permission))
+    )
     return sessions.reply(session)
   }
 
@@ -428,38 +434,33 @@ export class ReviewWorkflow {
     return headCommit(cwd)
   }
 
-  private async send(session: RuntimeConversation, run: Run, request?: SendRequest): Promise<void> {
+  private async send(
+    session: RuntimeConversation,
+    run: Run,
+    request?: SendRequest,
+    permission?: ConversationPermission,
+    rememberPermission = false
+  ): Promise<void> {
     const { store, models, runs, dependencies } = this.context
     runs.describe(run.id, () => session.work('reviewing', run.profile.target.providerId))
     const conversation = session.projection()
-    const { conversations } = await store.state()
+    const nextPermission = permission ?? conversation.permission ?? 'allowAll'
     const item = await store.item(conversation.workItemId)
-    const project = await store.project(conversation.projectId)
     const cwd = await dependencies.workItemDirectory(item.id)
-    if ((await currentBranch(cwd)) !== item.workspace?.branch)
+    const { workspace } = item
+    if (!workspace || (await currentBranch(cwd)) !== workspace.branch)
       throw new UserFacingError('Return to the Work Item branch before reviewing.')
-    const checks = getReviewChecks(item.timeline)
-    const results = checks.flatMap(({ result }) => (result ? [result] : []))
+    const results = checkResults(item)
     const directory = await mkdtemp(join(tmpdir(), 'cubit-review-'))
     const discard = (): Promise<void> => rm(directory, { recursive: true, force: true })
     try {
       const contextFile = join(directory, 'context.json')
-      const evidence = {
-        standards: await readStandards(project, cwd),
-        checks: checks.map(({ check }) => check),
-        results,
-        priorReview: conversation.turns.map(withoutLargeDiff),
-        conversations: conversations
-          .filter(({ workItemId, purpose }) => workItemId === item.id && purpose !== 'review')
-          .map((record) => ({ ...record, turns: record.turns.map(withoutLargeDiff) }))
-      }
-      await writeFile(contextFile, JSON.stringify(evidence))
       const prompt = request
         ? `${request.prompt}\n\nCurrent review evidence (including prior conversations and check outputs, excluding large historical diffs): ${JSON.stringify(contextFile)}`
         : buildReviewPrompt({
             workItem: item,
             plan: getCurrentAcceptedPlan(item),
-            changedFiles: (await repositoryChanges(cwd, item.workspace.baseCommit)).changedFiles,
+            changedFiles: (await repositoryChanges(cwd, workspace.baseCommit)).changedFiles,
             results,
             contextFile
           })
@@ -468,22 +469,75 @@ export class ReviewWorkflow {
         prompt,
         cwd,
         connect: dependencies.connect,
-        permission: request?.permission ?? 'allowAll',
+        permission: nextPermission,
+        rememberPermission,
         run: { id: run.id, target: run.profile.target },
         ...(request ? {} : { promptOrigin: 'injected' }),
         developerInstructions: reviewConversationInstructions,
+        validateContext: async () => {
+          const current = await store.item(item.id)
+          assertInReview(current, 'Accept implementation before reviewing.')
+          const latest = current.reviewRuns.at(-1)
+          if (latest?.id !== run.id || latest.finishedAt)
+            throw new UserFacingError('The Review changed before the Turn could start. Retry it.')
+          if ((await currentBranch(cwd)) !== workspace.branch)
+            throw new UserFacingError('Return to the Work Item branch before reviewing.')
+          await this.writeEvidence(contextFile, current, conversation, cwd)
+        },
+        stageRecord: async () => {
+          const current = await store.item(item.id)
+          return JSON.stringify({
+            stage: 'review',
+            run: run.id,
+            workItem: { name: current.name, description: current.description },
+            acceptedPlan: getCurrentAcceptedPlan(current),
+            workspace: {
+              branch: workspace.branch,
+              ...(await workspaceProgress(cwd, workspace.baseCommit))
+            },
+            checks: checkResults(current).map(
+              ({ checkId, name, command, outcome, finishedAt }) => ({
+                checkId,
+                name,
+                command,
+                outcome,
+                finishedAt
+              })
+            ),
+            evidenceFile: contextFile
+          })
+        },
         contextTokens: capabilities?.configuredContextTokens ?? capabilities?.maxContextTokens,
         context: request?.context,
         attachments: request?.attachments,
-        attachmentPolicy: getAttachmentPolicy(capabilities),
-        saveAttachments: (turnId, attachments) =>
-          dependencies.persistence.saveAttachments(session.id, turnId, attachments)
+        attachmentPolicy: getAttachmentPolicy(capabilities)
       })
       void session.whenFinished().finally(discard).catch(reportUnexpectedError)
     } catch (error) {
       await discard().catch(reportUnexpectedError)
       throw error
     }
+  }
+
+  /** Collects what a Review relies on from its sources, never from what a session remembers. */
+  private async writeEvidence(
+    path: string,
+    item: WorkItemData,
+    review: Conversation,
+    cwd: string
+  ): Promise<void> {
+    const { store } = this.context
+    const { conversations } = await store.state()
+    const evidence = {
+      standards: await readStandards(await store.project(item.projectId), cwd),
+      checks: getReviewChecks(item.timeline).map(({ check }) => check),
+      results: checkResults(item),
+      priorReview: review.turns.map(withoutLargeDiff),
+      conversations: conversations
+        .filter(({ workItemId, purpose }) => workItemId === item.id && purpose !== 'review')
+        .map((record) => ({ ...record, turns: record.turns.map(withoutLargeDiff) }))
+    }
+    await writeFile(path, JSON.stringify(evidence))
   }
 
   private async runChecks(
@@ -530,6 +584,10 @@ export class ReviewWorkflow {
     await store.updateItem(workItemId, (item) => appendToTimeline(item, entry))
     await sessions.announceWhere((conversation) => conversation.workItemId === workItemId)
   }
+}
+
+function checkResults(item: WorkItemData): CheckResult[] {
+  return getReviewChecks(item.timeline).flatMap(({ result }) => (result ? [result] : []))
 }
 
 function assertInReview(item: WorkItemData, message: string): void {

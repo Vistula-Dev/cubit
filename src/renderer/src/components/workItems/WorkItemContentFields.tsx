@@ -2,7 +2,7 @@ import { taskSourceNames } from '../../../../shared/integrations/taskSources/ext
 import { Badge, Group, Text } from '@mantine/core'
 import type { ReactNode } from 'react'
 import type { WorkItem } from '../../models/WorkItem'
-import { getKanbanColumn } from '../../models/kanban'
+import { columnColors, getKanbanColumn } from '../../models/kanban'
 import { saveOnBlur } from '../workbench/autosave'
 import { useSettings } from '../workbench/useSettings'
 import { RichTextEditor } from '../richTextEditor/RichTextEditor'
@@ -26,9 +26,7 @@ function WorkItemStatus({
   const column = getKanbanColumn(workItem.lifecycleState)
   return (
     <Group gap="xs" wrap="nowrap" className="min-w-0">
-      <Badge className="!text-foreground" style={{ backgroundColor: column.color }}>
-        {workItem.lifecycleState.replaceAll('_', ' ')}
-      </Badge>
+      <Badge style={columnColors(column)}>{workItem.lifecycleState.replaceAll('_', ' ')}</Badge>
       <Text size="sm" className="!text-foreground-secondary">
         · {workItem.externalTask ? taskSourceNames[workItem.externalTask.vendor].label : 'Local'}
       </Text>

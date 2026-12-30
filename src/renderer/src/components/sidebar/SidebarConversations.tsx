@@ -10,20 +10,26 @@ import {
   GearSixIcon
 } from '@phosphor-icons/react'
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { ConversationSummary } from '../../../../shared/conversations'
+import {
+  archiveBlockedReason,
+  conversationWorkingMessage,
+  type ConversationSummary
+} from '../../../../shared/conversations'
 import type { Project } from '../../../../shared/projects'
+import { useActiveWork } from '../activeWork/useActiveWork'
 import { useSettings } from '../workbench/useSettings'
 import { ConversationStateIcon, SidebarConversationFilter } from './SidebarConversationFilter'
 import { NavigationRow } from './SidebarNavigationRow'
 import {
   avatarTextColor,
-  conversationFilterOrder,
+  conversationCountOrder,
   conversationStateLabels,
   countConversationStates,
   filterConversations,
   getConversationState,
   hasProjectConversationCounts,
   sortConversations,
+  type ConversationCountKind,
   type ConversationFilter,
   type ProjectConversationCounts,
   type SidebarConversationState
@@ -39,9 +45,11 @@ import {
 export interface SidebarConversationsProps {
   conversations: ConversationSummary[]
   currentConversationId: string | null
+  onArchiveConversation: (conversation: ConversationSummary) => void
   onDeleteConversation: (conversation: ConversationSummary) => void
   onOpenConversation: (conversation: ConversationSummary, permanent?: boolean) => void
   onRenameConversation: (conversation: ConversationSummary) => void
+  onRestoreConversation: (conversation: ConversationSummary) => void
   projects: Project[]
 }
 
@@ -119,7 +127,7 @@ function ProjectCountBadge({
   kind,
   count
 }: {
-  kind: ConversationFilter
+  kind: ConversationCountKind
   count: number
 }): React.JSX.Element {
   const label = conversationStateLabels[kind]
@@ -142,24 +150,62 @@ function ProjectCounts({
   if (!hasProjectConversationCounts(counts)) return null
   return (
     <>
-      {conversationFilterOrder.map((kind) =>
+      {conversationCountOrder.map((kind) =>
         counts[kind] > 0 ? <ProjectCountBadge key={kind} kind={kind} count={counts[kind]} /> : null
       )}
     </>
   )
 }
 
-interface ConversationMenuProps {
-  conversation: ConversationSummary
+interface ConversationMenuActions {
+  onArchive: (conversation: ConversationSummary) => void
   onDelete: (conversation: ConversationSummary) => void
   onRename: (conversation: ConversationSummary) => void
+  onRestore: (conversation: ConversationSummary) => void
+}
+
+interface ConversationMenuProps extends ConversationMenuActions {
+  conversation: ConversationSummary
+}
+
+function ArchiveMenuItem({
+  conversation,
+  onArchive,
+  onRestore
+}: Pick<ConversationMenuProps, 'conversation' | 'onArchive' | 'onRestore'>): React.JSX.Element {
+  // An estimate or a check works before or after a Turn, so the status does not show it.
+  const working = useActiveWork().some(({ conversationId }) => conversationId === conversation.id)
+  if (conversation.archivedAt)
+    return (
+      <Menu.Item className="sidebar-button" onClick={() => onRestore(conversation)}>
+        Restore
+      </Menu.Item>
+    )
+  const blocked =
+    archiveBlockedReason(conversation) ?? (working ? conversationWorkingMessage : null)
+  return (
+    <Menu.Item
+      className="sidebar-button"
+      disabled={blocked !== null}
+      onClick={() => onArchive(conversation)}
+    >
+      Archive
+      {blocked && (
+        <Text size="xs" maw={200}>
+          {blocked}
+        </Text>
+      )}
+    </Menu.Item>
+  )
 }
 
 /** Mounts its menu on first use, because the sidebar can list many Conversations. */
 function ConversationMenu({
   conversation,
+  onArchive,
   onDelete,
-  onRename
+  onRename,
+  onRestore
 }: ConversationMenuProps): React.JSX.Element {
   const [mounted, setMounted] = useState(false)
   const button = (
@@ -183,6 +229,7 @@ function ConversationMenu({
         <Menu.Item className="sidebar-button" onClick={() => onRename(conversation)}>
           Rename
         </Menu.Item>
+        <ArchiveMenuItem conversation={conversation} onArchive={onArchive} onRestore={onRestore} />
         <Menu.Item
           className="sidebar-button"
           disabled={conversation.status === 'active' || conversation.status === 'starting'}
@@ -206,12 +253,11 @@ interface ConversationRowProps extends ConversationMenuProps {
 const ConversationRow = memo(function ConversationRow({
   conversation,
   grouped,
-  onDelete,
   onOpen,
-  onRename,
   project,
   selected,
-  seen
+  seen,
+  ...menuActions
 }: ConversationRowProps): React.JSX.Element {
   const state = getConversationState(conversation, seen)
   const hasStatus = state.waitingForPermission || state.failed || state.working || state.unread
@@ -241,9 +287,7 @@ const ConversationRow = memo(function ConversationRow({
       label={conversation.title}
       onClick={(permanent) => onOpen(conversation, permanent)}
       selected={selected}
-      trailing={
-        <ConversationMenu conversation={conversation} onDelete={onDelete} onRename={onRename} />
-      }
+      trailing={<ConversationMenu conversation={conversation} {...menuActions} />}
     >
       {!grouped && project && (
         <span
@@ -418,30 +462,34 @@ function ConversationList({
   )
 }
 
-function useConversationActions({
-  onDeleteConversation,
-  onOpenConversation,
-  onRenameConversation
-}: Pick<
+type ConversationCallbacks = Pick<
   SidebarConversationsProps,
-  'onDeleteConversation' | 'onOpenConversation' | 'onRenameConversation'
->): {
-  onDelete: (conversation: ConversationSummary) => void
-  onOpen: (conversation: ConversationSummary, permanent?: boolean) => void
-  onRename: (conversation: ConversationSummary) => void
-} {
-  const callbacks = useRef({ onDeleteConversation, onOpenConversation, onRenameConversation })
+  | 'onArchiveConversation'
+  | 'onDeleteConversation'
+  | 'onOpenConversation'
+  | 'onRenameConversation'
+  | 'onRestoreConversation'
+>
+
+function useConversationActions(
+  latest: ConversationCallbacks
+): ConversationMenuActions & Pick<ConversationRowProps, 'onOpen'> {
+  const callbacks = useRef(latest)
   useLayoutEffect(() => {
-    callbacks.current = { onDeleteConversation, onOpenConversation, onRenameConversation }
-  }, [onDeleteConversation, onOpenConversation, onRenameConversation])
+    callbacks.current = latest
+  })
   return useMemo(
     () => ({
+      onArchive: (conversation: ConversationSummary) =>
+        callbacks.current.onArchiveConversation(conversation),
       onDelete: (conversation: ConversationSummary) =>
         callbacks.current.onDeleteConversation(conversation),
       onOpen: (conversation: ConversationSummary, permanent?: boolean) =>
         callbacks.current.onOpenConversation(conversation, permanent),
       onRename: (conversation: ConversationSummary) =>
-        callbacks.current.onRenameConversation(conversation)
+        callbacks.current.onRenameConversation(conversation),
+      onRestore: (conversation: ConversationSummary) =>
+        callbacks.current.onRestoreConversation(conversation)
     }),
     []
   )
@@ -450,15 +498,19 @@ function useConversationActions({
 export function SidebarConversations({
   conversations,
   currentConversationId,
+  onArchiveConversation,
   onDeleteConversation,
   onOpenConversation,
   onRenameConversation,
+  onRestoreConversation,
   projects
 }: SidebarConversationsProps): React.JSX.Element {
   const actions = useConversationActions({
+    onArchiveConversation,
     onDeleteConversation,
     onOpenConversation,
-    onRenameConversation
+    onRenameConversation,
+    onRestoreConversation
   })
   const { reply, request } = useSettings()
   const grouped = reply.settings['sidebar.groupByProject']

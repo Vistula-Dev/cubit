@@ -212,7 +212,7 @@ function ContextChipModalBody({
         <Group justify="flex-end">
           <Button
             type="button"
-            className="!bg-danger !text-foreground"
+            className="!bg-danger !text-on-accent"
             onClick={() => {
               onRemove()
               onClose()

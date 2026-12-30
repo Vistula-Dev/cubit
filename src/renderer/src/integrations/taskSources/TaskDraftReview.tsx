@@ -140,8 +140,9 @@ function DescriptionCard({ change }: { change: TaskDraftChange }): React.JSX.Ele
 
 function FieldChange({ change }: { change: TaskDraftChange }): React.JSX.Element {
   const { label, oldValue, newValue } = change
-  if (label === 'Description') return <DescriptionCard change={change} />
-  const compare = label === 'Assignees' || label === 'Labels' ? listDiff : specificationDiff
+  if (change.field === 'description') return <DescriptionCard change={change} />
+  const compare =
+    change.field === 'assigneeIds' || change.field === 'labels' ? listDiff : specificationDiff
   return <ChangeCard label={label} diff={compare(oldValue, newValue)} />
 }
 

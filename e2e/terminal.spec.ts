@@ -698,3 +698,58 @@ for (const crash of ['main', 'floating']) {
     await expect(response()).resolves.toBe('alive')
   })
 }
+test('multiline paste asks before sending input and can join the lines', async () => {
+  test.skip(process.platform !== 'win32', 'Command Prompt runs pasted lines immediately.')
+  await createAndOpenProject()
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 900))
+  await page.keyboard.press('Control+Backquote')
+  const panel = page.getByRole('region', { name: 'Terminal panel' })
+  await expect(panel.locator('.xterm:visible')).toHaveCount(1)
+  if (!(await panel.getByLabel('cmd terminal').count())) {
+    await panel.getByRole('button', { name: 'Select shell for new terminal' }).click()
+    await page.getByRole('menuitem', { name: 'cmd', exact: true }).click()
+  }
+  const terminal = panel.getByLabel('cmd terminal', { exact: true })
+  const input = terminal.locator('.xterm-helper-textarea')
+  await expect(input).toBeFocused()
+  const text = 'echo first\r\necho second\r\necho third'
+  await page.evaluate((value) => {
+    navigator.clipboard.readText = async () => value
+  }, text)
+  await input.press('Control+Shift+v')
+  const question = page.getByRole('dialog', { name: 'Paste 3 lines into Command Prompt?' })
+  await expect(question.locator('pre')).toHaveText(text)
+  await question.getByRole('button', { name: 'Cancel' }).click()
+  await expect(input).toBeFocused()
+  const rows = terminal.locator('.xterm-rows')
+  await expect(rows).not.toContainText('echo first')
+  await panel.getByRole('button', { name: 'Terminal commands and keyboard shortcuts' }).click()
+  await page.getByRole('menuitem', { name: /^Paste/ }).click()
+  await question.getByRole('button', { name: 'Cancel' }).click()
+  await expect(input).toBeFocused()
+  await topMenuAction('Edit', 'Paste')
+  await question.getByLabel('Do not ask again').check()
+  await question.getByRole('button', { name: 'Paste as one line' }).click()
+  await expect(input).toBeFocused()
+  await expect(rows).toContainText('echo first echo second echo third')
+  await expect
+    .poll(() =>
+      page.evaluate(
+        async () =>
+          (await window.api.settings.request({ action: 'state' })).settings[
+            'terminal.askBeforeMultilinePaste'
+          ]
+      )
+    )
+    .toBe(false)
+  await page.evaluate(() =>
+    window.api.settings.request({
+      action: 'patch',
+      patch: { 'terminal.askBeforeMultilinePaste': true }
+    })
+  )
+  await input.press('Control+Shift+v')
+  await expect(question).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(input).toBeFocused()
+})

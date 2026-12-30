@@ -10,9 +10,9 @@ type StatusTone = 'grey' | 'yellow' | 'green' | 'red' | 'purple'
 const toneClasses: Record<StatusTone, string> = {
   grey: '!bg-foreground-secondary/20 !text-foreground',
   yellow: '!bg-proposal-3 !text-background',
-  green: '!bg-kanban-done !text-foreground',
-  red: '!bg-danger !text-foreground',
-  purple: '!bg-kanban-review !text-foreground'
+  green: '!bg-kanban-done !text-on-accent',
+  red: '!bg-danger !text-on-accent',
+  purple: '!bg-kanban-review !text-on-accent'
 }
 
 const branchTones: Record<GitHubBranchPublicationStatus['state'], StatusTone> = {
