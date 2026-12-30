@@ -326,8 +326,19 @@ describe('public Conversation contract', () => {
         permission: 'alwaysAsk'
       })
       await waitFor(() => events.at(-1)?.turns.at(-1)?.activities.at(-1)?.status === 'pending')
-      const activityId = events.at(-1)!.turns.at(-1)!.activities.at(-1)!.id
+      const waiting = events.at(-1)!.turns.at(-1)!
+      expect(waiting.timing?.runningSince).toBeNull()
+      const activityId = waiting.activities.at(-1)!.id
       await conversation.respondToPermission(activityId, 'allowOnce')
+      expect(
+        events.some(
+          (event) =>
+            event.turns.at(-1)?.id === waiting.id &&
+            event.turns.at(-1)?.activities.at(-1)?.status === 'completed' &&
+            typeof event.turns.at(-1)?.timing?.runningSince === 'number'
+        )
+      ).toBe(true)
+      expect(waiting.timing?.runningSince).toBeNull()
       await waitFor(() => events.at(-1)?.status === 'completed')
     } finally {
       await child.stop()

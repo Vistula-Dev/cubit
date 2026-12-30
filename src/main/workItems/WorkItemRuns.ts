@@ -1,4 +1,5 @@
 import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
+import type { TurnClock } from './TurnClock.ts'
 import type { Run } from '../../shared/workItems/runs.ts'
 import {
   isConversationTurnActive,
@@ -29,6 +30,7 @@ interface RunHooks {
 /** The part of a Conversation that a Run needs in order to stop its Turn. */
 interface RunSession {
   readonly active: boolean
+  readonly turnClock?: TurnClock
   stop: (endedBy?: TurnEnd, error?: unknown) => Promise<void>
 }
 
@@ -72,15 +74,28 @@ export class WorkItemRuns {
     this.hooks.release(runId)
   }
 
-  /** Stops a Turn that is still running when the wall-clock limit of its Run passes. */
+  /** Recheck elapsed work after each wake-up, including delayed callbacks after sleep. */
   startDeadline(session: RunSession, workItemId: string, run: Run): void {
     clearTimeout(this.deadlines.get(run.id))
-    const timer = setTimeout(
-      () => void this.expire(session, workItemId, run.id).catch(reportUnexpectedError),
-      run.profile.executionLimits.wallClockMinutes * 60_000
-    )
-    timer.unref()
-    this.deadlines.set(run.id, timer)
+    const previous = session.active ? undefined : session.turnClock
+    const startedAt = Date.now()
+    const limit = run.profile.executionLimits.wallClockMinutes * 60_000
+    const check = (): void => {
+      // The deadline is armed before send, so startup can fail without a Turn.
+      const clock = session.turnClock === previous ? undefined : session.turnClock
+      const remaining = limit - (clock?.elapsed() ?? Date.now() - startedAt)
+      if (remaining <= 0) {
+        void this.expire(session, workItemId, run.id).catch(reportUnexpectedError)
+        return
+      }
+      const timer = setTimeout(
+        check,
+        clock?.snapshot.runningSince === null ? 1000 : Math.min(1000, remaining)
+      )
+      timer.unref()
+      this.deadlines.set(run.id, timer)
+    }
+    check()
   }
 
   /**

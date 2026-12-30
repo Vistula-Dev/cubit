@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useContext, useEffect, useState, useSyncExternalStore } from 'react'
 import type { Conversation } from '../../../../shared/conversations'
 import {
   specificationContentSchema,
@@ -18,8 +18,13 @@ import {
   type SpecificationProblem
 } from '../../../../shared/ideas/specificationDraft'
 import { projectStore } from '../workbench/entityStores'
-import { useTabGuard } from '../workbench/tabContext'
+import { TabContext, useTabGuard } from '../workbench/tabContext'
 import { discardedRevisionNote, specificationChanges } from './ideaForms'
+import {
+  keptSpecificationSchema,
+  specificationDraftKey,
+  type KeptSpecification
+} from './keptIdeaDrafts'
 import { SpecificationDraftStore } from './SpecificationDraftStore'
 import type { IdeaState } from './useIdeas'
 import {
@@ -77,6 +82,27 @@ function useDraftStore(
   return next.store
 }
 
+interface KeptSpecificationDraft {
+  /** The draft that was kept when this view last closed. */
+  initial: { revision: SpecificationRevision | undefined; content: SpecificationDraft } | null
+  store: (draft: KeptSpecification) => void
+  clear: () => void
+}
+
+function useKeptSpecification(idea: Idea): KeptSpecificationDraft {
+  const tab = useContext(TabContext)
+  const key = specificationDraftKey(idea.id)
+  const [initial] = useState(() => {
+    const { data } = keptSpecificationSchema.safeParse(tab?.getValue(key))
+    if (!data) return null
+    const revision = idea.revisions.find(({ id }) => id === data.baseRevisionId)
+    return data.baseRevisionId && !revision ? null : { revision, content: data.content }
+  })
+  const setValue = tab?.setValue
+  const clear = useCallback(() => setValue?.(key, undefined), [setValue, key])
+  return { initial, store: (draft) => setValue?.(key, draft), clear }
+}
+
 /** The specification draft: which revision it edits, whether it has changes, and saving them. */
 export function useSpecificationDraft({
   idea,
@@ -87,19 +113,27 @@ export function useSpecificationDraft({
   conversationId,
   conversations
 }: SpecificationDraftProps): SpecificationDraftControls {
-  const [revision, setRevision] = useState(() => idea.revisions.at(-1))
+  const kept = useKeptSpecification(idea)
+  const { initial } = kept
+  const [revision, setRevision] = useState(() =>
+    initial ? initial.revision : idea.revisions.at(-1)
+  )
   const [resetKey, setResetKey] = useState(0)
   const [view, setView] = useState<SpecificationView>('document')
   const [refused, setRefused] = useState<SpecificationDraftStore | null>(null)
   // A generated draft also has changes, but may be replaced by a newer one until it is edited.
-  const [edited, setEdited] = useState(false)
+  const [edited, setEdited] = useState(!!initial)
+  const [initialProposal] = useState(
+    () => initial && { id: 'kept', content: initial.content, discussionKey: null }
+  )
   const { clear, ...generation } = useSpecificationGeneration({
     active,
     idea,
     conversations,
     conversationId,
     revision,
-    edited
+    edited,
+    initial: initialProposal
   })
   const { generated, pending } = generation
   const store = useDraftStore(
@@ -110,20 +144,41 @@ export function useSpecificationDraft({
   const typing = useSyncExternalStore(store.subscribe, store.isTyping)
   const current = withIdeaContext(settled, idea)
   const textChanged = specificationTextChanged(current, revision)
-  const nowEdited = typing || (settled !== store.initial && textChanged)
+  // A restored draft counts as edited, so that generation does not replace it.
+  const restored = !!generated && generated.discussionKey === null
+  const nowEdited = typing || (settled === store.initial ? restored : textChanged)
   // Generation needs this before the draft is known, so it is state that follows the draft.
   if (edited !== nowEdited) setEdited(nowEdited)
   const dirty = nowEdited || (!idea.archived && specificationHasChanges(current, idea, revision))
   useEffect(() => onRevision(revision?.id ?? null), [revision?.id, onRevision])
   const textDirty = pending || (dirty && (typing || textChanged))
   useEffect(() => onDirty(textDirty), [textDirty, onDirty])
+  // Edits undone by hand leave nothing to restore.
+  const undone = settled !== store.initial && !dirty
+  const { clear: clearKept } = kept
+  useEffect(() => {
+    if (undone) clearKept()
+  }, [undone, clearKept])
 
   const reset = (saved: SpecificationRevision | undefined): void => {
     setRevision(saved)
     setResetKey((key) => key + 1)
     clear()
+    clearKept()
   }
   const reload = (): void => reset(idea.revisions.at(-1))
+  const keep = (): string | null => {
+    store.settle()
+    kept.store({ baseRevisionId: revision?.id ?? null, content: store.getValue() })
+    return null
+  }
+  const saveIssue = (): string | null => {
+    if (pending) return 'Wait for the specification draft to finish.'
+    const content = withIdeaContext(store.getValue(), idea)
+    return specificationContentSchema.safeParse(content).success
+      ? null
+      : 'Complete the required specification fields.'
+  }
   const save = async (): Promise<string | null> => {
     if (pending) return 'Wait for the specification draft to finish.'
     store.settle()
@@ -167,6 +222,8 @@ export function useSpecificationDraft({
         : discardedRevisionNote('specification revision', idea.revisions.at(-1)?.number)
     }),
     save,
+    saveIssue,
+    keep: pending ? undefined : keep,
     discard: reload
   })
   const shown = dirty || !revision ? current : revision.content

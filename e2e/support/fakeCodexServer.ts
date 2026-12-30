@@ -285,27 +285,30 @@ function runTurn(turn: FakeTurn): void {
     running.set(turn.id, { turn, timers })
     return
   }
-  if (prompt === 'PERMISSION_COMMAND') {
+  if (prompt === 'PERMISSION_COMMAND' || prompt === 'PERMISSION_COMMAND_DELAYED') {
     const timers = [
-      setTimeout(() => {
-        turn.notify('item/started', {
-          item: {
-            type: 'commandExecution',
-            id: 'perm-cmd-1',
-            command: 'pnpm test -- first-launch',
+      setTimeout(
+        () => {
+          turn.notify('item/started', {
+            item: {
+              type: 'commandExecution',
+              id: 'perm-cmd-1',
+              command: 'pnpm test -- first-launch',
+              cwd: workspace,
+              status: 'inProgress',
+              commandActions: [{ type: 'unknown', command: 'pnpm test -- first-launch' }]
+            }
+          })
+          awaitingPermission.set('perm-cmd-1', { turn, step: 'first-command' })
+          turn.ask('perm-cmd-1', 'item/commandExecution/requestApproval', {
+            itemId: 'perm-cmd-1',
             cwd: workspace,
-            status: 'inProgress',
+            reason: 'Run the unit tests',
             commandActions: [{ type: 'unknown', command: 'pnpm test -- first-launch' }]
-          }
-        })
-        awaitingPermission.set('perm-cmd-1', { turn, step: 'first-command' })
-        turn.ask('perm-cmd-1', 'item/commandExecution/requestApproval', {
-          itemId: 'perm-cmd-1',
-          cwd: workspace,
-          reason: 'Run the unit tests',
-          commandActions: [{ type: 'unknown', command: 'pnpm test -- first-launch' }]
-        })
-      }, 100)
+          })
+        },
+        prompt === 'PERMISSION_COMMAND_DELAYED' ? 3000 : 100
+      )
     ]
     running.set(turn.id, { turn, timers })
     return

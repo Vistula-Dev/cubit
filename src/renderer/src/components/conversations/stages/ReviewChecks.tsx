@@ -1,5 +1,6 @@
 import { Accordion, Group, Loader, Stack, Text } from '@mantine/core'
 import { CircleIcon, SpinnerGapIcon } from '@phosphor-icons/react'
+import { checkTimeoutMinutes } from '../../../../../shared/workItems/checks'
 import { getReviewChecks, type ReviewCheck } from '../../../../../shared/workItems/review'
 import type { WorkItemTimelineEntry } from '../../../../../shared/workItems/workItemTimeline'
 
@@ -51,15 +52,19 @@ function CheckDetails({ check, result }: ReviewCheck): React.JSX.Element {
 }
 
 function ChecksSummary({ checks }: { checks: ReviewCheck[] }): React.JSX.Element {
+  const running = checks.some((check) => check.status === 'running')
   return (
     <Group gap="sm">
       <Text fw={600}>Automated checks</Text>
+      {running && (
+        <Text size="xs">
+          Each check has a {checkTimeoutMinutes}-minute limit. Checks do not count toward agent
+          time.
+        </Text>
+      )}
       {(['pending', 'running', 'successful', 'failed'] as const).map((status) => (
         <Group key={status} gap={4}>
-          <CheckStatus
-            status={status}
-            animate={checks.some((check) => check.status === 'running')}
-          />
+          <CheckStatus status={status} animate={running} />
           <Text size="xs">
             {checks.filter((check) => check.status === status).length} {status}
           </Text>

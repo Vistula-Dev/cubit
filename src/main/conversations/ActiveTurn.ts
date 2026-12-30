@@ -1,3 +1,4 @@
+import { TurnClock } from '../workItems/TurnClock.ts'
 import { randomUUID } from 'node:crypto'
 import type { z } from 'zod'
 import type { ContextChip } from '../../shared/contextChips.ts'
@@ -85,6 +86,7 @@ const progressActivities = {
 
 /** One Turn while its agent works: the saved record and everything that is dropped with it. */
 export class ActiveTurn {
+  readonly clock = new TurnClock()
   readonly record: ConversationTurnRecord
   readonly permission: ConversationPermission
   readonly directory: string
@@ -146,6 +148,7 @@ export class ActiveTurn {
       permission: request.permission,
       attachmentNames: attachments.map(({ name }) => name),
       attachmentMimeTypes: attachments.map(({ mimeType }) => mimeType),
+      timing: this.clock.snapshot,
       runId: run?.id ?? null,
       status: 'starting',
       error: null,

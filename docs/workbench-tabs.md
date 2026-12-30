@@ -24,6 +24,10 @@ To share a field of another record, add its kind to `liveDraftDocumentSchema` an
 
 Closing or replacing a view with unsaved edits to one Work Item, Project, Specification, or task breakdown opens a dialog that names the record and its changed fields. **View changes** compares the saved and edited text.
 
+Closing several tabs or a floating window opens one dialog that lists each draft once and asks about it separately. **Keep open** takes its tabs out of the close. **Save all locally** saves complete edits and keeps the rest as drafts. It never uploads, sends or creates anything. An editor describes its draft and the choices it supports with [useTabGuard](../src/renderer/src/components/workbench/tabContext.tsx).
+
+**Keep draft** leaves a Work Item's edits in its shared draft. For anything else, [KeptViews](../src/renderer/src/components/workbench/KeptViews.ts) stores the tab's values in the main process, and the next new tab for the same content opens with them in any window.
+
 ## Open an exact place
 
 `useOpenPlace` opens a [place](../src/shared/place.ts), such as a message, a permission request or a setting, in the current window. It resolves with `opened` once the element is in view, or with `missing` after opening the closest existing parent. To let a place open at an exact element, attach the ref from `usePlaceTarget` to it and list the kind in `kindsWithTarget`. Until then, the place opens only its tab.

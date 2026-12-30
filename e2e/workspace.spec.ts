@@ -1,7 +1,9 @@
 import { join } from 'node:path'
-import { expect } from '@playwright/test'
+import { expect, type Locator } from '@playwright/test'
 import { restoreProjectConversation } from './support/restoreProjectConversation'
 import { app, launchApp, page, test } from './support/app'
+import { openSixTabs } from './support/openSixTabs'
+import { readFakeClickUpUpdates } from './support/fakeClickUp'
 import {
   createAndOpenProject,
   createIdea,
@@ -514,10 +516,114 @@ test('tab context controls pin tabs, preserve them on bulk close, reopen, and pr
   )
   await page.getByRole('tab', { name: 'Menu item', exact: true }).click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Close All', exact: true }).click()
-  await page.getByRole('button', { name: 'Discard changes', exact: true }).click()
+  await page.getByRole('radio', { name: 'Discard', exact: true }).check()
+  await page.getByRole('button', { name: 'Close tabs', exact: true }).click()
   await expect(page.getByRole('tablist', { name: 'Workspace tabs' }).getByRole('tab')).toHaveText([
     'E2E project'
   ])
+})
+
+test('closing six tabs asks about each draft and uploads or sends nothing', async () => {
+  test.setTimeout(90_000)
+  await openSixTabs()
+  const tabs = page.getByRole('tablist', { name: 'Workspace tabs' })
+  const dialog = page.getByRole('dialog', { name: 'Unsaved changes', exact: true })
+  const draft = (name: string): Locator => dialog.getByRole('radiogroup', { name, exact: true })
+  const choose = (name: string, choice: string): Promise<void> =>
+    draft(name).getByRole('radio', { name: choice, exact: true }).check()
+  const workItems = (): Promise<string[]> =>
+    page.evaluate(async () => {
+      const reply = await window.api.projects.request({ action: 'state' })
+      if (!reply.ok) throw new Error(reply.error)
+      return reply.workItems.map(({ name }) => name).sort()
+    })
+  const closeAll = async (): Promise<void> => {
+    await tabs.getByRole('tab', { name: 'Inbox', exact: true }).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Close All', exact: true }).click()
+    await expect(dialog).toBeVisible()
+  }
+  const submit = dialog.getByRole('button', { name: 'Close tabs', exact: true })
+
+  await closeAll()
+  await expect(dialog).toContainText('6 tabs closing. 5 drafts need a decision.')
+  await expect(dialog).not.toContainText('Inbox')
+  await expect(submit).toBeDisabled()
+  await expect(draft('Sign out').getByRole('radio', { name: 'Save', exact: true })).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Save all locally', exact: true }).click()
+  const counts = dialog.getByRole('status').locator(':scope > *')
+  await expect(counts).toHaveText([
+    '1 to save',
+    '4 to keep as drafts',
+    '0 to discard',
+    '0 to upload'
+  ])
+  await expect(
+    draft('Imported task').getByRole('radio', { name: 'Upload to ClickUp', exact: true })
+  ).not.toBeChecked()
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/close-drafts.png'),
+    // Otherwise the radio buttons can be caught while they are still filling.
+    animations: 'disabled'
+  })
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(tabs.getByRole('tab')).toHaveCount(7)
+  expect(await workItems()).toEqual(['Imported task', 'Sign in', 'Sign out'])
+
+  await closeAll()
+  await choose('Sign in', 'Save')
+  await choose('Sign out', 'Discard')
+  await choose('Imported task', 'Keep draft')
+  await choose('E2E project', 'Keep draft')
+  await choose('Passkeys', 'Keep open')
+  await expect(counts).toHaveText([
+    '1 to save',
+    '2 to keep as drafts',
+    '1 to discard',
+    '0 to upload',
+    '1 to keep open'
+  ])
+  await submit.click()
+  await expect(dialog).toHaveCount(0)
+  await expect(tabs.getByRole('tab')).toHaveText(['E2E project', 'Passkeys'])
+  expect(await workItems()).toEqual(['Imported task', 'Sign in with a passkey', 'Sign out'])
+
+  // The shortcut asks the same question, and the keyboard alone can answer it.
+  const message = page.getByRole('textbox', { name: 'Message', exact: true })
+  await expect(message).toHaveText('Compare the options')
+  await message.focus()
+  await page.keyboard.press('Control+Shift+K')
+  await page.keyboard.press('w')
+  await expect(dialog).toContainText('1 tab closing. 1 draft needs a decision.')
+  await draft('Passkeys').getByRole('radio', { name: 'Keep draft', exact: true }).focus()
+  await page.keyboard.press('Space')
+  await page.keyboard.press('Enter')
+  await expect(tabs.getByRole('tab')).toHaveText(['E2E project'])
+  expect(await readFakeClickUpUpdates(app!)).toEqual([])
+
+  await app!.close()
+  await launchApp()
+  const name = page.getByRole('textbox', { name: 'Name', exact: true })
+  const project = page.getByRole('tab', { name: 'E2E project', exact: true })
+  await project.click()
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  await expect(name).toHaveValue('')
+  await page
+    .getByRole('region', { name: 'Ideas', exact: true })
+    .getByRole('button', { name: /Passkeys/ })
+    .click()
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveText(
+    'Compare the options'
+  )
+  await expect(page.getByRole('region', { name: 'Conversation messages' })).not.toContainText(
+    'Compare the options'
+  )
+  await project.click()
+  await page.getByRole('main').getByText('Imported task', { exact: true }).click()
+  await expect(name).toHaveValue('Reworded task')
+  await project.click()
+  await page.getByRole('main').getByText('Sign out', { exact: true }).click()
+  await expect(name).toHaveValue('Sign out')
 })
 
 test('Idea sidebar follows the focused inner editor and survives joining', async () => {

@@ -1,4 +1,4 @@
-import { expect } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 import type { Idea } from '../../src/shared/ideas/ideas'
 import { page } from './app'
 
@@ -11,8 +11,11 @@ export async function topMenuAction(menu: string, action: string): Promise<void>
   await page.getByRole('menuitem', { name: action, exact: true }).click()
 }
 
-export async function showSpecificationView(view: 'Structured' | 'Document'): Promise<void> {
-  await page
+export async function showSpecificationView(
+  view: 'Structured' | 'Document',
+  window: Page = page
+): Promise<void> {
+  await window
     .getByRole('radiogroup', { name: 'Specification view', exact: true })
     .getByText(view, { exact: true })
     .click()
@@ -29,8 +32,8 @@ export async function openInboxMenu(): Promise<void> {
   await page.getByRole('menuitem', { name: 'Inbox', exact: true }).click()
 }
 
-export async function editIdeaSpecification(): Promise<void> {
-  await showSpecificationView('Structured')
+export async function editIdeaSpecification(window: Page = page): Promise<void> {
+  await showSpecificationView('Structured', window)
 }
 
 export async function openIdeaSpecification(edit = false): Promise<void> {

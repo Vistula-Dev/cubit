@@ -26,8 +26,19 @@ export interface DraftChange {
 export interface DraftDescription {
   /** Identifies the edited record, whichever view holds the draft. */
   id: string
+  /** Empty for a draft that is known by the title of its tab. */
   name: string
-  type: 'Work Item' | 'Project' | 'Specification' | 'Task breakdown'
+  /** Every view of the record edits this one draft, which the main process owns. */
+  shared?: boolean
+  type:
+    | 'Work Item'
+    | 'Project'
+    | 'Specification'
+    | 'Task breakdown'
+    | 'New Work Item'
+    | 'Tracker change'
+    | 'Unsent message'
+    | 'Message being sent'
   project?: string
   changes: DraftChange[]
   /** What discarding does, when it does not simply restore the changed fields. */
@@ -36,12 +47,18 @@ export interface DraftDescription {
 
 export interface TabGuard {
   dirty: boolean
-  /** Describes unsaved edits to a local record. Runs only when Cubit asks about them. */
-  describe?: () => DraftDescription
-  saveLabel?: 'Upload'
-  changeLabels?: string[]
+  /** Runs only when Cubit asks about the draft. */
+  describe: () => DraftDescription
+  /** The external service that saving updates. */
+  uploadTo?: string
+  /** Whether saving creates a record instead of changing one. */
+  creates?: boolean
   transferError?: string
   save?: () => Promise<string | null>
+  /** Why the draft is not complete enough to save, without showing it in the form. */
+  saveIssue?: () => string | null
+  /** Prepares the draft to outlive its view, or says why it cannot. Absent if it never can. */
+  keep?: () => string | null | Promise<string | null>
   discard: () => void | Promise<string | null>
 }
 

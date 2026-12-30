@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+export const checkTimeoutMinutes = 10
+
 export const projectCheckSchema = z
   .object({
     id: z.uuid(),

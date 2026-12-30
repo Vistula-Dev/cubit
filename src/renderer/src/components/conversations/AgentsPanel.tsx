@@ -1,3 +1,4 @@
+import { ConversationTime } from './TurnTime'
 import { Stack, Text } from '@mantine/core'
 import type { Conversation } from '../../../../shared/conversations'
 import { ConversationActivityTimeline } from './ConversationActivityTimeline'
@@ -16,6 +17,7 @@ export function AgentsPanel({ conversation }: { conversation?: Conversation }): 
           {currentRun.status}
         </Text>
       )}
+      {conversation && <ConversationTime conversation={conversation} />}
       <ConversationActivityTimeline activities={activities} />
       {!activities.length && !currentRun && <Text size="sm">No agent activity yet.</Text>}
     </Stack>

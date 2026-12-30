@@ -1,17 +1,16 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Conversation } from '../../../../shared/conversations'
 import { exceedsIdeaDiscussionLimit } from '../../../../shared/ideas/ideaDiscussionSize'
-import type {
-  Idea,
-  SpecificationContent,
-  SpecificationRevision
-} from '../../../../shared/ideas/ideas'
+import type { Idea, SpecificationRevision } from '../../../../shared/ideas/ideas'
+import type { SpecificationDraft } from '../../../../shared/ideas/specificationDraft'
 import { useStageTarget, type StageTarget } from './useStageTarget'
 
 export interface SpecificationProposal {
   id: string
-  content: SpecificationContent
-  discussionKey: string
+  /** A kept draft may be unfinished. */
+  content: SpecificationDraft
+  /** Null for a kept draft, whose discussion is not compared with the current one. */
+  discussionKey: string | null
 }
 
 interface GenerationSource {
@@ -23,6 +22,8 @@ interface GenerationSource {
   revision: SpecificationRevision | undefined
   /** Whether the user has unsaved edits, which a generated draft would replace. */
   edited: boolean
+  /** The unfinished draft to start from. */
+  initial: SpecificationProposal | null
 }
 
 export interface SpecificationGeneration {
@@ -47,9 +48,10 @@ export function useSpecificationGeneration({
   conversations,
   conversationId,
   revision,
-  edited
+  edited,
+  initial
 }: GenerationSource): SpecificationGeneration {
-  const [generated, setGenerated] = useState<SpecificationProposal | null>(null)
+  const [generated, setGenerated] = useState(initial)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [attemptedKey, setAttemptedKey] = useState('')
@@ -106,7 +108,8 @@ export function useSpecificationGeneration({
     pending,
     autoDrafting,
     error,
-    discussionChanged: !!generated && generated.discussionKey !== discussionKey,
+    discussionChanged:
+      !!generated && generated.discussionKey !== null && generated.discussionKey !== discussionKey,
     discussionTooLong,
     generate,
     clear: () => {
