@@ -236,7 +236,8 @@ Implementation and Review Conversations may edit and test only in their Work Ite
 Planning Turns are read-only. A Project Conversation without a Work Item works in the Project checkout
 with the Conversation Permission chosen for each Turn.
 Agents never create commits; the application commits on human Implementation acceptance and when
-preparing Review changes for publication or local completion. For Projects without a valid GitHub
+preparing Review changes for publication or local completion. It also makes the first commit of a
+Project's repository in the primary checkout when the user asks for it on the board. For Projects without a valid GitHub
 remote, human Review completion merges the verified commit into the clean source branch in the
 primary checkout. Review preparation reruns checks. Externally visible mutations require Publication
 Approval.

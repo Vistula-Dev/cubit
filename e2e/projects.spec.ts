@@ -1,4 +1,5 @@
-import { mkdir, readdir, realpath } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { mkdir, readdir, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import type { Project } from '../src/shared/projects'
@@ -55,7 +56,11 @@ test('project creator initializes an opt-in repository using the saved parent lo
   await mkdir(join(parent, 'custom-tools'), { recursive: true })
   await dialog.getByRole('button', { name: 'Create', exact: true }).click()
   await expect(dialog.getByRole('alert')).toContainText('already exists')
+  const recover = dialog.getByRole('button', { name: 'Create the repository here', exact: true })
+  await expect(recover).toBeVisible()
+  // The offer belongs to the refused folder, not to another name.
   await name.fill('python-tools')
+  await expect(recover).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Create', exact: true }).click()
   await expect(dialog).not.toBeVisible()
   const destination = join(parent, 'python-tools')
@@ -63,6 +68,76 @@ test('project creator initializes an opt-in repository using the saved parent lo
   const state = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
   expect(state.ok && state.projects[0].name).toBe('My Python tools')
   expect(state.ok && state.projects[0].repositoryLocation).toBe(await realpath(destination))
+})
+
+test('a new repository opens its board and gets its first commit from there', async () => {
+  const folder = join(userData, 'calculator')
+  await mkdir(folder)
+  await writeFile(join(folder, 'one.txt'), 'one')
+  await writeFile(join(folder, 'two.txt'), 'two')
+  await openProjectCreation()
+  const creation = page.getByRole('dialog', { name: 'New Project', exact: true })
+  await creation.getByRole('checkbox', { name: 'Create a new Git repository' }).check()
+  await creation.getByRole('textbox', { name: 'Repository location', exact: true }).fill(userData)
+  await creation.getByRole('textbox', { name: 'Repository name', exact: true }).fill('calculator')
+  await creation.getByRole('button', { name: 'Create', exact: true }).click()
+  await expect(creation.getByRole('alert')).toContainText('2 files, which stay untouched')
+  await creation.getByRole('button', { name: 'Create the repository here', exact: true }).click()
+  await expect(creation).not.toBeVisible()
+
+  const missing = page.getByText(
+    'This repository has no commits yet. Agents need one to start from.',
+    { exact: true }
+  )
+  await expect(missing).toBeVisible()
+  await mkdir(join(process.cwd(), 'output', 'playwright'), { recursive: true })
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'repository-notice.png')
+  })
+  const git = (...args: string[]): string =>
+    execFileSync('git', ['-C', folder, ...args], { encoding: 'utf8', windowsHide: true }).trim()
+  git('symbolic-ref', 'HEAD', 'refs/heads/trunk')
+  git('config', 'user.name', 'Cubit test')
+  git('config', 'user.email', 'cubit@example.com')
+
+  await page.getByRole('button', { name: 'Make first commit…', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'First commit', exact: true })
+  await expect(dialog).toContainText(await realpath(folder))
+  await expect(dialog).toContainText('Branch: trunk')
+  await expect(dialog.getByRole('listitem')).toHaveText(['one.txt', 'two.txt'])
+  await expect(
+    dialog.getByRole('checkbox', { name: 'Include these 2 files', exact: true })
+  ).not.toBeChecked()
+  await expect(dialog.getByRole('textbox', { name: 'Commit message' })).toHaveValue(
+    'Initial commit'
+  )
+  await page.screenshot({ path: join(process.cwd(), 'output', 'playwright', 'first-commit.png') })
+  await dialog.getByRole('button', { name: 'Make first commit', exact: true }).click()
+  await expect(dialog).not.toBeVisible()
+  await expect(missing).toHaveCount(0)
+  expect(git('log', '--format=%s')).toBe('Initial commit')
+  expect(git('status', '--porcelain').split(/\r?\n/)).toEqual(['?? one.txt', '?? two.txt'])
+})
+
+test('a commit made elsewhere while the dialog is open is kept as the only one', async () => {
+  const folder = join(userData, 'clone')
+  execFileSync('git', ['init', folder], { windowsHide: true })
+  await createAndOpenProject(folder)
+  await page.getByRole('button', { name: 'Make first commit…', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'First commit', exact: true })
+  await expect(dialog.getByRole('textbox', { name: 'Commit message' })).toBeVisible()
+  const git = (...args: string[]): string =>
+    execFileSync(
+      'git',
+      ['-C', folder, '-c', 'user.name=Cubit', '-c', 'user.email=cubit@example.com', ...args],
+      { encoding: 'utf8', windowsHide: true }
+    ).trim()
+  git('commit', '--allow-empty', '-m', 'From a terminal')
+  await dialog.getByRole('button', { name: 'Make first commit', exact: true }).click()
+  await expect(dialog).toContainText('This repository already has a commit. Nothing was changed.')
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Make first commit…', exact: true })).toHaveCount(0)
+  expect(git('log', '--format=%s')).toBe('From a terminal')
 })
 
 test('Project creation keeps an actionable repository failure open for correction', async () => {
