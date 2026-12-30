@@ -1,6 +1,7 @@
 import { conversationModelTargetSchema } from './modelTargets.ts'
 import { replySchemaFor, type ActionReply, type ReplyContract } from './actionReply.ts'
 import { z } from 'zod'
+import { changeSetSchema, changeStatusSchema } from './workItems/changeSet.ts'
 import { executionInputSchema } from './ideas/executionInput.ts'
 import {
   attachmentMaxFileBytes,
@@ -482,6 +483,7 @@ export const conversationRequestSchema = z.union([
   z.object({ action: z.literal('applyReviewChanges'), conversationId: id, prompt }).strict(),
   z.object({ action: z.literal('implementationChanges'), conversationId: id }).strict(),
   z.object({ action: z.literal('implementationStatus'), conversationId: id }).strict(),
+  z.object({ action: z.literal('returnToWorkItemBranch'), conversationId: id }).strict(),
   z.object({ action: z.literal('saveVersion'), conversationId: id }).strict(),
   z.object({ action: z.literal('promote'), conversationId: id, turnId: id }).strict(),
   z
@@ -566,10 +568,11 @@ const conversationReplies = {
     acceptPlan: { ...openConversation, implementationTargetRequired: z.boolean() },
     implementationChanges: { diff: z.string().max(10_000_000), hasChanges: z.boolean() },
     implementationStatus: {
-      hasChanges: z.boolean(),
-      hasDiff: z.boolean(),
-      hasUnsavedChanges: z.boolean()
+      /** Null when the changes could not be read. */
+      changeSet: changeSetSchema.nullable(),
+      status: changeStatusSchema
     },
+    returnToWorkItemBranch: {},
     saveVersion: {
       saved: savedVersionSchema.optional(),
       notSaved: z.string().min(1).max(10_000).optional(),

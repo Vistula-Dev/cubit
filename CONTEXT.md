@@ -71,6 +71,12 @@ from an explicit committed base ref: the checked-out branch of the Project, firs
 its upstream if it is only behind.
 _Avoid_: Project's primary checkout, dirty implicit baseline
 
+**Change Set**:
+The files that differ from the base commit of a Work Item Workspace, identified by their exact
+content. New changes are those since the last acceptance; the rest is already accepted. If they
+cannot be read, they are unavailable, which never means that there are none.
+_Avoid_: Diff, uncommitted changes
+
 **Stage**:
 A phase of a Work Item's workflow, such as Planning or Implementation, that may contain multiple
 agentic iterations before human acceptance.

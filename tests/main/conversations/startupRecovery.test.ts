@@ -38,6 +38,7 @@ function makeConversationService(persistence: PersistenceService): ConversationS
     persistence,
     executionDirectory: async () => process.cwd(),
     workItemDirectory: async () => process.cwd(),
+    locateWorkItemDirectory: async () => process.cwd(),
     prepareWorkItemDirectory: async () => process.cwd(),
     prepareWorkItemForExecution: async () => {},
     connect: async () => {

@@ -2,7 +2,7 @@ import { planningConversation } from '../tests/support/planningConversation'
 import type { ConversationModelTarget } from '../src/shared/modelTargets'
 import { implementationPlanSections } from '../src/shared/workItems/implementationPlan'
 import { execFileSync } from 'node:child_process'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
@@ -16,7 +16,7 @@ import type {
   ConversationTurnRecord
 } from '../src/shared/conversations'
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
-import { createRepository } from './support/repository'
+import { createRepository, git } from './support/repository'
 import { createAndOpenProject, createIdea, createProject, createWorkItem } from './support/steps'
 
 async function expectTabIcon(name: string): Promise<void> {
@@ -441,6 +441,75 @@ test('an accepted plan is implemented, reviewed with its checks and corrected in
   await expect
     .poll(async () => (await readConversation('implementation'))!.turns.at(-1)?.status)
     .toBe('completed')
+})
+
+test('one line says how many files are ready to accept, or why accepting is not possible', async () => {
+  test.setTimeout(60_000)
+  await restorePlanning([proposedTurn])
+  await planActions()
+    .getByRole('button', { name: 'Accept implementation plan', exact: true })
+    .click()
+  await page
+    .getByRole('dialog', { name: 'Start implementation', exact: true })
+    .getByRole('button', { name: 'Accept plan and implement', exact: true })
+    .click()
+  const accept = page.getByRole('button', { name: 'Accept implementation', exact: true })
+  await expect(accept).toBeEnabled({ timeout: 15_000 })
+  const worktree = await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const reply = await window.api.conversations.request({
+      action: 'gitContext',
+      projectId: state.projects[0].id,
+      workItemId: state.workItems[0].id
+    })
+    if (!reply.ok) throw new Error(reply.error)
+    return reply.gitContext.worktree
+  })
+  const status = page.getByRole('status').filter({ hasText: /accept|changes/i })
+  await expect(status).toHaveText('1 file ready to accept')
+  // The finished Turn is saved as a version first.
+  await expect.poll(() => git(worktree, '--no-optional-locks', 'status', '--porcelain')).toBe('')
+  const recorded = git(worktree, 'branch', '--show-current')
+  git(worktree, 'switch', '-c', 'experiment')
+  const switchBack = page.getByRole('button', { name: `Switch back to ${recorded}`, exact: true })
+  await expect(switchBack).toBeEnabled()
+  await expect(status).toHaveText(
+    `Changes unavailable: The worktree is on experiment instead of ${recorded}.`
+  )
+  await expect(accept).toBeDisabled()
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'change-status.png')
+  })
+  await writeFile(join(worktree, 'unsaved.txt'), 'unsaved')
+  await expect(status).toContainText('Commit or move 1 changed file on experiment first.')
+  await expect(switchBack).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Check again', exact: true })).toBeEnabled()
+  await rm(join(worktree, 'unsaved.txt'))
+  await switchBack.click()
+  await expect(status).toHaveText('1 file ready to accept')
+  await expect(accept).toBeEnabled()
+  expect(git(worktree, 'branch', '--show-current')).toBe(recorded)
+
+  // A failed Turn can be continued although the changes cannot be accepted.
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('FAIL_TURN')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  const resume = page.getByRole('button', { name: 'Resume', exact: true })
+  await expect(resume).toBeEnabled({ timeout: 15_000 })
+  git(worktree, 'switch', 'experiment')
+  await expect(status).toContainText('Changes unavailable')
+  await expect(resume).toBeEnabled()
+  // Without a branch it cannot, until the worktree is back on one.
+  git(worktree, 'switch', recorded)
+  await expect(status).toHaveText('1 file ready to accept')
+  git(worktree, 'switch', '--detach')
+  await expect(status).toContainText('not on a branch')
+  await expect(resume).toBeVisible()
+  await expect(resume).toBeDisabled()
+  git(worktree, 'switch', recorded)
+  await page.getByRole('button', { name: 'Check again', exact: true }).click()
+  await expect(status).toHaveText('1 file ready to accept')
+  await expect(resume).toBeEnabled()
 })
 
 test('method restart appears when planning is blocked by a changed skill', async () => {
