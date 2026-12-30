@@ -196,6 +196,11 @@ function PublicationFeedback({
 }): React.JSX.Element {
   const publication = branch.snapshot.publication
   const push = useGitHubPush(scope.workItemId)
+  // A success is only news while its commit is still the latest, both here and on GitHub.
+  const outdated =
+    !push?.step &&
+    push?.receipt?.state === 'confirmed' &&
+    !(publication?.state === 'published' && publication.remoteCommit === push.receipt.push?.commit)
   const modalProps = {
     ...scope,
     onClose,
@@ -206,7 +211,7 @@ function PublicationFeedback({
   }
   return (
     <>
-      <PushProgress push={push} onChecked={() => void branch.refresh()} />
+      {!outdated && <PushProgress push={push} onChecked={() => void branch.refresh()} />}
       {(branch.snapshot.error || publication?.error) && (
         <Text size="xs" role="alert">
           {branch.snapshot.error || publication?.error}

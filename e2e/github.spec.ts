@@ -1254,7 +1254,7 @@ const pushedCommits = (): Promise<string[]> =>
 
 test('a push continues without its dialog, and a lost answer is checked in both windows', async () => {
   test.setTimeout(90_000)
-  const { repository, bare, commit } = await acceptedWork('Lost answer')
+  const { repository, bare, commit, workspace } = await acceptedWork('Lost answer')
   const reconnect = cutConnectionAfterPush(repository, bare)
   // Slow enough to see the step after the dialog was closed.
   await writePrePushHook(repository, 'sleep 4')
@@ -1298,6 +1298,11 @@ test('a push continues without its dialog, and a lost answer is checked in both 
     sections[0].getByRole('button', { name: 'Create pull request…', exact: true })
   ).toBeVisible()
   await page.screenshot({ path: join(process.cwd(), 'output', 'playwright', 'push-pushed.png') })
+
+  // With a newer commit on this computer, the success is no longer the latest news.
+  git(workspace, 'commit', '--allow-empty', '-m', 'Newer')
+  await sections[0].getByRole('button', { name: 'Refresh branch status', exact: true }).click()
+  await expect(sections[0].getByText(/^Pushed /)).toHaveCount(0)
 })
 
 test('a failed push keeps its reason after a restart and can be tried again', async () => {

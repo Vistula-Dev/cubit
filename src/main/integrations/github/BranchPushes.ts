@@ -174,15 +174,19 @@ export class BranchPushes {
       )
   }
 
-  /** Confirms an open push whose commit another read just found on GitHub. */
-  async observed(workItemId: string, branch: string, remoteCommit: string): Promise<void> {
+  /** Confirms an open push if the branch that another read just found on GitHub has its commit. */
+  async observed(
+    workItemId: string,
+    branch: string,
+    contains: (commit: string) => Promise<boolean>
+  ): Promise<void> {
     const receipt = await this.latest(workItemId)
     if (
       !receipt ||
       !isOpen(receipt) ||
       this.isRunning(workItemId) ||
       receipt.push.branch !== branch ||
-      receipt.push.commit !== remoteCommit
+      !(await contains(receipt.push.commit))
     )
       return
     await this.recordPushed(receipt)

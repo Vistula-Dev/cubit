@@ -253,6 +253,25 @@ test('a commit that GitHub received is found although someone added another one 
   assert.equal((await f.receipts.check((await f.receipt()).id)).state, 'confirmed')
 })
 
+test('a failed commit that another read finds below newer ones is confirmed', async (t) => {
+  const f = await fixture(t)
+  const commit = await f.commit(f.item, 'one')
+  const hooks = await git(f.item.cwd, 'rev-parse', '--path-format=absolute', '--git-path', 'hooks')
+  await writeFile(join(hooks, 'pre-push'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  await f.push(f.item, commit)
+  await rm(join(hooks, 'pre-push'))
+  const newer = await f.commit(f.item, 'two')
+  await git(f.item.cwd, 'push', 'origin', 'HEAD')
+
+  await f.pushes.observed(f.item.workItemId, f.item.branch, async (saved) => {
+    const { hasCommit } = await f.github.remoteBranch(f.item.cwd, f.remote, f.item.branch, saved)
+    return hasCommit
+  })
+  assert.equal((await f.receipt()).state, 'confirmed')
+  assert.deepEqual(await f.timeline(), [commit])
+  assert.notEqual(newer, commit)
+})
+
 test('a failed push keeps its reason after a restart, and trying again pushes once', async (t) => {
   const f = await fixture(t)
   const commit = await f.commit(f.item, 'one')

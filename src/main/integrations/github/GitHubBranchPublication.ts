@@ -154,7 +154,7 @@ export class GitHubBranchPublication {
               state: 'unpublished',
               message: 'This branch exists locally and has not been published.'
             }
-      await this.pushes.observed(request.workItemId, publication.branch, publication.remoteCommit)
+      await this.observe(request, local.cwd, remote.target, publication.branch)
       return publication.remoteCommit === local.headCommit && local.clean
         ? { ...publication, state: 'published', message: 'The branch is published and up to date.' }
         : {
@@ -169,6 +169,19 @@ export class GitHubBranchPublication {
         error: this.error(error)
       }
     }
+  }
+
+  private observe(
+    { workItemId }: ItemRequest,
+    cwd: string,
+    target: string,
+    branch: string
+  ): Promise<void> {
+    return this.pushes.observed(
+      workItemId,
+      branch,
+      async (commit) => (await this.workspace.remoteBranch(cwd, target, branch, commit)).hasCommit
+    )
   }
 
   /** Whether the last push surely did not reach GitHub. Its receipt says why. */
