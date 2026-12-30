@@ -166,6 +166,13 @@ async function holdNextWindow(): Promise<void> {
 }
 
 async function releaseWindow(): Promise<void> {
+  await expect
+    .poll(() =>
+      app!.evaluate(
+        () => typeof (globalThis as unknown as { releaseWindow?: unknown }).releaseWindow
+      )
+    )
+    .toBe('function')
   await app!.evaluate(() =>
     (globalThis as unknown as { releaseWindow: () => Promise<void> | undefined }).releaseWindow()
   )
@@ -470,7 +477,12 @@ test('each window restores its own panels, active group and focus', async () => 
   await expect(groups).toHaveCount(2)
   await floating.keyboard.press('Control+Alt+ArrowLeft')
   await expect(groups.first()).toHaveClass(/ring-1/)
-  await workItemPanes(floating).first().getByRole('textbox', { name: 'Name', exact: true }).click()
+  const firstPaneId = await groups.first().getAttribute('aria-owns')
+  expect(firstPaneId).toBeTruthy()
+  await floating
+    .locator(`[id="${firstPaneId}"]`)
+    .getByRole('textbox', { name: 'Name', exact: true })
+    .click()
   expect(await sizes(page)).toEqual(original)
 
   // Focus a sidebar row in the main window, whose terminal panel stays open.
