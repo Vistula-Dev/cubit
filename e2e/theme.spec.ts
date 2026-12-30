@@ -1,6 +1,5 @@
 import { expect, type Page } from '@playwright/test'
 import { app, closeApp, launchApp, page, test } from './support/app'
-import { rememberTerminal, expectTerminalRetained } from './support/terminalRetention'
 import { createAndOpenProject, openInboxMenu, topMenuAction } from './support/steps'
 
 async function expectScheme(target: Page, scheme: 'dark' | 'light'): Promise<void> {
@@ -50,14 +49,24 @@ test('an open terminal changes colors without restarting its shell', async () =>
   await createAndOpenProject()
   await topMenuAction('Terminal', 'New Terminal')
   const panel = page.getByRole('region', { name: 'Terminal panel' })
-  const terminal = await rememberTerminal(page, panel)
+  await expect(
+    panel.getByRole('button', { name: 'New terminal (Ctrl+Shift+`)', exact: true })
+  ).toBeEnabled()
+  const sessions = (): Promise<string[]> =>
+    page.evaluate(async () => {
+      const reply = await window.api.terminal.request({ action: 'list' })
+      if (!reply.ok) throw new Error(reply.error)
+      return reply.sessions.map((session) => session.sessionId)
+    })
+  const surface = panel.locator('.xterm-scrollable-element')
+  await expect(surface).toHaveCSS('background-color', 'rgb(27, 27, 31)')
+  await expect.poll(sessions, { timeout: 15000 }).toHaveLength(1)
+  const original = await sessions()
+  expect(original).toHaveLength(1)
   await page.evaluate(() =>
     window.api.settings.request({ action: 'patch', patch: { 'appearance.theme': 'light' } })
   )
   await expectScheme(page, 'light')
-  await expect(terminal.pane.locator('.xterm-viewport')).toHaveCSS(
-    'background-color',
-    'rgb(255, 255, 255)'
-  )
-  await expectTerminalRetained(page, terminal)
+  await expect(surface).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+  expect(await sessions()).toEqual(original)
 })
