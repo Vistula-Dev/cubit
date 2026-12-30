@@ -1,4 +1,9 @@
-import type { Conversation, GoBackPreview, GoBackTarget } from '../../shared/conversations.ts'
+import type {
+  Conversation,
+  ConversationReply,
+  GoBackPreview,
+  GoBackTarget
+} from '../../shared/conversations.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
 import {
   getSavedVersions,
@@ -18,10 +23,14 @@ import {
   isMergeOrRebaseInProgress,
   treeOf
 } from '../repository/git.ts'
-import { filesInTreeDiff, snapshotTree } from '../repository/workspaceChanges.ts'
+import {
+  filesInTreeDiff,
+  ignoredFilesExposedBy,
+  snapshotTree
+} from '../repository/workspaceChanges.ts'
 import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { trackWorkItemOperation } from './workItemCommands.ts'
-import { appendToTimeline } from './WorkItemRuns.ts'
+import { appendToTimeline, runStatusAfter } from './WorkItemRuns.ts'
 
 const agentWorking = 'Wait for the agent to finish.'
 
@@ -37,13 +46,10 @@ interface Destination {
   tree: string
   turnId: string
   movedTurnIds: string[]
+  returnedTurnIds: string[]
 }
 
-export interface GoBackResult {
-  notRestored?: string
-  output?: string
-  messagesNotMoved?: string
-}
+type GoBackResult = Omit<Extract<ConversationReply<'goBack'>, { ok: true }>, 'ok'>
 
 /** Takes the files and the messages of an implementation back to a saved version together. */
 export class RestoreVersion {
@@ -66,7 +72,11 @@ export class RestoreVersion {
     const implementation = await this.implementation(conversationId)
     const { item } = implementation
     const cwd = await this.context.dependencies.workItemDirectory(item.id)
-    const { version, tree, movedTurnIds } = await this.destination(implementation, target, cwd)
+    const { version, tree, movedTurnIds, returnedTurnIds } = await this.destination(
+      implementation,
+      target,
+      cwd
+    )
     const current = await snapshotTree(cwd)
     const [files, unsavedFiles] = await Promise.all([
       filesInTreeDiff(cwd, tree, current),
@@ -80,7 +90,7 @@ export class RestoreVersion {
       .some(({ type }) =>
         ['implementation_accepted', 'review_prepared', 'changes_pushed_to_github'].includes(type)
       )
-    return { version, files, unsavedFiles, movedTurnIds, undoesDelivery }
+    return { version, files, unsavedFiles, movedTurnIds, returnedTurnIds, undoesDelivery }
   }
 
   async goBack(conversationId: string, target: GoBackTarget): Promise<GoBackResult> {
@@ -99,7 +109,9 @@ export class RestoreVersion {
     await this.exclusively(conversationId, async ({ session, conversation, item }) => {
       const version = getUnfinishedGoBack(conversation, item.timeline)
       if (!version) throw new UserFacingError('The messages were already moved.')
-      const replaced = getSavedVersions(item.timeline).at(-2)
+      const replaced = getSavedVersions(item.timeline).findLast(
+        ({ number }) => number < version.number
+      )
       await this.moveMessages(session, version.turnId, replaced?.number)
     })
   }
@@ -168,12 +180,17 @@ export class RestoreVersion {
     const tree = await treeOf(cwd, version.commit)
     if (!tree)
       throw new UserFacingError(`The repository no longer has the commit of version ${number}.`)
+    const exposed = await ignoredFilesExposedBy(cwd, tree)
+    if (exposed.length)
+      throw new UserFacingError(
+        `Version ${number} does not ignore ${namesOf(exposed)}, so the next save would include it. Move it away, or ignore it in .git/info/exclude first.`
+      )
     if (attempt)
       return {
         version,
         tree,
         turnId: attempt.turns.at(-1)!.id,
-        movedTurnIds: session.turnsReplacedBy(attempt.id)
+        ...session.turnsMovedBy(attempt.id)
       }
     const { turnId } = version
     const kept = conversation.turns.findIndex(({ id }) => id === turnId) + 1
@@ -181,7 +198,8 @@ export class RestoreVersion {
       version,
       tree,
       turnId,
-      movedTurnIds: conversation.turns.slice(kept).map(({ id }) => id)
+      movedTurnIds: conversation.turns.slice(kept).map(({ id }) => id),
+      returnedTurnIds: []
     }
   }
 
@@ -194,11 +212,7 @@ export class RestoreVersion {
     const cwd = await dependencies.workItemDirectory(item.id)
     const problem = await branchProblem(item, cwd)
     if (problem) throw new UserFacingError(problem)
-    const { version, tree, turnId, movedTurnIds } = await this.destination(
-      implementation,
-      target,
-      cwd
-    )
+    const { version, tree, turnId } = await this.destination(implementation, target, cwd)
     if ((await snapshotTree(cwd)) !== (await treeOf(cwd, 'HEAD'))) {
       const own = await savedVersions.saveExclusively(item.id, {
         conversationId: conversation.id,
@@ -211,21 +225,22 @@ export class RestoreVersion {
         }
     }
     const replaced = await this.currentVersion(item.id, conversation, cwd)
-    const filesChange = tree !== (await treeOf(cwd, 'HEAD'))
-    if (!filesChange && !movedTurnIds.length && !('attemptId' in target))
+    const previousTree = (await treeOf(cwd, 'HEAD'))!
+    if (tree === previousTree && conversation.turns.at(-1)!.id === turnId)
       throw new UserFacingError(`Files and messages already match version ${version.number}.`)
-    if (filesChange) {
-      const files = await filesInTreeDiff(cwd, tree)
-      const message = `Go back to version ${version.number}\n\n${version.message}`.slice(0, 10_000)
-      let commit: string
-      try {
-        commit = await commitTree(cwd, tree, message)
-      } catch (error) {
-        return {
-          notRestored: `Git could not restore the files of version ${version.number}.`,
-          output: gitErrorOutput(error)
-        }
+    const files = await filesInTreeDiff(cwd, tree)
+    const message = `Go back to version ${version.number}\n\n${version.message}`.slice(0, 10_000)
+    let commit: string
+    try {
+      // Also without changed files, so that the history says where the Conversation went.
+      commit = await commitTree(cwd, tree, message)
+    } catch (error) {
+      return {
+        notRestored: `Git could not restore the files of version ${version.number}.`,
+        output: gitErrorOutput(error)
       }
+    }
+    try {
       await savedVersions.record(
         item.id,
         {
@@ -241,11 +256,14 @@ export class RestoreVersion {
         },
         asNewWork
       )
+    } catch (error) {
+      // An unrecorded version could not be returned from, so the files go back as well.
+      await commitTree(cwd, previousTree, `Undo going back to version ${version.number}`)
+      throw error
     }
     try {
       await this.moveMessages(session, turnId, replaced)
     } catch (error) {
-      if (!filesChange) throw error
       await this.context.sessions.announce(session)
       return { messagesNotMoved: userMessage(error, 'The messages could not be moved.') }
     }
@@ -297,6 +315,11 @@ export class RestoreVersion {
   }
 }
 
+function namesOf(files: string[]): string {
+  const more = files.length - 1
+  return `${files[0].slice(0, 100)}${more ? ` and ${more} more` : ''}`
+}
+
 async function branchProblem(item: WorkItemData, cwd: string): Promise<string | null> {
   if (await isMergeOrRebaseInProgress(cwd)) return 'Finish the merge or rebase first.'
   if ((await currentBranch(cwd)) !== item.workspace?.branch)
@@ -314,20 +337,25 @@ function asNewWork(item: WorkItemData): WorkItemData {
       })
 }
 
-/** Makes the Run of a Turn the latest one again, so that the Conversation continues it. */
+/** Makes the Run of a Turn the latest one again, and ends the Runs that were undone. */
 function continueRunOf(item: WorkItemData, turn: Conversation['turns'][number]): WorkItemData {
   const run = item.implementationRuns.find(({ id }) => id === turn.runId)
   if (!run) return item
-  const failed = turn.status === 'failed'
+  const status = runStatusAfter(turn)
+  const now = new Date().toISOString()
   return {
     ...item,
     implementationRuns: [
-      ...item.implementationRuns.filter(({ id }) => id !== run.id),
+      ...item.implementationRuns
+        .filter(({ id }) => id !== run.id)
+        .map((other) =>
+          other.finishedAt ? other : { ...other, status: 'cancelled' as const, finishedAt: now }
+        ),
       {
         ...run,
         turnId: turn.id,
-        status: failed ? 'failed' : turn.status === 'interrupted' ? 'paused' : 'active',
-        finishedAt: failed ? (run.finishedAt ?? turn.updatedAt) : null
+        status,
+        finishedAt: status === 'failed' ? (run.finishedAt ?? now) : null
       }
     ]
   }

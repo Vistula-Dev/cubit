@@ -35,13 +35,11 @@ export function getUnfinishedGoBack(
   { id, turns }: Pick<Conversation, 'id' | 'turns'>,
   timeline: readonly WorkItemTimelineEntry[]
 ): SavedVersion | undefined {
-  const version = getSavedVersions(timeline).at(-1)
+  const version = getSavedVersions(timeline).findLast(
+    ({ restores, conversationId }) => restores !== undefined && conversationId === id
+  )
   const turn = turns.at(-1)
-  return version?.restores !== undefined &&
-    version.conversationId === id &&
-    turn &&
-    turn.id !== version.turnId &&
-    turn.createdAt < version.savedAt
+  return version && turn && turn.id !== version.turnId && turn.createdAt < version.savedAt
     ? version
     : undefined
 }

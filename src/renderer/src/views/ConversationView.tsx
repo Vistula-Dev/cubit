@@ -19,7 +19,7 @@ import {
 import { ConversationScrollArea } from '../components/conversations/ConversationScrollArea'
 import { SavedAttachmentPreview } from '../components/conversations/ConversationSidePanels'
 import { EarlierAttempt } from '../components/conversations/EarlierAttempt'
-import { GoBackDialog, UnfinishedGoBack } from '../components/conversations/GoBackDialog'
+import { GoBackSection } from '../components/conversations/GoBackDialog'
 import { SavedVersionLine } from '../components/conversations/SavedVersionLine'
 import { ConversationStageActions } from '../components/conversations/stages/ConversationStageActions'
 import { PlanningEstimate } from '../components/conversations/stages/PlanningEstimate'
@@ -214,16 +214,8 @@ function ConversationTurns({
         </Fragment>
       ))}
       <EarlierAttemptList attempts={unanchored} {...sharedAttemptProps} />
-      {conversation && goBack.unfinished?.restores !== undefined && (
-        <UnfinishedGoBack conversationId={conversation.id} restores={goBack.unfinished.restores} />
-      )}
-      {conversation && goBack.opened && (
-        <GoBackDialog
-          conversation={conversation}
-          {...goBack.opened}
-          onError={onError}
-          onClose={goBack.close}
-        />
+      {conversation && (
+        <GoBackSection conversation={conversation} goBack={goBack} onError={onError} />
       )}
     </Stack>
   )

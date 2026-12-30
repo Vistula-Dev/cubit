@@ -559,6 +559,8 @@ export const goBackPreviewSchema = z
     /** Files with changes that no version holds yet. */
     unsavedFiles: z.array(z.string()),
     movedTurnIds: z.array(id),
+    /** The Turns that become active again. */
+    returnedTurnIds: z.array(id),
     /** Whether accepted or pushed work is undone, so that the result needs a new Review. */
     undoesDelivery: z.boolean()
   })

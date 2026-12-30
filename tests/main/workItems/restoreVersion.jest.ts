@@ -234,6 +234,10 @@ test('never overwrites an ignored file, and keeps commits made outside Cubit as 
   await git('add', '.gitignore')
   await git('commit', '-m', 'Ignore local settings')
   await writeFile(join(workspace, 'settings.local'), 'mine')
+  // A folder that ignores itself stays ignored in every version.
+  await mkdir(join(workspace, 'cache'), { recursive: true })
+  await writeFile(join(workspace, 'cache', '.gitignore'), '*\n')
+  await writeFile(join(workspace, 'cache', 'data'), '')
 
   expect(
     await fixture.run({ action: 'goBack', conversationId: id, target: { version: 2 } })
@@ -244,6 +248,14 @@ test('never overwrites an ignored file, and keeps commits made outside Cubit as 
   expect(await read('settings.local')).toBe('mine')
   expect(fixture.latest(id).turns).toHaveLength(2)
 
+  // Version 1 has no rule for the file, so the next save would commit it.
+  expect(
+    await fixture.refusal({ action: 'goBack', conversationId: id, target: { version: 1 } })
+  ).toContain('does not ignore settings.local')
+  expect(await versions()).toHaveLength(3)
+
+  const exclude = resolve(workspace, await git('rev-parse', '--git-path', 'info/exclude'))
+  await appendFile(exclude, '\nsettings.local\n')
   await fixture.run({ action: 'goBack', conversationId: id, target: { version: 1 } })
   expect(await read('settings.local')).toBe('mine')
   expect(await exists('.gitignore')).toBe(false)
@@ -251,4 +263,65 @@ test('never overwrites an ignored file, and keeps commits made outside Cubit as 
   expect(saved.map(({ number }) => number)).toEqual([1, 2, 3, 4])
   expect(saved[2]).toMatchObject({ message: 'Ignore local settings' })
   expect(fixture.latest(id).earlierAttempts).toMatchObject([{ version: 3 }])
+})
+
+test('restores the files again when the version cannot be recorded, and messages when their move cannot', async () => {
+  await writeWithAgent('second.txt', 'two')
+  jest
+    .spyOn(fixture.service.savedVersions, 'record')
+    .mockRejectedValueOnce(new Error('State could not be saved'))
+  await fixture.refusal({ action: 'goBack', conversationId: id, target: { version: 1 } })
+  expect(await read('second.txt')).toBe('two')
+  expect(await versions()).toHaveLength(2)
+  expect(fixture.latest(id).turns).toHaveLength(2)
+
+  await fixture.run({ action: 'goBack', conversationId: id, target: { version: 1 } })
+  expect(fixture.latest(id).earlierAttempts).toMatchObject([{ version: 2 }])
+})
+
+test('a move that changes no files is finished, ends undone Runs, and names nested messages', async () => {
+  await writeWithAgent('second.txt', 'two')
+  await fixture.run({
+    action: 'send',
+    conversationId: id,
+    prompt: 'no changes',
+    permission: 'allowSafe'
+  })
+  await fixture.finished(id, 3)
+  const [turn1, turn2, turn3] = fixture.latest(id).turns
+  const goBack = (version: number): Promise<unknown> =>
+    fixture.run({ action: 'goBack', conversationId: id, target: { version } })
+  await goBack(1)
+  const [whole] = fixture.latest(id).earlierAttempts
+  await fixture.run({ action: 'goBack', conversationId: id, target: { attemptId: whole.id } })
+
+  // Version 2 has the same files, so only the last message moves.
+  await goBack(2)
+  expect(fixture.latest(id).turns.map(({ id }) => id)).toEqual([turn1.id, turn2.id])
+  expect(await blocked()).toBeNull()
+
+  await goBack(1)
+  const inner = fixture.latest(id).earlierAttempts.find(({ turns }) => turns[0].id === turn3.id)!
+  const { preview } = await fixture.run({
+    action: 'previewGoBack',
+    conversationId: id,
+    target: { attemptId: inner.id }
+  })
+  expect(preview.returnedTurnIds).toEqual([turn2.id, turn3.id])
+})
+
+test('continues the Run of the version and ends the later one', async () => {
+  await fixture.run({ action: 'restartMethod', conversationId: id })
+  await fixture.finished(id, 2)
+  await writeWithAgent('own.txt', 'own')
+  const [first, second] = (await fixture.workItem()).implementationRuns
+  expect(second).toMatchObject({ status: 'active' })
+
+  await fixture.run({ action: 'goBack', conversationId: id, target: { version: 1 } })
+  expect((await fixture.workItem()).implementationRuns).toMatchObject([
+    { id: second.id, status: 'cancelled' },
+    { id: first.id, status: 'active', finishedAt: null }
+  ])
+  await writeWithAgent('next.txt', 'next')
+  expect((await versions()).at(-1)).toMatchObject({ runId: first.id, files: ['next.txt'] })
 })

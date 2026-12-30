@@ -419,6 +419,7 @@ export class RuntimeConversation {
         })
       }
       const now = new Date().toISOString()
+      const before = { ...this.record }
       const attempt: ConversationEarlierAttemptRecord = {
         id: randomUUID(),
         createdAt: now,
@@ -427,9 +428,9 @@ export class RuntimeConversation {
         turns: this.record.turns.slice(keepTurnCount)
       }
       this.record.turns = this.record.turns.slice(0, keepTurnCount)
-      this.record.earlierAttempts.push(attempt)
+      this.record.earlierAttempts = [...this.record.earlierAttempts, attempt]
       this.applyActiveTurnState(now, check.mode === 'native')
-      await this.changed()
+      await this.saveOrRevert(before)
       return attempt
     } finally {
       this.rewinding = false
@@ -456,9 +457,13 @@ export class RuntimeConversation {
     return { ok: true, mode: 'newSession', movedTurnCount }
   }
 
-  /** The active Turns that move away when an earlier attempt returns. */
-  turnsReplacedBy(attemptId: string): string[] {
-    return this.resolveAttemptRestore(attemptId)?.activeReplaced.map(({ id }) => id) ?? []
+  /** The active Turns that move away, and those that come back, when an earlier attempt returns. */
+  turnsMovedBy(attemptId: string): { movedTurnIds: string[]; returnedTurnIds: string[] } {
+    const resolved = this.resolveAttemptRestore(attemptId)
+    return {
+      movedTurnIds: resolved?.activeReplaced.map(({ id }) => id) ?? [],
+      returnedTurnIds: resolved?.restoredTurns.map(({ id }) => id) ?? []
+    }
   }
 
   /** Makes an earlier attempt active again and preserves any replaced Turns as new attempts. */
@@ -473,6 +478,7 @@ export class RuntimeConversation {
       const resolved = this.resolveAttemptRestore(attemptId)
       if (!resolved) throw new UserFacingError('Earlier attempt was not found.')
       const now = new Date().toISOString()
+      const before = { ...this.record }
       const created: ConversationEarlierAttemptRecord[] = []
       if (resolved.activeReplaced.length > 0) {
         created.push({
@@ -498,7 +504,7 @@ export class RuntimeConversation {
         ...created
       ]
       this.applyActiveTurnState(now, false)
-      await this.changed()
+      await this.saveOrRevert(before)
       return created
     } finally {
       this.rewinding = false
@@ -1795,6 +1801,16 @@ export class RuntimeConversation {
       this.record.provider = { threadId: null, turnId: null }
     }
     this.record.updatedAt = now
+  }
+
+  /** Saves moved Turns, or puts them back so that the move can be tried again. */
+  private async saveOrRevert(before: ConversationRecord): Promise<void> {
+    try {
+      await this.changed()
+    } catch (error) {
+      Object.assign(this.record, before)
+      throw error
+    }
   }
 
   private resolveAttemptRestore(attemptId: string): {

@@ -1,49 +1,15 @@
-import { Button, Group, Stack, Text } from '@mantine/core'
+import { Button, Group, Text } from '@mantine/core'
 import {
   conversationTitleFromPrompt,
   type Conversation,
   type ConversationTurn
 } from '../../../../shared/conversations'
 import { formatMessageTimestamp } from '../../utils/formatMessageTimestamp'
-import { ConsequenceDialog } from '../ConsequenceDialog'
+import { ConsequenceDialog, ConsequenceList } from '../ConsequenceDialog'
 import { secondaryClass } from '../controlClasses'
 import type { ReportError } from './useConversation'
 import { useConversationAction } from './useConversationAction'
-import type { OpenGoBack } from './useGoBack'
-
-function EffectList({
-  heading,
-  items,
-  empty
-}: {
-  heading: string
-  items: string[]
-  empty: string
-}): React.JSX.Element {
-  return (
-    <Stack gap={4}>
-      <Text size="sm" fw={600} className="text-foreground">
-        {heading}
-      </Text>
-      {items.length ? (
-        <ul
-          aria-label={heading}
-          className="max-h-40 list-disc space-y-1 overflow-y-auto pl-5 text-sm text-foreground"
-        >
-          {items.map((item, index) => (
-            <li key={`${index}-${item}`} className="break-words">
-              {item}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <Text size="sm" className="!text-foreground-secondary">
-          {empty}
-        </Text>
-      )}
-    </Stack>
-  )
-}
+import type { OpenGoBack, useGoBack } from './useGoBack'
 
 function messageLabel({ prompt, promptOrigin }: ConversationTurn): string {
   return promptOrigin === 'user' ? conversationTitleFromPrompt(prompt) : 'Instructions from Cubit'
@@ -52,30 +18,33 @@ function messageLabel({ prompt, promptOrigin }: ConversationTurn): string {
 function GoBackEffects({
   conversation,
   target,
-  preview: { files, unsavedFiles, movedTurnIds, undoesDelivery }
+  preview: { files, unsavedFiles, movedTurnIds, returnedTurnIds, undoesDelivery }
 }: OpenGoBack & { conversation: Conversation }): React.JSX.Element {
-  const returned =
-    'attemptId' in target
-      ? conversation.earlierAttempts.find(({ id }) => id === target.attemptId)?.turns
-      : undefined
+  const messages = (ids: string[]): string[] =>
+    [...conversation.turns, ...conversation.earlierAttempts.flatMap(({ turns }) => turns)]
+      .filter(({ id }) => ids.includes(id))
+      .map(messageLabel)
   return (
     <>
-      <EffectList
+      <ConsequenceList
+        tone="lost"
         heading="Files that change"
         items={files.map((file) =>
           unsavedFiles.includes(file) ? `${file} (with your unsaved edits)` : file
         )}
         empty="No files change."
       />
-      <EffectList
+      <ConsequenceList
+        tone="lost"
         heading="Messages that move to Earlier attempt"
-        items={conversation.turns.filter(({ id }) => movedTurnIds.includes(id)).map(messageLabel)}
+        items={messages(movedTurnIds)}
         empty="No messages move."
       />
-      {returned && (
-        <EffectList
+      {'attemptId' in target && (
+        <ConsequenceList
+          tone="lost"
           heading="Messages that come back"
-          items={returned.map(messageLabel)}
+          items={messages(returnedTurnIds)}
           empty="No messages come back."
         />
       )}
@@ -90,7 +59,7 @@ function GoBackEffects({
 }
 
 /** Shows what going back to a saved version does to the files and the messages, and does it. */
-export function GoBackDialog({
+function GoBackDialog({
   conversation,
   target,
   preview,
@@ -136,7 +105,7 @@ export function GoBackDialog({
 }
 
 /** Offers the second half of going back after only the files were restored. */
-export function UnfinishedGoBack({
+function UnfinishedGoBack({
   conversationId,
   restores
 }: {
@@ -158,5 +127,27 @@ export function UnfinishedGoBack({
         Try again
       </Button>
     </Group>
+  )
+}
+
+/** What is left to confirm or to finish after the user chose a saved version. */
+export function GoBackSection({
+  conversation,
+  goBack: { opened, close, unfinished },
+  onError
+}: {
+  conversation: Conversation
+  goBack: ReturnType<typeof useGoBack>
+  onError: ReportError
+}): React.JSX.Element {
+  return (
+    <>
+      {unfinished?.restores !== undefined && (
+        <UnfinishedGoBack conversationId={conversation.id} restores={unfinished.restores} />
+      )}
+      {opened && (
+        <GoBackDialog conversation={conversation} {...opened} onError={onError} onClose={close} />
+      )}
+    </>
   )
 }
