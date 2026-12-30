@@ -57,6 +57,8 @@ export function startIdeaRuntime(
           automatic: automaticCompaction ? 'supported' : 'unknown'
         }
       }),
+      interruptTurn: async () => {},
+      stop: async () => {},
       startTurn: async ({ input }) => {
         const turnId = randomUUID()
         const prompt = input.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')
