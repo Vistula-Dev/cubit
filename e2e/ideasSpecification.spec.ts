@@ -755,8 +755,11 @@ test('an unfinished specification draft keeps its text in both views and names w
     return reply.ideas[0].revisions.length
   }
   await problem.fill('Half a sen')
+  const uncovered = page.getByText('Changes not yet in a revision', { exact: true })
+  await expect(uncovered).toBeVisible()
   await criterion.fill('')
   await showSpecificationView('Document')
+  await expect(uncovered).toBeHidden()
   const document = page.getByRole('article', { name: 'Specification document', exact: true })
   await expect(document).toContainText('Half a sen')
   await expect(document).toContainText('Keep half sentences')
