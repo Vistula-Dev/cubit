@@ -1,5 +1,7 @@
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { app, page } from '../support/app'
+import { app, page, userData } from '../support/app'
 import { installFakeGitHub } from '../support/fakeGitHub'
 import {
   connectGitHubRemote,
@@ -12,6 +14,7 @@ import { createWorkItem } from '../support/steps'
 export async function openDemo(): Promise<void> {
   // The fake Codex recognises this name.
   const name = 'Push loses its answer'
+  await writeFile(join(userData, 'answer-estimates'), '')
   const repository = await createRepository()
   const bare = connectGitHubRemote(repository, 'octocat/repo', ['main', 'dev'])
   cutConnectionAfterPush(repository, bare)

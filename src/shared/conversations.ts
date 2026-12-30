@@ -7,6 +7,12 @@ import {
   attachmentMaxFiles,
   attachmentMaxImageBytes
 } from './attachmentPolicy.ts'
+import {
+  permissionDecisionSchema,
+  permissionOperationSchema,
+  type PermissionDecision,
+  type PermissionOperation
+} from './permissionOperation.ts'
 import { contextChipMaxCount, contextChipSchema } from './contextChips.ts'
 import { activityStatusSchema, runSchema } from './workItems/runs.ts'
 import { savedVersionSchema } from './workItems/savedVersions.ts'
@@ -57,13 +63,19 @@ export const conversationActivitySchema = z
     title: z.string().min(1).max(conversationActivityTitleMax),
     detail: z.string().max(conversationTextMax),
     exitCode: z.number().int().nullable().optional(),
+    permissionOperation: permissionOperationSchema.optional(),
+    permissionDecision: permissionDecisionSchema.optional(),
     createdAt: timestamp,
     updatedAt: timestamp
   })
   .strict()
 export type ConversationActivity = z.infer<typeof conversationActivitySchema>
-export const permissionDecisionSchema = z.enum(['allowOnce', 'allowForRun', 'deny'])
-export type PermissionDecision = z.infer<typeof permissionDecisionSchema>
+export {
+  permissionDecisionSchema,
+  permissionOperationSchema,
+  type PermissionDecision,
+  type PermissionOperation
+}
 export const conversationPermissionSchema = z.enum([
   'restricted',
   'alwaysAsk',
@@ -156,6 +168,7 @@ export const conversationTurnRecordSchema = z
     citations: z.array(conversationCitationSchema).max(1000).optional(),
     activities: z.array(conversationActivitySchema).max(10_000).default([]),
     promptOrigin: z.enum(['user', 'injected']).default('user'),
+    permission: conversationPermissionSchema.optional(),
     attachmentNames: z.array(z.string().min(1).max(255)).default([]),
     attachmentMimeTypes: z.array(z.string().max(100)).default([]),
     status: z.enum(['starting', 'active', 'completed', 'interrupted', 'failed']),
@@ -245,6 +258,7 @@ export const conversationRecordSchema = z
     target: conversationModelTargetSchema.nullable().default(null),
     workItemId: id.nullable().default(null),
     purpose: z.enum(['general', 'planning', 'implementation', 'review']).default('general'),
+    permission: conversationPermissionSchema.optional(),
     queuedMessages: z.array(queuedMessageRecordSchema).max(queuedMessagesMax).default([])
   })
   .strict()
@@ -436,7 +450,8 @@ export const conversationRequestSchema = z.union([
     .object({
       action: z.literal('retryImplementation'),
       conversationId: id,
-      expectedTurnId: id.nullable().optional()
+      expectedTurnId: id.nullable().optional(),
+      permission: conversationPermissionSchema.optional()
     })
     .strict(),
   z
@@ -491,6 +506,13 @@ export const conversationRequestSchema = z.union([
       conversationId: id,
       activityId: id,
       decision: permissionDecisionSchema
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('selectPermission'),
+      conversationId: id,
+      permission: conversationPermissionSchema
     })
     .strict(),
   z
@@ -569,6 +591,7 @@ const conversationReplies = {
     send: openConversation,
     rename: openConversation,
     respondToPermission: openConversation,
+    selectPermission: openConversation,
     selectTarget: openConversation,
     stop: openConversation,
     removeQueuedMessage: openConversation,

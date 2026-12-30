@@ -94,7 +94,10 @@ test('runtime performance telemetry and core user interactions stay within budge
   const conversationRestoreMs = Math.round(performance.now() - restoreStart)
   const ideasStart = performance.now()
   await openIdeas()
-  await expect(page.getByRole('textbox', { name: 'Idea title', exact: true })).toBeVisible()
+  const newIdeaButton = page
+    .getByRole('main')
+    .getByRole('button', { name: 'New Idea', exact: true })
+  await expect(newIdeaButton).toBeVisible()
   const ideasFirstOpenMs = Math.round(performance.now() - ideasStart)
   const fontResults = await page.evaluate(async () => {
     const families = ['Atkinson Hyperlegible', 'Inter', 'JetBrains Mono', 'Joan']
@@ -118,9 +121,8 @@ test('runtime performance telemetry and core user interactions stay within budge
   await conversationTab.click()
   await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible()
   await ideasTab.click()
-  await expect(page.getByRole('textbox', { name: 'Idea title', exact: true })).toBeVisible()
+  await expect(newIdeaButton).toBeVisible()
 
-  await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Retained draft')
   const switchTimes: number[] = []
   for (let iteration = 0; iteration < 4; iteration++) {
     const startToConversation = performance.now()
@@ -130,12 +132,9 @@ test('runtime performance telemetry and core user interactions stay within budge
 
     const startToIdeas = performance.now()
     await ideasTab.click()
-    await expect(page.getByRole('textbox', { name: 'Idea title', exact: true })).toBeVisible()
+    await expect(newIdeaButton).toBeVisible()
     switchTimes.push(performance.now() - startToIdeas)
   }
-  await expect(page.getByRole('textbox', { name: 'Idea title', exact: true })).toHaveValue(
-    'Retained draft'
-  )
   await conversationTab.click()
   const tabSwitchP95Ms = percentile(switchTimes, 0.95)
   expect(tabSwitchP95Ms).toBeLessThanOrEqual(budgets.tabSwitchMs.maxMs)
@@ -287,9 +286,10 @@ test('inactive Project tabs catch up and retain the other tab draft', async () =
     .getByRole('button', { name: 'E2E project', exact: true })
     .dblclick()
   const projectTab = page.getByRole('tab', { name: 'E2E project', exact: true })
-  await openIdeas()
-  const title = page.getByRole('textbox', { name: 'Idea title', exact: true })
-  await title.fill('Draft survives switching')
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  const editTab = page.getByRole('tab', { name: 'Edit E2E project', exact: true })
+  const description = page.getByRole('textbox', { name: 'Description', exact: true })
+  await description.fill('Draft survives switching')
   const created = await page.evaluate(async () => {
     const state = await window.api.projects.request({ action: 'state' })
     if (!state.ok) throw new Error(state.error)
@@ -307,6 +307,6 @@ test('inactive Project tabs catch up and retain the other tab draft', async () =
   await expect(
     page.getByRole('main').getByText('Arrived while inactive', { exact: true })
   ).toBeVisible()
-  await page.getByRole('tab', { name: 'Ideas', exact: true }).click()
-  await expect(title).toHaveValue('Draft survives switching')
+  await editTab.click()
+  await expect(description).toContainText('Draft survives switching')
 })

@@ -21,7 +21,11 @@ import type {
   runtimeMessageSchema
 } from '../providers/runtimeMessages.ts'
 import { isInsideWorkspace } from '../repository/isInsideWorkspace.ts'
-import { describeActivityItem, type ActivityDescription } from './describeActivityItem.ts'
+import {
+  describeActivityItem,
+  fileChangePaths,
+  type ActivityDescription
+} from './describeActivityItem.ts'
 import type {
   ContextBudgetEstimate,
   ContinuationRequirement,
@@ -106,8 +110,8 @@ export class ActiveTurn {
   private lastAssistantItem?: string
   private readonly activitiesByItem = new Map<string, ConversationActivity>()
   private readonly messagePhases = new Map<string, MessagePhase>()
-  /** The files that each announced file change writes to. */
-  private readonly changedPaths = new Map<string, string[]>()
+  /** The latest announced runtime item for each provider item ID. */
+  private readonly announcedItems = new Map<string, RuntimeActivityItem>()
   private finalItemId?: string
   private planError?: string
 
@@ -124,6 +128,7 @@ export class ActiveTurn {
       ...(executionInput ? { executionInput: structuredClone(executionInput) } : {}),
       ...(method ? { method: { ...method, dispatched: [] } } : {}),
       promptOrigin: request.promptOrigin ?? 'user',
+      permission: request.permission,
       attachmentNames: attachments.map(({ name }) => name),
       attachmentMimeTypes: attachments.map(({ mimeType }) => mimeType),
       runId: run?.id ?? null,
@@ -229,16 +234,17 @@ export class ActiveTurn {
 
   recordItem(item: RuntimeActivityItem, completed: boolean): void {
     this.executed = true
-    if (item.type === 'fileChange')
-      this.changedPaths.set(
-        item.id,
-        item.changes.flatMap(({ path, kind }) => (kind.move_path ? [path, kind.move_path] : [path]))
-      )
+    this.announcedItems.set(item.id, item)
     const existing = this.findActivity(item.id)
     const description = describeActivityItem(item, completed, existing?.detail)
     if (existing)
       Object.assign(existing, limited(description), { updatedAt: new Date().toISOString() })
     else this.addActivity({ providerItemId: item.id, ...description })
+  }
+
+  /** Returns the latest announced runtime item for a provider item ID. */
+  announcedItem(itemId: string): RuntimeActivityItem | undefined {
+    return this.announcedItems.get(itemId)
   }
 
   /** Whether a file change is known to write inside the workspace only. */
@@ -249,9 +255,9 @@ export class ActiveTurn {
     itemId: string
     grantRoot?: string | null
   }): boolean {
-    const paths = this.changedPaths.get(itemId)
+    const paths = fileChangePaths(this.announcedItems.get(itemId))
     return (
-      !!paths?.length &&
+      paths.length > 0 &&
       [...paths, ...(grantRoot ? [grantRoot] : [])].every((path) =>
         isInsideWorkspace(this.directory, path)
       )

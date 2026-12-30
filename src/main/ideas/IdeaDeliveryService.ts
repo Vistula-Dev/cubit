@@ -16,7 +16,10 @@ import {
   executionInputExceedsLimit,
   type ExecutionInput
 } from '../../shared/ideas/executionInput.ts'
-import { specificationImpact } from '../../shared/ideas/specificationImpact.ts'
+import {
+  specificationImpact,
+  type SpecificationImpactResult
+} from '../../shared/ideas/specificationImpact.ts'
 import { isPlanningEstimatePending } from '../../shared/workItems/planning.ts'
 import { isConversationTurnActive } from '../../shared/conversations.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
@@ -200,6 +203,50 @@ function nextBreakdown(
 }
 
 type AdoptedItem = WorkItemData & { executionInput: ExecutionInput }
+type ReferenceReplacements = AdoptCommand['replacements']
+
+function missingReplacements(
+  impact: SpecificationImpactResult,
+  revision: SpecificationRevision,
+  replacements: ReferenceReplacements
+): string[] {
+  const validByRecord = {
+    requirement: new Set(revision.content.requirements.map(({ id }) => id)),
+    decision: new Set(revision.decisions.map(({ id }) => id))
+  }
+  const mapByRecord = {
+    requirement: replacements?.requirements,
+    decision: replacements?.decisions
+  }
+  return impact.removedReferences.flatMap((removed) => {
+    if (!removed.recordId || (removed.record !== 'requirement' && removed.record !== 'decision'))
+      return []
+    const chosen = mapByRecord[removed.record]?.[removed.recordId]
+    return chosen !== undefined && validByRecord[removed.record].has(chosen)
+      ? []
+      : [removed.oldText]
+  })
+}
+
+function applyReplacements(
+  ticket: TicketProposal,
+  revision: SpecificationRevision,
+  replacements: ReferenceReplacements
+): TicketProposal {
+  if (!replacements) return ticket
+  const validRequirements = new Set(revision.content.requirements.map(({ id }) => id))
+  const validDecisions = new Set(revision.decisions.map(({ id }) => id))
+  const replaceIds = (
+    ids: string[],
+    valid: Set<string>,
+    map?: Record<string, string>
+  ): string[] => [...new Set(ids.map((id) => (!valid.has(id) && map?.[id] ? map[id] : id)))]
+  return {
+    ...ticket,
+    requirementIds: replaceIds(ticket.requirementIds, validRequirements, replacements.requirements),
+    decisionIds: replaceIds(ticket.decisionIds, validDecisions, replacements.decisions)
+  }
+}
 
 /** The Work Item whose accepted input a reviewed specification may replace. */
 function adoptableItem(
@@ -214,16 +261,16 @@ function adoptableItem(
     throw new UserFacingError('This Work Item does not belong to the attached Idea and Project.')
   if (accepted.id !== command.inputId)
     throw new UserFacingError('The accepted input changed. Reload the impact review.')
-  if (!specificationImpact(accepted, revision))
+  const impact = specificationImpact(accepted, revision)
+  if (impact.classification === 'unchanged')
     throw new UserFacingError('This Work Item has no changed scope to adopt.')
-  const { requirementIds, decisionIds } = accepted.ticket
-  if (
-    requirementIds.some((id) => !revision.content.requirements.some((r) => r.id === id)) ||
-    decisionIds.some((id) => !revision.decisions.some((d) => d.id === id))
-  )
-    throw new UserFacingError(
-      'A referenced requirement or decision was removed. Review a new breakdown for the changed scope.'
-    )
+  if (impact.classification === 'reference_removed') {
+    const missing = missingReplacements(impact, revision, command.replacements)
+    if (missing.length)
+      throw new UserFacingError(
+        `A referenced requirement or decision was removed (${missing.join(', ')}). Review a new breakdown or choose an explicit replacement.`
+      )
+  }
   return { ...item, executionInput: accepted }
 }
 
@@ -236,14 +283,22 @@ function renewedInput(
   idea: Idea,
   revision: SpecificationRevision,
   { executionInput: accepted }: AdoptedItem,
-  methods: ExecutionMethods
+  methods: ExecutionMethods,
+  replacements?: ReferenceReplacements
 ): ExecutionInput {
   const proposal = idea.breakdowns?.find(({ id }) => id === accepted.breakdownRevisionId)
   if (!proposal?.batch) throw new UserFacingError('The original batch is unavailable.')
   const workItemIds = new Map(
     proposal.batch.map(({ ticketId, workItemId }) => [ticketId, workItemId])
   )
-  return acceptedInput(idea, revision, proposal.id, accepted.ticket, methods, workItemIds)
+  return acceptedInput(
+    idea,
+    revision,
+    proposal.id,
+    applyReplacements(accepted.ticket, revision, replacements),
+    methods,
+    workItemIds
+  )
 }
 
 /** Turns a reviewed specification into a breakdown and that into Work Items. */
@@ -419,7 +474,7 @@ export class IdeaDeliveryService {
       const adopted = appendToTimeline(
         {
           ...item,
-          executionInput: renewedInput(idea, revision, item, methods),
+          executionInput: renewedInput(idea, revision, item, methods, command.replacements),
           manualPlanningResult: null,
           promotion: null
         },
@@ -451,7 +506,7 @@ export class IdeaDeliveryService {
       if (!hasStarted(item))
         throw new UserFacingError('Adopt the new inputs into this unstarted Work Item.')
       const input = {
-        ...renewedInput(idea, revision, item, methods),
+        ...renewedInput(idea, revision, item, methods, command.replacements),
         supersedesWorkItemId: item.id
       }
       const ordering = nextOrdering(

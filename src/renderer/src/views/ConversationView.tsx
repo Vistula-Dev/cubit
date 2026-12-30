@@ -3,6 +3,7 @@ import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo } from 'react
 import {
   isConversationTurnActive,
   type Conversation,
+  type ConversationAttachment,
   type ConversationEarlierAttempt,
   type ConversationTurn
 } from '../../../shared/conversations'
@@ -12,6 +13,7 @@ import type { Project } from '../../../shared/projects'
 import { providerIds } from '../../../shared/providers'
 import { AttachmentPreview } from '../components/conversations/AttachmentPreview'
 import { ConversationComposer } from '../components/conversations/composer/ConversationComposer'
+import { useConversationPermission } from '../components/conversations/composer/useConversationPermission'
 import {
   ConversationHeader,
   type ConversationStage
@@ -49,6 +51,8 @@ interface ConversationViewProps {
   resultActions?: React.ReactNode
   advisory?: boolean
   project?: Project
+  focusComposer?: boolean
+  onComposerFocused?: () => void
 }
 
 function groupEarlierAttempts(
@@ -224,6 +228,102 @@ function useCheckedProviders(active: boolean): ReturnType<typeof useProviderStat
   return providers
 }
 
+function ConversationComposerSection({
+  advisory,
+  stage,
+  busy,
+  modelBlocked,
+  planningBlocked,
+  disabled,
+  project,
+  conversationId,
+  controller,
+  workItem,
+  targets,
+  providerError,
+  resultActions,
+  onOpenIdea,
+  focusComposer,
+  onComposerFocused,
+  onPreviewAttachment
+}: Pick<
+  ConversationViewProps,
+  | 'project'
+  | 'resultActions'
+  | 'conversationId'
+  | 'onOpenIdea'
+  | 'focusComposer'
+  | 'onComposerFocused'
+> & {
+  advisory: boolean
+  stage: ConversationStage
+  busy: boolean
+  modelBlocked: boolean
+  planningBlocked: boolean
+  disabled: boolean
+  controller: ConversationController
+  workItem: WorkItem | null
+  targets: ReturnType<typeof availableModelTargets>
+  providerError: string | null
+  onPreviewAttachment: (attachment: ConversationAttachment) => void
+}): React.JSX.Element {
+  const { active, conversation, turns, target, send } = controller
+  const access = useConversationPermission({
+    advisory,
+    stage,
+    conversation,
+    conversationId,
+    turns,
+    onSelect: controller.selectPermission
+  })
+  return (
+    <section
+      aria-label="Message composer"
+      className={`mt-4 flex min-h-0 flex-col [&_[role=textbox]]:max-h-40 [&_[role=textbox]]:overflow-y-auto ${workItem ? 'overflow-y-auto' : ''}`}
+    >
+      {conversation && (
+        <ConversationStageActions
+          conversation={conversation}
+          permission={access.permission}
+          workItem={workItem}
+          busy={busy}
+          modelBlocked={modelBlocked}
+          planningBlocked={planningBlocked}
+          onError={controller.reportError}
+          onRetryPlanning={controller.retryPlanning}
+          onRestartMethod={controller.restartMethod}
+          onOpenIdea={onOpenIdea}
+        />
+      )}
+      {!active && resultActions}
+      <ConversationComposer
+        stage={stage}
+        active={busy}
+        advisory={advisory}
+        autoFocus={focusComposer}
+        onAutoFocused={onComposerFocused}
+        blocked={modelBlocked || planningBlocked}
+        access={access}
+        disabled={disabled || !!conversation?.sourceIdeaId || (!project && !advisory)}
+        conversationId={conversation?.id ?? conversationId ?? undefined}
+        projectId={project?.id}
+        workItemId={conversation?.workItemId ?? null}
+        target={target}
+        targets={targets}
+        onTarget={controller.selectTarget}
+        error={controller.error ?? providerError}
+        onError={controller.reportError}
+        onSend={send}
+        onStop={controller.stop}
+        queuedMessages={conversation?.queuedMessages ?? []}
+        onRemoveQueued={controller.removeQueuedMessage}
+        onResumeQueue={controller.resumeQueue}
+        onPreviewAttachment={onPreviewAttachment}
+      />
+    </section>
+  )
+}
+
 export default function ConversationView({
   conversationId,
   onConversationChange,
@@ -233,10 +333,12 @@ export default function ConversationView({
   advisory = false,
   onSaveFinding,
   resultActions,
-  disabled = false
+  disabled = false,
+  focusComposer = false,
+  onComposerFocused
 }: ConversationViewProps): React.JSX.Element {
   const controller = useConversation(project?.id, conversationId, onConversationChange)
-  const { active, conversation, turns, target, send } = controller
+  const { active, conversation, turns, target } = controller
   const starting = turns.at(-1)?.status === 'starting'
   const { show } = useSupportingPanel()
   const { statuses, error: providerError } = useCheckedProviders(active)
@@ -287,52 +389,30 @@ export default function ConversationView({
               : 'The agent is not streaming.'}
         </Text>
       </ConversationScrollArea>
-      <section
-        aria-label="Message composer"
-        className={`mt-4 flex min-h-0 flex-col [&_[role=textbox]]:max-h-40 [&_[role=textbox]]:overflow-y-auto ${workItem ? 'overflow-y-auto' : ''}`}
-      >
-        {conversation && (
-          <ConversationStageActions
-            conversation={conversation}
-            workItem={workItem}
-            busy={busy}
-            modelBlocked={modelBlocked}
-            planningBlocked={planningBlocked}
-            onError={controller.reportError}
-            onRetryPlanning={controller.retryPlanning}
-            onRestartMethod={controller.restartMethod}
-            onOpenIdea={onOpenIdea}
-          />
-        )}
-        {!active && resultActions}
-        <ConversationComposer
-          stage={stage}
-          active={busy}
-          advisory={advisory}
-          blocked={modelBlocked || planningBlocked}
-          defaultPermission={run ? 'allowAll' : 'restricted'}
-          disabled={disabled || !!conversation?.sourceIdeaId || (!project && !advisory)}
-          conversationId={conversation?.id ?? conversationId ?? undefined}
-          projectId={project?.id}
-          workItemId={conversation?.workItemId ?? null}
-          target={target}
-          targets={targets}
-          onTarget={controller.selectTarget}
-          error={controller.error ?? providerError}
-          onError={controller.reportError}
-          onSend={send}
-          onStop={controller.stop}
-          queuedMessages={conversation?.queuedMessages ?? []}
-          onRemoveQueued={controller.removeQueuedMessage}
-          onResumeQueue={controller.resumeQueue}
-          onPreviewAttachment={(attachment) =>
-            show({
-              title: attachment.name,
-              content: <AttachmentPreview key={crypto.randomUUID()} attachment={attachment} />
-            })
-          }
-        />
-      </section>
+      <ConversationComposerSection
+        advisory={advisory}
+        stage={stage}
+        busy={busy}
+        modelBlocked={modelBlocked}
+        planningBlocked={planningBlocked}
+        disabled={disabled}
+        project={project}
+        conversationId={conversationId}
+        controller={controller}
+        workItem={workItem}
+        targets={targets}
+        providerError={providerError}
+        resultActions={resultActions}
+        onOpenIdea={onOpenIdea}
+        focusComposer={focusComposer}
+        onComposerFocused={onComposerFocused}
+        onPreviewAttachment={(attachment) =>
+          show({
+            title: attachment.name,
+            content: <AttachmentPreview key={crypto.randomUUID()} attachment={attachment} />
+          })
+        }
+      />
     </main>
   )
 }

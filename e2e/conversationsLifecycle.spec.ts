@@ -17,7 +17,7 @@ import type {
 } from '../src/shared/conversations'
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
 import { createRepository } from './support/repository'
-import { createAndOpenProject, createProject, createWorkItem, openIdeas } from './support/steps'
+import { createAndOpenProject, createIdea, createProject, createWorkItem } from './support/steps'
 
 async function expectTabIcon(name: string): Promise<void> {
   const tab = page.getByRole('tab', { name, exact: true })
@@ -983,10 +983,7 @@ test('Resume after Stop shows what carries over and continues the same Implement
 })
 
 test('an Idea discussion shows that the agent is starting', async () => {
-  await openIdeas()
-  await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Slow idea')
-  await page.getByRole('textbox', { name: 'Objective', exact: true }).fill('Check slow starts')
-  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await createIdea('Check slow starts', 'Slow idea')
   const message = page.getByRole('textbox', { name: 'Message', exact: true })
   await message.fill('SLOW_START 3000')
   await message.press('Enter')
@@ -1203,4 +1200,120 @@ test('change request draft survives a restart, supports stopping drafting, and e
   ).toBeVisible()
   await expect(editor()).toHaveValue('Use the system time zone.')
   expect((await readConversation('implementation'))!.turns).toHaveLength(1)
+})
+
+test('a Planning Conversation shows Read-only with a focusable tooltip and never prompts to switch branches', async () => {
+  test.setTimeout(45_000)
+  const conversationId = await restorePlanning([proposedTurn])
+  const repository = join(userData, 'repository')
+  execFileSync('git', ['branch', 'other'], { cwd: repository })
+  execFileSync('git', ['commit', '--allow-empty', '-m', 'Only on main'], { cwd: repository })
+  const currentBranch = (): string =>
+    execFileSync('git', ['branch', '--show-current'], { cwd: repository, encoding: 'utf8' }).trim()
+
+  await page.reload()
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible()
+  await expect(page.getByRole('combobox', { name: 'Permission level', exact: true })).toHaveCount(0)
+  const readOnly = page.getByText('Read-only', { exact: true })
+  await expect(readOnly).toBeVisible()
+  const tooltip = 'Planning never changes files. Implementation starts after you accept a plan.'
+  await readOnly.locator('..').focus()
+  await expect(page.getByText(tooltip, { exact: true })).toBeVisible()
+
+  await page.getByRole('combobox', { name: 'Branch', exact: true }).click()
+  await page.getByRole('option', { name: 'other', exact: true }).click()
+  const message = page.getByRole('textbox', { name: 'Message', exact: true })
+  await message.fill('Check the other branch read-only')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Switch branch', exact: true })).toHaveCount(0)
+  await expect(page.getByText('Retained response', { exact: true })).toBeVisible()
+  expect(currentBranch()).toBe('main')
+  const saved = await page.evaluate(
+    (id) => window.api.conversations.request({ action: 'read', conversationId: id }),
+    conversationId
+  )
+  expect(saved.ok && saved.conversation?.turns.at(-1)?.permission).toBe('restricted')
+})
+
+test('access level syncs across windows and governs Implementation Resume without closing open requests', async () => {
+  test.setTimeout(60_000)
+  await restorePlanning([proposedTurn])
+  await planActions()
+    .getByRole('button', { name: 'Accept implementation plan', exact: true })
+    .click()
+  const implementationModal = page.getByRole('dialog', {
+    name: 'Start implementation',
+    exact: true
+  })
+  await implementationModal
+    .getByRole('button', { name: 'Accept plan and implement', exact: true })
+    .click()
+  await expect(implementationModal).toHaveCount(0, { timeout: 15_000 })
+  await expect(implementationTab()).toHaveAttribute('aria-selected', 'true')
+  await expect
+    .poll(async () => (await readConversation('implementation'))?.status)
+    .toBe('completed')
+
+  // Open the same Implementation Conversation in a second window.
+  await implementationTab().click({ button: 'right' })
+  const opened = app!.waitForEvent('window')
+  await page.getByRole('menuitem', { name: 'Move into New Window', exact: true }).click()
+  const second = await opened
+  await second.waitForLoadState('domcontentloaded')
+  await expect(
+    second.getByRole('combobox', { name: 'Permission level', exact: true })
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Recent conversations', exact: true }).click()
+  await page
+    .locator('[data-sidebar-row]')
+    .filter({ hasText: 'Planning sidebar - Implementation' })
+    .click()
+
+  const firstPermission = page.getByRole('combobox', { name: 'Permission level', exact: true })
+  const secondPermission = second.getByRole('combobox', { name: 'Permission level', exact: true })
+  await expect(firstPermission).toHaveValue('Allow all')
+  await expect(secondPermission).toHaveValue('Allow all')
+
+  // Changing the level in one window updates the other without a reload.
+  await firstPermission.click()
+  await page.getByRole('option', { name: 'Always ask', exact: true }).click()
+  await expect(firstPermission).toHaveValue('Always ask')
+  await expect(secondPermission).toHaveValue('Always ask')
+
+  // Let a Turn fail, then press Resume; the first command waits and the second window shows Always ask disabled.
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('FAIL_TURN')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  const retry = page.getByRole('button', { name: 'Resume', exact: true })
+  await expect(retry).toBeEnabled()
+  await expect(page.getByRole('region', { name: 'Resume summary' })).toContainText('Always ask')
+  await retry.click()
+
+  const allowOnce = page.getByRole('button', { name: 'Allow once', exact: true })
+  await expect(allowOnce).toBeVisible()
+  await expect(firstPermission).toHaveValue('Always ask')
+  await expect(firstPermission).toBeDisabled()
+  await expect(secondPermission).toHaveValue('Always ask')
+  await expect(secondPermission).toBeDisabled()
+
+  // Raising the level while a request is open leaves the request open and keeps the running Turn's level shown.
+  const impl = await readConversation('implementation')
+  await page.evaluate(
+    (conversationId) =>
+      window.api.conversations.request({
+        action: 'selectPermission',
+        conversationId,
+        permission: 'allowAll'
+      }),
+    impl!.id
+  )
+  await expect(allowOnce).toBeVisible()
+  await expect(firstPermission).toHaveValue('Always ask')
+  await expect(secondPermission).toHaveValue('Always ask')
+
+  await allowOnce.click()
+  await expect(page.getByText('Retried with approval', { exact: true })).toBeVisible()
+  await expect(firstPermission).toBeEnabled()
+  await expect(firstPermission).toHaveValue('Allow all')
+  await expect(secondPermission).toBeEnabled()
+  await expect(secondPermission).toHaveValue('Allow all')
 })
