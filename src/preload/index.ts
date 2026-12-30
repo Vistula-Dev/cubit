@@ -82,6 +82,13 @@ const api: AppApi = {
     onCloseRequested: (listener) => listen('workspace:close-requested', () => listener()),
     onWindowsChanged: (listener) => listen('workspace:windows-changed', listener)
   },
+  history: {
+    scan: () => ipcRenderer.invoke('history:scan'),
+    cancel: async () => {
+      await ipcRenderer.invoke('history:cancel')
+    },
+    onProgress: (listener) => listen('history:progress', listener)
+  },
   projects: {
     request: (request) => ipcRenderer.invoke('projects:request', request),
     selectRepository: () => ipcRenderer.invoke('projects:select-repository'),

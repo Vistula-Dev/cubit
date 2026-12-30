@@ -1,8 +1,9 @@
-import { mkdir, readdir, realpath } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { writeFile, readFile, mkdir, readdir, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import type { Project } from '../src/shared/projects'
-import { app, page, test, userData } from './support/app'
+import { app, page, test, userData, closeApp, launchApp } from './support/app'
 import { createAndOpenProject, openProjectCreation, openProjectSection } from './support/steps'
 
 test('project creator initializes an opt-in repository using the saved parent location and editable kebab name', async () => {
@@ -270,4 +271,37 @@ test('project editor opens a tab, autosaves fields and checks, and protects inva
   await deletion.getByRole('button', { name: 'Cancel', exact: true }).click()
   await details.getByRole('button', { name: 'Updated project', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Updated project', exact: true })).toBeVisible()
+})
+
+test('import starts unselected and recognizes both projects on reopening', async () => {
+  await closeApp()
+  const settings = join(userData, 'settings.json')
+  const config = JSON.parse(await readFile(settings, 'utf8'))
+  config.providers.codex.home = userData
+  config.providers.claude = { ...config.providers.codex, enabled: false }
+  await writeFile(settings, JSON.stringify(config))
+  const sessions = join(userData, 'sessions')
+  await mkdir(sessions, { recursive: true })
+  for (const id of ['north', 'south']) {
+    const cwd = join(userData, id)
+    execFileSync('git', ['init', cwd])
+    await writeFile(
+      join(sessions, id + '.jsonl'),
+      JSON.stringify({
+        type: 'session_meta',
+        payload: { id, cwd, timestamp: new Date().toISOString() }
+      })
+    )
+  }
+  await launchApp()
+  await page.getByRole('button', { name: 'Import projects', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Import projects' })
+  const submit = dialog.getByRole('button', { name: 'Import', exact: true })
+  await expect(submit).toBeDisabled()
+  for (const id of ['north', 'south']) await dialog.getByRole('checkbox', { name: id }).check()
+  await submit.click()
+  await expect(dialog).toBeHidden()
+  await openProjectCreation()
+  await page.getByRole('dialog', { name: 'New Project' }).getByText('Import projects').click()
+  await expect(dialog.getByText('Already in Cubit')).toHaveCount(2)
 })

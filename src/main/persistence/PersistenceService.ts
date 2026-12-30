@@ -83,8 +83,12 @@ export class PersistenceService {
         : createAppStateFile(userDataPath)
   }
 
+  get workspaceRoot(): string {
+    return join(this.userDataPath, 'workspaces')
+  }
+
   workspaceDirectory(workItemId: string, name: string): string {
-    return join(this.userDataPath, 'workspaces', workItemId, name)
+    return join(this.workspaceRoot, workItemId, name)
   }
 
   async advisoryDirectory(ideaId: string): Promise<string> {

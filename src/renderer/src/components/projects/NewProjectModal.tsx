@@ -1,3 +1,4 @@
+import { ImportButton } from './ImportProjectsModal'
 import { Button, Modal, Stack, Text } from '@mantine/core'
 import { useState, type SubmitEvent } from 'react'
 import { RepositoryCreationFields, type RepositoryCreationDraft } from './RepositoryCreationFields'
@@ -23,6 +24,7 @@ export type ProjectDraftChange = Partial<Omit<ProjectCreationDraft, 'repository'
 }
 
 interface NewProjectModalProps {
+  onImport?: () => void
   onDraftChange?: (fields: ProjectDraftChange) => void
   draft?: ProjectCreationDraft
   disabled?: boolean
@@ -32,6 +34,7 @@ interface NewProjectModalProps {
 }
 
 interface NewProjectFormProps {
+  onImport?: () => void
   onDraftChange?: (fields: ProjectDraftChange) => void
   draft?: ProjectCreationDraft
   disabled?: boolean
@@ -161,6 +164,7 @@ function NewProjectForm(props: NewProjectFormProps): React.JSX.Element {
           >
             Create
           </Button>
+          {props.onImport && <ImportButton onClick={props.onImport} />}
         </Stack>
       </fieldset>
     </form>
@@ -168,6 +172,7 @@ function NewProjectForm(props: NewProjectFormProps): React.JSX.Element {
 }
 
 export function NewProjectModal({
+  onImport,
   onClose,
   onCreateProject,
   opened,
@@ -189,6 +194,7 @@ export function NewProjectModal({
       }}
     >
       <NewProjectForm
+        onImport={onImport}
         key={String(opened)}
         onCreateProject={onCreateProject}
         onCreated={onClose}
