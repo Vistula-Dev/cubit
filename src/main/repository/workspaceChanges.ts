@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { lstat, rm } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { ChangedFile } from '../../shared/workItems/changeSet.ts'
 import { errorCode } from '../errorCode.ts'
 import { mapConcurrently } from '../mapConcurrently.ts'
@@ -61,17 +61,64 @@ export async function changesSince(cwd: string, tree: string): Promise<string> {
   return git(cwd, ['diff', '--no-ext-diff', tree, await snapshotTree(cwd)], { maxBuffer })
 }
 
-/** Files that differ between a commit and a tree snapshot, including untracked files. */
-export async function filesInTreeDiff(
-  cwd: string,
-  tree: string,
-  commit = 'HEAD'
-): Promise<string[]> {
+/** Files that differ between a commit or tree and a tree snapshot, including untracked files. */
+export async function filesInTreeDiff(cwd: string, tree: string, from = 'HEAD'): Promise<string[]> {
   try {
-    const output = await git(cwd, ['diff', '--name-only', '-z', commit, tree])
+    const output = await git(cwd, ['diff', '--name-only', '-z', from, tree])
     return output.split('\0').filter(Boolean)
   } catch (error) {
     throw new WorkspaceGitError('collect workspace changes', error)
+  }
+}
+
+/**
+ * The files and folders that Git ignores now, but would no longer ignore with the `.gitignore`
+ * files of another tree.
+ */
+export async function ignoredFilesExposedBy(cwd: string, tree: string): Promise<string[]> {
+  const ignoreFiles = ':(glob)**/.gitignore'
+  const list = (output: string): string[] => output.split('\0').filter(Boolean)
+  const current = await snapshotTree(cwd)
+  if (!(await git(cwd, ['diff', '--name-only', current, tree, '--', ignoreFiles]))) return []
+  const status = ['status', '--porcelain=v1', '-z', '--ignored=matching', '--untracked-files=all']
+  const ignored = list(await git(cwd, status, { maxBuffer })).flatMap((entry) =>
+    entry.startsWith('!! ') ? [entry.slice(3)] : []
+  )
+  if (!ignored.length) return []
+  // Empty stand-ins beside the other tree's rules let Git itself decide what it would ignore.
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-ignored-'))
+  try {
+    const files = join(directory, 'files')
+    await mkdir(files)
+    const env = {
+      ...process.env,
+      GIT_DIR: (await git(cwd, ['rev-parse', '--absolute-git-dir'])).trim(),
+      GIT_WORK_TREE: files,
+      GIT_INDEX_FILE: join(directory, 'index')
+    }
+    await git(files, ['read-tree', tree], { env })
+    const rules = list(await git(files, ['ls-files', '-z', '--', ignoreFiles], { env }))
+    if (rules.length) await git(files, ['checkout-index', '-f', '--', ...rules], { env })
+    const standIn = (path: string): string => (path.endsWith('/') ? `${path}.cubit` : path)
+    await mapConcurrently(ignored, newFileLimits.concurrency, async (path) => {
+      const folder = dirname(standIn(path))
+      await mkdir(join(files, folder), { recursive: true })
+      await writeFile(join(files, standIn(path)), '', { flag: 'a' })
+      // A folder can ignore itself, and its rules stay with it.
+      const ownRules = join(folder, '.gitignore')
+      if (path.endsWith('/') || path.endsWith('.gitignore'))
+        await copyFile(join(cwd, ownRules), join(files, ownRules)).catch((error) => {
+          if (errorCode(error) !== 'ENOENT') throw error
+        })
+    })
+    const exposed = new Set(
+      list(await git(files, ['ls-files', '-o', '--exclude-standard', '-z'], { env, maxBuffer }))
+    )
+    return ignored.filter((path) => exposed.has(standIn(path)))
+  } catch (error) {
+    throw new WorkspaceGitError('compare ignored files', error)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
   }
 }
 
