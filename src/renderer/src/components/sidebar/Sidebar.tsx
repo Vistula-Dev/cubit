@@ -1,9 +1,8 @@
-import { isMac } from '../../utils/platform'
 import { IconButton } from '../IconButton'
 import { savedNumber } from '../../utils/savedValues'
 import { Group, TextInput } from '@mantine/core'
 import { MagnifyingGlassIcon, PlusIcon } from '@phosphor-icons/react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import banner from '../../../../../resources/banner.png'
 import { useSavedState } from '../../utils/useSavedState'
 import { useSettings } from '../workbench/useSettings'
@@ -13,7 +12,7 @@ import { SidebarFooter, type SidebarFooterProps } from './SidebarFooter'
 import { SidebarIdeas, type SidebarIdeasProps } from './SidebarIdeas'
 import { SidebarProjects, type SidebarProjectsProps } from './SidebarProjects'
 import { SidebarSplit } from './SidebarSplit'
-import { useWorkbenchCommands } from '../workbench/useWorkbenchCommands'
+import { useCommandAriaKeyshortcuts, useWorkbenchCommands } from '../workbench/useWorkbenchCommands'
 
 interface SidebarProps
   extends SidebarConversationsProps, SidebarProjectsProps, SidebarIdeasProps, SidebarFooterProps {
@@ -32,11 +31,12 @@ function SidebarSearch({
   onNewProject,
   onSearch
 }: SidebarSearchProps): React.JSX.Element {
+  const searchKeyshortcuts = useCommandAriaKeyshortcuts('go.search')
   return (
     <Group gap="xs" wrap="nowrap">
       <TextInput
         aria-label="Search"
-        aria-keyshortcuts={isMac ? 'Meta+P' : 'Control+P'}
+        aria-keyshortcuts={searchKeyshortcuts}
         className="min-w-0 flex-1"
         classNames={{ input: '!border-foreground-secondary/40 !bg-background !text-foreground' }}
         leftSection={<MagnifyingGlassIcon aria-hidden size={14} />}
@@ -59,24 +59,6 @@ function SidebarSearch({
   )
 }
 
-function useSearchShortcut(openSearch: () => void): void {
-  useWorkbenchCommands([{ id: 'go.search', run: openSearch }])
-  useEffect(() => {
-    const onShortcut = (event: KeyboardEvent): void => {
-      if (
-        ['k', 'p'].includes(event.key.toLowerCase()) &&
-        (event.ctrlKey || event.metaKey) &&
-        !event.shiftKey
-      ) {
-        event.preventDefault()
-        openSearch()
-      }
-    }
-    window.addEventListener('keydown', onShortcut, true)
-    return () => window.removeEventListener('keydown', onShortcut, true)
-  }, [openSearch])
-}
-
 /** Moves focus between sidebar rows with the arrow keys. */
 function moveRowFocus(event: React.KeyboardEvent<HTMLElement>): void {
   if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return
@@ -93,7 +75,7 @@ export function Sidebar(props: SidebarProps): React.JSX.Element {
   const [ideasSplit, setIdeasSplit] = useSavedState('sidebar-ideas-split', savedNumber, 67)
   const [searchOpen, setSearchOpen] = useState(false)
   const openSearch = useCallback(() => setSearchOpen(true), [])
-  useSearchShortcut(openSearch)
+  useWorkbenchCommands([{ id: 'go.search', run: openSearch }])
   return (
     <aside
       aria-label="Main navigation"

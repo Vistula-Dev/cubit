@@ -1,4 +1,3 @@
-import { isMac } from '../utils/platform'
 import { ActionIcon, Menu, Popover, UnstyledButton } from '@mantine/core'
 import { CheckIcon, ListIcon } from '@phosphor-icons/react'
 import { useMediaQuery } from '@mantine/hooks'
@@ -6,14 +5,16 @@ import { useRef, useState } from 'react'
 import { workbenchCommands } from '../components/workbench/WorkbenchCommands'
 import {
   commandDefinitions,
-  formatCommandShortcut,
   menuNames,
   type WorkbenchCommandDefinition,
   type WorkbenchMenuName
 } from '../components/workbench/workbenchCommandDefinitions'
 import { DismissibleErrorNotice } from '../components/GlobalNoticeStack'
 import { useWorkbenchEditing } from '../components/workbench/useWorkbenchEditing'
-import { useWorkbenchCommand } from '../components/workbench/useWorkbenchCommands'
+import {
+  useCommandShortcut,
+  useWorkbenchCommand
+} from '../components/workbench/useWorkbenchCommands'
 import { WindowMenu } from './WindowMenu'
 
 const dropdownClass = '!border-foreground-secondary/20 !bg-background-secondary !text-foreground'
@@ -26,10 +27,8 @@ function CommandItem({
   definition: WorkbenchCommandDefinition
 }): React.JSX.Element {
   const command = useWorkbenchCommand(definition.id)
-  const override = command?.shortcut
-  const macKeys = isMac && !override ? definition.macShortcut : undefined
-  const keys = override ?? definition.shortcut
-  const shortcut = macKeys ?? (keys ? formatCommandShortcut(keys, isMac) : undefined)
+  const effectiveShortcut = useCommandShortcut(definition.id)
+  const shortcut = command?.shortcut ?? effectiveShortcut
   return (
     <Menu.Item
       className={itemClass}

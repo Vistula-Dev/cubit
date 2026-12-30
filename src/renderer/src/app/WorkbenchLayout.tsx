@@ -1,8 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { globalTerminalCommand } from '../components/terminal/terminalShortcuts'
 import { useTerminalShells } from '../components/terminal/useTerminalShells'
+import { useKeybindingDispatch } from '../components/workbench/keybindings/useKeybindingDispatch'
 import { useWorkbenchCommands } from '../components/workbench/useWorkbenchCommands'
-import { workbenchCommands } from '../components/workbench/WorkbenchCommands'
 import type { WindowStateAccess } from '../components/workbench/useWorkbenchTabs'
 import type { TerminalScope } from '../../../shared/terminal'
 import {
@@ -33,18 +32,6 @@ function TerminalBootstrap({
     { id: 'terminal.new', enabled: !!scope && !!shells.length, run: () => onStart(false) },
     { id: 'terminal.shell', enabled: !!scope && !!shells.length, run: () => onStart(true) }
   ])
-  useEffect(() => {
-    const handle = (event: KeyboardEvent): void => {
-      if (!scope || event.altKey) return
-      const command = globalTerminalCommand(event)
-      if (!command) return
-      event.preventDefault()
-      event.stopImmediatePropagation()
-      if (!(event.repeat && command === 'view.terminal')) workbenchCommands.execute(command)
-    }
-    window.addEventListener('keydown', handle, true)
-    return () => window.removeEventListener('keydown', handle, true)
-  }, [scope])
   return null
 }
 
@@ -55,6 +42,8 @@ interface WorkbenchLayoutProps {
   supportingContextKey?: string
   supportingSections?: SupportingPanelSection[]
   terminalScope?: TerminalScope
+  activeWorkItem?: boolean
+  runningAgent?: boolean
   hasContent: boolean
   windowState: WindowStateAccess
   /** False while the saved panels of this window are still loading. */
@@ -145,6 +134,8 @@ export function WorkbenchLayout({
   supportingContextKey = context,
   hasContent,
   terminalScope,
+  activeWorkItem = false,
+  runningAgent = false,
   supportingSections = [],
   windowState,
   restored
@@ -162,6 +153,11 @@ export function WorkbenchLayout({
     return () => observer.disconnect()
   }, [])
   const savedPanels = fitPanels(preferences, bounds.width, bounds.height)
+  useKeybindingDispatch({
+    terminalOpen: savedPanels.terminal.open,
+    activeWorkItem,
+    runningAgent
+  })
   const [preview, setPreview] = useState<{
     side: 'left' | 'right' | 'bottom'
     open: boolean

@@ -3,7 +3,7 @@ import type { Editor } from '@tiptap/react'
 import type { EditCommand } from '../../../../shared/editing'
 import { useEditingRequest } from './useEditingRequest'
 import { workbenchCommands } from './WorkbenchCommands'
-import { getCommandDefinition, type WorkbenchCommandId } from './workbenchCommandDefinitions'
+import type { WorkbenchCommandId } from './workbenchCommandDefinitions'
 
 const richEditors = new WeakMap<HTMLElement, Editor>()
 const terminalEditingCommands: Partial<Record<EditCommand, WorkbenchCommandId>> = {
@@ -80,7 +80,7 @@ export function useWorkbenchEditing(): string | null {
           const terminalCommand = terminal ? terminalEditingCommands[action] : undefined
           return {
             id: `edit.${action}`,
-            shortcut: terminalCommand ? getCommandDefinition(terminalCommand).shortcut : undefined,
+            shortcut: terminalCommand ? workbenchCommands.getShortcut(terminalCommand) : undefined,
             enabled:
               !!target?.isConnected &&
               (!terminal || !!terminalCommand) &&
@@ -93,9 +93,11 @@ export function useWorkbenchEditing(): string | null {
     }
     document.addEventListener('focusin', update)
     document.addEventListener('selectionchange', update)
+    const unsubscribeKeybindings = workbenchCommands.subscribeKeybindings(update)
     update()
     return () => {
       dispose?.()
+      unsubscribeKeybindings()
       document.removeEventListener('focusin', update)
       document.removeEventListener('selectionchange', update)
     }

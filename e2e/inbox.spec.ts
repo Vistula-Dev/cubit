@@ -3,7 +3,7 @@ import { app, page, test } from './support/app'
 import { createAndOpenProject, createWorkItem, openInboxMenu } from './support/steps'
 
 const inboxShortcutKey = process.platform === 'darwin' ? 'Meta+Shift+Y' : 'Control+Shift+Y'
-const inboxShortcutLabel = process.platform === 'darwin' ? '⌘+Shift+Y' : 'Ctrl+Shift+Y'
+const inboxShortcutLabel = process.platform === 'darwin' ? '⇧⌘Y' : 'Ctrl+Shift+Y'
 
 async function startPermissionConversation(projectId: string): Promise<string> {
   return page.evaluate(async (id) => {
