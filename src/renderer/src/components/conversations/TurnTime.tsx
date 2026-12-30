@@ -1,5 +1,5 @@
 import { Text } from '@mantine/core'
-import { useEffect, useReducer } from 'react'
+import { useEffect, useState } from 'react'
 import { isConversationTurnActive, type Conversation } from '../../../../shared/conversations'
 import { elapsedWork, previousTurnWork, type TurnTiming } from '../../../../shared/turnTiming'
 
@@ -18,14 +18,14 @@ interface TurnTimeProps {
 }
 
 export function TurnTime({ timing, waiting, total }: TurnTimeProps): React.JSX.Element {
-  const [, refresh] = useReducer((tick: number) => tick + 1, 0)
+  const [now, setNow] = useState(Date.now)
   useEffect(() => {
     if (timing.runningSince === null) return
     let timer: ReturnType<typeof setTimeout>
     const schedule = (): void => {
       timer = setTimeout(
         () => {
-          refresh()
+          setNow(Date.now())
           schedule()
         },
         1000 - (elapsedWork(timing) % 1000)
@@ -34,7 +34,7 @@ export function TurnTime({ timing, waiting, total }: TurnTimeProps): React.JSX.E
     schedule()
     return () => clearTimeout(timer)
   }, [timing])
-  const elapsed = elapsedWork(timing)
+  const elapsed = elapsedWork(timing, now)
   return (
     <Text size="sm" className="!text-foreground-secondary" aria-live="off">
       {waiting && 'Waiting for you · '}

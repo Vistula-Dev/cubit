@@ -17,3 +17,15 @@ test('capture a waiting conversation', async () => {
   await expect(page.getByRole('main').getByText('Waiting for you', { exact: false })).toBeVisible()
   await page.screenshot({ path: join(process.cwd(), 'output/playwright/turn-clock.png') })
 })
+
+test('elapsed time advances during an active conversation', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 800))
+  await createAndOpenProject(await createRepository())
+  await topMenuAction('File', 'New Conversation')
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true })
+  await composer.fill('CHANGE_AND_WAIT')
+  await composer.press('Enter')
+  await expect(page.getByRole('main').getByText(/Elapsed (?:[2-9]|\d{2,}) seconds/)).toBeVisible({
+    timeout: 15_000
+  })
+})
