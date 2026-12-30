@@ -12,6 +12,7 @@ export const preferenceSchema = z
       .min(1)
       .max(4096)
       .default('~/CubitProjects'),
+    'appearance.theme': z.enum(['dark', 'light', 'system']).default('dark'),
     'appearance.fontFamily': z
       .string()
       .trim()
@@ -105,6 +106,8 @@ export type SettingsRequest = z.infer<typeof settingsRequestSchema>
 /** The settings in effect, also when a request failed or the file holds invalid settings. */
 export type SettingsReply = ActionReply<typeof settingsReplies, SettingsRequest['action']>
 export interface SettingsAPI {
+  colorScheme: () => Promise<'light' | 'dark'>
+  onColorScheme: (listener: (scheme: 'light' | 'dark') => void) => () => void
   request: (request: SettingsRequest) => Promise<SettingsReply>
   onChanged: (listener: (reply: SettingsReply) => void) => () => void
 }

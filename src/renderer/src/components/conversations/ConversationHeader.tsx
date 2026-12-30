@@ -47,7 +47,7 @@ export function ConversationHeader({
           </>
         )}
         <Badge
-          className={`${color} !text-foreground !normal-case [font-variant:small-caps]`}
+          className={`${color} !text-on-accent !normal-case [font-variant:small-caps]`}
           size="lg"
         >
           {label}

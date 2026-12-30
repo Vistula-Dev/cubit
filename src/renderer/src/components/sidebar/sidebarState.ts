@@ -42,7 +42,9 @@ export function avatarTextColor(color: string): string {
       ? [...hex].map((digit) => parseInt(digit, 16) * 17)
       : [0, 2, 4].map((index) => parseInt(hex.slice(index, index + 2), 16))
   const brightness = (channels[0] * 299 + channels[1] * 587 + channels[2] * 114) / 1000
-  return brightness > 150 ? 'var(--color-background)' : 'var(--color-foreground)'
+  return brightness > 150
+    ? 'light-dark(var(--color-foreground), var(--color-background))'
+    : 'var(--color-on-accent)'
 }
 
 export function latestMessage(conversation: ConversationSummary): string | null {

@@ -35,9 +35,15 @@ function summary(overrides: Partial<ConversationSummary> = {}): ConversationSumm
 }
 
 test('project avatar initials contrast with dark and light fills', () => {
-  assert.equal(avatarTextColor('#15803d'), 'var(--color-foreground)')
-  assert.equal(avatarTextColor('#f0e442'), 'var(--color-background)')
-  assert.equal(avatarTextColor('#fff'), 'var(--color-background)')
+  assert.equal(avatarTextColor('#15803d'), 'var(--color-on-accent)')
+  assert.equal(
+    avatarTextColor('#f0e442'),
+    'light-dark(var(--color-foreground), var(--color-background))'
+  )
+  assert.equal(
+    avatarTextColor('#fff'),
+    'light-dark(var(--color-foreground), var(--color-background))'
+  )
 })
 
 test('conversation state tracks permission, failure, working and unread separately', () => {
