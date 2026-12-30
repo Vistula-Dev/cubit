@@ -39,6 +39,8 @@ export interface StartTurnRequest {
   /** The workspace that a writing Turn may change. */
   cwd: string
   input: RuntimeInput[]
+  /** Files outside the workspace that the agent may read, but not change, without asking. */
+  readableFiles?: readonly string[]
   /** Replaces the sandbox with which the Thread was opened. */
   sandbox?: RuntimeSandbox
   approvalPolicy?: RuntimeApprovalPolicy

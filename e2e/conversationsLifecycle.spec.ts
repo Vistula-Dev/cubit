@@ -2,7 +2,7 @@ import { planningConversation } from '../tests/support/planningConversation'
 import type { ConversationModelTarget } from '../src/shared/modelTargets'
 import { implementationPlanSections } from '../src/shared/workItems/implementationPlan'
 import { execFileSync } from 'node:child_process'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
@@ -16,7 +16,7 @@ import type {
   ConversationTurnRecord
 } from '../src/shared/conversations'
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
-import { createRepository } from './support/repository'
+import { createRepository, git } from './support/repository'
 import { createAndOpenProject, createIdea, createProject, createWorkItem } from './support/steps'
 
 async function expectTabIcon(name: string): Promise<void> {
@@ -441,6 +441,75 @@ test('an accepted plan is implemented, reviewed with its checks and corrected in
   await expect
     .poll(async () => (await readConversation('implementation'))!.turns.at(-1)?.status)
     .toBe('completed')
+})
+
+test('one line says how many files are ready to accept, or why accepting is not possible', async () => {
+  test.setTimeout(60_000)
+  await restorePlanning([proposedTurn])
+  await planActions()
+    .getByRole('button', { name: 'Accept implementation plan', exact: true })
+    .click()
+  await page
+    .getByRole('dialog', { name: 'Start implementation', exact: true })
+    .getByRole('button', { name: 'Accept plan and implement', exact: true })
+    .click()
+  const accept = page.getByRole('button', { name: 'Accept implementation', exact: true })
+  await expect(accept).toBeEnabled({ timeout: 15_000 })
+  const worktree = await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const reply = await window.api.conversations.request({
+      action: 'gitContext',
+      projectId: state.projects[0].id,
+      workItemId: state.workItems[0].id
+    })
+    if (!reply.ok) throw new Error(reply.error)
+    return reply.gitContext.worktree
+  })
+  const status = page.getByRole('status').filter({ hasText: /accept|changes/i })
+  await expect(status).toHaveText('1 file ready to accept')
+  // The finished Turn is saved as a version first.
+  await expect.poll(() => git(worktree, '--no-optional-locks', 'status', '--porcelain')).toBe('')
+  const recorded = git(worktree, 'branch', '--show-current')
+  git(worktree, 'switch', '-c', 'experiment')
+  const switchBack = page.getByRole('button', { name: `Switch back to ${recorded}`, exact: true })
+  await expect(switchBack).toBeEnabled()
+  await expect(status).toHaveText(
+    `Changes unavailable: The worktree is on experiment instead of ${recorded}.`
+  )
+  await expect(accept).toBeDisabled()
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'change-status.png')
+  })
+  await writeFile(join(worktree, 'unsaved.txt'), 'unsaved')
+  await expect(status).toContainText('Commit or move 1 changed file on experiment first.')
+  await expect(switchBack).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Check again', exact: true })).toBeEnabled()
+  await rm(join(worktree, 'unsaved.txt'))
+  await switchBack.click()
+  await expect(status).toHaveText('1 file ready to accept')
+  await expect(accept).toBeEnabled()
+  expect(git(worktree, 'branch', '--show-current')).toBe(recorded)
+
+  // A failed Turn can be continued although the changes cannot be accepted.
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('FAIL_TURN')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  const resume = page.getByRole('button', { name: 'Resume', exact: true })
+  await expect(resume).toBeEnabled({ timeout: 15_000 })
+  git(worktree, 'switch', 'experiment')
+  await expect(status).toContainText('Changes unavailable')
+  await expect(resume).toBeEnabled()
+  // Without a branch it cannot, until the worktree is back on one.
+  git(worktree, 'switch', recorded)
+  await expect(status).toHaveText('1 file ready to accept')
+  git(worktree, 'switch', '--detach')
+  await expect(status).toContainText('not on a branch')
+  await expect(resume).toBeVisible()
+  await expect(resume).toBeDisabled()
+  git(worktree, 'switch', recorded)
+  await page.getByRole('button', { name: 'Check again', exact: true }).click()
+  await expect(status).toHaveText('1 file ready to accept')
+  await expect(resume).toBeEnabled()
 })
 
 test('method restart appears when planning is blocked by a changed skill', async () => {
@@ -1066,12 +1135,8 @@ test('change request draft survives a restart, supports stopping drafting, and e
     const updated = await window.api.projects.request({
       action: 'edit',
       projectId: project.id,
-      name: project.name,
-      description: project.description,
-      color: project.color,
       checks: project.checks.filter((check) => check.name !== 'Review failure'),
-      commitInstructions: project.commitInstructions,
-      branchInstructions: project.branchInstructions
+      base: { checks: project.checks }
     })
     if (!updated.ok) throw new Error(updated.error)
   })
@@ -1260,4 +1325,120 @@ test('an archived Conversation can be restored by Undo, found again and continue
   await openMenu()
   await expect(archive()).toBeDisabled()
   await expect(archive()).toContainText('An agent is working in this Conversation.')
+})
+
+test('a Planning Conversation shows Read-only with a focusable tooltip and never prompts to switch branches', async () => {
+  test.setTimeout(45_000)
+  const conversationId = await restorePlanning([proposedTurn])
+  const repository = join(userData, 'repository')
+  execFileSync('git', ['branch', 'other'], { cwd: repository })
+  execFileSync('git', ['commit', '--allow-empty', '-m', 'Only on main'], { cwd: repository })
+  const currentBranch = (): string =>
+    execFileSync('git', ['branch', '--show-current'], { cwd: repository, encoding: 'utf8' }).trim()
+
+  await page.reload()
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible()
+  await expect(page.getByRole('combobox', { name: 'Permission level', exact: true })).toHaveCount(0)
+  const readOnly = page.getByText('Read-only', { exact: true })
+  await expect(readOnly).toBeVisible()
+  const tooltip = 'Planning never changes files. Implementation starts after you accept a plan.'
+  await readOnly.locator('..').focus()
+  await expect(page.getByText(tooltip, { exact: true })).toBeVisible()
+
+  await page.getByRole('combobox', { name: 'Branch', exact: true }).click()
+  await page.getByRole('option', { name: 'other', exact: true }).click()
+  const message = page.getByRole('textbox', { name: 'Message', exact: true })
+  await message.fill('Check the other branch read-only')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Switch branch', exact: true })).toHaveCount(0)
+  await expect(page.getByText('Retained response', { exact: true })).toBeVisible()
+  expect(currentBranch()).toBe('main')
+  const saved = await page.evaluate(
+    (id) => window.api.conversations.request({ action: 'read', conversationId: id }),
+    conversationId
+  )
+  expect(saved.ok && saved.conversation?.turns.at(-1)?.permission).toBe('restricted')
+})
+
+test('access level syncs across windows and governs Implementation Resume without closing open requests', async () => {
+  test.setTimeout(60_000)
+  await restorePlanning([proposedTurn])
+  await planActions()
+    .getByRole('button', { name: 'Accept implementation plan', exact: true })
+    .click()
+  const implementationModal = page.getByRole('dialog', {
+    name: 'Start implementation',
+    exact: true
+  })
+  await implementationModal
+    .getByRole('button', { name: 'Accept plan and implement', exact: true })
+    .click()
+  await expect(implementationModal).toHaveCount(0, { timeout: 15_000 })
+  await expect(implementationTab()).toHaveAttribute('aria-selected', 'true')
+  await expect
+    .poll(async () => (await readConversation('implementation'))?.status)
+    .toBe('completed')
+
+  // Open the same Implementation Conversation in a second window.
+  await implementationTab().click({ button: 'right' })
+  const opened = app!.waitForEvent('window')
+  await page.getByRole('menuitem', { name: 'Move into New Window', exact: true }).click()
+  const second = await opened
+  await second.waitForLoadState('domcontentloaded')
+  await expect(
+    second.getByRole('combobox', { name: 'Permission level', exact: true })
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Recent conversations', exact: true }).click()
+  await page
+    .locator('[data-sidebar-row]')
+    .filter({ hasText: 'Planning sidebar - Implementation' })
+    .click()
+
+  const firstPermission = page.getByRole('combobox', { name: 'Permission level', exact: true })
+  const secondPermission = second.getByRole('combobox', { name: 'Permission level', exact: true })
+  await expect(firstPermission).toHaveValue('Allow all')
+  await expect(secondPermission).toHaveValue('Allow all')
+
+  // Changing the level in one window updates the other without a reload.
+  await firstPermission.click()
+  await page.getByRole('option', { name: 'Always ask', exact: true }).click()
+  await expect(firstPermission).toHaveValue('Always ask')
+  await expect(secondPermission).toHaveValue('Always ask')
+
+  // Let a Turn fail, then press Resume; the first command waits and the second window shows Always ask disabled.
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('FAIL_TURN')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  const retry = page.getByRole('button', { name: 'Resume', exact: true })
+  await expect(retry).toBeEnabled()
+  await expect(page.getByRole('region', { name: 'Resume summary' })).toContainText('Always ask')
+  await retry.click()
+
+  const allowOnce = page.getByRole('button', { name: 'Allow once', exact: true })
+  await expect(allowOnce).toBeVisible()
+  await expect(firstPermission).toHaveValue('Always ask')
+  await expect(firstPermission).toBeDisabled()
+  await expect(secondPermission).toHaveValue('Always ask')
+  await expect(secondPermission).toBeDisabled()
+
+  // Raising the level while a request is open leaves the request open and keeps the running Turn's level shown.
+  const impl = await readConversation('implementation')
+  await page.evaluate(
+    (conversationId) =>
+      window.api.conversations.request({
+        action: 'selectPermission',
+        conversationId,
+        permission: 'allowAll'
+      }),
+    impl!.id
+  )
+  await expect(allowOnce).toBeVisible()
+  await expect(firstPermission).toHaveValue('Always ask')
+  await expect(secondPermission).toHaveValue('Always ask')
+
+  await allowOnce.click()
+  await expect(page.getByText('Retried with approval', { exact: true })).toBeVisible()
+  await expect(firstPermission).toBeEnabled()
+  await expect(firstPermission).toHaveValue('Allow all')
+  await expect(secondPermission).toBeEnabled()
+  await expect(secondPermission).toHaveValue('Allow all')
 })

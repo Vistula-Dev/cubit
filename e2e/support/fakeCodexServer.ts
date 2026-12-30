@@ -3,7 +3,9 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { promptTasks } from '../../src/main/conversations/prompts/promptTasks.ts'
 import { reviewConversationInstructions } from '../../src/main/conversations/prompts/reviewConversationPrompt.ts'
+import { implementationPlanSections } from '../../src/shared/workItems/implementationPlan.ts'
 import { FakeRefusal, serveFakeCodex, type FakeTurn } from '../../tests/support/fakeCodex.ts'
+import { difficultyProposal } from '../../tests/support/fakes/difficultyProposal.ts'
 import {
   draftBreakdown,
   draftSpecification,
@@ -117,10 +119,17 @@ function ideaReply(prompt: string): string | null {
 
 const codeBlockSource = `if (ready) {\n    start()\n\n\tlog('${'long '.repeat(80)}')\n}`
 
+/** The first planning Turn of this Work Item proposes a plan. */
+const plannedWorkItem = 'Push loses its answer'
+const plansWorkItem = (prompt: string): boolean =>
+  prompt.startsWith('Plan this Work Item') && prompt.includes(`Work Item: ${plannedWorkItem}\n`)
+
 let workspace = ''
 let reviewing = false
 const running = new Map<string, { turn: FakeTurn; timers: NodeJS.Timeout[] }>()
 const awaitingPermission = new Map<string, { turn: FakeTurn; step: string }>()
+
+const waitingApprovals = new Map<string, () => void>()
 
 function reviewChangesEvidence(
   prompt: string
@@ -141,6 +150,8 @@ function reply(prompt: string): string {
     ? prompt.replace(/^[\s\S]*?\n\nCurrent request:\n/, '')
     : prompt
   if (request.startsWith('PLAN_RESPONSE:')) return request.slice('PLAN_RESPONSE:'.length)
+  if (plansWorkItem(prompt))
+    return implementationPlanSections.map((heading) => `## ${heading}\n\nDetails.`).join('\n\n')
   if (prompt.startsWith(promptTasks.commitMessage)) return 'Implement the scoped change'
   const generated = ideaReply(prompt)
   if (generated) return generated
@@ -189,8 +200,31 @@ function implement(turn: FakeTurn): NodeJS.Timeout {
   )
 }
 
+/** The estimate inspects the repository in one Turn and answers in the next. */
+function estimate(turn: FakeTurn): void {
+  if (turn.params.outputSchema) turn.answer(JSON.stringify(difficultyProposal))
+  else
+    turn.completeItem({
+      type: 'commandExecution',
+      id: `list-${turn.number}`,
+      command: 'git ls-files',
+      cwd: workspace,
+      status: 'completed',
+      commandActions: [{ type: 'listFiles', command: 'git ls-files', path: '.' }],
+      exitCode: 0
+    })
+  turn.finish()
+}
+
 function runTurn(turn: FakeTurn): void {
   const { prompt } = turn
+  if (
+    turn.params.responsesapiClientMetadata?.purpose === 'difficulty_estimate' &&
+    existsSync(join(home, 'answer-estimates'))
+  ) {
+    estimate(turn)
+    return
+  }
   if (prompt.startsWith(promptTasks.commitMessage) && existsSync(join(home, 'slow-commit-message')))
     writeFileSync(join(home, 'commit-message-started'), '')
   if (prompt === 'STREAM_PROBE') {
@@ -290,6 +324,27 @@ function runTurn(turn: FakeTurn): void {
     running.set(turn.id, { turn, timers })
     return
   }
+  if (
+    prompt.startsWith('Retry the interrupted turn') &&
+    turn.params.approvalPolicy === 'untrusted'
+  ) {
+    const requestId = `retry-permission-${turn.number}`
+    const timers = [
+      setTimeout(() => {
+        waitingApprovals.set(requestId, () => {
+          running.delete(turn.id)
+          turn.delta('Retried with approval')
+          turn.finish('completed')
+        })
+        turn.ask(requestId, 'item/commandExecution/requestApproval', {
+          itemId: `retry-command-${turn.number}`,
+          cwd: '.'
+        })
+      }, 150)
+    ]
+    running.set(turn.id, { turn, timers })
+    return
+  }
   const { answer, end } = timing(prompt)
   const text = reply(prompt)
   const timers = [
@@ -361,6 +416,12 @@ serveFakeCodex({
   acceptTurn,
   runTurn,
   answered(id, result) {
+    const finish = waitingApprovals.get(String(id))
+    if (finish) {
+      waitingApprovals.delete(String(id))
+      finish()
+      return
+    }
     const waiting = awaitingPermission.get(String(id))
     if (!waiting) return
     awaitingPermission.delete(String(id))

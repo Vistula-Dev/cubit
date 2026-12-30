@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { delimiter, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { ElectronApplication } from '@playwright/test'
@@ -56,7 +56,11 @@ export async function installFakeGitHub(
   await mkdir(directory, { recursive: true })
   // Windows starts only real executables by name, so the fake is Node itself called `gh`.
   if (process.platform === 'win32') await copyFile(process.execPath, join(directory, 'gh.exe'))
-  else await symlink(process.execPath, join(directory, 'gh'))
+  else {
+    // A test installs the fake again after a restart, and a link cannot be created twice.
+    await rm(join(directory, 'gh'), { force: true })
+    await symlink(process.execPath, join(directory, 'gh'))
+  }
   const script = pathToFileURL(join(process.cwd(), 'e2e', 'support', 'fakeGitHubCli.ts')).href
   await app.evaluate(
     (_electron, { path, options, statePath }) => {

@@ -116,7 +116,7 @@ test('a lost session keeps early decisions and whole records, and makes the rest
   )
   assert.equal(records[0].message, record.turns[0].messages[0].id)
   assert.equal(records[3].error, 'Build is blocked by a missing key')
-  assert.deepEqual(records[3].attachments, ['schema.png'])
+  assert.deepEqual(records[3].attachments, [{ name: 'schema.png' }])
   assert.ok(prompt.endsWith('Current request:\nGo on'))
   assert.match(prompt, /1 older or larger records did not fit/)
 

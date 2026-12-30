@@ -15,6 +15,7 @@ import type {
   PullRequestSummaries,
   PullRequestSummaryInput
 } from './github/pullRequestDescription.ts'
+import { BranchPushes } from './github/BranchPushes.ts'
 import { GitHubBranchPublication } from './github/GitHubBranchPublication.ts'
 import { GitHubClient } from './github/GitHubClient.ts'
 import { GitHubConnection } from './github/GitHubConnection.ts'
@@ -73,7 +74,8 @@ export function registerIntegrations({
   settings,
   providers,
   runs,
-  activeWork
+  activeWork,
+  operations
 }: AppServices): Integrations {
   const store = new GitHubStore(directory)
   const client = new GitHubClient()
@@ -110,7 +112,27 @@ export function registerIntegrations({
       runs.release(reservation)
     }
   }
-  const githubChanged = (): void => ipc.broadcast('integrations:github-changed')
+  const githubChanged = (): void => {
+    ipc.broadcast('integrations:github-changed')
+    // Pushes to a replaced repository are not shown.
+    pushes.announce()
+  }
+  const pushes: BranchPushes = new BranchPushes(
+    store,
+    client,
+    connection,
+    projects,
+    persistence,
+    operations,
+    {
+      workspace,
+      validate: (push) => pullRequests.validateApproval(push, push.approval),
+      changed: (list) => ipc.broadcast('integrations:github-pushes', list),
+      activeWorkChanged: () => activeWork.changed(),
+      ended: githubChanged
+    }
+  )
+  activeWork.addSource(() => pushes.activeWork())
   const publication = new GitHubBranchPublication(
     store,
     client,
@@ -119,12 +141,10 @@ export function registerIntegrations({
     persistence,
     {
       workspace,
-      autoPublishEnabled: () => settings.snapshot().settings['github.autoPublishBranches'],
-      changed: githubChanged,
-      activeWorkChanged: () => activeWork.changed()
+      pushes,
+      autoPublishEnabled: () => settings.snapshot().settings['github.autoPublishBranches']
     }
   )
-  activeWork.addSource(() => publication.activeWork())
   const links = new PullRequestLinks(store, client, connection, persistence)
   const removeCredits = (): boolean => settings.snapshot().settings['git.removeAgentCredits']
   const merging = new GitHubMerging(client, connection, links, removeCredits)
@@ -139,16 +159,25 @@ export function registerIntegrations({
     projects,
     {
       workspace,
+      pushes,
       runActive: () => runs.active,
       pullRequestTarget: () => settings.snapshot().settings['github.pullRequestTarget'],
       removeCredits,
       summarize
     }
   )
-  const github = new GitHubService(client, connection, pullRequests, merging, githubChanged)
+  const github = new GitHubService(
+    client,
+    connection,
+    pullRequests,
+    merging,
+    githubChanged,
+    (id) => persistence.cachedState()?.projects.find((project) => project.id === id)?.name
+  )
   const answerGitHub = async (input: unknown): Promise<GitHubReply> => {
     const { data: request } = githubRequestSchema.safeParse(input)
     if (!request) return { ok: false, error: 'Invalid GitHub integration request.' }
+    if (request.action === 'pushes') return { ok: true, pushes: await pushes.snapshot() }
     return request.action === 'branchStatus' ? publication.reply(request) : github.request(request)
   }
   const trackersChanged = (): void => {

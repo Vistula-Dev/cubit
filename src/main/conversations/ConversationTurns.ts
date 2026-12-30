@@ -15,6 +15,7 @@ import { canContinuePlanning } from '../../shared/workItems/planning.ts'
 import { getWorkItemLifecycle } from '../../shared/workItems/workItemLifecycle.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
 import { emptySkillMethod, type SkillMethod } from '../../shared/skillMethods.ts'
+import { observeResearch } from '../ideas/researchBaseline.ts'
 import { ideaConversationContext } from './prompts/ideaConversationPrompt.ts'
 import { continuationTurns } from './continuationRecords.ts'
 import { implementationConversationInstructions } from './prompts/implementationConversationPrompt.ts'
@@ -29,6 +30,7 @@ import { enterBranch } from './turnBranch.ts'
 import type { TurnRequest } from './TurnRequest.ts'
 import type { PlanningWorkflow } from './workflows/PlanningWorkflow.ts'
 import type { ReviewWorkflow } from './workflows/ReviewWorkflow.ts'
+import { implementationContinuity, planningContinuity } from './workflows/stageContinuity.ts'
 import type { WorkflowContext } from './workflows/WorkflowContext.ts'
 
 type SendRequest = Extract<ConversationRequest, { action: 'send' }>
@@ -110,21 +112,21 @@ export class ConversationTurns {
       const item = await store.item(workItemId)
       if (getWorkItemLifecycle(item.timeline, item.implementationRuns) !== 'review')
         throw new UserFacingError('Accept implementation before continuing Review.')
-      if (request.permission === 'restricted')
+      permission = request.permission ?? conversation.permission ?? 'allowAll'
+      if (permission === 'restricted')
         throw new UserFacingError('Review requires workspace-write access.')
       if (request.branch && request.branch !== item.workspace?.branch)
         throw new UserFacingError('Review must stay on the Work Item branch.')
-      permission = request.permission ?? 'allowAll'
       checkout = await dependencies.workItemDirectory(workItemId)
       target = run.profile.target
     } else if (conversation.purpose === 'implementation') {
       const { implementationRun: run, workItemId } = conversation
       if (!run || !workItemId) throw new UserFacingError('Implementation is unavailable.')
-      if (request.permission === 'restricted')
+      permission = request.permission ?? conversation.permission ?? 'allowAll'
+      if (permission === 'restricted')
         throw new UserFacingError('Implementation requires write permission.')
       if (conversation.turns.at(-1)?.runId !== run.id)
         throw new UserFacingError('Implementation Run cannot be continued from this Conversation.')
-      permission = request.permission ?? 'allowAll'
       checkout = await dependencies.workItemDirectory(workItemId)
       target = run.profile.target
     } else if (conversation.workItemId) {
@@ -136,7 +138,7 @@ export class ConversationTurns {
       permission = 'restricted'
       checkout = await directories.forConversation(conversation)
     } else {
-      permission = request.permission ?? 'restricted'
+      permission = request.permission ?? conversation.permission ?? 'restricted'
       checkout = await directories.forConversation(conversation)
     }
 
@@ -338,12 +340,13 @@ export class ConversationTurns {
       ...(attachments.length ? { attachments } : {}),
       ...(message.context?.length ? { context: message.context } : {})
     }
-    await this.dispatchTurn(session, request)
+    await this.dispatchTurn(session, request, { rememberPermission: false })
   }
 
   private async dispatchTurn(
     session: RuntimeConversation,
-    request: SendRequest
+    request: SendRequest,
+    { rememberPermission = true } = {}
   ): Promise<OpenConversationReply> {
     const { sessions, diffs, savedVersions } = this.context
     return sessions.change(
@@ -357,8 +360,10 @@ export class ConversationTurns {
           throw new SkillMethodError(
             'Generation method history is read-only. Continue the original Idea Conversation.'
           )
-        if (conversation.purpose === 'review') return this.review.followUp(session, request)
-        await this.sendTurn(session, request, await this.subject(conversation, request))
+        if (conversation.purpose === 'review')
+          return this.review.followUp(session, request, rememberPermission)
+        const subject = await this.subject(conversation, request)
+        await this.sendTurn(session, request, subject, rememberPermission)
         return sessions.reply(session)
       }
     )
@@ -377,7 +382,7 @@ export class ConversationTurns {
       const { implementationRun: run } = await sessions.describe(conversation)
       if (!run || !conversation.workItemId)
         throw new UserFacingError('Implementation is unavailable.')
-      if (request.permission === 'restricted')
+      if ((request.permission ?? conversation.permission) === 'restricted')
         throw new UserFacingError('Implementation requires write permission.')
       if (conversation.turns.at(-1)?.runId !== run.id)
         throw new UserFacingError('Implementation Run cannot be continued from this Conversation.')
@@ -396,7 +401,8 @@ export class ConversationTurns {
   private async sendTurn(
     session: RuntimeConversation,
     request: SendRequest,
-    subject: TurnSubject
+    subject: TurnSubject,
+    rememberPermission: boolean
   ): Promise<void> {
     const { sessions, store, directories, models, methods, runs, diffs, dependencies } =
       this.context
@@ -420,7 +426,7 @@ export class ConversationTurns {
     )
     if (attachmentProblem) throw new UserFacingError(attachmentProblem)
     const isKnown = sessions.get(session.id) === session
-    const permission = turnPermission(subject, request)
+    const permission = turnPermission(subject, conversation, request)
     const readOnly = permission === 'restricted'
     const checkout =
       subject.kind === 'run'
@@ -452,26 +458,37 @@ export class ConversationTurns {
       const contextTokens =
         available?.capabilities?.configuredContextTokens ??
         available?.capabilities?.maxContextTokens
+      const research =
+        subject.kind === 'idea' && subject.idea.projectId
+          ? await observeResearch(subject.idea.projectId, cwd)
+          : null
       const before = readOnly ? null : await snapshotTree(cwd)
       const turn: Parameters<typeof session.send>[0] = {
         prompt: request.prompt,
         cwd,
         connect: dependencies.connect,
         permission,
+        rememberPermission:
+          rememberPermission && (subject.kind === 'chat' || subject.kind === 'run'),
         skills: direct,
         ...(run ? { run: { id: run.id, target: run.profile.target } } : {}),
         ...methods.turnOptions(session, method, readSkills),
         executionInput: run ? run.executionInput : item?.executionInput,
-        ...this.discussionContext(subject, conversation, contextTokens),
+        ...(await this.discussionContext(
+          subject,
+          conversation,
+          cwd,
+          request.branch,
+          contextTokens
+        )),
+        ...(subject.kind === 'idea' ? { researchBaseline: research?.baseline ?? null } : {}),
         contextTokens,
         planningIsAbsurd:
           !!item &&
           latestTimelineEntry(item.timeline, 'planning_started')?.payload.difficulty === 'absurd',
         context: request.context,
         attachments: request.attachments,
-        attachmentPolicy,
-        saveAttachments: (turnId, attachments) =>
-          dependencies.persistence.saveAttachments(session.id, turnId, attachments)
+        attachmentPolicy
       }
       if (subject.kind === 'run')
         await runs.continue(session, subject.item.id, subject.run, () => {
@@ -480,22 +497,45 @@ export class ConversationTurns {
           return session.send(turn)
         })
       else await session.send(turn)
-      diffs.track(session, cwd, before, discard)
+      const turnId = session.projection().turns.at(-1)!.id
+      diffs.track(session, cwd, before, async () => {
+        await discard()
+        const changed = await research?.changed()
+        if (changed !== undefined && sessions.get(session.id) === session)
+          await session.setChangedDuringResearch(turnId, changed)
+      })
     } catch (error) {
       await discard().catch(reportUnexpectedError)
       throw error
     }
   }
 
-  private discussionContext(
+  private async discussionContext(
     subject: TurnSubject,
     conversation: Conversation,
+    cwd: string,
+    requestedBranch: string | undefined,
     contextTokens?: number | null
-  ): Pick<TurnRequest, 'developerInstructions' | 'evidence' | 'validateContext'> {
+  ): Promise<
+    Pick<TurnRequest, 'developerInstructions' | 'evidence' | 'stageRecord' | 'validateContext'>
+  > {
+    const { store } = this.context
     if (subject.kind === 'planning')
-      return { developerInstructions: planningConversationInstructions }
+      return {
+        ...planningContinuity(store, subject.item, conversation),
+        developerInstructions: planningConversationInstructions
+      }
     if (subject.kind === 'run')
-      return { developerInstructions: implementationConversationInstructions }
+      return {
+        ...(await implementationContinuity(
+          store,
+          subject.item,
+          subject.run.id,
+          cwd,
+          requestedBranch
+        )),
+        developerInstructions: implementationConversationInstructions
+      }
     if (subject.kind !== 'idea') return {}
     const { idea } = subject
     const related = idea.conversationIds.flatMap((id) =>
@@ -551,9 +591,17 @@ function agreedContext({
 }
 
 /** Discovery and Planning never write; a Run writes unless the user asks to confirm changes. */
-function turnPermission(subject: TurnSubject, request: SendRequest): ConversationPermission {
+function turnPermission(
+  subject: TurnSubject,
+  conversation: Conversation,
+  request: SendRequest
+): ConversationPermission {
   if (subject.kind === 'idea' || subject.kind === 'planning') return 'restricted'
-  return request.permission ?? (subject.kind === 'run' ? 'allowAll' : 'restricted')
+  return (
+    request.permission ??
+    conversation.permission ??
+    (subject.kind === 'run' ? 'allowAll' : 'restricted')
+  )
 }
 
 /** The method accepted when the attempt began, which later messages keep using. */

@@ -44,15 +44,24 @@ function TextVersion({
   )
 }
 
-function TextComparison({ label, text }: { label: string; text: DraftText }): React.JSX.Element {
+/** Two versions of one field side by side, with their differences marked. */
+export function TextComparison({
+  label,
+  labels = ['Saved', 'Edited'],
+  text
+}: {
+  label: string
+  labels?: [saved: string, edited: string]
+  text: DraftText
+}): React.JSX.Element {
   const versions = useReadableVersions(text)
   return (
     <section aria-label={label} className="min-w-0">
       <Text fw={600}>{label}</Text>
       {versions && (
         <div className="grid min-w-0 grid-cols-1 gap-4 @md:grid-cols-2">
-          <TextVersion label="Saved" text={versions} side="before" />
-          <TextVersion label="Edited" text={versions} side="after" />
+          <TextVersion label={labels[0]} text={versions} side="before" />
+          <TextVersion label={labels[1]} text={versions} side="after" />
         </div>
       )}
     </section>

@@ -6,10 +6,17 @@ import type {
   GitHubBinding
 } from '../../../shared/integrations/github/contracts.ts'
 import { parseGitNumstat } from './parseGitNumstat.ts'
-import { git, parseGitHubRemote, remoteOptions } from '../../repository/git.ts'
+import { descendsFrom, git, parseGitHubRemote, remoteOptions } from '../../repository/git.ts'
 import { GitHubError } from './GitHubError.ts'
 
 class PushTimeoutError extends Error {}
+
+/** What GitHub has of a branch. */
+export interface RemoteBranch {
+  head: string | null
+  /** Whether the branch contains the commit that was asked for. */
+  hasCommit: boolean
+}
 
 export class GitHubWorkspace {
   async pushTarget(cwd: string, binding: GitHubBinding): Promise<string> {
@@ -52,6 +59,39 @@ export class GitHubWorkspace {
     }
   }
 
+  async remoteBranch(
+    cwd: string,
+    target: string,
+    branch: string,
+    commit: string
+  ): Promise<RemoteBranch> {
+    const head = await this.remoteHead(cwd, target, branch)
+    if (!head || head === commit) return { head, hasCommit: head === commit }
+    const known = await git(cwd, ['cat-file', '-e', `${head}^{commit}`]).then(
+      () => true,
+      () => false
+    )
+    if (!known)
+      try {
+        // Someone else pushed. Only their objects are downloaded; no branch changes.
+        await git(
+          cwd,
+          ['fetch', '--no-tags', '--no-write-fetch-head', '--', target, `refs/heads/${branch}`],
+          remoteOptions()
+        )
+      } catch (cause) {
+        throw new GitHubError('Could not read the newer commits of the remote branch.', 'failed', {
+          cause
+        })
+      }
+    return { head, hasCommit: await descendsFrom(cwd, commit, head) }
+  }
+
+  /** How many commits `commit` adds to `since`. */
+  async countCommits(cwd: string, since: string, commit: string): Promise<number> {
+    return Number(await this.git(cwd, ['rev-list', '--count', `${since}..${commit}`]))
+  }
+
   async createBranch(
     cwd: string,
     target: string,
@@ -75,7 +115,7 @@ export class GitHubWorkspace {
     } catch (cause) {
       if (cause instanceof PushTimeoutError) throw this.timeoutError(timeoutMinutes, cause)
       throw new GitHubError(
-        'Branch publication did not complete. Check Git credentials, push hooks, network, and whether this branch already exists. For HTTPS credentials, run gh auth setup-git. Refresh before retrying; local work is preserved.',
+        'Branch publication did not complete. Check Git credentials, push hooks, network, and whether this branch already exists. For HTTPS credentials, run gh auth setup-git. Local work is preserved.',
         'failed',
         { cause }
       )
@@ -171,7 +211,7 @@ export class GitHubWorkspace {
           cause
         )
       throw new GitHubError(
-        'Push did not complete. Check Git credentials, local push hooks, network, and non-fast-forward changes. For GitHub CLI HTTPS credentials, run gh auth setup-git. The remote may already have received the commit; refresh before retrying. Cubit never force-pushes.',
+        'Push did not complete. Check Git credentials, local push hooks, network, and non-fast-forward changes. For GitHub CLI HTTPS credentials, run gh auth setup-git. Cubit never force-pushes.',
         'failed',
         { cause }
       )
@@ -192,7 +232,7 @@ export class GitHubWorkspace {
 
   private timeoutError(minutes: number, cause: unknown): GitHubError {
     return new GitHubError(
-      `Push timed out after reaching the configured limit of ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}. If a longer push routine is expected, increase the limit in Project GitHub settings. The remote may already have received the commit; refresh before retrying. Local work is preserved.`,
+      `Push timed out after reaching the configured limit of ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}. If a longer push routine is expected, increase the limit in Project GitHub settings. Local work is preserved.`,
       'failed',
       { cause }
     )
