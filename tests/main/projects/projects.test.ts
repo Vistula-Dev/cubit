@@ -11,10 +11,102 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PersistenceService } from '../../../src/main/persistence/PersistenceService.ts'
 import { ProjectService } from '../../../src/main/projects/ProjectService.ts'
-import { projectRequestSchema, type ProjectReply } from '../../../src/shared/projects.ts'
+import {
+  projectRequestSchema,
+  type Project,
+  type ProjectReply
+} from '../../../src/shared/projects.ts'
 import { conversationRequestSchema } from '../../../src/shared/conversations.ts'
 
 const execute = promisify(execFile)
+
+test('an edit is refused when its field changed since the draft started, and other fields combine', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-versions-'))
+  try {
+    const repository = join(directory, 'repository')
+    await execute('git', ['init', repository])
+    const projects = new ProjectService(new PersistenceService(directory))
+    const created = await projects.request({
+      action: 'create',
+      name: 'Project',
+      description: 'Start',
+      color: 'var(--color-project-1)',
+      repositoryLocation: repository
+    })
+    assert.ok(created.ok)
+    const projectId = created.project.id
+    await projects.request({
+      action: 'createWorkItem',
+      projectId,
+      name: 'Item',
+      description: 'Start',
+      assistanceMode: false
+    })
+    const [{ id: workItemId }] = await readWorkItems(projects)
+    const readProject = async (): Promise<Project> => {
+      const state = await projects.request({ action: 'state' })
+      assert.ok(state.ok)
+      return state.projects[0]
+    }
+    const records = [
+      {
+        target: { action: 'editWorkItem', workItemId } as const,
+        read: async () => (await readWorkItems(projects))[0],
+        name: 'Item'
+      },
+      {
+        target: { action: 'edit', projectId } as const,
+        read: readProject,
+        name: 'Project'
+      }
+    ]
+    for (const { target, read, name } of records) {
+      const edit = (
+        changes: { name?: string; description?: string },
+        base: { name?: string; description?: string }
+      ): Promise<ProjectReply> => projects.request({ ...target, ...changes, base })
+
+      assert.ok((await edit({ description: 'Theirs' }, { description: 'Start' })).ok)
+      const refused = await edit(
+        { name: 'Mine', description: 'Mine' },
+        { name, description: 'Start' }
+      )
+      assert.ok(!refused.ok)
+      assert.deepEqual(refused.conflict, ['description'])
+      const unchanged = await read()
+      assert.equal(unchanged.name, name, 'a refused edit writes nothing')
+      assert.equal(unchanged.description, 'Theirs')
+
+      assert.ok((await edit({ name: 'Mine' }, { name })).ok)
+      const combined = await read()
+      assert.equal(combined.name, 'Mine')
+      assert.equal(combined.description, 'Theirs')
+
+      // The same value typed twice leaves nothing to compare.
+      assert.ok((await edit({ description: 'Theirs' }, { description: 'Start' })).ok)
+      const unnamed = await edit({ description: 'Mine' }, {})
+      assert.ok(!unnamed.ok)
+      assert.deepEqual(unnamed.conflict, ['description'])
+    }
+
+    const instructions = { commitInstructions: 'feat: <summary>' }
+    const target = { action: 'edit', projectId } as const
+    assert.ok(
+      (await projects.request({ ...target, ...instructions, base: { commitInstructions: '' } })).ok
+    )
+    const check = { id: crypto.randomUUID(), name: 'Test', script: 'pnpm test' }
+    const added = { ...target, checks: [check], base: { checks: [] } }
+    assert.ok((await projects.request(added)).ok)
+    const project = await readProject()
+    assert.equal(project.commitInstructions, instructions.commitInstructions)
+    assert.deepEqual(project.checks, [check])
+    const stale = await projects.request({ ...target, checks: [], base: { checks: [] } })
+    assert.ok(!stale.ok)
+    assert.deepEqual(stale.conflict, ['checks'])
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
 
 test('public Project commands reject unusable repositories and retain the canonical checkout', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-projects-'))
@@ -113,9 +205,12 @@ test('public Project commands reject unusable repositories and retain the canoni
     })
     assert.equal(workItem.ok && (await readWorkItems(projects)).length, 1)
     const [{ id: editedId }] = await readWorkItems(projects)
-    for (const change of [{ description: '<p>From one view</p>' }, { name: 'From another' }])
+    for (const { base, ...change } of [
+      { description: '<p>From one view</p>', base: { description: '' } },
+      { name: 'From another', base: { name: 'Work item' } }
+    ])
       assert.deepEqual(
-        await projects.request({ action: 'editWorkItem', workItemId: editedId, ...change }),
+        await projects.request({ action: 'editWorkItem', workItemId: editedId, ...change, base }),
         {
           ok: true
         }
@@ -136,9 +231,7 @@ test('public Project commands reject unusable repositories and retain the canoni
       name: '  Trimmed project  ',
       description: 'Updated',
       color: 'var(--color-project-2)',
-      commitInstructions: '',
-      branchInstructions: '',
-      checks: []
+      base: { name: 'Project', description: '', color: 'var(--color-project-1)' }
     })
     assert.equal(edited.ok, true)
     assert.equal(edited.ok && edited.project.name, 'Trimmed project')

@@ -2,6 +2,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal, type IMarker, type ITerminalOptions } from '@xterm/xterm'
 import type { TerminalScope, TerminalShell } from '../../../../shared/terminal'
 import { isMac } from '../../utils/platform'
+import { terminalPaste, type PasteRequest } from './terminalPaste'
 
 const linkHint = `${isMac ? 'Cmd' : 'Ctrl'}+click to open`
 
@@ -35,6 +36,7 @@ export class TerminalInstance {
     this.integrationListeners.add(listener)
     return () => this.integrationListeners.delete(listener)
   }
+  private askPaste?: (request: PasteRequest) => void
   private host?: HTMLElement
   private onLinkHint?: (hint: string | null) => void
   private observer?: ResizeObserver
@@ -165,7 +167,14 @@ export class TerminalInstance {
     return null
   }
 
-  mount(host: HTMLElement, onLinkHint: (hint: string | null) => void): void {
+  mount(
+    host: HTMLElement,
+    onLinkHint: (hint: string | null) => void,
+    askPaste?: (request: PasteRequest) => void
+  ): void {
+    this.askPaste = askPaste
+    // Capture native shortcuts and middle-click before xterm consumes the paste.
+    host.addEventListener('paste', this.onPaste, true)
     this.host = host
     this.onLinkHint = onLinkHint
     if (this.terminal.element) host.append(this.terminal.element)
@@ -179,6 +188,8 @@ export class TerminalInstance {
   unmount(): void {
     this.visible = false
     this.observer?.disconnect()
+    this.host?.removeEventListener('paste', this.onPaste, true)
+    this.askPaste = undefined
     this.host = undefined
     this.onLinkHint = undefined
   }
@@ -271,9 +282,22 @@ export class TerminalInstance {
     }
   }
 
+  private readonly onPaste = (event: ClipboardEvent): void => {
+    event.preventDefault()
+    event.stopPropagation()
+    if (event.clipboardData) this.pasteText(event.clipboardData.getData('text/plain'))
+  }
+
+  private pasteText(text: string): void {
+    if (this.disposed || !this.host) return
+    terminalPaste(text, this.terminal.modes.bracketedPasteMode, this.askPaste, (value) => {
+      if (!this.disposed) this.terminal.paste(value)
+    })
+  }
+
   async paste(): Promise<void> {
     try {
-      this.terminal.paste(await navigator.clipboard.readText())
+      this.pasteText(await navigator.clipboard.readText())
     } catch {
       this.terminal.write('\r\nCould not read the clipboard. Use the system paste shortcut.\r\n')
     }

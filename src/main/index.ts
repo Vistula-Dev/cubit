@@ -208,7 +208,18 @@ async function start(): Promise<void> {
     performanceTracker
   )
   performanceTracker.markStartup('providersRegistered')
-  const services = { ipc, directory, persistence, projects, settings, providers, runs, activeWork }
+  const operations = new OperationReceipts(directory)
+  const services = {
+    ipc,
+    directory,
+    persistence,
+    projects,
+    settings,
+    providers,
+    runs,
+    activeWork,
+    operations
+  }
   const integrations = registerIntegrations(services)
   const conversations = await registerConversations(
     services,
@@ -218,7 +229,6 @@ async function start(): Promise<void> {
   attention.addSource(permissionEntries(conversations))
   performanceTracker.markStartup('conversationsRegistered')
   const ideas = registerIdeas(services, conversations)
-  const operations = new OperationReceipts(directory)
   providers.connect({
     conversationActive: () => conversations.hasActiveTurn(),
     codexExited: () => {

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { userData } from './app'
 
@@ -34,8 +34,31 @@ export function connectGitHubRemote(repository: string, name: string, branches: 
   execFileSync('git', ['init', '--bare', bare], { windowsHide: true })
   for (const branch of branches) git(repository, 'push', bare, `HEAD:refs/heads/${branch}`)
   git(repository, 'remote', 'add', 'origin', `git@github.com:${name}.git`)
+  connectSsh(repository, bare)
+  return bare
+}
+
+function connectSsh(repository: string, bare: string): void {
   // Git passes the host and `git-receive-pack '<repository>'`; only the command name is used.
   git(repository, 'config', 'core.sshCommand', `sh -c 'exec \${2%% *} "${bare}"' ssh`)
   git(repository, 'config', 'ssh.variant', 'simple')
-  return bare
+}
+
+/**
+ * Cuts the connection to a repository of `connectGitHubRemote` as soon as it has received a push
+ * and before it answers. Returns a function that connects it again.
+ */
+export function cutConnectionAfterPush(repository: string, bare: string): () => Promise<void> {
+  const offline = `${bare}-offline`
+  const receive = `case "$2" in git-receive-pack*) : > "${offline}"; exit 1;; esac`
+  git(
+    repository,
+    'config',
+    'core.sshCommand',
+    `sh -c 'test -e "${offline}" && exit 1; \${2%% *} "${bare}"; ${receive}' ssh`
+  )
+  return () => {
+    connectSsh(repository, bare)
+    return rm(offline, { force: true })
+  }
 }

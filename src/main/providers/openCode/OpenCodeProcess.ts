@@ -206,6 +206,7 @@ export class OpenCodeProcess extends RuntimeAdapter {
       turnId: randomUUID(),
       cwd: thread.cwd,
       sandbox: request.sandbox ?? thread.sandbox,
+      readableFiles: request.readableFiles,
       prompt,
       structuredOutput: Boolean(request.outputSchema),
       emit: (message) => {

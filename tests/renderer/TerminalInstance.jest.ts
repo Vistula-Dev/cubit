@@ -26,6 +26,8 @@
       this.rows = rows
       this.resizeListener?.({ cols, rows })
     }
+    modes = { bracketedPasteMode: false }
+    paste = jest.fn()
     write = jest.fn()
     loadAddon = jest.fn()
     dispose = jest.fn()
@@ -84,7 +86,7 @@ beforeEach(() => {
       paddingBottom: '0'
     })
   })
-  host = { clientWidth: 816, clientHeight: 400 }
+  host = Object.assign(new EventTarget(), { clientWidth: 816, clientHeight: 400 })
 })
 
 test('starts at measured dimensions and synchronizes a resize during startup before accepting input', async () => {
@@ -229,4 +231,51 @@ test('coalesces fitting per frame and delays resize requests until resizing sett
   } finally {
     jest.useRealTimers()
   }
+})
+
+test('menu and shortcut paste wait for confirmation before sending the original lines', async () => {
+  const instance = new TerminalInstance(scope, shell, {})
+  const ask = jest.fn()
+  instance.mount(host as HTMLElement, jest.fn(), ask)
+  const text = 'cd app\r\ndel *.log\r\ndir\r\n'
+  const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { readText: async () => text }
+  })
+  try {
+    await instance.paste()
+    expect(instance.terminal.paste).not.toHaveBeenCalled()
+    expect(ask).toHaveBeenCalledWith(expect.objectContaining({ text, lines: 3 }))
+    ask.mock.calls[0][0].accept(false)
+    expect(instance.terminal.paste).toHaveBeenCalledWith(text)
+  } finally {
+    if (original) Object.defineProperty(navigator, 'clipboard', original)
+    else Reflect.deleteProperty(navigator, 'clipboard')
+    instance.dispose()
+  }
+})
+test('native shortcut and middle-click use event text and respect live bracketed paste mode', () => {
+  const instance = new TerminalInstance(scope, shell, {})
+  const ask = jest.fn()
+  instance.mount(host as HTMLElement, jest.fn(), ask)
+  const paste = (text: string): void => {
+    const event = Object.assign(new Event('paste', { cancelable: true }), {
+      clipboardData: { getData: () => text }
+    })
+    expect((host as HTMLElement).dispatchEvent(event)).toBe(false)
+  }
+  paste('one')
+  expect(instance.terminal.paste).toHaveBeenCalledWith('one')
+  paste('one\ntwo\rthree')
+  expect(instance.terminal.paste).toHaveBeenCalledTimes(1)
+  ask.mock.calls[0][0].accept(true)
+  expect(instance.terminal.paste).toHaveBeenLastCalledWith('one two three')
+  paste('one\r\n')
+  expect(instance.terminal.paste).toHaveBeenLastCalledWith('one\r\n')
+  Object.assign(instance.terminal.modes, { bracketedPasteMode: true })
+  paste('a\nb')
+  expect(instance.terminal.paste).toHaveBeenLastCalledWith('a\nb')
+  expect(ask).toHaveBeenCalledTimes(1)
+  instance.dispose()
 })

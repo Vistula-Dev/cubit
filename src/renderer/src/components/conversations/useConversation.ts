@@ -26,6 +26,7 @@ type OpenConversationRequest = Extract<
       | 'read'
       | 'send'
       | 'stop'
+      | 'selectPermission'
       | 'removeQueuedMessage'
       | 'resumeQueue'
       | 'selectTarget'
@@ -76,6 +77,7 @@ export interface ConversationController {
   reportError: ReportError
   target: ConversationModelTarget | null
   respondToPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
+  selectPermission: (permission: ConversationPermission) => Promise<void>
   selectTarget: (target: ConversationModelTarget) => Promise<void>
   send: SendMessage
   stop: () => Promise<void>
@@ -88,6 +90,7 @@ export interface ConversationController {
 function startingTurn(
   prompt: string,
   attachments: ConversationAttachment[],
+  permission: ConversationPermission,
   context?: ContextChip[]
 ): ConversationTurn {
   const now = new Date().toISOString()
@@ -98,6 +101,7 @@ function startingTurn(
       : [],
     activities: [],
     promptOrigin: 'user',
+    permission,
     attachmentNames: attachments.map(({ name }) => name),
     attachmentMimeTypes: attachments.map(({ mimeType }) => mimeType),
     status: 'starting',
@@ -203,6 +207,10 @@ export function useConversation(
     reportError,
     target: conversation?.target ?? draftTarget,
     respondToPermission,
+    selectPermission: async (permission) => {
+      if (conversation)
+        await request({ action: 'selectPermission', conversationId: conversation.id, permission })
+    },
     selectTarget: async (target) => {
       if (conversation)
         await request({ action: 'selectTarget', conversationId: conversation.id, target })
@@ -230,7 +238,7 @@ export function useConversation(
           })
       if (!active) {
         setStarting({
-          turn: startingTurn(prompt, options.attachments, options.context),
+          turn: startingTurn(prompt, options.attachments, options.permission, options.context),
           previousTurnId: latestTurnId
         })
       }

@@ -15,6 +15,7 @@ import { AssistantMarkdown } from '../AssistantMarkdown'
 import { StreamingMarkdown } from '../StreamingMarkdown'
 import { buttonClass } from '../controlClasses'
 import { DiffCounts } from '../DiffCounts'
+import { ChangedDuringResearch } from '../ideas/ResearchBaseline'
 import { usePlaceRequest } from '../navigation/placeContext'
 import { usePlaceTarget } from '../navigation/usePlaceTarget'
 import { ConversationActivityTimeline, type ActivityOwner } from './ConversationActivityTimeline'
@@ -307,6 +308,7 @@ function TurnResponse({
       <TurnAssistantContent active={active} assistantText={assistantText} turn={turn} />
       {!active && <TurnEnding turn={turn} />}
       {!active && turn.diff && <TurnDiff diff={turn.diff} onOpen={onOpenDiff} />}
+      <ChangedDuringResearch baseline={turn.researchBaseline} />
       {turn.error && <Text role="alert">{turn.error}</Text>}
       {!active && assistantText && (
         <MessageActions

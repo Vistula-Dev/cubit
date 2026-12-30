@@ -244,6 +244,8 @@ export class CodexProcess implements AgentRuntimeProcess {
         'turn/start',
         {
           ...options,
+          // Both sandboxes let Codex read every file, and its protocol does not know this field.
+          readableFiles: undefined,
           ...(sandbox === 'read-only'
             ? { sandboxPolicy: { type: 'readOnly', networkAccess: false } }
             : {}),

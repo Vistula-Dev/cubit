@@ -48,6 +48,11 @@ installed fonts and the configured fallbacks apply. Interface and code fonts
 default to JetBrains Mono, chat defaults to Inter, and the terminal independently
 defaults to monospace.
 
+**Terminal → Ask before pasting several lines** (`terminal.askBeforeMultilinePaste`) is on by default.
+When a shell would run pasted lines immediately, review the text and choose **Paste**,
+**Paste as one line** (replace line breaks with spaces), or **Cancel**. **Do not ask again**
+turns off the same preference. Shells using bracketed paste handle review themselves.
+
 ## Recommended models
 
 Cubit can fill the per-step model settings (planning, implementation, review, Git and
@@ -79,10 +84,18 @@ a new Git repository** to choose a parent location and folder name at the end of
 the form. The name follows the project name in kebab case until edited manually.
 The parent location defaults to the **Default repository location** preference;
 `~` resolves to the current user's home directory on Windows, macOS, and Linux.
-Missing parent directories are created. Existing destination paths are rejected.
-Creation runs only `git init`, with no initial commit or remote. Git must be
-available on PATH. If initialization fails, the folder is retained and the error
-explains how to retry.
+Missing parent directories are created. Creation runs only `git init`, with no
+initial commit or remote. Git must be available on PATH.
+
+When the destination already exists, nothing is changed until the user chooses
+**Use this repository** for a Git repository or **Create the repository here** for a
+folder without one, whose files stay untouched. The same choice follows a failed
+initialization and a Project that could not be saved.
+
+Agents need a commit to start from. The board of a Project without one offers
+**Make first commit…**, which shows the folder, the branch and the files that are not
+ignored. The commit is empty unless the files are included. Cubit never changes the
+Git configuration; without a name and address it shows Git's own instruction.
 
 Use ordinary JSON without comments or trailing commas. Omitted preferences use
 application defaults. Settings that this version does not know, at the top level or

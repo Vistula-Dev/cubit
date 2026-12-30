@@ -28,7 +28,7 @@ import {
   unknownThreadContext
 } from '../../../src/main/conversations/CompactionPolicy.ts'
 import { toRecord } from '../../../src/main/conversations/conversationRecords.ts'
-import { contextFile } from '../../../src/main/conversations/continuationRecords.ts'
+import { contextFile, handoffPrompt } from '../../../src/main/conversations/continuationRecords.ts'
 import { ideaConversationContext } from '../../../src/main/conversations/prompts/ideaConversationPrompt.ts'
 import { RuntimeConversation } from '../../../src/main/conversations/RuntimeConversation.ts'
 import {
@@ -54,6 +54,29 @@ function turnOf(
     ...extra
   }
 }
+
+test('stage handoff retains steered messages and their saved attachment paths', () => {
+  const turn = turnOf('Opening', 'Response', { promptOrigin: 'injected' })
+  const message = {
+    ...turn.messages[0],
+    id: randomUUID(),
+    content: 'Correction',
+    attachmentNames: ['note.txt']
+  }
+  turn.messages.push(message)
+  const prompt = handoffPrompt({
+    conversationId: randomUUID(),
+    turns: [turn],
+    stage: 'Current stage',
+    attachmentPaths: new Map([[message.id, ['saved/note.txt']]]),
+    request: 'Continue',
+    freeTokens: null,
+    revision: null
+  })
+  assert.ok(!prompt.includes('Opening'))
+  assert.ok(prompt.includes('Correction'))
+  assert.ok(prompt.includes('saved/note.txt'))
+})
 
 const recordWith = (...turns: ConversationTurnRecord[]): ConversationRecord => ({
   ...existingRecord(),
@@ -116,7 +139,7 @@ test('a lost session keeps early decisions and whole records, and makes the rest
   )
   assert.equal(records[0].message, record.turns[0].messages[0].id)
   assert.equal(records[3].error, 'Build is blocked by a missing key')
-  assert.deepEqual(records[3].attachments, ['schema.png'])
+  assert.deepEqual(records[3].attachments, [{ name: 'schema.png' }])
   assert.ok(prompt.endsWith('Current request:\nGo on'))
   assert.match(prompt, /1 older or larger records did not fit/)
 
