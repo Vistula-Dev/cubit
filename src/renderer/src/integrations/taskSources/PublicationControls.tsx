@@ -12,7 +12,16 @@ import {
   TextInput,
   Tooltip
 } from '@mantine/core'
-import { FlagIcon, InfoIcon, ListChecksIcon, UserIcon, type Icon } from '@phosphor-icons/react'
+import {
+  ArrowRightIcon,
+  BookBookmarkIcon,
+  FlagIcon,
+  InfoIcon,
+  ListChecksIcon,
+  RecordIcon,
+  UserIcon,
+  type Icon
+} from '@phosphor-icons/react'
 import { useRef, useState, type ComponentType, type ReactNode, type RefObject } from 'react'
 import type {
   LinkPreview,
@@ -32,14 +41,17 @@ export interface WorkItemLinkProps {
 function PreviewText({
   name,
   description,
-  metadata
+  metadata,
+  header
 }: {
   name: string
   description: string
   metadata?: ReactNode
+  header?: ReactNode
 }): React.JSX.Element {
   return (
     <Stack gap="xs" className="border border-foreground-secondary/30 rounded p-3">
+      {header}
       <Text fw={600}>{name}</Text>
       {metadata}
       <Text
@@ -264,7 +276,41 @@ function PreviewMetadata({ preview }: { preview: LinkPreview }): React.JSX.Eleme
   )
 }
 
-function LinkSummary({ preview }: { preview: LinkPreview }): React.JSX.Element {
+function LinkSummary({
+  preview,
+  account
+}: {
+  preview: LinkPreview
+  account: TaskSourceSnapshot['account']
+}): React.JSX.Element {
+  const { vendor } = useTaskSource()
+  if (vendor === 'github') {
+    const accountName = account?.id === preview.accountId ? account.name : 'Account unavailable'
+    const issueNumber = preview.taskId.split('_')[1]
+    return (
+      <>
+        <Group gap="xs" aria-label="Import source">
+          <PreviewMetadataField icon={UserIcon} label="GitHub account">
+            {accountName}
+          </PreviewMetadataField>
+          <ArrowRightIcon size={16} aria-hidden className="text-foreground-secondary" />
+          <PreviewMetadataField icon={BookBookmarkIcon} label="Repository">
+            {preview.listName}
+          </PreviewMetadataField>
+        </Group>
+        <PreviewText
+          name={preview.name}
+          description={preview.description}
+          header={
+            <PreviewMetadataField icon={RecordIcon} label="GitHub Issue">
+              #{issueNumber}
+            </PreviewMetadataField>
+          }
+          metadata={<PreviewMetadata preview={preview} />}
+        />
+      </>
+    )
+  }
   return (
     <>
       <Text size="sm">
@@ -292,7 +338,7 @@ export function LinkReview({
   const [approved, setApproved] = useState(false)
   return (
     <Stack gap="xs" aria-label={`${label} linking preview`}>
-      <LinkSummary preview={preview} />
+      <LinkSummary preview={preview} account={controls.snapshot?.account ?? null} />
       {!preview.workItemId && (
         <StageSuggestion
           key={JSON.stringify([label, preview.projectId, preview.taskId])}
