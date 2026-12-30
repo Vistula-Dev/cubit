@@ -8,7 +8,8 @@ import {
   createProject,
   editIdeaSpecification,
   openIdeaSpecification,
-  openIdeas
+  openIdeas,
+  showSpecificationView
 } from './support/steps'
 
 test('Idea overview organizes tracked and suggested questions and remembers discarded suggestions', async () => {
@@ -319,7 +320,7 @@ test('Idea results follow the planning pattern with a readable proposal and expl
     .getByRole('textbox', { name: 'Problem', exact: true })
     .fill('Primary actions need a recognizable color')
   await page.getByRole('textbox', { name: 'Non-goals', exact: true }).fill('Do not alter fonts')
-  await page.getByRole('button', { name: 'Preview specification', exact: true }).click()
+  await showSpecificationView('Document')
   await expect(document).toContainText('Primary actions need a recognizable color')
   await expect(page.getByRole('textbox', { name: 'Problem', exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()

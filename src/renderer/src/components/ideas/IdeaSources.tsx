@@ -4,20 +4,22 @@ import type { Conversation } from '../../../../shared/conversations'
 import type { IdeaSource } from '../../../../shared/ideas/ideas'
 import { ideaSourceKey } from '../../../../shared/ideas/ideaEvidence'
 import { quotedMessagesForSources } from './answerEditorModel'
+import { parseSources } from './ideaForms'
 import { inputClasses } from '../controlClasses'
 
+/** Picks source messages: controlled with `sources`, or a form field with `name`. */
 export function SourceSelect({
   conversations,
   name,
-  sources = [],
+  sources,
   label = 'Evidence',
   onChange
 }: {
   conversations: Conversation[]
-  name: string
+  name?: string
   sources?: IdeaSource[]
   label?: string
-  onChange?: () => void
+  onChange?: (sources: IdeaSource[]) => void
 }): React.JSX.Element {
   return (
     <MultiSelect
@@ -25,8 +27,8 @@ export function SourceSelect({
       label={label}
       name={name}
       searchable
-      onChange={onChange}
-      defaultValue={sources.map(ideaSourceKey)}
+      onChange={(keys) => onChange?.(parseSources(keys))}
+      value={sources?.map(ideaSourceKey)}
       data={conversations.flatMap((conversation) =>
         conversation.turns
           .filter((turn) => turn.status === 'completed')
