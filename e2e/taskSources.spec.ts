@@ -90,6 +90,7 @@ test('ClickUp journey connects, previews publication and import, and retains off
   await importing.getByRole('button', { name: 'Preview task import', exact: true }).click()
   const importPreview = importing.getByLabel('ClickUp linking preview')
   await expect(importPreview).toContainText('Reviewed incoming scope')
+  await expect(importPreview).toContainText('Could not check GitHub')
   await expect(taskInput).toBeVisible()
   await importPreview.getByRole('checkbox').check()
   await taskInput.fill('incoming1')
@@ -702,7 +703,21 @@ test('GitHub Issues journey connects upstream, browses and imports reviewed work
         assignees: [{ id: 7, login: 'alex' }]
       }
     ],
-    pullRequests: []
+    bare: repository,
+    pullRequests: [
+      {
+        node_id: 'PR_42',
+        number: 42,
+        title: 'Improve the button',
+        body: 'Closes #12',
+        html_url: 'https://github.com/team/upstream/pull/42',
+        state: 'open',
+        draft: false,
+        merged_at: null,
+        head: { ref: 'feature', sha: 'a'.repeat(40), repo: { id: 42 } },
+        base: { ref: 'main', repo: { id: 42 } }
+      }
+    ]
   })
   await page.getByRole('tab', { name: 'E2E project', exact: true }).click()
   await page.getByRole('button', { name: 'Edit project', exact: true }).click()
@@ -766,9 +781,43 @@ test('GitHub Issues journey connects upstream, browses and imports reviewed work
   ).toBeVisible()
   await browser.getByLabel('Search Issues', { exact: true }).fill('button')
   await browser.getByRole('button', { name: 'Search', exact: true }).click()
+  const state = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+  if (!state.ok) throw new Error(state.error)
+  await new GitHubStore(userData).update((doc) => ({
+    ...doc,
+    projects: {
+      ...doc.projects,
+      [state.projects[0].id]: {
+        accountId: 7,
+        remote: 'upstream',
+        repositoryId: 42,
+        owner: 'team',
+        repository: 'upstream',
+        baseBranch: 'main',
+        mergeMethod: 'squash',
+        autoMerge: false,
+        pushTimeoutMinutes: 10
+      }
+    }
+  }))
   await browser.getByRole('button', { name: 'Preview Issue #12', exact: true }).click()
   const preview = browser.getByLabel('GitHub Issues linking preview', { exact: true })
   await expect(preview).toContainText('Reviewed Issue scope')
+  await expect(preview.getByLabel('Import source')).toContainText('alex')
+  await expect(preview.getByLabel('Import source')).toContainText('team/upstream')
+  await expect(preview.getByText('#12', { exact: true })).toBeVisible()
+  await expect(preview).not.toContainText('42_12')
+  await expect(preview.getByText('Suggested stage', { exact: true })).toBeVisible()
+  await expect(preview.getByText('Review', { exact: true })).toBeVisible()
+  await expect(preview.getByRole('link', { name: /#42/ })).toBeHidden()
+  await expect(preview.getByLabel('Labels')).toContainText('bug')
+  await preview.getByText('Show evidence').click()
+  await expect(preview.getByRole('link', { name: /#42/ })).toHaveAttribute(
+    'href',
+    'https://github.com/team/upstream/pull/42'
+  )
+  await preview.getByText('Show evidence').click()
+  await preview.screenshot({ path: 'output/issue-after.png' })
   const importButton = preview.getByRole('button', { name: 'Import reviewed task', exact: true })
   await expect(importButton).toBeDisabled()
   await preview.getByRole('checkbox').check()

@@ -1,3 +1,4 @@
+import type { StageLookup } from '../taskSources/suggestStage.ts'
 import type { z } from 'zod'
 import { answerRequest } from '../../answerRequest.ts'
 import { UserFacingError } from '../../UserFacingError.ts'
@@ -28,7 +29,8 @@ export class GitHubIssuesService {
     persistence: PersistenceService,
     github: GitHubClient,
     changed: () => void,
-    repositoryRemotes = gitHubRemotes
+    repositoryRemotes = gitHubRemotes,
+    stageLookup?: StageLookup
   ) {
     this.github = github
     this.repositoryRemotes = repositoryRemotes
@@ -40,7 +42,8 @@ export class GitHubIssuesService {
       this.client,
       changed,
       // Pull requests refer to the Issue themselves, so no comments are posted.
-      async () => null
+      async () => null,
+      stageLookup
     )
     this.unsubscribe = persistence.onSaved((state, previous) => {
       const priorItems = new Map(previous.workItems.map((item) => [item.id, item]))
