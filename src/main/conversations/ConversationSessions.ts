@@ -105,7 +105,8 @@ export class ConversationSessions {
       saved,
       target,
       this.dependencies.emitStream,
-      newId
+      newId,
+      { attachmentStore: this.dependencies.persistence }
     )
   }
 

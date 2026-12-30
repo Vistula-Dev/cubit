@@ -1,7 +1,9 @@
 import { conversationModelTargetSchema } from './modelTargets.ts'
 import { replySchemaFor, type ActionReply, type ReplyContract } from './actionReply.ts'
 import { z } from 'zod'
+import { changeSetSchema, changeStatusSchema } from './workItems/changeSet.ts'
 import { executionInputSchema } from './ideas/executionInput.ts'
+import { researchBaselineSchema } from './ideas/researchBaseline.ts'
 import {
   attachmentMaxFileBytes,
   attachmentMaxFiles,
@@ -27,6 +29,7 @@ import {
   skillSlotSchema,
   skillCompatibilitySchema
 } from './skillMethods.ts'
+import { providerIdSchema } from './providers.ts'
 import { retryActionModeSchema, retrySummarySchema } from './retrySummary.ts'
 
 const id = z.uuid()
@@ -40,6 +43,9 @@ export const conversationMessageSchema = z
     role: z.enum(['user', 'assistant']),
     content: z.string().max(conversationTextMax),
     context: z.array(contextChipSchema).max(contextChipMaxCount).optional(),
+    /** Only on a message that joined a running Turn. The Turn holds those of its first message. */
+    attachmentNames: z.array(z.string().min(1).max(255)).optional(),
+    attachmentMimeTypes: z.array(z.string().max(100)).optional(),
     createdAt: timestamp
   })
   .strict()
@@ -144,6 +150,8 @@ export const queuedMessageRecordSchema = z
     checkout: z.string().min(1).max(4096).nullable().default(null),
     holdReason: queuedMessageHoldReasonSchema.nullable().default(null),
     holdDetail: z.string().max(queuedMessageHoldDetailMax).nullable().default(null),
+    /** The provider that could not add this message to the Turn that was running. */
+    steerRefusedBy: providerIdSchema.optional(),
     context: z.array(contextChipSchema).max(contextChipMaxCount).optional(),
     createdAt: timestamp
   })
@@ -168,6 +176,7 @@ export const conversationTurnRecordSchema = z
     citations: z.array(conversationCitationSchema).max(1000).optional(),
     activities: z.array(conversationActivitySchema).max(10_000).default([]),
     promptOrigin: z.enum(['user', 'injected']).default('user'),
+    permission: conversationPermissionSchema.optional(),
     attachmentNames: z.array(z.string().min(1).max(255)).default([]),
     attachmentMimeTypes: z.array(z.string().max(100)).default([]),
     status: z.enum(['starting', 'active', 'completed', 'interrupted', 'failed']),
@@ -179,6 +188,8 @@ export const conversationTurnRecordSchema = z
     implementationPlan: implementationPlanSchema.optional(),
     method: skillMethodSchema.optional(),
     executionInput: executionInputSchema.optional(),
+    /** Only for the Turns of an Idea. Null if the Idea had no Project, so no repository was read. */
+    researchBaseline: researchBaselineSchema.nullable().optional(),
     createdAt: timestamp,
     updatedAt: timestamp,
     runId: id.nullable().default(null),
@@ -222,6 +233,13 @@ export function isConversationTurnActive(turn?: Pick<ConversationTurn, 'status'>
   return turn?.status === 'starting' || turn?.status === 'active'
 }
 
+/** The messages that the user added while the Turn was running. */
+export function steeredMessages({
+  messages
+}: Pick<ConversationTurnRecord, 'messages'>): ConversationMessage[] {
+  return messages.filter(({ role }) => role === 'user').slice(1)
+}
+
 export function conversationTitleFromPrompt(value: string): string {
   const title = value.trim().replace(/\s+/g, ' ')
   return title.length > 80 ? `${title.slice(0, 77)}…` : title
@@ -259,7 +277,10 @@ export const conversationRecordSchema = z
     target: conversationModelTargetSchema.nullable().default(null),
     workItemId: id.nullable().default(null),
     purpose: z.enum(['general', 'planning', 'implementation', 'review']).default('general'),
-    queuedMessages: z.array(queuedMessageRecordSchema).max(queuedMessagesMax).default([])
+    permission: conversationPermissionSchema.optional(),
+    queuedMessages: z.array(queuedMessageRecordSchema).max(queuedMessagesMax).default([]),
+    /** Set while the Conversation is archived. The next Turn removes it. */
+    archivedAt: timestamp.optional()
   })
   .strict()
 export type ConversationRecord = z.infer<typeof conversationRecordSchema>
@@ -288,10 +309,13 @@ export const conversationSummarySchema = conversationRecordSchema
     updatedAt: true,
     target: true,
     workItemId: true,
-    purpose: true
+    purpose: true,
+    archivedAt: true
   })
   .extend({ latestMessageId: id.nullable(), pendingPermission: z.boolean() })
 export type ConversationSummary = z.infer<typeof conversationSummarySchema>
+
+export const conversationWorkingMessage = 'An agent is working in this Conversation.'
 
 export function summarizeConversation(record: ConversationRecord): ConversationSummary {
   const {
@@ -306,6 +330,7 @@ export function summarizeConversation(record: ConversationRecord): ConversationS
     target,
     workItemId,
     purpose,
+    archivedAt,
     turns
   } = record
   return {
@@ -320,6 +345,7 @@ export function summarizeConversation(record: ConversationRecord): ConversationS
     target,
     workItemId,
     purpose,
+    archivedAt,
     latestMessageId: turns.findLast((turn) => turn.messages.length)?.messages.at(-1)?.id ?? null,
     pendingPermission: turns.some((turn) =>
       turn.activities.some(
@@ -335,6 +361,15 @@ export const goBackTargetSchema = z.union([
   z.object({ attemptId: id }).strict()
 ])
 export type GoBackTarget = z.infer<typeof goBackTargetSchema>
+
+/** Why a Conversation cannot be archived now, or null if it can. */
+export function archiveBlockedReason({
+  status,
+  pendingPermission
+}: Pick<ConversationSummary, 'status' | 'pendingPermission'>): string | null {
+  if (pendingPermission) return 'A request in this Conversation waits for your answer.'
+  return status === 'active' || status === 'starting' ? conversationWorkingMessage : null
+}
 
 export const conversationRequestSchema = z.union([
   z
@@ -391,10 +426,13 @@ export const conversationRequestSchema = z.union([
     })
     .strict(),
   z.object({ action: z.literal('delete'), conversationId: id }).strict(),
+  z.object({ action: z.literal('archive'), conversationId: id }).strict(),
+  z.object({ action: z.literal('restore'), conversationId: id }).strict(),
   z
     .object({
       action: z.literal('readAttachment'),
       conversationId: id,
+      /** The Turn, or the steered message that holds the attachment itself. */
       turnId: id,
       index: z.number().int().min(0)
     })
@@ -418,6 +456,8 @@ export const conversationRequestSchema = z.union([
           .object({
             conversationId: id,
             prompt,
+            /** Adds the message to a running Turn where possible, instead of queueing it. */
+            steer: z.boolean().optional(),
             ...sendOptions
           })
           .strict()
@@ -457,7 +497,8 @@ export const conversationRequestSchema = z.union([
     .object({
       action: z.literal('retryImplementation'),
       conversationId: id,
-      expectedTurnId: id.nullable().optional()
+      expectedTurnId: id.nullable().optional(),
+      permission: conversationPermissionSchema.optional()
     })
     .strict(),
   z
@@ -488,6 +529,7 @@ export const conversationRequestSchema = z.union([
   z.object({ action: z.literal('applyReviewChanges'), conversationId: id, prompt }).strict(),
   z.object({ action: z.literal('implementationChanges'), conversationId: id }).strict(),
   z.object({ action: z.literal('implementationStatus'), conversationId: id }).strict(),
+  z.object({ action: z.literal('returnToWorkItemBranch'), conversationId: id }).strict(),
   z.object({ action: z.literal('saveVersion'), conversationId: id }).strict(),
   z.object({ action: z.literal('goBackStatus'), conversationId: id }).strict(),
   z
@@ -524,6 +566,13 @@ export const conversationRequestSchema = z.union([
       conversationId: id,
       activityId: id,
       decision: permissionDecisionSchema
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('selectPermission'),
+      conversationId: id,
+      permission: conversationPermissionSchema
     })
     .strict(),
   z
@@ -593,10 +642,11 @@ const conversationReplies = {
     acceptPlan: { ...openConversation, implementationTargetRequired: z.boolean() },
     implementationChanges: { diff: z.string().max(10_000_000), hasChanges: z.boolean() },
     implementationStatus: {
-      hasChanges: z.boolean(),
-      hasDiff: z.boolean(),
-      hasUnsavedChanges: z.boolean()
+      /** Null when the changes could not be read. */
+      changeSet: changeSetSchema.nullable(),
+      status: changeStatusSchema
     },
+    returnToWorkItemBranch: {},
     saveVersion: {
       saved: savedVersionSchema.optional(),
       notSaved: z.string().min(1).max(10_000).optional(),
@@ -627,7 +677,10 @@ const conversationReplies = {
     restartMethod: openConversation,
     send: openConversation,
     rename: openConversation,
+    archive: openConversation,
+    restore: openConversation,
     respondToPermission: openConversation,
+    selectPermission: openConversation,
     selectTarget: openConversation,
     stop: openConversation,
     removeQueuedMessage: openConversation,

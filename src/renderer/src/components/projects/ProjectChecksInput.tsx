@@ -56,7 +56,7 @@ function DiscardCheckModal({
         <Button className="!bg-background-secondary !text-foreground" onClick={keepEditing}>
           Keep editing
         </Button>
-        <Button className="!bg-danger !text-foreground" onClick={discard}>
+        <Button className="!bg-danger !text-on-accent" onClick={discard}>
           Discard
         </Button>
       </Group>

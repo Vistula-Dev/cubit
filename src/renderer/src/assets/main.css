@@ -3,11 +3,12 @@
 @import '@mantine/core/styles.css';
 
 @theme {
-  --color-background: #1b1b1f;
-  --color-background-secondary: #28282d;
+  --color-background: var(--window-background);
+  --color-background-secondary: var(--window-background-secondary);
   --color-danger: #b42318;
   --color-foreground: #eee;
-  --color-foreground-secondary: #b8b8c0;
+  --color-foreground-secondary: var(--window-foreground-secondary);
+  --color-on-accent: var(--color-foreground);
   --color-kanban-done: #15803d;
   --color-kanban-planning: #a16207;
   --color-kanban-review: #7e22ce;
@@ -75,7 +76,24 @@ body {
   font-family: var(--font-mono);
 }
 
-:root[data-mantine-color-scheme='dark'] {
+:root[data-mantine-color-scheme='light'] {
+  --color-foreground: #202127;
+  --color-on-accent: #fff;
+  --color-danger: #ad2118;
+  --color-kanban-done: #146c36;
+  --color-kanban-planning: #865203;
+  --color-kanban-review: #7521b8;
+  --color-kanban-running: #1948c6;
+  --color-proposal-1: #076790;
+  --color-proposal-2: #007252;
+  --color-proposal-3: #736600;
+  --color-proposal-4: #925700;
+  --color-proposal-5: #ae4300;
+  --color-proposal-6: #9c417a;
+  --color-proposal-7: #005897;
+}
+
+:root[data-mantine-color-scheme] {
   --mantine-color-bright: var(--color-foreground);
   --mantine-color-text: var(--color-foreground);
   --mantine-color-body: var(--color-background);
@@ -99,7 +117,11 @@ body {
 
 .create-work-item-modal {
   @apply !border !border-solid !border-foreground-secondary/30 !surface-secondary;
-  box-shadow: 0 24px 80px var(--color-background);
+  box-shadow: 0 24px 80px
+    light-dark(
+      color-mix(in srgb, var(--color-foreground) 25%, transparent),
+      var(--color-background)
+    );
 }
 
 .create-work-item-modal-header {

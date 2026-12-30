@@ -1,79 +1,13 @@
 import { useTaskSource } from './taskSourceContext'
-import { Button, Divider, Group, Stack, Text } from '@mantine/core'
+import { Divider, Group, Stack, Text } from '@mantine/core'
 import { InfoIcon } from '@phosphor-icons/react'
 import { AssistantMarkdown } from '../../components/AssistantMarkdown'
 import { CollapsibleCard } from '../../components/CollapsibleCard'
 import { useEffect, useState, type ReactNode } from 'react'
-import type { TaskEditOptions } from '../../../../shared/integrations/taskSources/metadata'
-import { taskDraftChanges } from './taskDraftChanges'
-import { buttonClass, secondaryClass } from '../../components/controlClasses'
 import type { TaskSourceSnapshot } from '../../../../shared/integrations/taskSources/contracts'
 import type { TaskSourceControls } from './useTaskSourceControls'
 
 type TaskItem = TaskSourceSnapshot['items'][number]
-type Members = TaskEditOptions['members']
-function PendingEditPreview({
-  pending,
-  members
-}: {
-  pending: NonNullable<TaskItem['task']['pendingEdit']>
-  members: Members
-}): React.JSX.Element {
-  const fields = taskDraftChanges(pending.command, members)
-  return (
-    <Stack gap="xs">
-      {fields.map((field) => (
-        <Text key={field.label} size="sm" className="whitespace-pre-wrap break-words">
-          {field.label}: {field.newValue}
-        </Text>
-      ))}
-    </Stack>
-  )
-}
-
-function PendingEdit({
-  members,
-  item,
-  controls
-}: {
-  item: TaskItem
-  members: Members
-  controls: TaskSourceControls
-}): React.JSX.Element | null {
-  const { label } = useTaskSource()
-  const pending = item.task.pendingEdit
-  if (!pending) return null
-  return (
-    <Stack gap="xs" aria-label={`Pending ${label} edit`}>
-      <Text role="status">
-        Approved edit: {pending.state}. Queued {new Date(pending.createdAt).toLocaleString()}.{' '}
-        {pending.error}
-      </Text>
-      <PendingEditPreview members={members} pending={pending} />
-      <Group>
-        <Button
-          className={buttonClass}
-          disabled={controls.busy || pending.state === 'conflict'}
-          onClick={() => void controls.run({ action: 'retryEdit', workItemId: item.id })}
-        >
-          Retry approved edit
-        </Button>
-        <Button
-          className={secondaryClass}
-          disabled={controls.busy}
-          onClick={() => void controls.run({ action: 'discardEdit', workItemId: item.id })}
-        >
-          Discard approved edit
-        </Button>
-      </Group>
-      <Text size="xs">
-        For conflicts, discard the command, refresh, and review a new edit. The tracker does not
-        provide an atomic edit precondition; a race can still occur between reads and writes.
-      </Text>
-    </Stack>
-  )
-}
-
 function DescriptionVersion({
   label,
   description
@@ -122,7 +56,7 @@ function ScopeChangeNotice({
   )
 }
 
-function ScopeProposal({
+export function PendingChanges({
   item,
   acceptedDescription,
   actions
@@ -183,27 +117,5 @@ export function TaskFreshness({
       {' · Last refreshed: '}
       {new Date(item.task.syncedAt).toLocaleString()}
     </Text>
-  )
-}
-
-export function PendingChanges({
-  members,
-  item,
-  controls,
-  acceptedDescription,
-  scopeActions
-}: {
-  item: TaskItem
-  controls: TaskSourceControls
-  acceptedDescription: string
-  members: Members
-  /** How a changed remote description can be handled. */
-  scopeActions: ReactNode
-}): React.JSX.Element {
-  return (
-    <Stack gap="sm">
-      <PendingEdit members={members} item={item} controls={controls} />
-      <ScopeProposal item={item} acceptedDescription={acceptedDescription} actions={scopeActions} />
-    </Stack>
   )
 }

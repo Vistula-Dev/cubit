@@ -219,7 +219,7 @@ test('undoing accepted work needs acceptance and Review again', async () => {
   await fixture.run({ action: 'goBack', conversationId: id, target: { version: 1 } })
   expect(await fixture.lifecycle()).toBe('implementing')
   expect(await fixture.run({ action: 'implementationStatus', conversationId: id })).toMatchObject({
-    hasChanges: true
+    status: { state: 'ready' }
   })
 
   const { conversation } = await fixture.run({ action: 'finishImplementation', conversationId: id })

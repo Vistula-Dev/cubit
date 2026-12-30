@@ -28,7 +28,7 @@ function Condition({
         const action = event.currentTarget
           .closest('section')
           ?.querySelector<HTMLButtonElement>(
-            kind === 'newer' ? '[data-load-revision]' : 'button[type="submit"]'
+            kind === 'newer' ? '[data-load-revision]' : '[data-save-specification]'
           )
         action?.scrollIntoView({ block: 'center' })
         action?.focus()

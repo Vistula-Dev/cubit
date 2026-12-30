@@ -12,6 +12,7 @@ export const preferenceSchema = z
       .min(1)
       .max(4096)
       .default('~/CubitProjects'),
+    'appearance.theme': z.enum(['dark', 'light', 'system']).default('dark'),
     'appearance.fontFamily': z
       .string()
       .trim()
@@ -32,6 +33,7 @@ export const preferenceSchema = z
     'sidebar.split': z.number().min(15).max(85).default(50),
     'terminal.fontFamily': z.string().trim().min(1).max(200).default('monospace'),
     'terminal.fontSize': z.number().int().min(8).max(32).default(15),
+    'terminal.askBeforeMultilinePaste': z.boolean().default(true),
     'terminal.cursorBlink': z.boolean().default(true),
     'terminal.scrollback': z.number().int().min(0).max(100000).default(1000),
     'workItem.richTextControls': z.boolean().default(true),
@@ -51,6 +53,8 @@ export const preferenceSchema = z
     'ideas.specificationTarget': conversationModelTargetSchema.nullable().default(null),
     'ideas.breakdownTarget': conversationModelTargetSchema.nullable().default(null),
     'conversation.defaultProvider': z.enum(providerIds).default('codex'),
+    /** What a message does that is sent during a Turn. */
+    'conversation.whileActive': z.enum(['steer', 'queue']).default('steer'),
     /** The providers and plans whose recommended models were last applied or dismissed. */
     'models.recommendationKey': z.string().max(250).nullable().default(null)
   })
@@ -102,6 +106,8 @@ export type SettingsRequest = z.infer<typeof settingsRequestSchema>
 /** The settings in effect, also when a request failed or the file holds invalid settings. */
 export type SettingsReply = ActionReply<typeof settingsReplies, SettingsRequest['action']>
 export interface SettingsAPI {
+  colorScheme: () => Promise<'light' | 'dark'>
+  onColorScheme: (listener: (scheme: 'light' | 'dark') => void) => () => void
   request: (request: SettingsRequest) => Promise<SettingsReply>
   onChanged: (listener: (reply: SettingsReply) => void) => () => void
 }

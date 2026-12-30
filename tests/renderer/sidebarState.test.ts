@@ -35,9 +35,15 @@ function summary(overrides: Partial<ConversationSummary> = {}): ConversationSumm
 }
 
 test('project avatar initials contrast with dark and light fills', () => {
-  assert.equal(avatarTextColor('#15803d'), 'var(--color-foreground)')
-  assert.equal(avatarTextColor('#f0e442'), 'var(--color-background)')
-  assert.equal(avatarTextColor('#fff'), 'var(--color-background)')
+  assert.equal(avatarTextColor('#15803d'), 'var(--color-on-accent)')
+  assert.equal(
+    avatarTextColor('#f0e442'),
+    'light-dark(var(--color-foreground), var(--color-background))'
+  )
+  assert.equal(
+    avatarTextColor('#fff'),
+    'light-dark(var(--color-foreground), var(--color-background))'
+  )
 })
 
 test('conversation state tracks permission, failure, working and unread separately', () => {
@@ -173,4 +179,20 @@ test('filtering matches multi-state conversations and preserves newest-first ord
     [olderPermission.id]
   )
   assert.deepEqual(filterConversations([tiedB], 'failed', seen), [])
+})
+
+test('archived conversations appear only under Archived', () => {
+  const listed = summary({ status: 'failed' })
+  const archived = summary({
+    id: '00000000-0000-4000-8000-000000000002',
+    status: 'failed',
+    archivedAt: '2026-01-02T10:00:00.000Z'
+  })
+  const shown = (filter: Parameters<typeof filterConversations>[1]): string[] =>
+    filterConversations([listed, archived], filter, {}).map(({ id }) => id)
+  assert.deepEqual(shown(null), [listed.id])
+  assert.deepEqual(shown('failed'), [listed.id])
+  assert.deepEqual(shown('unread'), [listed.id])
+  assert.deepEqual(shown('archived'), [archived.id])
+  assert.equal(countConversationStates([listed, archived], {}).failed, 1)
 })

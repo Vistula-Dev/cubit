@@ -5,7 +5,8 @@ import type {
   OpenThreadRequest,
   RuntimeMessageListener,
   StartedTurn,
-  StartTurnRequest
+  StartTurnRequest,
+  SteerOutcome
 } from './AgentRuntimeProcess.ts'
 import type { EmittedRuntimeMessage, RuntimeSkill } from './runtimeMessages.ts'
 import {
@@ -57,6 +58,10 @@ export abstract class RuntimeAdapter implements AgentRuntimeProcess {
   onMessage(listener: RuntimeMessageListener): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
+  }
+
+  async steerTurn(): Promise<SteerOutcome> {
+    return 'unsupported'
   }
 
   // Adapted runtimes start agents through a tool of their own.

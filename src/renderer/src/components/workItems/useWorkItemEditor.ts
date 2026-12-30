@@ -1,5 +1,13 @@
 import { useCallback, useState, useSyncExternalStore } from 'react'
+import type { JsonValue } from '../../../../shared/drafts'
+import type { ProjectReply, WorkItemChanges } from '../../../../shared/projects'
 import type { WorkItem } from '../../models/WorkItem'
+import type { ComparedFieldDefinition, FieldValues } from '../CompareVersions'
+import {
+  useVersionComparison,
+  type VersionComparison,
+  type WriteResult
+} from '../useVersionComparison'
 import { projectStore, workItemStore } from '../workbench/entityStores'
 import type { DraftDescription } from '../workbench/tabContext'
 import type { SharedDraft } from '../workbench/SharedDraft'
@@ -11,8 +19,14 @@ export interface WorkItemDraft {
   assistanceMode: boolean
 }
 
+export type EditWorkItem = (
+  changes: WorkItemChanges,
+  base: WorkItemChanges
+) => Promise<ProjectReply<'editWorkItem'>>
+
 export interface WorkItemEditor {
   draft: SharedDraft
+  comparison: VersionComparison
   error: string | null
   save: () => Promise<string | null>
   discard: () => void
@@ -24,7 +38,7 @@ function draftedFields(workItem: WorkItem): (keyof WorkItemDraft)[] {
 }
 
 /** The drafted values that differ from the saved Work Item, as a save stores them. */
-function unsavedChanges(draft: SharedDraft, workItem: WorkItem): Partial<WorkItemDraft> {
+export function unsavedChanges(draft: SharedDraft, workItem: WorkItem): Partial<WorkItemDraft> {
   return Object.fromEntries(
     draftedFields(workItem).flatMap((field) => {
       const value = draft.read(field)
@@ -32,6 +46,12 @@ function unsavedChanges(draft: SharedDraft, workItem: WorkItem): Partial<WorkIte
       return stored === undefined || stored === workItem[field] ? [] : [[field, stored]]
     })
   )
+}
+
+export const workItemFieldDefinitions: Record<keyof WorkItemDraft, ComparedFieldDefinition> = {
+  name: { label: 'Title', text: 'line' },
+  description: { label: 'Description', text: 'rich' },
+  assistanceMode: { label: 'Assistance mode', format: (value) => (value ? 'On' : 'Off') }
 }
 
 /** What any view of the Work Item has changed, for asking whether to keep it. */
@@ -46,16 +66,18 @@ export function describeWorkItemDraft(draft: SharedDraft, workItem: WorkItem): D
     type: 'Work Item',
     project: projectStore.get(current.projectId)?.name,
     changes: [
-      ...(name === undefined ? [] : [{ label: 'Title' }]),
+      ...(name === undefined ? [] : [{ label: workItemFieldDefinitions.name.label }]),
       ...(description === undefined
         ? []
         : [
             {
-              label: 'Description',
+              label: workItemFieldDefinitions.description.label,
               text: { saved: current.description, edited: description, html: true }
             }
           ]),
-      ...(changes.assistanceMode === undefined ? [] : [{ label: 'Assistance mode' }])
+      ...(changes.assistanceMode === undefined
+        ? []
+        : [{ label: workItemFieldDefinitions.assistanceMode.label }])
     ]
   }
 }
@@ -70,31 +92,45 @@ export function useWorkItemUnsaved(draft: SharedDraft, workItem: WorkItem): bool
 }
 
 /** Saves and discards the shared draft. It does not read the text, so typing never redraws it. */
-export function useWorkItemEditor(
-  workItem: WorkItem,
-  onEdit: (changes: Partial<WorkItemDraft>) => Promise<string | null>
-): WorkItemEditor {
+export function useWorkItemEditor(workItem: WorkItem, onEdit: EditWorkItem): WorkItemEditor {
   const draft = sharedDraft({ kind: 'workItem', id: workItem.id })
   const [error, setError] = useState<string | null>(null)
-  const save = async (): Promise<string | null> => {
-    const message = await draft.save(async () => {
+  const comparison = useVersionComparison(async (resolution) => {
+    const result: WriteResult = { error: null }
+    result.error = await draft.save(async () => {
       await draft.flush()
       if (draft.refusedFields().length)
         return 'Use or discard your refused text before saving this Work Item.'
       // A hidden view can hold an older record than the one other views saved.
       const current = workItemStore.get(workItem.id) ?? workItem
-      const changes = unsavedChanges(draft, current)
-      if (changes.name === '') return 'Work item name is required'
-      const submitted = Object.fromEntries(
-        draftedFields(current).flatMap((field) => {
-          const value = draft.read(field)
-          return value === undefined ? [] : [[field, value]]
-        })
-      )
-      const failure = Object.keys(changes).length ? await onEdit(changes) : null
-      if (!failure && Object.keys(submitted).length) await draft.saved(submitted)
-      return failure
+      const changes = { ...unsavedChanges(draft, current), ...resolution?.values }
+      if (changes.name?.trim() === '') return 'Work item name is required'
+      const collect = (read: (field: string) => JsonValue | undefined): FieldValues =>
+        Object.fromEntries(
+          draftedFields(current).flatMap((field) => {
+            const value = read(field)
+            return value === undefined ? [] : [[field, value]]
+          })
+        )
+      const submitted = { ...collect((field) => draft.read(field)), ...resolution?.mine }
+      if (Object.keys(changes).length) {
+        const base = { ...collect((field) => draft.base(field)), ...resolution?.base }
+        const reply = await onEdit(changes, base)
+        if (!reply.ok) {
+          if (reply.conflict)
+            result.refused = Object.fromEntries(
+              reply.conflict.map((field) => [field, submitted[field]])
+            )
+          return reply.error
+        }
+      }
+      if (Object.keys(submitted).length) await draft.saved(submitted)
+      return null
     })
+    return result
+  })
+  const save = async (): Promise<string | null> => {
+    const message = await comparison.save()
     setError(message)
     return message
   }
@@ -102,5 +138,5 @@ export function useWorkItemEditor(
     void draft.discard()
     setError(null)
   }, [draft])
-  return { draft, error, save, discard }
+  return { draft, comparison, error, save, discard }
 }

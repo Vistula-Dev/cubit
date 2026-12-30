@@ -2,25 +2,40 @@ import { ActionIcon, Tooltip } from '@mantine/core'
 import { PaperPlaneTiltIcon, StopIcon } from '@phosphor-icons/react'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { isMac } from '../../../utils/platform'
-import { stopShortcutLabel } from '../../workbench/workbenchCommandDefinitions'
+import type { Preferences } from '../../../../../shared/settings'
+import {
+  formatCommandShortcut,
+  stopShortcutLabel
+} from '../../workbench/workbenchCommandDefinitions'
+import { oppositeSendShortcut } from '../../richTextEditor/editorEvents'
 import { BUTTON_SWAP_GUARD_MS, type DraftPresence } from './sendButtonGuard'
 
 function sendButtonLabels(
   showStop: boolean,
   active: boolean,
-  sending: boolean
+  sending: boolean,
+  whileActive: Preferences['conversation.whileActive']
 ): { ariaLabel: string; tooltip: string } {
   const stopKey = stopShortcutLabel(isMac)
   if (showStop) return { ariaLabel: 'Stop', tooltip: `Stop (${stopKey})` }
-  if (active) return { ariaLabel: 'Send', tooltip: `Send to queue · Stop (${stopKey})` }
+  if (active) {
+    const [send, opposite] =
+      whileActive === 'steer' ? ['Steer the agent', 'Queue'] : ['Send to queue', 'Steer the agent']
+    const oppositeKey = formatCommandShortcut(oppositeSendShortcut, isMac)
+    return {
+      ariaLabel: 'Send',
+      tooltip: `${send} · ${opposite} (${oppositeKey}) · Stop (${stopKey})`
+    }
+  }
   return sending
     ? { ariaLabel: 'Sending', tooltip: 'Sending' }
     : { ariaLabel: 'Send', tooltip: 'Send' }
 }
 
-/** Sends or queues the message, or stops the Turn that is running when the composer is empty. */
+/** Sends, steers or queues the message, or stops the Turn that is running when the composer is empty. */
 export function SendButton({
   active,
+  whileActive,
   draftPresence,
   hasFiles,
   sending,
@@ -29,6 +44,7 @@ export function SendButton({
   onStop
 }: {
   active: boolean
+  whileActive: Preferences['conversation.whileActive']
   draftPresence: DraftPresence
   hasFiles: boolean
   sending: boolean
@@ -48,7 +64,7 @@ export function SendButton({
     return () => clearTimeout(timeout)
   }, [guard, showStop])
 
-  const { ariaLabel, tooltip } = sendButtonLabels(showStop, active, sending)
+  const { ariaLabel, tooltip } = sendButtonLabels(showStop, active, sending, whileActive)
 
   return (
     <Tooltip label={tooltip}>

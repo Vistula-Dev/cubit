@@ -1,4 +1,8 @@
-import type { Conversation, ConversationTurnRecord } from '../../shared/conversations.ts'
+import type {
+  Conversation,
+  ConversationPermission,
+  ConversationTurnRecord
+} from '../../shared/conversations.ts'
 import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
 import { providerNames } from '../../shared/providers.ts'
 import type { Project, WorkItemData } from '../../shared/projects.ts'
@@ -70,6 +74,17 @@ function inspectModel(
     }
   }
   return { providerId, label, available: true, reason: null }
+}
+
+const accessLabels: Record<ConversationPermission, string> = {
+  restricted: 'Restricted',
+  alwaysAsk: 'Always ask',
+  allowSafe: 'Allow safe',
+  allowAll: 'Allow all'
+}
+
+function describeAccess(permission: ConversationPermission): RetrySummary['accessLevel'] {
+  return { permission, label: accessLabels[permission] }
 }
 
 function formatMinutes(minutes: number): string {
@@ -520,7 +535,7 @@ export async function buildRetrySummary(
   const accessLevel: RetrySummary['accessLevel'] =
     stage === 'planning'
       ? { permission: 'restricted', label: 'Restricted (read-only)' }
-      : { permission: 'allowAll', label: 'Allow all' }
+      : describeAccess(conversation.permission ?? 'allowAll')
 
   const uniqueBlockers = [...new Set(blockers)]
 
