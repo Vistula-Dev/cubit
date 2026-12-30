@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process'
-import { mkdir, readdir, realpath } from 'node:fs/promises'
+import { mkdir, readdir, realpath, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
 import {
+  createIdea,
   createProject,
   editIdeaSpecification,
   openIdeaSpecification,
@@ -13,10 +14,7 @@ import {
 
 test('Idea overview organizes tracked and suggested questions and remembers discarded suggestions', async () => {
   await createProject()
-  await openIdeas()
-  await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Question controls')
-  await page.getByRole('textbox', { name: 'Objective', exact: true }).fill('Clarify open questions')
-  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await createIdea('Clarify open questions', 'Question controls')
   const right = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
   await expect(right.getByText('No project attached', { exact: true })).toBeVisible()
   await right.getByRole('button', { name: 'Edit objective', exact: true }).click()
@@ -85,14 +83,7 @@ test('reviewed Idea delivery generates editable slices, creates one local batch,
   await mkdir(repository)
   execFileSync('git', ['init', repository], { windowsHide: true })
   await createProject(repository)
-  await openIdeas()
-  await page
-    .getByRole('textbox', { name: 'Idea title', exact: true })
-    .fill('Local delivery journey')
-  await page
-    .getByRole('textbox', { name: 'Objective', exact: true })
-    .fill('Recognizable action indicators')
-  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await createIdea('Recognizable action indicators', 'Local delivery journey')
   await page
     .getByRole('textbox', { name: 'Message', exact: true })
     .fill('Use indigo for action indicators')
@@ -287,12 +278,7 @@ test('reviewed Idea delivery generates editable slices, creates one local batch,
 
 test('Idea results follow the planning pattern with a readable proposal and explicit editing and review', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
-  await openIdeas()
-  await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Readable discovery')
-  await page
-    .getByRole('textbox', { name: 'Objective', exact: true })
-    .fill('Choose a clear action color')
-  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await createIdea('Choose a clear action color', 'Readable discovery')
   await page
     .getByRole('textbox', { name: 'Message', exact: true })
     .fill('Use indigo for primary actions')
@@ -459,10 +445,7 @@ test('Ideas creator separates active entries and opens archived entries in a mod
 })
 
 test('Idea discussion controls select uniquely named chats and save a finding from message actions', async () => {
-  await openIdeas()
-  await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Discussion controls')
-  await page.getByRole('textbox', { name: 'Objective', exact: true }).fill('Explore navigation')
-  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await createIdea('Explore navigation', 'Discussion controls')
   const discovery = page.getByRole('region', { name: 'Idea discovery', exact: true })
   const selector = discovery.getByRole('button', { name: 'Select discussion', exact: true })
   await expect(selector).toHaveText('Main discussion')
@@ -679,14 +662,12 @@ test('navigation lists Ideas in Personal and project groups or by recent activit
     path: join(process.cwd(), 'output/playwright/idea-left-navigation-attached.png')
   })
   await ideas.getByRole('button', { name: 'New Idea', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Create Idea', exact: true })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'New Idea', exact: true })).toBeVisible()
 })
 
 test('Project scaffolding from an Idea retains dismissed edits and creates only on submission', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
-  await openIdeas()
-  await page.getByRole('textbox', { name: 'Objective', exact: true }).fill('Track actions locally')
-  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await createIdea('Track actions locally')
   const right = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
   const scaffold = right.getByRole('button', { name: 'Create project from Idea', exact: true })
   const messages = page.getByRole('region', { name: 'Conversation messages' })
@@ -758,4 +739,378 @@ test('Project scaffolding from an Idea retains dismissed edits and creates only 
     await realpath(join(userData, 'action-repository'))
   )
   expect(await readdir(join(userData, 'action-repository'))).toContain('.git')
+})
+
+test('capture dialog saves above Payments, restores focus without provider calls, and supports Save & discuss', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  const sidebarIdeas = page.getByRole('region', { name: 'Ideas', exact: true })
+
+  // Before any Project exists: verify hint, initial focus, validation, and draft retention on close.
+  await sidebarIdeas.getByRole('button', { name: 'New Idea', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'New Idea', exact: true })
+  const description = dialog.getByRole('textbox', { name: 'What’s your idea?', exact: true })
+  await expect(description).toBeFocused()
+  await expect(description).toHaveAttribute(
+    'placeholder',
+    'Describe a problem, feature, question or anything you’d like to explore.'
+  )
+  await expect(
+    dialog.getByText('Personal — no Project attached. You can attach or create a Project later.', {
+      exact: true
+    })
+  ).toBeVisible()
+  await dialog.getByRole('button', { name: 'Save Idea', exact: true }).click()
+  await expect(dialog.getByText('Describe your idea before saving.', { exact: true })).toBeVisible()
+  await expect(description).toBeFocused()
+  await description.fill('Compare provider usage')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+
+  // Open Payments, focus inside it, reopen capture (text retained), and save as Personal.
+  await page.getByRole('button', { name: 'Create project', exact: true }).click()
+  const projectDialog = page.getByRole('dialog', { name: 'New Project', exact: true })
+  await projectDialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Payments')
+  await projectDialog.getByRole('textbox', { name: 'Local repository folder' }).fill(process.cwd())
+  await projectDialog.getByRole('button', { name: 'Create', exact: true }).click()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'Payments', exact: true })
+    .dblclick()
+  const paymentsPanel = page.getByRole('tabpanel', { name: 'Payments', exact: true })
+  const editProject = paymentsPanel.getByRole('button', { name: 'Edit project', exact: true })
+  await editProject.focus()
+  await expect(editProject).toBeFocused()
+
+  await sidebarIdeas.getByRole('button', { name: 'New Idea', exact: true }).click()
+  await expect(dialog).toBeVisible()
+  await expect(description).toHaveValue('Compare provider usage')
+  await dialog.getByRole('button', { name: 'Save Idea', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+
+  // Focus is back in Payments, toast offers Open, and Personal Idea exists with no Turns started.
+  await expect(paymentsPanel).toBeVisible()
+  await expect(editProject).toBeFocused()
+  const toast = page.getByRole('status').filter({ hasText: 'Idea saved' })
+  await expect(toast).toBeVisible()
+  const saved = await page.evaluate(async () => {
+    const ideas = await window.api.ideas.request({ action: 'state' })
+    if (!ideas.ok) throw new Error(ideas.error)
+    const idea = ideas.ideas[0]
+    const conversation = await window.api.conversations.request({
+      action: 'read',
+      conversationId: idea.conversationIds[0]
+    })
+    return { idea, turns: conversation.ok ? conversation.conversation?.turns.length : -1 }
+  })
+  expect(saved.idea).toMatchObject({ objective: 'Compare provider usage', projectId: null })
+  expect(saved.turns).toBe(0)
+
+  await toast.getByRole('button', { name: 'Open', exact: true }).click()
+  await expect(
+    page.getByRole('heading', { name: 'Compare provider usage', exact: true })
+  ).toBeVisible()
+
+  // From IdeasView New Idea button, Save & discuss opens permanent tab with focused empty composer.
+  await openIdeas()
+  await page.getByRole('main').getByRole('button', { name: 'New Idea', exact: true }).click()
+  await expect(description).toHaveValue('')
+  await description.fill('Investigate billing latency')
+  await dialog.getByRole('button', { name: 'Add a title', exact: true }).click()
+  const titleInput = dialog.getByRole('textbox', { name: 'Title', exact: true })
+  await expect(titleInput).toBeFocused()
+  await titleInput.fill('Billing latency')
+  await dialog.getByRole('button', { name: 'Save & discuss', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+
+  const ideaTab = page.getByRole('tab', { name: 'Billing latency', exact: true })
+  await expect(ideaTab).toBeVisible()
+  await expect(ideaTab).not.toHaveAttribute('data-temporary', 'true')
+  const right = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
+  await expect(right.getByText('Investigate billing latency', { exact: true })).toBeVisible()
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true })
+  await expect(composer).toBeFocused()
+  await expect(composer).toHaveText('')
+  const discussed = await page.evaluate(async () => {
+    const ideas = await window.api.ideas.request({ action: 'state' })
+    if (!ideas.ok) throw new Error(ideas.error)
+    const idea = ideas.ideas.find((entry) => entry.title === 'Billing latency')!
+    const conversation = await window.api.conversations.request({
+      action: 'read',
+      conversationId: idea.conversationIds[0]
+    })
+    return conversation.ok ? conversation.conversation?.turns.length : -1
+  })
+  expect(discussed).toBe(0)
+})
+
+test('capture dialog recovers from an unavailable Project and retries a lost reply without duplicates', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  const repository = join(userData, 'renameable-project')
+  const renamed = join(userData, 'renamed-project')
+  await mkdir(repository)
+  execFileSync('git', ['init', repository], { windowsHide: true })
+  await createProject(repository)
+
+  const sidebarIdeas = page.getByRole('region', { name: 'Ideas', exact: true })
+  await sidebarIdeas.getByRole('button', { name: 'New Idea', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'New Idea', exact: true })
+  const description = dialog.getByRole('textbox', { name: 'What’s your idea?', exact: true })
+  await description.fill('Handle moved repository')
+  await dialog.getByRole('combobox', { name: 'Project', exact: true }).click()
+  await page.getByRole('option', { name: 'E2E project', exact: true }).click()
+
+  // Rename the selected Project's folder on disk and try saving.
+  await rename(repository, renamed)
+  await dialog.getByRole('button', { name: 'Save Idea', exact: true }).click()
+  const projectSelect = dialog.getByRole('combobox', { name: 'Project', exact: true })
+  await expect(projectSelect).toBeFocused()
+  const recovery = dialog.getByRole('group', { name: 'Project recovery', exact: true })
+  await expect(
+    recovery.getByRole('button', { name: 'Choose another Project', exact: true })
+  ).toBeVisible()
+  await expect(
+    recovery.getByRole('button', { name: 'Save as Personal', exact: true })
+  ).toBeVisible()
+
+  await recovery.getByRole('button', { name: 'Choose another Project', exact: true }).click()
+  await expect(projectSelect).toBeFocused()
+  await expect(page.getByRole('option', { name: 'E2E project', exact: true })).toBeVisible()
+  await projectSelect.click()
+  await recovery.getByRole('button', { name: 'Save as Personal', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('status').filter({ hasText: 'Idea saved' })).toBeVisible()
+
+  // Simulate losing the reply of the first save and pressing Retry: one Idea and one discussion exist.
+  await sidebarIdeas.getByRole('button', { name: 'New Idea', exact: true }).click()
+  await description.fill('Retry after lost reply')
+  await dialog.getByRole('button', { name: 'Add a title', exact: true }).click()
+  await dialog.getByRole('textbox', { name: 'Title', exact: true }).fill('Idempotent capture')
+  await app!.evaluate(({ ipcMain }) => {
+    const handlers = (
+      ipcMain as unknown as {
+        _invokeHandlers: Map<string, (event: unknown, input: unknown) => Promise<unknown>>
+      }
+    )._invokeHandlers
+    const original = handlers.get('ideas:request')!
+    let lostOnce = false
+    ipcMain.removeHandler('ideas:request')
+    ipcMain.handle('ideas:request', async (event, input: { action?: string }) => {
+      const reply = await original(event, input)
+      if (input?.action === 'create' && !lostOnce) {
+        lostOnce = true
+        await new Promise((resolve) => setTimeout(resolve, 250))
+        throw new Error('Reply lost in transit')
+      }
+      return reply
+    })
+  })
+  const saveButton = dialog.getByRole('button', { name: 'Save Idea', exact: true })
+  const discussButton = dialog.getByRole('button', { name: 'Save & discuss', exact: true })
+  await saveButton.click()
+  await expect(saveButton).toBeDisabled()
+  await expect(discussButton).toBeDisabled()
+
+  const retryButton = dialog.getByRole('button', { name: 'Retry', exact: true })
+  await expect(retryButton).toBeVisible()
+  await expect(description).toHaveValue('Retry after lost reply')
+  await expect(dialog.getByRole('textbox', { name: 'Title', exact: true })).toHaveValue(
+    'Idempotent capture'
+  )
+  await retryButton.click()
+  await expect(dialog).toHaveCount(0)
+
+  const afterRetry = await page.evaluate(async () => {
+    const ideas = await window.api.ideas.request({ action: 'state' })
+    if (!ideas.ok) throw new Error(ideas.error)
+    const matching = ideas.ideas.filter((idea) => idea.title === 'Idempotent capture')
+    return {
+      count: matching.length,
+      discussions: matching[0]?.conversationIds.length ?? 0
+    }
+  })
+  expect(afterRetry).toEqual({ count: 1, discussions: 1 })
+})
+
+test('inline question answers keep drafts across restart, expand to Markdown, and advance with Save & next', async () => {
+  test.setTimeout(60_000)
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await createIdea('Answer open questions in place', 'Inline answer workflow')
+  await page.evaluate(async () => {
+    const state = await window.api.ideas.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const ideaId = state.ideas[0].id
+    for (const text of ['First question?', 'Second question?', 'Third question?']) {
+      const reply = await window.api.ideas.request({
+        action: 'addQuestion',
+        ideaId,
+        text,
+        blocking: false
+      })
+      if (!reply.ok) throw new Error(reply.error)
+    }
+  })
+
+  const right = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
+  const firstQuestion = right.locator('details').filter({ hasText: 'First question?' })
+
+  await firstQuestion.locator('summary').click()
+  await expect(firstQuestion.getByRole('button', { name: 'Answer', exact: true })).toBeVisible()
+  await expect(firstQuestion.getByRole('button', { name: 'Edit answer', exact: true })).toHaveCount(
+    0
+  )
+  await firstQuestion.getByRole('button', { name: 'Answer', exact: true }).click()
+  const firstInput = firstQuestion.getByRole('textbox', { name: 'Human answer', exact: true })
+  await expect(firstInput).toBeFocused()
+  await firstInput.fill('Half-written answer')
+  await expect(firstQuestion.locator('summary')).toContainText('Draft answer')
+
+  // Expand shares the same text in a larger Markdown editor with preview.
+  await firstQuestion.getByRole('button', { name: 'Expand', exact: true }).click()
+  const expandedDialog = page.getByRole('dialog', { name: 'First question?', exact: true })
+  const expandedInput = expandedDialog.getByRole('textbox', { name: 'Human answer', exact: true })
+  await expect(expandedInput).toHaveValue('Half-written answer')
+  await expandedInput.fill('Half-written **markdown**')
+  await expandedDialog.getByRole('button', { name: 'Preview', exact: true }).click()
+  await expect(expandedDialog.locator('strong', { hasText: 'markdown' })).toBeVisible()
+  await expandedDialog.getByRole('button', { name: 'Collapse', exact: true }).click()
+  await expect(expandedDialog).toHaveCount(0)
+  await expect(firstInput).toHaveValue('Half-written **markdown**')
+
+  // Escape leaves the field and keeps the draft across restart while the question stays open.
+  await firstInput.press('Escape')
+  await expect(firstInput).toHaveCount(0)
+  await expect(firstQuestion.getByText('Half-written **markdown**', { exact: true })).toBeVisible()
+  await closeApp()
+  await launchApp()
+
+  const restoredRight = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
+  const restoredFirst = restoredRight.locator('details').filter({ hasText: 'First question?' })
+  const restoredSecond = restoredRight.locator('details').filter({ hasText: 'Second question?' })
+  const restoredThird = restoredRight.locator('details').filter({ hasText: 'Third question?' })
+  await expect(restoredFirst.locator('summary')).toContainText('Draft answer')
+  await expect(restoredFirst.getByText('Half-written **markdown**', { exact: true })).toBeVisible()
+  const beforeSave = await page.evaluate(() => window.api.ideas.request({ action: 'state' }))
+  expect(beforeSave.ok && beforeSave.ideas[0].questions[0].answer).toBeNull()
+
+  // Save & next saves the first question and focuses the second open question.
+  await restoredFirst.getByRole('button', { name: 'Answer', exact: true }).click()
+  await expect(
+    restoredFirst.getByRole('textbox', { name: 'Human answer', exact: true })
+  ).toHaveValue('Half-written **markdown**')
+  await restoredFirst.getByRole('button', { name: 'Save & next', exact: true }).click()
+  await expect(
+    restoredFirst.getByText('Answer: Half-written **markdown**', { exact: true })
+  ).toBeVisible()
+  await expect(
+    restoredFirst.getByRole('button', { name: 'Edit answer', exact: true })
+  ).toBeVisible()
+
+  const secondInput = restoredSecond.getByRole('textbox', { name: 'Human answer', exact: true })
+  await expect(secondInput).toBeVisible()
+  await expect(secondInput).toBeFocused()
+
+  // A failed Save & next keeps both text and focus on the second question.
+  const tooLong = 'x'.repeat(100_001)
+  await secondInput.fill(tooLong)
+  await restoredSecond.getByRole('button', { name: 'Save & next', exact: true }).click()
+  await expect(restoredSecond.getByRole('alert')).toBeVisible()
+  await expect(secondInput).toHaveValue(tooLong)
+  await expect(secondInput).toBeFocused()
+  await expect(
+    restoredThird.getByRole('textbox', { name: 'Human answer', exact: true })
+  ).toHaveCount(0)
+
+  // Fixing the text and pressing Save & next advances to the third open question.
+  await secondInput.fill('Second answer')
+  await restoredSecond.getByRole('button', { name: 'Save & next', exact: true }).click()
+  await expect(restoredSecond.getByText('Answer: Second answer', { exact: true })).toBeVisible()
+  const thirdInput = restoredThird.getByRole('textbox', { name: 'Human answer', exact: true })
+  await expect(thirdInput).toBeVisible()
+  await expect(thirdInput).toBeFocused()
+
+  // Ctrl+Enter (Cmd+Enter on macOS) saves the third answer.
+  await thirdInput.fill('Third answer')
+  await thirdInput.press(process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter')
+  await expect(restoredThird.getByText('Answer: Third answer', { exact: true })).toBeVisible()
+  await expect(thirdInput).toHaveCount(0)
+})
+
+test('suggested answers offer Confirm, Edit with evidence, Dismiss, protect typing on late extraction, and show concurrent answers', async () => {
+  test.setTimeout(60_000)
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await createIdea('Review suggested answers safely', 'Suggested and concurrent answers')
+  const ids = await page.evaluate(async () => {
+    const state = await window.api.ideas.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const ideaId = state.ideas[0].id
+    for (const text of ['Dismiss this format?', 'Edit this format?', 'Write while extracting?']) {
+      const reply = await window.api.ideas.request({
+        action: 'addQuestion',
+        ideaId,
+        text,
+        blocking: false
+      })
+      if (!reply.ok) throw new Error(reply.error)
+    }
+    const updated = await window.api.ideas.request({ action: 'state' })
+    if (!updated.ok) throw new Error(updated.error)
+    return { ideaId, questionIds: updated.ideas[0].questions.map(({ id }) => id) }
+  })
+
+  const right = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
+  const dismissQ = right.locator('details').filter({ hasText: 'Dismiss this format?' })
+  const editQ = right.locator('details').filter({ hasText: 'Edit this format?' })
+  const liveQ = right.locator('details').filter({ hasText: 'Write while extracting?' })
+
+  // Start writing before extraction completes: late extraction must never overwrite the field.
+  await liveQ.locator('summary').click()
+  await liveQ.getByRole('button', { name: 'Answer', exact: true }).click()
+  const liveInput = liveQ.getByRole('textbox', { name: 'Human answer', exact: true })
+  await liveInput.fill('My in-progress answer')
+
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Use JSON for storage')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(liveQ.getByRole('region', { name: 'Suggested answer', exact: true })).toBeVisible()
+  await expect(liveInput).toHaveValue('My in-progress answer')
+  await expect(liveQ.locator('blockquote')).toContainText('Use JSON for storage')
+
+  // Answering the same question elsewhere shows both texts before saving.
+  await page.evaluate(
+    async ({ ideaId, questionId }) => {
+      const reply = await window.api.ideas.request({
+        action: 'answer',
+        ideaId,
+        questionId,
+        answer: 'Answered in another window',
+        expectedAnswer: null
+      })
+      if (!reply.ok) throw new Error(reply.error)
+    },
+    { ideaId: ids.ideaId, questionId: ids.questionIds[2] }
+  )
+  await expect(liveQ.getByRole('alert')).toContainText('Answered in another window')
+  await expect(liveQ.getByRole('alert')).toContainText('My in-progress answer')
+  await liveQ.getByRole('button', { name: 'Save my answer', exact: true }).click()
+  await expect(liveQ.getByText('Answer: My in-progress answer', { exact: true })).toBeVisible()
+
+  // Dismissed answer hides immediately and does not return after refresh without new evidence.
+  await dismissQ.locator('summary').click()
+  const dismissSuggestion = dismissQ.getByRole('region', { name: 'Suggested answer', exact: true })
+  await expect(dismissSuggestion.locator('blockquote')).toContainText('Use JSON for storage')
+  await dismissSuggestion.getByRole('button', { name: 'Dismiss', exact: true }).click()
+  await expect(dismissSuggestion).toHaveCount(0)
+  await right.getByRole('button', { name: 'Refresh from discussion', exact: true }).click()
+  await expect(right.getByText('Reading discussion…', { exact: true })).toHaveCount(0)
+  await expect(dismissSuggestion).toHaveCount(0)
+
+  // Edit answer on a suggested answer puts text and evidence into the inline field without answering yet.
+  await editQ.locator('summary').click()
+  const editSuggestion = editQ.getByRole('region', { name: 'Suggested answer', exact: true })
+  await editSuggestion.getByRole('button', { name: 'Edit answer', exact: true }).click()
+  const editInput = editQ.getByRole('textbox', { name: 'Human answer', exact: true })
+  await expect(editInput).toHaveValue('JSON')
+  await expect(editQ.getByText('Evidence from your messages', { exact: true })).toBeVisible()
+  await editInput.fill('JSON with schema')
+  await editQ.getByRole('button', { name: 'Save answer', exact: true }).click()
+  await expect(editQ.getByText('Answer: JSON with schema', { exact: true })).toBeVisible()
 })

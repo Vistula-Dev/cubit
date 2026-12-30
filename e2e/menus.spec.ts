@@ -250,6 +250,9 @@ test('top menus expose existing actions, keyboard navigation and hidden-sidebar 
   await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
   await menu('Go').click()
+  await expect(item('Inbox')).toContainText(
+    process.platform === 'darwin' ? '⌘+Shift+Y' : 'Ctrl+Shift+Y'
+  )
   await item('Search…').click()
   await expect(
     page.getByRole('textbox', { name: 'Search projects, work items, and conversations' })
@@ -277,6 +280,8 @@ test('top menus expose existing actions, keyboard navigation and hidden-sidebar 
 })
 
 test('top menus remain accessible in narrow windows', async () => {
+  await createAndOpenProject()
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(600, 670))
   await page.getByRole('button', { name: 'Application menu', exact: true }).click()
   await page.getByRole('menuitem', { name: 'Go', exact: true }).hover()
@@ -284,13 +289,14 @@ test('top menus remain accessible in narrow windows', async () => {
   await expect(page.getByRole('heading', { name: 'Ideas', exact: true })).toBeAttached()
   await compactMenuAction('View', 'Left Sidebar')
   await compactMenuAction('View', 'Right Sidebar')
-  const title = page.getByRole('textbox', { name: 'Idea title', exact: true })
-  await title.fill('Narrow title')
+  await page.getByRole('tab', { name: 'Edit E2E project', exact: true }).click()
+  const name = page.getByRole('textbox', { name: 'Name', exact: true })
+  await name.fill('Narrow title')
   await compactMenuAction('Edit', 'Select All')
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
-  await expect(title).toBeFocused()
+  await expect(name).toBeFocused()
   await page.keyboard.type('Replacement')
-  await expect(title).toHaveValue('Replacement')
+  await expect(name).toHaveValue('Replacement')
   await page.getByRole('button', { name: 'Application menu', exact: true }).click()
   await page.getByRole('menuitem', { name: 'File', exact: true }).hover()
   await page.getByRole('menuitem', { name: 'New Project…', exact: true }).click()
@@ -299,13 +305,13 @@ test('top menus remain accessible in narrow windows', async () => {
 
 test('top menus preserve focused text selection and rich editor history', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 800))
-  await topMenuAction('File', 'New Idea…')
-  const title = page.getByRole('textbox', { name: 'Idea title', exact: true })
-  await title.fill('Original title')
+  await createAndOpenProject()
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  const name = page.getByRole('textbox', { name: 'Name', exact: true })
+  await name.fill('Original title')
   await topMenuAction('Edit', 'Select All')
   await page.keyboard.type('Replacement title')
-  await expect(title).toHaveValue('Replacement title')
-  await createAndOpenProject()
+  await expect(name).toHaveValue('Replacement title')
   await topMenuAction('File', 'New Work Item…')
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Menu work item')
@@ -565,6 +571,48 @@ test('search fuzzy toggle resets to the saved preference on every opening', asyn
     await expect(result).toHaveCount(preferred ? 1 : 0)
     await page.keyboard.press('Escape')
   }
+})
+
+test('File New Idea opens capture above the current view while Go Ideas returns to the library scroll position', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 720))
+  await createAndOpenProject()
+  await page.evaluate(async () => {
+    for (let index = 1; index <= 25; index++) {
+      const reply = await window.api.ideas.request({
+        action: 'create',
+        title: `Library idea ${index}`,
+        objective: `Objective for library idea ${index}`
+      })
+      if (!reply.ok) throw new Error(reply.error)
+    }
+  })
+
+  // File -> New Idea opens capture above the Project tab without leaving it.
+  await topMenuAction('File', 'New Idea…')
+  const dialog = page.getByRole('dialog', { name: 'New Idea', exact: true })
+  await expect(dialog).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'E2E project', exact: true })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Ideas', exact: true })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+
+  // Go -> Ideas opens the library, and returning to it preserves scroll position.
+  await topMenuAction('Go', 'Ideas')
+  const ideasPanel = page.getByRole('tabpanel', { name: 'Ideas', exact: true })
+  await expect(ideasPanel.getByRole('heading', { name: 'Ideas', exact: true })).toBeVisible()
+  await expect(ideasPanel.getByRole('button', { name: 'New Idea', exact: true })).toBeVisible()
+  await ideasPanel.click({ position: { x: 10, y: 10 } })
+  const scrolled = await ideasPanel.evaluate((element) => {
+    element.scrollTop = 320
+    element.dispatchEvent(new Event('scroll'))
+    return element.scrollTop
+  })
+  expect(scrolled).toBeGreaterThan(200)
+
+  await page.getByRole('tab', { name: 'E2E project', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'E2E project', exact: true })).toBeVisible()
+  await topMenuAction('Go', 'Ideas')
+  await expect.poll(() => ideasPanel.evaluate((element) => element.scrollTop)).toBeGreaterThan(200)
 })
 
 async function openWindowMenu(target: Page): Promise<void> {

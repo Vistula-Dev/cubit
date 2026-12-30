@@ -49,6 +49,8 @@ interface ConversationViewProps {
   resultActions?: React.ReactNode
   advisory?: boolean
   project?: Project
+  focusComposer?: boolean
+  onComposerFocused?: () => void
 }
 
 function groupEarlierAttempts(
@@ -233,7 +235,9 @@ export default function ConversationView({
   advisory = false,
   onSaveFinding,
   resultActions,
-  disabled = false
+  disabled = false,
+  focusComposer = false,
+  onComposerFocused
 }: ConversationViewProps): React.JSX.Element {
   const controller = useConversation(project?.id, conversationId, onConversationChange)
   const { active, conversation, turns, target, send } = controller
@@ -309,6 +313,8 @@ export default function ConversationView({
           stage={stage}
           active={busy}
           advisory={advisory}
+          autoFocus={focusComposer}
+          onAutoFocused={onComposerFocused}
           blocked={modelBlocked || planningBlocked}
           defaultPermission={run ? 'allowAll' : 'restricted'}
           disabled={disabled || !!conversation?.sourceIdeaId || (!project && !advisory)}

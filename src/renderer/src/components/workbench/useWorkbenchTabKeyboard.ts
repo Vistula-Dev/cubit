@@ -67,6 +67,8 @@ function focusNumberedGroup({ session, setSession, focus }: WorkbenchTabs, index
 function commandAction({ event, tabs, id }: Shortcut): (() => void) | undefined {
   const { session } = tabs
   const { key, shiftKey, altKey } = event
+  if (shiftKey && !altKey && key.toLowerCase() === 'y')
+    return () => tabs.open({ kind: 'inbox' }, true)
   if (shiftKey && key.toLowerCase() === 't') return tabs.reopen
   if (!shiftKey && key === '\\' && id)
     return () =>

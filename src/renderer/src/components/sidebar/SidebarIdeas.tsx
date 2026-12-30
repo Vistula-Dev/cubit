@@ -28,6 +28,7 @@ export interface SidebarIdeasProps {
   projects: Project[]
   currentIdeaId: string | null
   ideasSelected: boolean
+  onNewIdea: () => void
   onOpenIdea: (idea: Idea, permanent?: boolean) => void
   onOpenIdeas: () => void
 }
@@ -115,7 +116,7 @@ function IdeasHeading({
         <IconButton
           label="New Idea"
           icon={<PlusIcon aria-hidden size={16} />}
-          onClick={props.onOpenIdeas}
+          onClick={props.onNewIdea}
         />
       </Group>
     </Group>
