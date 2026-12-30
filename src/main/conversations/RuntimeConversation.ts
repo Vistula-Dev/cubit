@@ -16,6 +16,8 @@ import { getAttachmentPolicy, attachmentsIssue } from '../../shared/attachmentPo
 import {
   conversationTitleFromPrompt,
   isConversationTurnActive,
+  queueHoldMessages,
+  queuedMessagesMax,
   type ConversationActivity,
   type Conversation,
   type ConversationEarlierAttemptRecord,
@@ -25,8 +27,12 @@ import {
   type ConversationPermission,
   type ConversationStreamEvent,
   type PermissionDecision,
+  type PermissionOperation,
+  type QueuedMessage,
+  type QueuedMessageHoldReason,
   type TurnEnd
 } from '../../shared/conversations.ts'
+import { permissionOperationTitle } from '../../shared/permissionOperation.ts'
 import { runtimeMessageSchema, type FinishedTurnStatus } from '../providers/runtimeMessages.ts'
 import type {
   AgentRuntimeProcess,
@@ -37,10 +43,12 @@ import type {
 import { compactionUpdatedSchema, type ThreadContext } from '../providers/threadContext.ts'
 import type { RuntimeConnection } from '../providers/RuntimeConnection.ts'
 import { isInsideWorkspace } from '../repository/isInsideWorkspace.ts'
-import { ActiveTurn, type PreparedTurnDispatch } from './ActiveTurn.ts'
+import { headCommit } from '../repository/git.ts'
+import { ActiveTurn, type PreparedAttachments, type PreparedTurnDispatch } from './ActiveTurn.ts'
 import {
   buildCapacitySnapshot,
   classifyTurnError,
+  isLostSessionError,
   continuationDecision,
   ContinuationRequiredError,
   createContinuationRequirement,
@@ -54,8 +62,18 @@ import {
   type PreDispatchDecision,
   type TurnFailureKind
 } from './CompactionPolicy.ts'
+import {
+  continuationTurns,
+  handoffPrompt,
+  removeContextFile,
+  writeContextFile
+} from './continuationRecords.ts'
 import { mergeCitations } from './mergeCitations.ts'
-import { stringifyDetail } from './describeActivityItem.ts'
+import {
+  describePermissionOperation,
+  stringifyDetail,
+  type ApprovalRequest
+} from './describeActivityItem.ts'
 import { SessionCompactionCoordinator } from './SessionCompactionCoordinator.ts'
 import type { TurnRequest } from './TurnRequest.ts'
 import { cubitMethodInstructions, requestedSkills } from '../../shared/skillMethods.ts'
@@ -63,10 +81,6 @@ import { cubitMethodInstructions, requestedSkills } from '../../shared/skillMeth
 type Change = 'activity' | 'checkpoint' | 'both'
 type ChangeListener = (conversation: Conversation, change: Change) => Promise<void> | void
 
-type ApprovalRequest = Extract<
-  z.infer<typeof runtimeMessageSchema>,
-  { id: string | number; params: { turnId: string } }
->
 type ElicitationRequest = Extract<
   z.infer<typeof runtimeMessageSchema>,
   { method: 'mcpServer/elicitation/request' }
@@ -91,8 +105,6 @@ const agentOutputSchema = z.union([
     params: z.object({ item: z.object({ type: z.enum(['plan', 'agentMessage']) }) })
   })
 ])
-
-type HistoryReplayReason = 'lostSession' | 'rewound'
 
 export type ConversationRewindMode = 'native' | 'newSession' | 'noop'
 
@@ -122,7 +134,6 @@ export interface ConversationSearchMatch {
 interface OpenThread {
   connection: RuntimeConnection
   threadId: string
-  replay: HistoryReplayReason | null
   existing: boolean
   context: ThreadContext
   waited: boolean
@@ -153,6 +164,7 @@ export interface PendingPermission {
   ideaId: string | undefined
   title: string
   detail: string
+  operation?: PermissionOperation
   createdAt: string
 }
 
@@ -208,7 +220,8 @@ export class RuntimeConversation {
       provider: { threadId: null, turnId: null },
       target: initialTarget,
       workItemId: null,
-      purpose: 'general'
+      purpose: 'general',
+      queuedMessages: []
     }
     this.id = this.record.id
     this.projectId = this.record.projectId
@@ -234,6 +247,16 @@ export class RuntimeConversation {
   /** Classified failure kind for the latest Turn, if it failed. */
   get lastFailureKind(): TurnFailureKind | null {
     return this.turn?.lastFailureKind ?? null
+  }
+
+  /** Whether this Conversation has run a Turn in the current process rather than only being loaded from disk. */
+  get ranInCurrentProcess(): boolean {
+    return this.turn !== undefined
+  }
+
+  /** Whether in-memory Allow for Run approvals from this process currently apply to `runId`. */
+  hasRunApprovalsFor(runId: string): boolean {
+    return this.permissionRunId === runId && this.runPermissions.size > 0
   }
 
   /** An activity that belongs to this Conversation, as the list of active work shows it. */
@@ -310,6 +333,7 @@ export class RuntimeConversation {
         ideaId: this.record.sourceIdeaId,
         title: activity.title,
         detail: activity.detail,
+        ...(activity.permissionOperation ? { operation: activity.permissionOperation } : {}),
         createdAt: activity.createdAt
       })
     }
@@ -335,6 +359,7 @@ export class RuntimeConversation {
     return {
       ...this.record,
       streamRevision: this.streamRevision,
+      queuedMessages: this.record.queuedMessages.map(cloneQueuedMessage),
       turns: this.record.turns.map(projectTurn),
       earlierAttempts: this.record.earlierAttempts.map((attempt) => ({
         ...attempt,
@@ -357,7 +382,8 @@ export class RuntimeConversation {
       options.process?.running &&
       typeof options.process.rewindThread === 'function' &&
       this.record.provider.threadId &&
-      !this.record.provider.replayHistory
+      // A session that works from a handoff does not hold the Turns one to one.
+      this.record.provider.replayHistory === undefined
     )
     return {
       ok: true,
@@ -481,7 +507,7 @@ export class RuntimeConversation {
         const attachments = await this.prepareAttachments(turn, request)
         await this.changed()
         const thread = await this.openThread(turn, request, expectedTarget, startup.signal)
-        await request.validateMethod?.()
+        await revalidate(request)
         this.checkActive(turn, startup.signal)
         await this.startTurn(turn, request, thread, expectedTarget, attachments, startup.signal)
       } catch (error) {
@@ -507,15 +533,92 @@ export class RuntimeConversation {
     await this.changed()
   }
 
+  async enqueueMessage(message: QueuedMessage): Promise<void> {
+    if (this.record.queuedMessages.length >= queuedMessagesMax)
+      throw new UserFacingError(`At most ${queuedMessagesMax} messages can be queued.`)
+    this.record.queuedMessages.push(cloneQueuedMessage(message))
+    this.record.updatedAt = new Date().toISOString()
+    await this.changed()
+  }
+
+  async removeQueuedMessage(messageId: string): Promise<boolean> {
+    const index = this.record.queuedMessages.findIndex(({ id }) => id === messageId)
+    if (index === -1) return false
+    this.record.queuedMessages.splice(index, 1)
+    this.record.updatedAt = new Date().toISOString()
+    await this.changed()
+    return true
+  }
+
+  async holdQueuedMessages(
+    reason: QueuedMessageHoldReason,
+    detail: string,
+    options?: { messageId?: string; overwrite?: boolean }
+  ): Promise<boolean> {
+    if (!this.applyQueueHold(reason, detail, options)) return false
+    this.record.updatedAt = new Date().toISOString()
+    await this.changed()
+    return true
+  }
+
+  private applyQueueHold(
+    reason: QueuedMessageHoldReason,
+    detail: string,
+    options?: { messageId?: string; overwrite?: boolean }
+  ): boolean {
+    let changed = false
+    for (const message of this.record.queuedMessages) {
+      if (options?.messageId && message.id !== options.messageId) continue
+      if (!options?.messageId && !options?.overwrite && message.holdReason !== null) continue
+      if (message.holdReason === reason && message.holdDetail === detail) continue
+      message.holdReason = reason
+      message.holdDetail = detail
+      changed = true
+    }
+    return changed
+  }
+
+  async clearQueueHolds(): Promise<boolean> {
+    let changed = false
+    for (const message of this.record.queuedMessages) {
+      if (message.holdReason === null && message.holdDetail === null) continue
+      message.holdReason = null
+      message.holdDetail = null
+      changed = true
+    }
+    if (!changed) return false
+    this.record.updatedAt = new Date().toISOString()
+    await this.changed()
+    return true
+  }
+
+  /** Removes a queued message from memory right before starting its Turn saves the change. */
+  takeQueuedMessage(messageId: string): QueuedMessage | undefined {
+    const index = this.record.queuedMessages.findIndex(({ id }) => id === messageId)
+    if (index === -1) return undefined
+    const [message] = this.record.queuedMessages.splice(index, 1)
+    return message
+  }
+
+  async restoreQueuedMessage(
+    message: QueuedMessage,
+    hold?: { reason: QueuedMessageHoldReason; detail: string }
+  ): Promise<void> {
+    if (this.record.queuedMessages.some(({ id }) => id === message.id)) return
+    this.record.queuedMessages.unshift({
+      ...cloneQueuedMessage(message),
+      holdReason: hold ? hold.reason : message.holdReason,
+      holdDetail: hold ? hold.detail : message.holdDetail
+    })
+    this.record.updatedAt = new Date().toISOString()
+    await this.changed()
+  }
+
   async selectTarget(target: ConversationModelTarget): Promise<void> {
     if (this.active || this.sending || this.rewinding)
       throw new UserFacingError('Model Target cannot change during an active Turn.')
     if (this.record.target?.providerId !== target.providerId) {
-      this.record.provider = {
-        threadId: null,
-        turnId: null,
-        ...(this.record.provider.replayHistory ? { replayHistory: true } : {})
-      }
+      this.record.provider = { ...this.record.provider, threadId: null, turnId: null }
       this.clearWatcher(true)
     } else if (!sameModelTarget(this.record.target, target)) {
       this.coordinator.invalidatePrepared()
@@ -583,7 +686,7 @@ export class RuntimeConversation {
     if (decision === 'allowForRun') this.runPermissions.add(pending.key)
     this.turn?.pendingPermissions.delete(activityId)
     activity.status = decision === 'deny' ? 'declined' : 'completed'
-    activity.title = `${activity.title} · ${decision === 'deny' ? 'Denied' : decision === 'allowForRun' ? 'Allowed for Run' : 'Allowed once'}`
+    activity.permissionDecision = decision
     activity.updatedAt = new Date().toISOString()
     this.touch()
     await this.changed()
@@ -652,10 +755,12 @@ export class RuntimeConversation {
     this.record.error = null
     this.record.provider.turnId = null
     if (request.newAttempt || (run && this.record.turns.at(-2)?.runId !== run.id)) {
-      this.record.provider.threadId = null
-      delete this.record.provider.replayHistory
+      turn.record.startsContext = true
+      this.record.provider = { threadId: null, turnId: null }
       this.clearWatcher(true)
-    }
+    } else if (!this.record.provider.threadId || this.record.provider.replayHistory === true)
+      // A session that never confirmed its handoff may know nothing, so another one starts.
+      this.replaceSession()
     if (this.permissionRunId !== run?.id) this.runPermissions.clear()
     this.permissionRunId = run?.id
     this.touch(turn.record.createdAt)
@@ -666,7 +771,7 @@ export class RuntimeConversation {
   private async prepareAttachments(
     turn: ActiveTurn,
     { attachments, attachmentPolicy = getAttachmentPolicy(), saveAttachments }: TurnRequest
-  ): Promise<{ inputs: RuntimeInput[]; paths: string[] }> {
+  ): Promise<PreparedAttachments> {
     const inputs: RuntimeInput[] = []
     const paths: string[] = []
     if (!attachments?.length) return { inputs, paths }
@@ -693,6 +798,21 @@ export class RuntimeConversation {
     return { inputs, paths }
   }
 
+  /** The earlier Turns that the current session may know. */
+  private retainedTurns(): ConversationTurnRecord[] {
+    const { turns } = this.record
+    const run = turns.at(-1)?.runId
+    const retained = continuationTurns(turns).slice(0, -1)
+    return run ? retained.filter(({ runId }) => run === runId) : retained
+  }
+
+  /** Leaves the provider session. The next one receives the retained records, also after a restart. */
+  private replaceSession(): void {
+    this.record.provider.threadId = null
+    this.record.provider.replayHistory = this.retainedTurns().length ? true : undefined
+    this.coordinator.resetSession()
+  }
+
   /**
    * Resumes the provider thread, or starts a new one if there is none or it was lost. Also waits
    * for any observed in-progress native compaction and reads the authoritative thread context.
@@ -703,16 +823,14 @@ export class RuntimeConversation {
     target: ConversationModelTarget | null,
     signal: AbortSignal
   ): Promise<OpenThread> {
-    const needsRewindReplay = Boolean(this.record.provider.replayHistory)
-    let replay: HistoryReplayReason | null =
-      needsRewindReplay && this.record.turns.length > 1 ? 'rewound' : null
     for (let attempt = 0; ; attempt++) {
+      let resuming: AgentRuntimeProcess | undefined
       try {
         this.checkActive(turn, signal)
         const connection = await request.connect(request.run?.target ?? this.record.target, signal)
         this.checkActive(turn, signal)
         this.attachProcess(connection.process)
-        const prevId = needsRewindReplay ? null : this.record.provider.threadId
+        const prevId = this.record.provider.threadId
         let waited = false
         const waitNative = async (id: string): Promise<void> => {
           if (!this.coordinator.isNativeCompacting(id)) return
@@ -731,6 +849,7 @@ export class RuntimeConversation {
           )
         const preCtx = prevId ? await readCtx(prevId) : null
         this.checkActive(turn, signal)
+        if (prevId) resuming = connection.process
         const thread = await connection.process.openThread(
           {
             cwd: request.cwd,
@@ -745,13 +864,14 @@ export class RuntimeConversation {
           },
           signal
         )
+        resuming = undefined
         this.checkActive(turn, signal)
         const changed = prevId !== null && thread.id !== prevId
-        if (changed) this.coordinator.resetSession()
+        if (changed) this.replaceSession()
         this.record.provider.threadId = thread.id
         await this.changed()
         await waitNative(thread.id)
-        const same = replay === null && !changed && prevId !== null
+        const same = !changed && prevId !== null
         const context =
           preCtx &&
           same &&
@@ -762,7 +882,6 @@ export class RuntimeConversation {
         return {
           connection,
           threadId: thread.id,
-          replay,
           existing: same && (this.record.turns.length > 1 || context.used.status === 'measured'),
           context,
           waited,
@@ -770,7 +889,6 @@ export class RuntimeConversation {
         }
       } catch (error) {
         if (
-          attempt > 0 ||
           !this.active ||
           signal.aborted ||
           turn.stop ||
@@ -778,11 +896,8 @@ export class RuntimeConversation {
           error instanceof DispatchValidationError
         )
           throw error
-        if (this.record.provider.threadId) {
-          this.record.provider.threadId = null
-          this.coordinator.resetSession()
-          replay ??= 'lostSession'
-        }
+        if (resuming?.running && isLostSessionError(error)) this.replaceSession()
+        else if (attempt > 0) throw error
       }
     }
   }
@@ -792,76 +907,15 @@ export class RuntimeConversation {
     request: TurnRequest,
     opened: OpenThread,
     target: ConversationModelTarget | null,
-    attachments: { inputs: RuntimeInput[]; paths: string[] },
+    attachments: PreparedAttachments,
     signal: AbortSignal
   ): Promise<void> {
-    const { connection, threadId, replay, existing } = opened
-    const quotedContext = renderContextChips(request.context ?? [])
-    const current =
-      request.prompt +
-      (quotedContext ? `\n\n${quotedContext}` : '') +
-      executionInputContext(turn.record.executionInput)
-    const priorTurns = this.record.turns.slice(0, -1)
-    const prompt =
-      replay && priorTurns.length > 0 ? promptWithHistory(priorTurns, current, replay) : current
-    const skills = request.method ? requestedSkills(request.method) : (request.skills ?? [])
-    const listing = attachments.paths.length
-      ? `\n\nAttached files:\n${attachments.paths.join('\n')}`
-      : ''
-    const input: RuntimeInput[] = [
-      ...skills.map(({ name, path }) => ({ type: 'skill' as const, name, path })),
-      { type: 'text', text: `${prompt}${listing}` },
-      ...attachments.inputs
-    ]
-    const budget = (isExisting: boolean): ContextBudgetEstimate =>
-      estimatePendingBudget({
-        pendingInput: prompt,
-        instructions: this.coordinator.pendingInstructions(
-          threadId,
-          request.developerInstructions,
-          isExisting
-        ),
-        skills,
-        attachments: request.attachments ?? [],
-        attachmentPathListing: listing
-      })
-    const state: PreparedTurnDispatch = {
-      request,
-      connection,
-      threadId,
-      existing,
-      target,
-      epoch: opened.epoch,
-      input,
-      skills,
-      context: opened.context,
-      pending: budget(existing),
-      budget
-    }
-    let decision = evaluatePreDispatchPolicy({
-      context: state.context,
-      catalogContextTokens: request.contextTokens,
-      hasExistingSession: existing,
-      pending: state.pending,
-      compactionAlreadyAttempted: turn.compactionAttempts > 0
-    })
-    let waited = opened.waited
-    if (decision.action === 'compact') {
-      waited = true
-      decision = await this.runCompaction(turn, state, decision.allowDispatchIfUnsupported, signal)
-    }
-    if (decision.action === 'require_continuation')
-      throw new ContinuationRequiredError(
-        this.setContinuation(turn, state, decision.reason, decision.capacity, decision.detail)
-      )
-    if (waited) await request.validateMethod?.()
-    this.assertValid(turn, request, target, connection, threadId, signal, opened.epoch)
-    turn.dispatchState = state
-
-    const started = await this.dispatchStartTurn(turn, state, signal)
+    const state = await this.prepareDispatch(turn, request, opened, target, attachments)
+    const started = await this.orFreshSession(turn, state, signal, () =>
+      this.deliver(turn, state, opened.waited, signal)
+    )
     this.record.provider.turnId = started.id
-    delete this.record.provider.replayHistory
-    if (turn.record.method) turn.record.method.dispatched = skills.map(({ id }) => id)
+    if (turn.record.method) turn.record.method.dispatched = state.skills.map(({ id }) => id)
     if (started.status === 'inProgress' && turn.record.status === 'starting') {
       turn.record.status = 'active'
       this.record.status = 'active'
@@ -874,6 +928,181 @@ export class RuntimeConversation {
       if (failure) turn.lastFailureKind ??= classifyTurnError(failure)
       await this.finish(started.status, failure)
     }
+  }
+
+  /** Builds what a session receives, with the retained records if it replaces another one. */
+  private async prepareDispatch(
+    turn: ActiveTurn,
+    request: TurnRequest,
+    opened: OpenThread,
+    target: ConversationModelTarget | null,
+    attachments: PreparedAttachments
+  ): Promise<PreparedTurnDispatch> {
+    const { connection, threadId, existing, context } = opened
+    const quotedContext = renderContextChips(request.context ?? [])
+    const current =
+      request.prompt +
+      (quotedContext ? `\n\n${quotedContext}` : '') +
+      executionInputContext(turn.record.executionInput)
+    const skills = request.method ? requestedSkills(request.method) : (request.skills ?? [])
+    const listing = attachments.paths.length
+      ? `\n\nAttached files:\n${attachments.paths.join('\n')}`
+      : ''
+    const estimate = (pendingInput: string, isExisting: boolean): ContextBudgetEstimate =>
+      estimatePendingBudget({
+        pendingInput,
+        instructions: this.coordinator.pendingInstructions(
+          threadId,
+          request.developerInstructions,
+          isExisting
+        ),
+        skills,
+        attachments: request.attachments ?? [],
+        attachmentPathListing: listing
+      })
+    const { replayHistory } = this.record.provider
+    let prompt = current
+    let handoff: PreparedTurnDispatch['handoff']
+    if (replayHistory === true) {
+      const { effectiveTokens, reservedOutputTokens, usedTokens, pendingTokens } =
+        buildCapacitySnapshot(
+          context,
+          estimate(current, false).totalPendingTokens,
+          request.contextTokens
+        )
+      handoff = { revision: await repositoryRevision(request.cwd) }
+      prompt = handoffPrompt({
+        conversationId: this.id,
+        turns: this.retainedTurns(),
+        request: current,
+        freeTokens:
+          effectiveTokens === null
+            ? null
+            : Math.max(
+                0,
+                effectiveTokens - (reservedOutputTokens ?? 0) - (usedTokens ?? 0) - pendingTokens
+              ),
+        revision: handoff.revision
+      })
+    }
+    if (replayHistory !== undefined || request.evidence) {
+      turn.hasContextFile = true
+      await writeContextFile(
+        this.id,
+        replayHistory === undefined ? [] : this.retainedTurns(),
+        request.evidence
+      )
+    }
+    const input: RuntimeInput[] = [
+      ...skills.map(({ name, path }) => ({ type: 'skill' as const, name, path })),
+      { type: 'text', text: `${prompt}${listing}` },
+      ...attachments.inputs
+    ]
+    const budget = (isExisting: boolean): ContextBudgetEstimate => estimate(prompt, isExisting)
+    return {
+      request,
+      connection,
+      threadId,
+      existing,
+      target,
+      epoch: opened.epoch,
+      input,
+      attachments,
+      ...(handoff ? { handoff } : {}),
+      skills,
+      context,
+      pending: budget(existing),
+      budget
+    }
+  }
+
+  /** Dispatches prepared input once it is known to fit, compacting the session first if needed. */
+  private async deliver(
+    turn: ActiveTurn,
+    state: PreparedTurnDispatch,
+    nativeWaited: boolean,
+    signal: AbortSignal
+  ): Promise<StartedTurn> {
+    const { request } = state
+    let decision = evaluatePreDispatchPolicy({
+      context: state.context,
+      catalogContextTokens: request.contextTokens,
+      hasExistingSession: state.existing,
+      pending: state.pending,
+      compactionAlreadyAttempted: turn.compactionAttempts > 0
+    })
+    let waited = nativeWaited || state.handoff !== undefined
+    if (decision.action === 'compact') {
+      waited = true
+      decision = await this.runCompaction(turn, state, decision.allowDispatchIfUnsupported, signal)
+    }
+    if (decision.action === 'require_continuation')
+      throw new ContinuationRequiredError(
+        this.setContinuation(turn, state, decision.reason, decision.capacity, decision.detail)
+      )
+    if (waited) await request.validateMethod?.()
+    await request.validateContext?.()
+    if (state.handoff && state.handoff.revision !== (await repositoryRevision(request.cwd)))
+      throw new DispatchValidationError('The repository changed before the Turn could start.')
+    this.assertValid(
+      turn,
+      request,
+      state.target,
+      state.connection,
+      state.threadId,
+      signal,
+      state.epoch
+    )
+    turn.dispatchState = state
+    // An earlier overflow can be reported before its own start is, which leaves its Turn here.
+    this.record.provider.turnId = null
+    return await this.dispatchStartTurn(turn, state, signal)
+  }
+
+  /**
+   * Continues in a new session if the current one is full and the provider did not start the Turn.
+   * This happens once per Turn, because only an existing session can be replaced.
+   */
+  private async orFreshSession(
+    turn: ActiveTurn,
+    state: PreparedTurnDispatch,
+    signal: AbortSignal,
+    operation: () => Promise<StartedTurn>
+  ): Promise<StartedTurn> {
+    try {
+      const started = await operation()
+      if (
+        started.status === 'failed' &&
+        state.existing &&
+        isLostSessionError(turnFailure(started.error))
+      )
+        throw new UserFacingError(turnFailure(started.error))
+      return started
+    } catch (error) {
+      if (
+        !(
+          isLostSessionError(error) ||
+          (isContinuationRequiredError(error) && error.requirement.freshSessionEligible)
+        ) ||
+        !state.existing ||
+        turn.hasExecutionEvidence ||
+        turn.stop ||
+        signal.aborted
+      )
+        throw error
+    }
+    turn.continuationRequirement = undefined
+    turn.lastFailureKind = undefined
+    this.replaceSession()
+    const opened = await this.openThread(turn, state.request, state.target, signal)
+    const fresh = await this.prepareDispatch(
+      turn,
+      state.request,
+      opened,
+      state.target,
+      state.attachments
+    )
+    return await this.deliver(turn, fresh, opened.waited, signal)
   }
 
   private async runProviderTurn(
@@ -1008,7 +1237,7 @@ export class RuntimeConversation {
     turn.recoveryAttempts++
     const post = await this.runCompaction(turn, state, false, signal)
     if (post.action === 'require_continuation') return post
-    await state.request.validateMethod?.()
+    await revalidate(state.request)
     this.assertValid(
       turn,
       state.request,
@@ -1021,7 +1250,11 @@ export class RuntimeConversation {
     return null
   }
 
-  private async recoverAsyncOverflow(turn: ActiveTurn): Promise<void> {
+  private async recoverAsyncFailure(
+    turn: ActiveTurn,
+    failure: string,
+    lostSession: boolean
+  ): Promise<void> {
     const controller = new AbortController()
     turn.recoveryController = controller
     const recovery = (async (): Promise<void> => {
@@ -1031,7 +1264,10 @@ export class RuntimeConversation {
         const state = turn.dispatchState
         if (!state) return await this.finish('failed', 'Conversation Turn failed.')
         this.record.provider.turnId = null
-        const retried = await this.retryOverflow(turn, state, controller.signal)
+        const retried = await this.orFreshSession(turn, state, controller.signal, () => {
+          if (lostSession) throw new UserFacingError(failure)
+          return this.retryOverflow(turn, state, controller.signal)
+        })
         this.record.provider.turnId = retried.id
         await this.changed()
         if (retried.status !== 'inProgress')
@@ -1064,7 +1300,7 @@ export class RuntimeConversation {
     detail?: string
   ): ContinuationRequirement {
     const req = createContinuationRequirement({
-      reason,
+      reason: reason === 'oversized_first_request' && state.handoff ? 'oversized_handoff' : reason,
       conversationId: this.id,
       turnId: turn.record.id,
       threadId: state.threadId,
@@ -1251,8 +1487,9 @@ export class RuntimeConversation {
       const failure = turnFailure(error)
       const kind = classifyTurnError(failure)
       turn.lastFailureKind = kind
-      if (kind === 'context_overflow' && !turn.stop && turn.dispatchState) {
-        void this.recoverAsyncOverflow(turn).catch(reportUnexpectedError)
+      const lostSession = turn.dispatchState?.existing === true && isLostSessionError(failure)
+      if ((kind === 'context_overflow' || lostSession) && !turn.stop && turn.dispatchState) {
+        void this.recoverAsyncFailure(turn, failure, lostSession).catch(reportUnexpectedError)
         return
       }
       void this.finish('failed', failure).catch(reportUnexpectedError)
@@ -1270,17 +1507,31 @@ export class RuntimeConversation {
   private answerApproval(turn: ActiveTurn, message: ApprovalRequest): void {
     turn.noteExecution()
     const decision = this.decideApproval(turn, message)
-    const userInput = message.method === 'item/tool/requestUserInput'
+    if (message.method === 'item/tool/requestUserInput') {
+      turn.addActivity({
+        providerItemId: String(message.id),
+        type: 'userInput',
+        status: approvalStatuses[decision],
+        title: 'External tool request declined',
+        detail: message.params.reason ?? stringifyDetail(message.params)
+      })
+      if (decision === 'decline') this.process?.decline(message.id)
+      this.saveProgress()
+      return
+    }
+    const operation = describePermissionOperation(
+      turn.directory,
+      message,
+      turn.announcedItem(message.params.itemId)
+    )
     const activity = turn.addActivity({
       providerItemId: String(message.id),
-      type: userInput ? 'userInput' : 'permission',
+      type: 'permission',
       status: approvalStatuses[decision],
-      title: userInput
-        ? 'External tool request declined'
-        : decision === 'remembered'
-          ? 'Permission requested · Allowed for Run'
-          : 'Permission requested',
-      detail: message.params.reason ?? stringifyDetail(message.params)
+      title: permissionOperationTitle(operation),
+      detail: '',
+      permissionOperation: operation,
+      ...(decision === 'remembered' ? { permissionDecision: 'allowForRun' } : {})
     })
     if (decision === 'ask')
       turn.pendingPermissions.set(activity.id, {
@@ -1393,8 +1644,23 @@ export class RuntimeConversation {
       }
       this.record.status = status
       this.record.error = error
+      if (status === 'interrupted') {
+        const restarted = turn.stop?.endedBy === 'quit' || turn.stop?.endedBy === 'restart'
+        this.applyQueueHold(
+          restarted ? 'restarted' : 'stopped',
+          restarted ? queueHoldMessages.restarted : queueHoldMessages.stopped
+        )
+      } else if (status === 'failed') {
+        this.applyQueueHold('failed', queueHoldMessages.failed)
+      }
       if (turn.attachmentDirectory)
         await rm(turn.attachmentDirectory, { recursive: true, force: true })
+      if (turn.hasContextFile) await removeContextFile(this.id).catch(reportUnexpectedError)
+      if (
+        this.record.provider.replayHistory === true &&
+        (status === 'completed' || turn.hasExecutionEvidence)
+      )
+        this.record.provider.replayHistory = false
       this.touch()
       await this.changed()
     } finally {
@@ -1509,11 +1775,8 @@ export class RuntimeConversation {
       this.coordinator.invalidatePrepared()
     } else {
       this.clearWatcher(true)
-      this.record.provider = {
-        threadId: null,
-        turnId: null,
-        ...(this.record.turns.length > 0 ? { replayHistory: true } : {})
-      }
+      // The next send hands the retained records to a new session.
+      this.record.provider = { threadId: null, turnId: null }
     }
     this.record.updatedAt = now
   }
@@ -1642,30 +1905,26 @@ function projectTurn(turn: ConversationTurnRecord): ConversationTurn {
   }
 }
 
-function promptWithHistory(
-  turns: ConversationTurnRecord[],
-  request: string,
-  reason: HistoryReplayReason
-): string {
-  const history = turns
-    .map(({ messages }) =>
-      messages
-        .map(({ role, content, context }) => {
-          const quotedContext = context?.length ? `\n${renderContextChips(context)}` : ''
-          return `${role}: ${content}${quotedContext}`
-        })
-        .join('\n')
-    )
-    .join('\n\n')
-    .slice(-100_000)
-  const intro =
-    reason === 'rewound'
-      ? 'The conversation returned to an earlier Turn. Continue using this retained conversation history.'
-      : 'The provider session was lost. Continue using this retained conversation history, preserving existing work.'
-  return `${intro}\n\n${history}\n\nCurrent request:\n${request}`
+async function revalidate(request: TurnRequest): Promise<void> {
+  await request.validateMethod?.()
+  await request.validateContext?.()
+}
+
+/** The commit that is checked out, or null outside a repository and before its first commit. */
+async function repositoryRevision(cwd: string): Promise<string | null> {
+  return await headCommit(cwd).catch(() => null)
 }
 
 /** Whether every action of a command is understood and reads only inside the workspace. */
+function cloneQueuedMessage(message: QueuedMessage): QueuedMessage {
+  return {
+    ...message,
+    attachmentNames: [...message.attachmentNames],
+    attachmentMimeTypes: [...message.attachmentMimeTypes],
+    ...(message.context ? { context: structuredClone(message.context) } : {})
+  }
+}
+
 function staysInWorkspace(
   workspace: string,
   { params: { cwd, commandActions } }: ApprovalRequest

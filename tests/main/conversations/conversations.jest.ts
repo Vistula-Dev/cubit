@@ -762,13 +762,19 @@ describe('public Conversation contract', () => {
       const second = service.request({ action: 'send', conversationId, prompt: 'stop' })
       await waitFor(() => events.at(-1)?.conversation.turns.at(-1)?.assistantText === 'Partial')
       const overlapping = await service.request({ action: 'send', conversationId, prompt: 'third' })
-      expect(overlapping).toEqual({ ok: false, error: 'A Conversation Turn is already active.' })
+      expect(overlapping.ok).toBe(true)
+      if (overlapping.ok)
+        expect(overlapping.conversation.queuedMessages.map((m) => m.prompt)).toEqual(['third'])
       await service.request({ action: 'stop', conversationId })
       await second
       expect(events.at(-1)?.conversation.turns.at(-1)).toMatchObject({
         prompt: 'stop',
         assistantText: 'Partial',
         status: 'interrupted'
+      })
+      expect(events.at(-1)?.conversation.queuedMessages[0]).toMatchObject({
+        prompt: 'third',
+        holdReason: 'stopped'
       })
 
       await service.request({ action: 'send', conversationId, prompt: 'oversized' })

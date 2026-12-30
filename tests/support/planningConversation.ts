@@ -22,6 +22,7 @@ export function planningConversation(workItem: {
     provider: { threadId: null, turnId: null },
     target: null,
     workItemId: workItem.id,
-    purpose: 'planning'
+    purpose: 'planning',
+    queuedMessages: []
   }
 }

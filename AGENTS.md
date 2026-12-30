@@ -63,6 +63,12 @@ This list may be updated as the project develops, but the foundations will stay 
 - Ask questions liberally. Make sure to ask whenever the prompt is ambiguous, or when creative decisions need to be made.
 - When asked to fix an issue, with or without prior diagnosis, only apply the changes needed to address that issue, without touching unrelated or superfluous functionality.
 - Only run tests whose outcome may plausibly have changed.
+- When a pull request changes anything the user can see, its description **MUST** have both of these sections. See [Pull requests with visible changes](docs/development.md#pull-requests-with-visible-changes).
+  - **Screenshots** shows the same view before and after the change. Capture the before image first, while the base branch is still built. For something new, before is the same place without it.
+  - **How to test** gives numbered steps for trying the change by hand, without reading code: how to start the app, what to open and click, and what should appear.
+- When a pull request changes `src`, decide whether a reviewer can easily reach the result by hand. CI fails without one of these in the description. See [Demos](docs/development.md#demos).
+  - **Hard to reach**, such as an error, a limit or an interrupted operation: you **MUST** write a demo for it, run it, and put `pnpm demo <name>` in How to test. Delete the demos left by earlier pull requests in the same change.
+  - **Easy to reach, or no visible effect:** write `No demo: <reason>`.
 
 ## Agent skills
 
@@ -77,3 +83,11 @@ The default five-role triage vocabulary is used. See `docs/agents/triage-labels.
 ### Domain docs
 
 This repository uses a single-context domain layout. See `docs/agents/domain.md`.
+
+### UI changes
+
+Before adding new UI elements or substantially changing existing ones, read and follow [your-ui-is-ass](.agents/skills/your-ui-is-ass/SKILL.md).
+
+### Pull request repair
+
+When asked to fix or handle a pull request, read and follow [unfuck-pr](.agents/skills/unfuck-pr/SKILL.md).

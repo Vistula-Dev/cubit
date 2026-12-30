@@ -1,3 +1,4 @@
+import { trackWorkItemOperation } from '../../../src/main/workItems/workItemCommands.ts'
 import { broadcastSavedState } from '../../../src/main/persistence/broadcastSavedState.ts'
 import { readWorkItems } from '../../support/readWorkItems.ts'
 import { test } from 'node:test'
@@ -111,6 +112,18 @@ test('public Project commands reject unusable repositories and retain the canoni
       acceptedAt: now
     })
     assert.equal(workItem.ok && (await readWorkItems(projects)).length, 1)
+    const [{ id: editedId }] = await readWorkItems(projects)
+    for (const change of [{ description: '<p>From one view</p>' }, { name: 'From another' }])
+      assert.deepEqual(
+        await projects.request({ action: 'editWorkItem', workItemId: editedId, ...change }),
+        {
+          ok: true
+        }
+      )
+    const [partlyEdited] = await readWorkItems(projects)
+    assert.equal(partlyEdited.name, 'From another')
+    assert.equal(partlyEdited.description, '<p>From one view</p>')
+    assert.equal(partlyEdited.assistanceMode, true)
     if (workItem.ok) {
       assert.equal(
         await projects.executionDirectory((await readWorkItems(projects))[0].projectId),
@@ -304,6 +317,69 @@ test('creation routes initial statuses to the selected project and orders items 
         .success,
       false
     )
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('archive preserves completed work across restart, excludes it from ordering and restores it last', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-archive-'))
+  try {
+    const projects = new ProjectService(new PersistenceService(directory))
+    const created = await projects.request({
+      action: 'create',
+      name: 'Archive',
+      description: '',
+      color: 'var(--color-project-1)',
+      repositoryLocation: process.cwd()
+    })
+    assert.ok(created.ok)
+    for (const name of ['First', 'Second', 'Third']) {
+      assert.ok(
+        (
+          await projects.request({
+            action: 'createWorkItem',
+            projectId: created.project.id,
+            name,
+            description: 'Keep this',
+            assistanceMode: false,
+            lifecycleState: 'completed'
+          })
+        ).ok
+      )
+    }
+    const [first, second, third] = await readWorkItems(projects)
+    const archive = { action: 'archiveWorkItem', workItemId: first.id } as const
+    const restore = { action: 'restoreWorkItem', workItemId: first.id } as const
+    assert.deepEqual(await trackWorkItemOperation(first.id, () => projects.request(archive)), {
+      ok: false,
+      error: 'Stop the agent first'
+    })
+    assert.deepEqual((await readWorkItems(projects))[0], first)
+    assert.ok((await projects.request(archive)).ok)
+    assert.ok((await projects.request({ ...restore, undo: true })).ok)
+    assert.equal((await readWorkItems(projects))[0].ordering, 0)
+    assert.ok((await projects.request(archive)).ok)
+    const reopened = new ProjectService(new PersistenceService(directory))
+    const [saved] = await readWorkItems(reopened)
+    assert.ok(saved.archivedAt)
+    assert.deepEqual(saved, { ...first, archivedAt: saved.archivedAt })
+    const move = {
+      action: 'moveWorkItem',
+      workItemId: third.id,
+      lifecycleState: 'completed',
+      itemOrder: { done: [third.id, second.id] }
+    } as const
+    assert.ok((await reopened.request(move)).ok)
+    assert.equal(
+      (await reopened.request({ ...move, workItemId: first.id, lifecycleState: 'draft' })).ok,
+      false
+    )
+    assert.ok((await reopened.request(restore)).ok)
+    const [restored] = await readWorkItems(reopened)
+    assert.equal(restored.archivedAt, undefined)
+    assert.equal(restored.ordering, 2)
+    assert.deepEqual(restored.timeline, first.timeline)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

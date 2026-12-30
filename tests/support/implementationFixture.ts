@@ -101,6 +101,7 @@ export class ImplementationFixture {
   /** What Runs said they were doing, in order. */
   readonly activities: string[] = []
   executionBlocked = false
+  pullRequestConflict = false
   publicationChanges = 0
   beforeSave?: BeforeSave
   private readonly directory: string
@@ -371,6 +372,7 @@ export class ImplementationFixture {
       prepareWorkItemForExecution: async () => {
         if (this.executionBlocked) throw new UserFacingError('Task source blocks execution.')
       },
+      hasPullRequestConflict: async () => this.pullRequestConflict,
       beforeSave: (files) => this.beforeSave?.(files) ?? null
     })
   }

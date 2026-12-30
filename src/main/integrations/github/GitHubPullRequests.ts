@@ -1,3 +1,4 @@
+import { trackWorkItemOperation } from '../../workItems/workItemCommands.ts'
 import { z } from 'zod'
 import { isConversationTurnActive } from '../../../shared/conversations.ts'
 import type {
@@ -355,7 +356,9 @@ export class GitHubPullRequests {
   async publish(
     request: Extract<GitHubPullRequestRequest, { action: 'publish' }>
   ): Promise<GitHubReply<'publish'>> {
-    return this.pushBranch(request, await this.approvedBinding(request))
+    return trackWorkItemOperation(request.workItemId, async () =>
+      this.pushBranch(request, await this.approvedBinding(request))
+    )
   }
 
   async create(

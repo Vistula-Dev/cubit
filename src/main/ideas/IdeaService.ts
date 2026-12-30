@@ -42,6 +42,8 @@ type DiscoveryRequest =
 
 const busyMessage = 'Stop active Idea Turns before changing Project context.'
 
+class ProjectUnavailableError extends UserFacingError {}
+
 /** Answers Idea requests: discovery here, generation and delivery through their own parts. */
 export class IdeaService {
   readonly generation: IdeaGeneration
@@ -201,18 +203,41 @@ export class IdeaService {
       else await this.edit(command)
       return { ok: true, ...added }
     } catch (error) {
-      return { ok: false, error: userMessage(error, 'Idea operation failed.') }
+      return {
+        ok: false,
+        error: userMessage(error, 'Idea operation failed.'),
+        ...(error instanceof ProjectUnavailableError ? { projectUnavailable: true as const } : {})
+      }
     }
   }
 
   /** Creates an Idea with its first discussion and returns its ID. */
   private async create(command: Extract<IdeaRequest, { action: 'create' }>): Promise<string> {
-    if (command.projectId) await this.projects.executionDirectory(command.projectId)
+    const state = await this.store.state()
+    const existing = command.id
+      ? state.ideas.find((candidate) => candidate.id === command.id)
+      : undefined
+    if (existing) {
+      const record = state.conversations.find(
+        (candidate) => candidate.id === existing.conversationIds[0]
+      )
+      if (record) await this.conversations.ensureOpen(record)
+      return existing.id
+    }
+    if (command.projectId) {
+      try {
+        await this.projects.executionDirectory(command.projectId)
+      } catch (error) {
+        if (error instanceof UserFacingError)
+          throw new ProjectUnavailableError(error.message, { cause: error.cause })
+        throw new ProjectUnavailableError('Selected Project is unavailable.', { cause: error })
+      }
+    }
     const title = command.title ?? conversationTitleFromPrompt(command.objective)
     const record = this.conversations.newDiscussion(title)
     const now = new Date().toISOString()
     const idea: Idea = {
-      id: randomUUID(),
+      id: command.id ?? randomUUID(),
       title,
       objective: command.objective,
       projectId: command.projectId ?? null,
@@ -224,10 +249,10 @@ export class IdeaService {
       createdAt: now,
       updatedAt: now
     }
-    await this.store.update((state) => ({
-      ...state,
-      ideas: [...state.ideas, idea],
-      conversations: [...state.conversations, record]
+    await this.store.update((current) => ({
+      ...current,
+      ideas: [...current.ideas, idea],
+      conversations: [...current.conversations, record]
     }))
     await this.conversations.open(record)
     return idea.id
@@ -244,7 +269,10 @@ export class IdeaService {
         this.store.update(change)
       )
     await this.projects.executionDirectory(command.projectId)
-    await this.conversations.changeContext(conversationIds, busyMessage, change)
+    await this.conversations.changeContext(conversationIds, busyMessage, change, (state) => {
+      const previous = state.ideas.find(({ id }) => id === command.ideaId)?.projectId
+      return previous === null || previous === command.projectId
+    })
   }
 
   /** Opens another discussion of an Idea and returns its ID. */

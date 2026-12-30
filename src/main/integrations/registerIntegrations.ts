@@ -33,6 +33,7 @@ export interface Integrations {
     ProjectHooks,
     'workspaceCreated' | 'prepareLinkedTasks' | 'codeDependencyEvidence'
   >
+  hasPullRequestConflict: (item: WorkItemData) => Promise<boolean>
   close: () => Promise<void>
 }
 
@@ -45,6 +46,23 @@ async function linkedPullRequest(store: GitHubStore, item: WorkItemData): Promis
     linked.cached?.headBranch === item.workspace?.branch
     ? (linked.cached?.url ?? null)
     : null
+}
+
+/** Whether the Work Item's cached open pull request currently has merge conflicts. */
+async function hasPullRequestConflict(store: GitHubStore, item: WorkItemData): Promise<boolean> {
+  try {
+    const { workItems, projects } = await store.read()
+    const linked = workItems[item.id]
+    return (
+      linked?.projectId === item.projectId &&
+      linked.repositoryId === projects[item.projectId]?.repositoryId &&
+      linked.cached?.headBranch === item.workspace?.branch &&
+      linked.cached?.state === 'open' &&
+      linked.cached?.mergeState === 'dirty'
+    )
+  } catch {
+    return false
+  }
 }
 
 export function registerIntegrations({
@@ -159,6 +177,7 @@ export function registerIntegrations({
       },
       codeDependencyEvidence: (projectId, blockers) => prerequisites.evidence(projectId, blockers)
     },
+    hasPullRequestConflict: (item) => hasPullRequestConflict(store, item),
     close: async () => {
       await clickup.close()
       await issues.close()

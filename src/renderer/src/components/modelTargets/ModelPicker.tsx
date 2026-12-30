@@ -15,18 +15,14 @@ import {
   CaretDownIcon,
   CaretRightIcon,
   CheckIcon,
-  AsteriskIcon,
-  GoogleLogoIcon,
-  MagnifyingGlassIcon,
-  OpenAiLogoIcon,
-  type Icon
+  MagnifyingGlassIcon
 } from '@phosphor-icons/react'
 import { memo, useCallback, useState } from 'react'
 import { providerIds, providerNames, type ProviderId } from '../../../../shared/providers'
 import { modelTargetName } from './modelTargetName'
 import { useSavedState } from '../../utils/useSavedState'
 import { conversationSelectOpenClassName } from './conversationSelectAppearance'
-import { OpenCodeIcon } from './OpenCodeIcon'
+import { providerIcons } from './providerIcons'
 
 const savedProvidersSchema = z.array(providerIdSchema)
 
@@ -38,14 +34,6 @@ interface ModelPickerProps {
   selected: ConversationModelTarget | null | undefined
   targets: AvailableModelTarget[]
   onSelect: (target: ConversationModelTarget) => void
-}
-
-// Phosphor icons and the OpenCode mark share these props.
-const providerIcons: Record<ProviderId, Icon | typeof OpenCodeIcon> = {
-  codex: OpenAiLogoIcon,
-  claude: AsteriskIcon,
-  antigravity: GoogleLogoIcon,
-  opencode: OpenCodeIcon
 }
 
 function targetValue(target: Pick<ConversationModelTarget, 'providerId' | 'modelId'>): string {

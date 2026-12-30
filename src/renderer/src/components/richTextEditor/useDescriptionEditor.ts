@@ -7,6 +7,7 @@ import {
 } from '../../../../shared/contextChips'
 import { hasText } from '../../utils/hasText'
 import { registerRichEditor } from '../workbench/useWorkbenchEditing'
+import { applyRemoteContent } from './applyRemoteContent'
 import { ContextChip, insertContextChipEvent } from './ContextChip'
 import { handleSendKey, loadMarkdownPaste, pasteMarkdown } from './editorEvents'
 import { handleMarkdownTextInput } from './MarkdownTextInput'
@@ -17,6 +18,7 @@ export interface DescriptionEditorHandle {
   getHTML: () => string
   isEmpty: () => boolean
   clear: () => void
+  focus: () => void
   /** Puts content before what was written, without moving the cursor. */
   prepend: (html: string) => void
   /** Inserts a quoted context chip at the cursor, or returns an error text when rejected. */
@@ -25,6 +27,8 @@ export interface DescriptionEditorHandle {
 
 export interface DescriptionEditorOptions {
   editorRef?: Ref<DescriptionEditorHandle>
+  autoFocus?: boolean
+  onAutoFocused?: () => void
   description: string
   onDescriptionChange?: (description: string) => void
   onDocumentChange?: (editor: Editor) => void
@@ -68,6 +72,8 @@ function insertContextChipIntoEditor(editor: Editor | null, chip: ContextChipDat
 /** The editor of one description, kept in step with the text its owner holds. */
 export function useDescriptionEditor({
   editorRef,
+  autoFocus = false,
+  onAutoFocused,
   description,
   onDescriptionChange,
   onDocumentChange,
@@ -122,6 +128,16 @@ export function useDescriptionEditor({
     if (parseMarkdownPaste) void loadMarkdownPaste()
   }, [parseMarkdownPaste])
 
+  useEffect(() => {
+    if (!autoFocus || !editor || editor.isDestroyed) return
+    const frame = requestAnimationFrame(() => {
+      if (editor.isDestroyed) return
+      editor.commands.focus('end')
+      onAutoFocused?.()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [autoFocus, editor, onAutoFocused])
+
   useEffect(() => (editor ? registerRichEditor(editor) : undefined), [editor])
 
   useEffect(() => {
@@ -145,6 +161,9 @@ export function useDescriptionEditor({
       clear: () => {
         editor?.commands.clearContent()
       },
+      focus: () => {
+        editor?.commands.focus()
+      },
       prepend: (html) => {
         if (editor?.isEmpty) editor.commands.setContent(html, { emitUpdate: true })
         else editor?.commands.insertContentAt(0, html, { updateSelection: false })
@@ -156,7 +175,7 @@ export function useDescriptionEditor({
 
   useEffect(() => {
     if (editor && description !== editorContent.current) {
-      editor.commands.setContent(description, { emitUpdate: false })
+      applyRemoteContent(editor, description)
       editorContent.current = description
     }
   }, [description, editor])

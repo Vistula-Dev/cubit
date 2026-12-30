@@ -1,8 +1,8 @@
-import { ActionIcon, Group, MultiSelect, Tooltip } from '@mantine/core'
+import { ActionIcon, Group, MultiSelect, Stack, Tooltip } from '@mantine/core'
 import { ChatCircleTextIcon } from '@phosphor-icons/react'
 import type { Conversation } from '../../../../shared/conversations'
-import type { IdeaSource } from '../../../../shared/ideas/ideas'
-import { sourceKey } from './ideaForms'
+import { ideaSourceKey, type IdeaSource } from '../../../../shared/ideas/ideas'
+import { quotedMessagesForSources } from './answerEditorModel'
 import { inputClasses } from '../controlClasses'
 
 export function SourceSelect({
@@ -25,13 +25,13 @@ export function SourceSelect({
       name={name}
       searchable
       onChange={onChange}
-      defaultValue={sources.map(sourceKey)}
+      defaultValue={sources.map(ideaSourceKey)}
       data={conversations.flatMap((conversation) =>
         conversation.turns
           .filter((turn) => turn.status === 'completed')
           .flatMap((turn) =>
             turn.messages.map((message) => ({
-              value: sourceKey({
+              value: ideaSourceKey({
                 conversationId: conversation.id,
                 turnId: turn.id,
                 messageId: message.id
@@ -63,7 +63,7 @@ export function SourceLinks({
         const label = `${conversation?.title ?? 'Conversation'}: ${message?.content.slice(0, 100) ?? 'Open evidence'}`
         return (
           <Tooltip
-            key={sourceKey(source)}
+            key={ideaSourceKey(source)}
             label={label}
             multiline
             w={280}
@@ -83,5 +83,30 @@ export function SourceLinks({
         )
       })}
     </Group>
+  )
+}
+
+export function QuotedEvidence({
+  sources,
+  conversations,
+  onSource
+}: {
+  sources: IdeaSource[]
+  conversations: Conversation[]
+  onSource: (source: IdeaSource) => void
+}): React.JSX.Element {
+  const quotes = quotedMessagesForSources(sources, conversations)
+  return (
+    <Stack gap={4}>
+      {quotes.map((quote) => (
+        <blockquote
+          key={ideaSourceKey(quote.source)}
+          className="m-0 border-l-2 border-foreground-secondary/40 pl-2 text-xs text-foreground-secondary whitespace-pre-wrap break-words"
+        >
+          {quote.content}
+        </blockquote>
+      ))}
+      <SourceLinks sources={sources} conversations={conversations} onSource={onSource} />
+    </Stack>
   )
 }

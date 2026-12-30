@@ -72,6 +72,7 @@ export const workItemSchema = z
     name: z.string().trim().min(1).max(200),
     description: z.string().max(100_000),
     assistanceMode: z.boolean(),
+    archivedAt: z.iso.datetime().optional(),
     ordering: z.number().int().nonnegative(),
     timeline: z.array(workItemTimelineEntrySchema).min(1),
     promotion: conversationPromotionSchema.nullable().default(null),
@@ -99,6 +100,7 @@ const workItemFields = workItemSchema.omit({
   executionInput: true,
   id: true,
   projectId: true,
+  archivedAt: true,
   ordering: true,
   timeline: true,
   promotion: true,
@@ -137,7 +139,15 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
     .strict(),
   z
     .object({ action: z.literal('editWorkItem'), workItemId: z.uuid() })
-    .extend(workItemFields.shape)
+    .extend(workItemFields.partial().shape)
+    .strict(),
+  z.object({ action: z.literal('archiveWorkItem'), workItemId: z.uuid() }).strict(),
+  z
+    .object({
+      action: z.literal('restoreWorkItem'),
+      workItemId: z.uuid(),
+      undo: z.boolean().optional()
+    })
     .strict(),
   z.object({ action: z.literal('deleteWorkItem'), workItemId: z.uuid() }).strict(),
   z

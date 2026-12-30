@@ -120,16 +120,32 @@ const codeBlockSource = `if (ready) {\n    start()\n\n\tlog('${'long '.repeat(80
 let workspace = ''
 let reviewing = false
 const running = new Map<string, { turn: FakeTurn; timers: NodeJS.Timeout[] }>()
+const awaitingPermission = new Map<string, { turn: FakeTurn; step: string }>()
+
+function reviewChangesEvidence(
+  prompt: string
+): { review: Array<{ messages: Array<{ content: string }> }> } | null {
+  if (!prompt.startsWith(promptTasks.reviewChanges)) return null
+  const match = prompt.match(/full review context at (".*?")/)
+  if (!match) return null
+  return JSON.parse(readFileSync(JSON.parse(match[1]) as string, 'utf8'))
+}
 
 function reply(prompt: string): string {
   if (prompt === 'WEB_CITATIONS') return citationAnswer
   // The fence stays open, as it does while a code block is still streaming.
   if (prompt === 'CODE_BLOCK MENU_WAIT')
     return `Run \`npm test\`:\n\n\`\`\`ts\n${codeBlockSource}\n`
-  if (prompt.startsWith('PLAN_RESPONSE:')) return prompt.slice('PLAN_RESPONSE:'.length)
+  // A new session receives the retained records ahead of the request.
+  const request = prompt.startsWith('This is a new session for an existing Conversation.')
+    ? prompt.replace(/^[\s\S]*?\n\nCurrent request:\n/, '')
+    : prompt
+  if (request.startsWith('PLAN_RESPONSE:')) return request.slice('PLAN_RESPONSE:'.length)
   if (prompt.startsWith(promptTasks.commitMessage)) return 'Implement the scoped change'
   const generated = ideaReply(prompt)
   if (generated) return generated
+  if (prompt.startsWith(promptTasks.reviewChanges))
+    return 'Drafted from review findings: fix the timezone conversion.'
   if (prompt.startsWith('Generate concise pull-request summaries'))
     return JSON.stringify({ implementation: 'Adds the example.', review: 'No Review ran.' })
   if (!reviewing) return 'Retained response'
@@ -142,6 +158,13 @@ function timing(prompt: string): { answer: number; end: number } {
   if (prompt.startsWith(promptTasks.commitMessage) && existsSync(join(home, 'slow-commit-message')))
     return { answer: 2000, end: 2500 }
   if (prompt.includes('MENU_WAIT')) return { answer: 500, end: 60_000 }
+  const reviewDraft = reviewChangesEvidence(prompt)
+  if (
+    reviewDraft?.review.some(({ messages }) =>
+      messages.some((message) => message.content.includes('SLOW_CHANGE_DRAFT'))
+    )
+  )
+    return { answer: 15_000, end: 60_000 }
   if (prompt.startsWith(promptTasks.implementation)) return { answer: 1000, end: 2000 }
   const slowDraft = evidenceFor(promptTasks.specification, prompt)?.title === 'Discussed color'
   return slowDraft ? { answer: 2500, end: 2700 } : { answer: 500, end: 700 }
@@ -178,6 +201,76 @@ function runTurn(turn: FakeTurn): void {
         running.delete(turn.id)
         turn.finish()
       }, 2000)
+    ]
+    running.set(turn.id, { turn, timers })
+    return
+  }
+  if (prompt === 'PERMISSION_COMMAND') {
+    const timers = [
+      setTimeout(() => {
+        turn.notify('item/started', {
+          item: {
+            type: 'commandExecution',
+            id: 'perm-cmd-1',
+            command: 'pnpm test -- first-launch',
+            cwd: workspace,
+            status: 'inProgress',
+            commandActions: [{ type: 'unknown', command: 'pnpm test -- first-launch' }]
+          }
+        })
+        awaitingPermission.set('perm-cmd-1', { turn, step: 'first-command' })
+        turn.ask('perm-cmd-1', 'item/commandExecution/requestApproval', {
+          itemId: 'perm-cmd-1',
+          cwd: workspace,
+          reason: 'Run the unit tests',
+          commandActions: [{ type: 'unknown', command: 'pnpm test -- first-launch' }]
+        })
+      }, 100)
+    ]
+    running.set(turn.id, { turn, timers })
+    return
+  }
+  if (prompt === 'PERMISSION_FILES') {
+    const timers = [
+      setTimeout(() => {
+        turn.notify('item/started', {
+          item: {
+            type: 'fileChange',
+            id: 'perm-files-1',
+            status: 'inProgress',
+            changes: [
+              {
+                path: 'src/first.ts',
+                kind: { type: 'update' },
+                diff: '@@ -1 +1 @@\n-export const first = 1\n+export const first = 2'
+              },
+              {
+                path: 'src/second.ts',
+                kind: { type: 'add' },
+                diff: '+export const second = 2'
+              }
+            ]
+          }
+        })
+        awaitingPermission.set('perm-files-1', { turn, step: 'files' })
+        turn.ask('perm-files-1', 'item/fileChange/requestApproval', {
+          itemId: 'perm-files-1',
+          reason: 'Update both modules'
+        })
+      }, 100)
+    ]
+    running.set(turn.id, { turn, timers })
+    return
+  }
+  if (prompt === 'PERMISSION_NO_DETAILS') {
+    const timers = [
+      setTimeout(() => {
+        awaitingPermission.set('perm-empty-1', { turn, step: 'empty' })
+        turn.ask('perm-empty-1', 'item/commandExecution/requestApproval', {
+          itemId: 'missing-item',
+          reason: 'Check system health'
+        })
+      }, 100)
     ]
     running.set(turn.id, { turn, timers })
     return
@@ -267,6 +360,68 @@ serveFakeCodex({
   resumeThread: openThread,
   acceptTurn,
   runTurn,
+  answered(id, result) {
+    const waiting = awaitingPermission.get(String(id))
+    if (!waiting) return
+    awaitingPermission.delete(String(id))
+    const { turn, step } = waiting
+    const accepted = result.decision === 'accept'
+    if (step === 'first-command') {
+      turn.completeItem({
+        type: 'commandExecution',
+        id: 'perm-cmd-1',
+        command: 'pnpm test -- first-launch',
+        cwd: workspace,
+        status: accepted ? 'completed' : 'declined',
+        commandActions: [{ type: 'unknown', command: 'pnpm test -- first-launch' }],
+        exitCode: accepted ? 0 : null
+      })
+      turn.notify('item/started', {
+        item: {
+          type: 'commandExecution',
+          id: 'perm-cmd-2',
+          command: 'pnpm test -- first-launch',
+          cwd: workspace,
+          status: 'inProgress',
+          commandActions: [{ type: 'unknown', command: 'pnpm test -- first-launch' }]
+        }
+      })
+      awaitingPermission.set('perm-cmd-2', { turn, step: 'second-command' })
+      turn.ask('perm-cmd-2', 'item/commandExecution/requestApproval', {
+        itemId: 'perm-cmd-2',
+        cwd: workspace,
+        reason: 'Re-run the unit tests',
+        commandActions: [{ type: 'unknown', command: 'pnpm test -- first-launch' }]
+      })
+      return
+    }
+    if (step === 'second-command') {
+      turn.completeItem({
+        type: 'commandExecution',
+        id: 'perm-cmd-2',
+        command: 'pnpm test -- first-launch',
+        cwd: workspace,
+        status: accepted ? 'completed' : 'declined',
+        commandActions: [{ type: 'unknown', command: 'pnpm test -- first-launch' }],
+        exitCode: accepted ? 0 : null
+      })
+      running.delete(turn.id)
+      turn.answer('Commands finished')
+      turn.finish('completed')
+      return
+    }
+    if (step === 'files') {
+      running.delete(turn.id)
+      turn.answer('Files updated')
+      turn.finish('completed')
+      return
+    }
+    if (step === 'empty') {
+      running.delete(turn.id)
+      turn.answer('Health check handled')
+      turn.finish('completed')
+    }
+  },
   interruptTurn({ turnId }) {
     const interrupted = running.get(turnId)
     interrupted?.timers.forEach(clearTimeout)

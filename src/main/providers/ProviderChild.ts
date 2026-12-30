@@ -16,6 +16,7 @@ export interface ProviderChildOptions {
   maxLineLength?: number
   /** Receives every line of output that is not empty. Throwing stops the process. */
   onLine: (line: string) => void
+  onStderr?: (chunk: Buffer) => void
   onExit?: () => void
 }
 
@@ -48,7 +49,8 @@ export class ProviderChild {
     this.child.on('error', () => this.pending.rejectAll(`Could not launch the ${name} executable.`))
     for (const stream of [this.child.stdin, this.child.stdout, this.child.stderr])
       stream.on('error', () => this.fail(`${name} communication stream closed.`))
-    this.child.stderr.resume()
+    if (options.onStderr) this.child.stderr.on('data', options.onStderr)
+    else this.child.stderr.resume()
     this.child.stdout.on('data', (chunk: Buffer) => this.read(chunk))
   }
 

@@ -1,5 +1,11 @@
 import { z } from 'zod'
-import type { Draft, DraftReply, DraftRequest, DraftsAPI } from '../../src/shared/drafts'
+import type {
+  Draft,
+  DraftReply,
+  DraftRequest,
+  DraftsAPI,
+  DraftsChangedEvent
+} from '../../src/shared/drafts'
 
 interface HookSlot {
   value: unknown
@@ -80,6 +86,7 @@ const emptyForm: FormValue = { title: '', description: '' }
 let requests: DraftRequest[]
 let requestHandler: (request: DraftRequest) => Promise<DraftReply>
 let windowListeners: Map<string, Set<() => void>>
+let draftListeners: Set<(event: DraftsChangedEvent) => void>
 
 function resetHarness(handler?: (request: DraftRequest) => Promise<DraftReply>): void {
   for (const cleanup of effectCleanups) cleanup?.()
@@ -94,6 +101,7 @@ function resetHarness(handler?: (request: DraftRequest) => Promise<DraftReply>):
   renderCount = 0
   requests = []
   windowListeners = new Map()
+  draftListeners = new Set()
   requestHandler =
     handler ??
     (async (request) => {
@@ -108,7 +116,12 @@ function resetHarness(handler?: (request: DraftRequest) => Promise<DraftReply>):
       requests.push(request)
       return requestHandler(request)
     }) as DraftsAPI['request'],
-    onChanged: () => () => {}
+    onChanged: (listener) => {
+      draftListeners.add(listener)
+      return () => {
+        draftListeners.delete(listener)
+      }
+    }
   }
 
   Object.assign(globalThis, {
@@ -366,4 +379,87 @@ test('flushes waiting drafts on pagehide and key switch even while initial read 
   expect(allSaves).toHaveLength(2)
   expect(allSaves[1].draft.key).toBe('form:second')
   expect(renderHook('form:second').state).toBe('saved')
+})
+
+test('syncs drafts written or removed in another window and flushes immediately on demand', async () => {
+  let remoteDraft: Draft | null = null
+  resetHarness(async (request) => {
+    if (request.action === 'read') return { ok: true, draft: remoteDraft }
+    if (request.action === 'save') {
+      remoteDraft = request.draft
+      return { ok: true, draft: request.draft }
+    }
+    return { ok: true }
+  })
+
+  renderHook('idea:q1')
+  await flushMicrotasks()
+  expect(renderHook('idea:q1').value).toEqual(emptyForm)
+
+  remoteDraft = {
+    key: 'idea:q1',
+    kind: 'idea',
+    title: 'Which format?',
+    value: { title: 'Remote', description: 'Written in another window' },
+    baseRevision: null,
+    updatedAt: '2026-06-01T12:00:00.000Z'
+  }
+  for (const listener of draftListeners) {
+    listener({
+      drafts: [
+        {
+          key: remoteDraft.key,
+          kind: remoteDraft.kind,
+          title: remoteDraft.title,
+          baseRevision: remoteDraft.baseRevision,
+          updatedAt: remoteDraft.updatedAt
+        }
+      ]
+    })
+  }
+  await flushMicrotasks()
+  expect(renderHook('idea:q1').value).toEqual({
+    title: 'Remote',
+    description: 'Written in another window'
+  })
+
+  // Flush persists immediately without waiting for the settle debounce.
+  renderHook('idea:q1').setValue({ title: 'Local', description: 'Flush now' })
+  await renderHook('idea:q1').flush()
+  expect(requests.filter((r) => r.action === 'save')).toHaveLength(1)
+  expect(renderHook('idea:q1').state).toBe('saved')
+
+  // Subsequent edits from another window sync back once local edits have settled.
+  remoteDraft = {
+    key: 'idea:q1',
+    kind: 'idea',
+    title: 'Which format?',
+    value: { title: 'Remote 2', description: 'Synced after local flush' },
+    baseRevision: null,
+    updatedAt: '2026-06-01T12:05:00.000Z'
+  }
+  for (const listener of draftListeners) {
+    listener({
+      drafts: [
+        {
+          key: remoteDraft.key,
+          kind: remoteDraft.kind,
+          title: remoteDraft.title,
+          baseRevision: remoteDraft.baseRevision,
+          updatedAt: remoteDraft.updatedAt
+        }
+      ]
+    })
+  }
+  await flushMicrotasks()
+  expect(renderHook('idea:q1').value).toEqual({
+    title: 'Remote 2',
+    description: 'Synced after local flush'
+  })
+
+  // External removal clears the local snapshot once no local edit is pending.
+  remoteDraft = null
+  for (const listener of draftListeners) listener({ drafts: [] })
+  await flushMicrotasks()
+  expect(renderHook('idea:q1').value).toEqual(emptyForm)
 })

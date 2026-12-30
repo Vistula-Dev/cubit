@@ -43,11 +43,14 @@ interface ConversationViewProps {
   conversationId: string | null
   onConversationChange: (selection: ConversationSelection) => void
   onOpenWorkItem: (workItemId: string) => void
+  onOpenIdea?: (ideaId: string) => void
   disabled?: boolean
   onSaveFinding?: (turn: ConversationTurn) => void
   resultActions?: React.ReactNode
   advisory?: boolean
   project?: Project
+  focusComposer?: boolean
+  onComposerFocused?: () => void
 }
 
 function groupEarlierAttempts(
@@ -227,11 +230,14 @@ export default function ConversationView({
   conversationId,
   onConversationChange,
   onOpenWorkItem,
+  onOpenIdea,
   project,
   advisory = false,
   onSaveFinding,
   resultActions,
-  disabled = false
+  disabled = false,
+  focusComposer = false,
+  onComposerFocused
 }: ConversationViewProps): React.JSX.Element {
   const controller = useConversation(project?.id, conversationId, onConversationChange)
   const { active, conversation, turns, target, send } = controller
@@ -287,7 +293,7 @@ export default function ConversationView({
       </ConversationScrollArea>
       <section
         aria-label="Message composer"
-        className={`mt-4 flex min-h-0 flex-col [&_[role=textbox]]:max-h-40 [&_[role=textbox]]:overflow-y-auto ${workItem ? 'max-h-[50%] shrink-0 overflow-y-auto' : ''}`}
+        className={`mt-4 flex min-h-0 flex-col [&_[role=textbox]]:max-h-40 [&_[role=textbox]]:overflow-y-auto ${workItem ? 'overflow-y-auto' : ''}`}
       >
         {conversation && (
           <ConversationStageActions
@@ -296,9 +302,10 @@ export default function ConversationView({
             busy={busy}
             modelBlocked={modelBlocked}
             planningBlocked={planningBlocked}
-            send={send}
             onError={controller.reportError}
-            onRestartMethod={() => void controller.restartMethod()}
+            onRetryPlanning={controller.retryPlanning}
+            onRestartMethod={controller.restartMethod}
+            onOpenIdea={onOpenIdea}
           />
         )}
         {!active && resultActions}
@@ -306,6 +313,8 @@ export default function ConversationView({
           stage={stage}
           active={busy}
           advisory={advisory}
+          autoFocus={focusComposer}
+          onAutoFocused={onComposerFocused}
           blocked={modelBlocked || planningBlocked}
           defaultPermission={run ? 'allowAll' : 'restricted'}
           disabled={disabled || !!conversation?.sourceIdeaId || (!project && !advisory)}
@@ -319,6 +328,9 @@ export default function ConversationView({
           onError={controller.reportError}
           onSend={send}
           onStop={controller.stop}
+          queuedMessages={conversation?.queuedMessages ?? []}
+          onRemoveQueued={controller.removeQueuedMessage}
+          onResumeQueue={controller.resumeQueue}
           onPreviewAttachment={(attachment) =>
             show({
               title: attachment.name,
