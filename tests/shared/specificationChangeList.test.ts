@@ -200,3 +200,14 @@ test('a split names its successors and keeps the criteria that moved', () => {
     ]
   })
 })
+
+test('evidence added to an answer is a change of its question', () => {
+  const question = { id: 'q', text: 'Where?', blocking: false, answer: 'Disk' }
+  assert.deepEqual(
+    summary(
+      specification([], { questions: [question] }),
+      specification([], { questions: [{ ...question, answerSources: [source('a')] }] })
+    ),
+    ['added q evidence']
+  )
+})

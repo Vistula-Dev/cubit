@@ -316,7 +316,8 @@ export function specificationChangeList(
                 before: earlier.blocking,
                 after: later.blocking
               }
-            ])
+            ]),
+        ...linkChanges(record, 'evidence', earlier.answerSources ?? [], later.answerSources ?? [])
       ]
     }),
     ...linkChanges(

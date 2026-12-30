@@ -11,6 +11,7 @@ import { DismissibleErrorNotice } from './components/GlobalNoticeStack'
 import { ModelRecommendationPrompt } from './components/settings/ModelRecommendationPrompt'
 import { OpenPlaceProvider } from './components/navigation/OpenPlaceProvider'
 import { useOpenPlace, type OpenPlace } from './components/navigation/placeContext'
+import { CaptureIdeaProvider } from './components/ideas/capture/CaptureIdeaProvider'
 import { NewProjectModal } from './components/projects/NewProjectModal'
 import type { SupportingPanelSection } from './components/workbench/supportingPanelContext'
 import {
@@ -125,6 +126,7 @@ function TabLayout({
   newProjectOpen: boolean
   onNewProject: () => void
 }): React.JSX.Element {
+  useEntityCommands(workbench, onNewProject)
   const [ideaSections, registerIdeaSections] = useIdeaSections()
   const { projects, tabs, ready } = workbench
   const { tab, viewId, project, workItem } = activeContext(workbench)
@@ -206,7 +208,6 @@ export default function App(): React.JSX.Element {
   const { tabs, conversations, projects } = workbench
   useWorkbenchTabKeyboard(tabs)
   useTabCommands(tabs)
-  useEntityCommands(workbench, openNewProject)
   useReportWindowViews(workbench)
   const latest = useRef({ conversations, tabs })
   useLayoutEffect(() => {
@@ -227,11 +228,13 @@ export default function App(): React.JSX.Element {
       <ConversationNavigationContext.Provider value={openConversation}>
         <OpenPlaceProvider tabs={tabs} openConversation={openConversation}>
           <ContextSourceProvider tabs={tabs}>
-            <TabLayout
-              workbench={workbench}
-              newProjectOpen={newProjectOpen}
-              onNewProject={openNewProject}
-            />
+            <CaptureIdeaProvider projects={projects.projects} tabs={tabs}>
+              <TabLayout
+                workbench={workbench}
+                newProjectOpen={newProjectOpen}
+                onNewProject={openNewProject}
+              />
+            </CaptureIdeaProvider>
           </ContextSourceProvider>
         </OpenPlaceProvider>
       </ConversationNavigationContext.Provider>

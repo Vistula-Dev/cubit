@@ -3,15 +3,39 @@ import { replySchemaFor, type ActionReply, type ReplyContract } from '../actionR
 import { z } from 'zod'
 import { breakdownContentSchema, breakdownRevisionSchema } from './ideaDelivery.ts'
 import { skillMethodSchema } from '../skillMethods.ts'
-import { ideaRequirementSchema, ideaSourceSchema, ideaText as text } from './ideaEvidence.ts'
+import {
+  ideaRequirementSchema,
+  ideaSourceKey,
+  ideaSourceSchema,
+  ideaText as text
+} from './ideaEvidence.ts'
 import { specificationCountersSchema, specificationRecordIdSchema } from './specificationIds.ts'
 
 const id = z.uuid()
+export const ideaTitleMaxLength = 200
+const ideaTitle = z.string().trim().min(1).max(ideaTitleMaxLength)
 export type IdeaSource = z.infer<typeof ideaSourceSchema>
 const sources = z.array(ideaSourceSchema).max(1000)
+const dismissedAnswerSchema = z.object({ questionId: id, sources: sources.min(1) }).strict()
+
+/** Whether a suggested answer has no new evidence beyond what was already dismissed for its question. */
+export function isSuggestedAnswerDismissed(
+  idea: Pick<Idea, 'dismissedAnswers'>,
+  candidate: { questionId: string; sources: IdeaSource[] }
+): boolean {
+  const dismissedKeys = new Set(
+    (idea.dismissedAnswers ?? [])
+      .filter((entry) => entry.questionId === candidate.questionId)
+      .flatMap((entry) => entry.sources.map(ideaSourceKey))
+  )
+  return (
+    dismissedKeys.size > 0 &&
+    candidate.sources.every((source) => dismissedKeys.has(ideaSourceKey(source)))
+  )
+}
 export const ideaDiscussionSuggestionsSchema = z
   .object({
-    title: z.string().trim().min(1).max(200),
+    title: ideaTitle,
     objective: text,
     findings: z.array(z.object({ text, sources: sources.min(1) }).strict()).max(20),
     questions: z
@@ -51,7 +75,13 @@ export const specificationRevisionSchema = z
     content: specificationContentSchema,
     questions: z.array(
       z
-        .object({ id, text, blocking: z.boolean(), answer: z.string().max(100_000).nullable() })
+        .object({
+          id,
+          text,
+          blocking: z.boolean(),
+          answer: z.string().max(100_000).nullable(),
+          answerSources: sources.optional()
+        })
         .strict()
     ),
     decisions: z.array(z.object({ id, text, sources }).strict()),
@@ -65,7 +95,7 @@ export type SpecificationRevision = z.infer<typeof specificationRevisionSchema>
 export const ideaSchema = z
   .object({
     id,
-    title: z.string().trim().min(1).max(200),
+    title: ideaTitle,
     objective: text,
     projectId: id.nullable(),
     archived: z.boolean(),
@@ -83,6 +113,7 @@ export const ideaSchema = z
       )
       .max(1000),
     dismissedQuestions: z.array(text).max(1000).optional(),
+    dismissedAnswers: z.array(dismissedAnswerSchema).max(1000).optional(),
     scopeProposals: z
       .array(
         z
@@ -105,7 +136,8 @@ export const ideaSchema = z
             id,
             text,
             blocking: z.boolean(),
-            answer: z.string().trim().min(1).max(100_000).nullable()
+            answer: z.string().trim().min(1).max(100_000).nullable(),
+            answerSources: sources.optional()
           })
           .strict()
       )
@@ -180,6 +212,7 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
   z
     .object({
       action: z.literal('create'),
+      id: id.optional(),
       title: ideaSchema.shape.title.optional(),
       objective: text,
       projectId: id.optional()
@@ -215,13 +248,30 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('addQuestion'), ideaId: id, text, blocking: z.boolean() }).strict(),
   z.object({ action: z.literal('dismissQuestion'), ideaId: id, text }).strict(),
   z.object({ action: z.literal('dismissScopeProposal'), ideaId: id, proposalId: id }).strict(),
-  z.object({ action: z.literal('answer'), ideaId: id, questionId: id, answer: text }).strict(),
+  z
+    .object({
+      action: z.literal('answer'),
+      ideaId: id,
+      questionId: id,
+      answer: text,
+      expectedAnswer: z.string().trim().min(1).max(100_000).nullable().optional(),
+      sources: sources.optional()
+    })
+    .strict(),
   z
     .object({
       action: z.literal('confirmAnswer'),
       ideaId: id,
       questionId: id,
       answer: text,
+      sources: sources.min(1)
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('dismissAnswer'),
+      ideaId: id,
+      questionId: id,
       sources: sources.min(1)
     })
     .strict(),
@@ -263,7 +313,9 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
 export type IdeaRequest = z.infer<typeof ideaRequestSchema>
 const ideaReplies = {
   success: {},
-  failure: {},
+  failure: {
+    projectUnavailable: z.literal(true).optional()
+  },
   actions: {
     state: { ideas: z.array(ideaSchema) },
     saveSpecification: { revision: specificationRevisionSchema },

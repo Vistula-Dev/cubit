@@ -143,13 +143,9 @@ function ProjectAttachment({
 function EditIdeaDialog({
   idea,
   state,
-  projects,
   discovery,
   onClose
-}: Pick<
-  IdeaDialogsProps,
-  'idea' | 'state' | 'projects' | 'discovery' | 'onClose'
->): React.JSX.Element {
+}: Pick<IdeaDialogsProps, 'idea' | 'state' | 'discovery' | 'onClose'>): React.JSX.Element {
   const [summary, setSummary] = useState<{ title: string; objective: string } | null>(null)
   const suggestion = discovery.suggestions
   return (
@@ -167,7 +163,6 @@ function EditIdeaDialog({
       <IdeaForm
         key={summary ? 'discussion' : 'saved'}
         state={state}
-        projects={projects}
         idea={summary ? { ...idea, ...summary } : idea}
         onSaved={onClose}
       />
@@ -189,7 +184,7 @@ function DialogContent({
 }: IdeaDialogsProps): React.JSX.Element | null {
   switch (dialog) {
     case 'edit':
-      return <EditIdeaDialog {...{ idea, state, projects, discovery, onClose }} />
+      return <EditIdeaDialog {...{ idea, state, discovery, onClose }} />
     case 'project':
       return <ProjectAttachment {...{ idea, state, projects, onClose }} />
     case 'question':

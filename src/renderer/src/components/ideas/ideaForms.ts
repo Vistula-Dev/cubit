@@ -4,7 +4,7 @@ import type {
   IdeaSource,
   SpecificationContent,
   SpecificationRevision
-} from '../../../../shared/ideas/ideas'
+} from '../../../../shared/ideas/ideas.ts'
 import type { DraftChange } from '../workbench/tabContext'
 
 export function readSources(data: FormData, name: string): IdeaSource[] {

@@ -177,6 +177,13 @@ function ComparedContext({
               other={matching ? describe(matching) : ''}
               side={side}
             />
+            {question.answerSources && question.answerSources.length > 0 && (
+              <SourceLinks
+                sources={question.answerSources}
+                conversations={conversations}
+                onSource={onSource}
+              />
+            )}
           </ComparedRecord>
         )
       })}

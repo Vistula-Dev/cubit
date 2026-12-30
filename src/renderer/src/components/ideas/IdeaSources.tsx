@@ -1,8 +1,9 @@
-import { ActionIcon, Group, MultiSelect, Tooltip } from '@mantine/core'
+import { ActionIcon, Group, MultiSelect, Stack, Tooltip } from '@mantine/core'
 import { ChatCircleTextIcon } from '@phosphor-icons/react'
 import type { Conversation } from '../../../../shared/conversations'
 import type { IdeaSource } from '../../../../shared/ideas/ideas'
 import { ideaSourceKey } from '../../../../shared/ideas/ideaEvidence'
+import { quotedMessagesForSources } from './answerEditorModel'
 import { inputClasses } from '../controlClasses'
 
 export function SourceSelect({
@@ -83,5 +84,30 @@ export function SourceLinks({
         )
       })}
     </Group>
+  )
+}
+
+export function QuotedEvidence({
+  sources,
+  conversations,
+  onSource
+}: {
+  sources: IdeaSource[]
+  conversations: Conversation[]
+  onSource: (source: IdeaSource) => void
+}): React.JSX.Element {
+  const quotes = quotedMessagesForSources(sources, conversations)
+  return (
+    <Stack gap={4}>
+      {quotes.map((quote) => (
+        <blockquote
+          key={ideaSourceKey(quote.source)}
+          className="m-0 border-l-2 border-foreground-secondary/40 pl-2 text-xs text-foreground-secondary whitespace-pre-wrap break-words"
+        >
+          {quote.content}
+        </blockquote>
+      ))}
+      <SourceLinks sources={sources} conversations={conversations} onSource={onSource} />
+    </Stack>
   )
 }
