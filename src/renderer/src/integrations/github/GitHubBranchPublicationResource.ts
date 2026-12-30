@@ -1,6 +1,7 @@
 import { replyError } from '../../../../shared/actionReply'
 import type {
   GitHubBranchPublicationStatus,
+  GitHubPush,
   GitHubReply
 } from '../../../../shared/integrations/github/contracts'
 
@@ -16,6 +17,9 @@ export class GitHubBranchPublicationResource {
   private readonly listeners = new Set<() => void>()
   private timer?: ReturnType<typeof setInterval>
   private unsubscribeChanges?: () => void
+  private unsubscribePushes?: () => void
+  /** The step and result of the push, as last announced. */
+  private pushState = ''
   private reading?: Promise<void>
   private outdated = false
 
@@ -33,6 +37,7 @@ export class GitHubBranchPublicationResource {
       this.timer = setInterval(this.refreshWhenVisible, 30000)
       window.addEventListener('focus', this.refreshWhenVisible)
       this.unsubscribeChanges = window.api.integrations.github.onChanged(this.refreshAfterChange)
+      this.unsubscribePushes = window.api.integrations.github.onPushesChanged(this.refreshAfterPush)
       document.addEventListener('visibilitychange', this.refreshWhenVisible)
     }
     return () => {
@@ -41,6 +46,7 @@ export class GitHubBranchPublicationResource {
         clearInterval(this.timer)
         window.removeEventListener('focus', this.refreshWhenVisible)
         this.unsubscribeChanges?.()
+        this.unsubscribePushes?.()
         document.removeEventListener('visibilitychange', this.refreshWhenVisible)
       }
     }
@@ -54,6 +60,14 @@ export class GitHubBranchPublicationResource {
     // A read that already started can miss this change.
     this.outdated = Boolean(this.reading)
     this.refreshWhenVisible()
+  }
+
+  private readonly refreshAfterPush = (pushes: GitHubPush[]): void => {
+    const push = pushes.find(({ workItemId }) => workItemId === this.workItemId)
+    const state = `${push?.step}/${push?.receipt?.state}`
+    if (state === this.pushState) return
+    this.pushState = state
+    this.refreshAfterChange()
   }
 
   private update(snapshot: BranchPublicationSnapshot): void {

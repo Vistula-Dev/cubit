@@ -1300,9 +1300,13 @@ test('a push continues without its dialog, and a lost answer is checked in both 
   await page.screenshot({ path: join(process.cwd(), 'output', 'playwright', 'push-pushed.png') })
 
   // With a newer commit on this computer, the success is no longer the latest news.
-  git(workspace, 'commit', '--allow-empty', '-m', 'Newer')
-  await sections[0].getByRole('button', { name: 'Refresh branch status', exact: true }).click()
-  await expect(sections[0].getByText(/^Pushed /)).toHaveCount(0)
+  // Cubit reads the worktree meanwhile, which can lock its index for a moment.
+  await expect(() => git(workspace, 'commit', '--allow-empty', '-m', 'Newer')).toPass()
+  // A refresh can join a read that started before the commit.
+  await expect(async () => {
+    await sections[0].getByRole('button', { name: 'Refresh branch status', exact: true }).click()
+    await expect(sections[0].getByText(/^Pushed /)).toHaveCount(0, { timeout: 1000 })
+  }).toPass({ timeout: 15_000 })
 })
 
 test('a failed push keeps its reason after a restart and can be tried again', async () => {
