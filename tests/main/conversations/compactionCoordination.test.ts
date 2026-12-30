@@ -61,7 +61,20 @@ test('requests native compaction on threshold crossing when auto-compaction is u
     }
   })
 
-  const conversation = new RuntimeConversation(null, () => {}, existingRecord())
+  const conversation = new RuntimeConversation(
+    null,
+    () => {},
+    existingRecord(),
+    undefined,
+    undefined,
+    undefined,
+    {
+      attachmentStore: {
+        saveAttachments: async () => {},
+        attachmentPaths: async () => ['/attachments/0-spec.txt']
+      }
+    }
+  )
   const originalPrompt = 'Apply the follow-up change carefully.'
   await conversation.send(
     makeTurnRequest(runtime, {

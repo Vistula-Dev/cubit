@@ -1,6 +1,6 @@
 import { Badge, Menu, UnstyledButton } from '@mantine/core'
 import { CaretDownIcon } from '@phosphor-icons/react'
-import { getKanbanColumn } from '../../models/kanban'
+import { columnColors, getKanbanColumn } from '../../models/kanban'
 import type { CreateWorkItemRequest } from '../../../../shared/projects'
 import { workItemLifecycleStates } from '../../../../shared/workItems/workItemLifecycle'
 
@@ -17,11 +17,7 @@ function statusLabel(status: StartingStatus): string {
 }
 
 function StatusBadge({ status }: { status: StartingStatus }): React.JSX.Element {
-  return (
-    <Badge className="!text-foreground" style={{ backgroundColor: getKanbanColumn(status).color }}>
-      {statusLabel(status)}
-    </Badge>
-  )
+  return <Badge style={columnColors(getKanbanColumn(status))}>{statusLabel(status)}</Badge>
 }
 
 export function WorkItemStatusPicker({

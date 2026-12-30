@@ -7,7 +7,7 @@ import type {
 } from '../runtimeMessages.ts'
 import type { RuntimeSandbox } from '../AgentRuntimeProcess.ts'
 import type { CompactionStep } from '../threadContext.ts'
-import { isInsideWorkspace } from '../../repository/isInsideWorkspace.ts'
+import { areAllowedFiles, isInsideWorkspace } from '../../repository/isInsideWorkspace.ts'
 import {
   claudeCanUseToolSchema,
   claudeStreamEventSchema,
@@ -22,6 +22,7 @@ import {
 import {
   commandActions,
   isHiddenTool,
+  readFilePath,
   toolFilePath,
   toolItem,
   toolKind
@@ -36,6 +37,7 @@ export interface ClaudeCodeTurnOptions {
   threadId: string
   turnId: string
   sandbox: RuntimeSandbox
+  readableFiles?: readonly string[]
   content: object[]
   structuredOutput: boolean
   // Returns whether a listener handled the message, mirroring the Codex app-server contract.
@@ -366,6 +368,9 @@ export class ClaudeCodeTurn {
         !isInsideWorkspace(this.options.cwd, toolFilePath(block)))
     )
       return deny()
+    const read = readFilePath(block)
+    if (read && areAllowedFiles(this.options.cwd, [read], this.options.readableFiles ?? []))
+      return this.control(line.request_id, { behavior: 'allow', updatedInput: input })
     const id = `claude:${this.id}:${++this.permissionSequence}`
     this.permissions.set(id, { requestId: line.request_id, input, toolUseId })
     const itemId = toolUseId ?? id

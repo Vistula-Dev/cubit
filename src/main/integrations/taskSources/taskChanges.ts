@@ -1,10 +1,14 @@
 import { taskDate } from '../../../shared/integrations/taskSources/date.ts'
-import { taskPriorities, type TaskEdit } from '../../../shared/integrations/taskSources/metadata.ts'
+import {
+  taskPriorities,
+  type TaskEdit,
+  type TaskUploadField
+} from '../../../shared/integrations/taskSources/metadata.ts'
 import type { RemoteTask, TaskUpdate } from './TaskSourceAdapter.ts'
 
 /** One field that an edit changes. Values are text, so that every field compares the same way. */
 export interface TaskChange {
-  field: 'name' | 'description' | 'status' | 'priority' | 'dueDate' | 'assignees' | 'labels'
+  field: TaskUploadField['field']
   baseline: string
   desired: string
   read: (task: RemoteTask) => string
@@ -61,7 +65,7 @@ export function taskChanges(command: TaskEdit): TaskChange[] {
   if (command.assigneeIds !== undefined) {
     const { assigneeIds } = command
     changes.push({
-      field: 'assignees',
+      field: 'assigneeIds',
       baseline: setOf(baseline.assigneeIds),
       desired: setOf(assigneeIds),
       read: (task) => setOf(task.assignees.map(({ id }) => id)),

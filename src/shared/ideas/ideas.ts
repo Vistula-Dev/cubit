@@ -2,8 +2,14 @@ import { conversationModelTargetSchema } from '../modelTargets.ts'
 import { replySchemaFor, type ActionReply, type ReplyContract } from '../actionReply.ts'
 import { z } from 'zod'
 import { breakdownContentSchema, breakdownRevisionSchema } from './ideaDelivery.ts'
+import { researchBaselineSchema } from './researchBaseline.ts'
 import { skillMethodSchema } from '../skillMethods.ts'
-import { ideaRequirementSchema, ideaSourceSchema, ideaText as text } from './ideaEvidence.ts'
+import {
+  ideaRequirementSchema,
+  ideaSourceKey,
+  ideaSourceSchema,
+  ideaText as text
+} from './ideaEvidence.ts'
 import { specificationCountersSchema, specificationRecordIdSchema } from './specificationIds.ts'
 
 const id = z.uuid()
@@ -12,10 +18,6 @@ const ideaTitle = z.string().trim().min(1).max(ideaTitleMaxLength)
 export type IdeaSource = z.infer<typeof ideaSourceSchema>
 const sources = z.array(ideaSourceSchema).max(1000)
 const dismissedAnswerSchema = z.object({ questionId: id, sources: sources.min(1) }).strict()
-
-export function ideaSourceKey(source: IdeaSource): string {
-  return `${source.conversationId}/${source.turnId}/${source.messageId}`
-}
 
 /** Whether a suggested answer has no new evidence beyond what was already dismissed for its question. */
 export function isSuggestedAnswerDismissed(
@@ -58,6 +60,15 @@ export const specificationContentSchema = z
   })
   .strict()
 export type SpecificationContent = z.infer<typeof specificationContentSchema>
+export const requirementRelationSchema = z
+  .object({
+    kind: z.enum(['split', 'merged', 'superseded']),
+    requirementId: id,
+    successorIds: z.array(id).min(1).max(1000)
+  })
+  .strict()
+/** Which requirements took the place of one that is no longer in the Specification. */
+export type RequirementRelation = z.infer<typeof requirementRelationSchema>
 export const specificationRevisionSchema = z
   .object({
     id,
@@ -75,6 +86,7 @@ export const specificationRevisionSchema = z
         .strict()
     ),
     decisions: z.array(z.object({ id, text, sources }).strict()),
+    requirementRelations: z.array(requirementRelationSchema).max(1000).optional(),
     createdAt: z.iso.datetime(),
     reviewedAt: z.iso.datetime().nullable(),
     method: skillMethodSchema.optional()
@@ -193,11 +205,19 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
       revisionId: id,
       inputId: id,
       mode: z.enum(['adopt', 'followUp']),
-      conversationId: id
+      conversationId: id,
+      replacements: z
+        .object({
+          requirements: z.record(id, id).optional(),
+          decisions: z.record(id, id).optional()
+        })
+        .strict()
+        .optional()
     })
     .strict(),
   z.object({ action: z.literal('cancelGeneration'), ideaId: id }).strict(),
   z.object({ action: z.literal('state') }).strict(),
+  z.object({ action: z.literal('researchBaseline'), ideaId: id }).strict(),
   z
     .object({
       action: z.literal('create'),
@@ -307,6 +327,8 @@ const ideaReplies = {
   },
   actions: {
     state: { ideas: z.array(ideaSchema) },
+    /** Null if the Idea has no Project. */
+    researchBaseline: { researchBaseline: researchBaselineSchema.nullable() },
     saveSpecification: { revision: specificationRevisionSchema },
     allocateSpecificationIds: {
       requirements: z.array(specificationRecordIdSchema),

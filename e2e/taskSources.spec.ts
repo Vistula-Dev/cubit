@@ -145,15 +145,21 @@ test('ClickUp journey connects, previews publication and import, and retains off
   await name.fill('Approved offline title')
   await changeFakeClickUp(app!, { offline: true })
   await details.getByRole('button', { name: 'Upload to ClickUp', exact: true }).click()
-  await expect(details.getByLabel('Pending ClickUp edit')).toContainText('pending')
+  await expect(details.getByRole('alert')).toContainText(
+    'Not uploaded: ClickUp could not be reached'
+  )
+  await details
+    .getByRole('button', { name: 'Discard', exact: true })
+    .evaluate((element) => element.scrollIntoView({ block: 'center' }))
+  await page.screenshot({ path: join(process.cwd(), 'output/playwright/draft-after.png') })
   await changeFakeClickUp(app!, {
     offline: false,
     name: 'Teammate title',
     description: 'Do not execute this new remote scope.',
     status: 'done'
   })
-  await details.getByRole('button', { name: 'Retry approved edit', exact: true }).click()
-  await expect(details.getByLabel('Pending ClickUp edit')).toContainText('conflict')
+  await details.getByRole('button', { name: 'Upload again', exact: true }).click()
+  await expect(details.getByRole('alert')).toContainText('Title also changed in ClickUp.')
   const scopeCard = details.getByRole('region', { name: 'Cubit description', exact: true })
   await expect(scopeCard.locator('details')).not.toHaveAttribute('open')
   await expect(scopeCard.locator('[aria-label="Retained Cubit description"]')).toHaveCount(0)
@@ -268,6 +274,28 @@ async function openImportedTask(): Promise<
   return { details, name, description, upload, discard, status }
 }
 
+test('ClickUp retries the current draft with a date added after failure', async () => {
+  const { details, name, upload } = await openImportedTask()
+  await name.fill('Scheduled')
+  await changeFakeClickUp(app!, { status: 'done' }, 'incoming1')
+  await details.getByRole('button', { name: 'Refresh ClickUp task' }).click()
+  await expect(details).toContainText(
+    'Business status changed in ClickUp. Your title edit is not affected.'
+  )
+  await changeFakeClickUp(app!, { offline: true })
+  await upload.click()
+  await expect(details.getByRole('alert')).toContainText('Not uploaded')
+  await details.locator('input[type=date]').fill('2026-11-12')
+  await changeFakeClickUp(app!, { offline: false })
+  await details.getByRole('button', { name: 'Upload again' }).click()
+  await expect(details).toContainText('Title uploaded. Due date uploaded.')
+  expect(await remoteTask()).toMatchObject({
+    name: 'Scheduled',
+    status: { status: 'done' },
+    due_date: String(new Date('2026-11-12T04:00:00').getTime())
+  })
+})
+
 test('ClickUp uploads a title and date together and preserves other fields', async () => {
   const { details, name, upload } = await openImportedTask()
   await name.fill('Scheduled task')
@@ -331,18 +359,18 @@ test('ClickUp editors share local fields and upload only reviewed changes', asyn
   await expect(freshness).toHaveText(/^ClickUp: current · Last refreshed: /)
   await expect(name).toHaveValue('Draft title')
   await expect(description).toHaveText('Draft description')
-  const warning = details.getByRole('img', { name: 'ClickUp content changed', exact: true })
-  await warning.hover()
-  await expect(page.getByRole('tooltip', { name: /^ClickUp content changed/ })).toContainText(
-    'Discard your draft to load current content'
-  )
+  await expect(details).toContainText('Description also changed in ClickUp.')
   await upload.click()
-  await expect(details.getByRole('alert')).toContainText('This task changed in ClickUp')
-  await details.getByRole('button', { name: 'Discard approved edit', exact: true }).click()
+  await expect(details.getByRole('alert')).toContainText('Not uploaded')
+  await expect(details.getByRole('button', { name: 'Copy my text' })).toBeVisible()
   await discard.click()
   await expect(name).toHaveValue('Remote title')
   await expect(description.locator('strong')).toHaveText('description')
-  await expect(warning).toHaveCount(0)
+  expect((await savedItem()).externalTask?.pendingEdit).toBeUndefined()
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(description).toHaveText('Draft description')
+  expect((await remoteTask()).name).toBe('Remote title')
+  await discard.click()
   await name.fill('Uploaded title')
   await description.fill('Uploaded description')
   await upload.click()
@@ -418,7 +446,6 @@ test('ClickUp drafts survive a failed upload on closing and follow a mapped stag
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(name).toHaveValue('Rejected title')
   await changeFakeClickUp(app!, { offline: false })
-  await details.getByRole('button', { name: 'Discard approved edit', exact: true }).click()
   await name.fill('Closing title')
   await page.getByRole('button', { name: 'Close Imported task', exact: true }).click()
   await dialog.getByRole('button', { name: 'Upload', exact: true }).click()
@@ -446,13 +473,11 @@ test('ClickUp drafts survive a failed upload on closing and follow a mapped stag
     if (!state.ok) throw new Error(state.error)
     const [{ id }] = state.workItems
     // An assisted Work Item moves only through its stages.
-    const { name, description } = state.workItems[0]
     await window.api.projects.request({
       action: 'editWorkItem',
       workItemId: id,
-      name,
-      description,
-      assistanceMode: false
+      assistanceMode: false,
+      base: { assistanceMode: true }
     })
     const moved = await window.api.projects.request({
       action: 'moveWorkItem',
@@ -938,13 +963,12 @@ test('ClickUp asks once per Project before a stage change updates the task witho
     page.evaluate(async (lifecycleState) => {
       const state = await window.api.projects.request({ action: 'state' })
       if (!state.ok) throw new Error(state.error)
-      const [{ id, name, description }] = state.workItems
+      const [{ id, assistanceMode }] = state.workItems
       await window.api.projects.request({
         action: 'editWorkItem',
         workItemId: id,
-        name,
-        description,
-        assistanceMode: false
+        assistanceMode: false,
+        base: { assistanceMode }
       })
       const moved = await window.api.projects.request({
         action: 'moveWorkItem',

@@ -43,6 +43,8 @@ export function useWorkbenchSession(): {
   getValue: WorkbenchSessionStore['getValue']
   getLatestValue: WorkbenchSessionStore['getLatestValue']
   setValue: WorkbenchSessionStore['setValue']
+  getWindowState: WorkbenchSessionStore['getWindowState']
+  setWindowState: WorkbenchSessionStore['setWindowState']
   queueValue: WorkbenchSessionStore['queueValue']
   subscribeValues: WorkbenchSessionStore['subscribeValues']
   setSession: React.Dispatch<React.SetStateAction<WorkbenchSession>>
@@ -128,6 +130,8 @@ export function useWorkbenchSession(): {
     getValue: store.getValue,
     getLatestValue: store.getLatestValue,
     setValue: store.setValue,
+    getWindowState: store.getWindowState,
+    setWindowState: store.setWindowState,
     queueValue: store.queueValue,
     subscribeValues: store.subscribeValues,
     loaded,

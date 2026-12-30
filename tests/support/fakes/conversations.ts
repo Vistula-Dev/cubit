@@ -326,6 +326,23 @@ serveFakeCodex({
   },
   acceptTurn,
   runTurn,
+  steerTurn({ threadId, expectedTurnId, input }) {
+    if (threadId !== running.params.threadId || expectedTurnId !== running.id)
+      throw new FakeRefusal(`expected active turn id \`${expectedTurnId}\``, -32600)
+    const text = input.find((item) => item.type === 'text')?.text ?? ''
+    if (text === 'refuse') {
+      setTimeout(() => running.finish(), 50)
+      throw new FakeRefusal('cannot steer a review turn', -32600)
+    }
+    if (text === 'too late') {
+      running.finish()
+      throw new FakeRefusal('no active turn to steer', -32600)
+    }
+    setTimeout(() => {
+      running.delta(JSON.stringify(input))
+      running.finish()
+    }, 5)
+  },
   interruptTurn: () => void setTimeout(() => running.finish('interrupted'), 5),
   answered(id, { decision, action, content }) {
     const expected =

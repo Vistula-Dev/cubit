@@ -480,3 +480,75 @@ test('adoption invalidates unstarted plans while active scopes stay immutable an
   })
   expect(all[1].workspace).toBeNull()
 })
+
+test('removed linked references block adoption by name and accept an explicitly chosen replacement without renaming work', async () => {
+  let idea = await deliveredBatch()
+  const item = (await state()).workItems[0]
+  const original = structuredClone(item.executionInput!)
+  const replacementReqId = randomUUID()
+  const rev = idea.revisions.at(-1)!
+  idea = await request({
+    action: 'saveSpecification',
+    ideaId: idea.id,
+    baseRevisionId: rev.id,
+    content: {
+      ...rev.content,
+      requirements: [
+        {
+          id: replacementReqId,
+          number: 2,
+          text: 'Replacement behavior',
+          acceptanceCriteria: [
+            { id: randomUUID(), number: 2, text: 'Verify replacement behavior', sources: [] }
+          ],
+          sources: [],
+          decisionIds: [],
+          questionIds: []
+        }
+      ]
+    }
+  })
+  idea = await request({
+    action: 'reviewSpecification',
+    ideaId: idea.id,
+    revisionId: idea.revisions.at(-1)!.id
+  })
+  const removedReqId = original.requirements[0].id
+  const baseCommand = {
+    action: 'adoptSpecification' as const,
+    ideaId: idea.id,
+    revisionId: idea.revisions.at(-1)!.id,
+    workItemId: item.id,
+    inputId: original.id,
+    mode: 'adopt' as const,
+    conversationId: idea.conversationIds[0]
+  }
+
+  expect(await ideas.request(baseCommand)).toMatchObject({
+    ok: false,
+    error: expect.stringMatching(/A working behavior/)
+  })
+  expect(
+    await ideas.request({
+      ...baseCommand,
+      replacements: { requirements: { [removedReqId]: randomUUID() } }
+    })
+  ).toMatchObject({
+    ok: false,
+    error: expect.stringMatching(/A working behavior/)
+  })
+  const unchanged = (await state()).workItems[0]
+  expect(unchanged.name).toBe(item.name)
+  expect(unchanged.executionInput).toEqual(original)
+
+  expect(
+    await ideas.request({
+      ...baseCommand,
+      replacements: { requirements: { [removedReqId]: replacementReqId } }
+    })
+  ).toMatchObject({ ok: true })
+  const replaced = (await state()).workItems[0]
+  expect(replaced.name).toBe(item.name)
+  expect(replaced.executionInput?.ticket.requirementIds).toEqual([replacementReqId])
+  expect(replaced.executionInput?.requirements.map((r) => r.text)).toEqual(['Replacement behavior'])
+})

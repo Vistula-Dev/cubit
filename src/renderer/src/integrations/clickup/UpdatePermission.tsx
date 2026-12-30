@@ -35,8 +35,9 @@ export function UpdatePermission({
   projectId,
   snapshot,
   run,
-  busy
-}: ProjectBindingProps): React.JSX.Element | null {
+  busy,
+  unframed = false
+}: ProjectBindingProps & { unframed?: boolean }): React.JSX.Element | null {
   const project = snapshot.projects.find(({ id }) => id === projectId)
   const lists = project?.binding?.lists.filter(({ mappings }) => Object.keys(mappings).length) ?? []
   if (!project?.binding || !lists.length) return null
@@ -46,7 +47,7 @@ export function UpdatePermission({
       role="group"
       aria-label={`When ${project.name} updates ClickUp`}
       gap="xs"
-      className="rounded border border-foreground-secondary/30 p-3"
+      className={unframed ? undefined : 'rounded border border-foreground-secondary/30 p-3'}
     >
       {stageUpdates ? (
         <Text size="sm">

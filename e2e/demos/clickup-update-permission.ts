@@ -13,14 +13,13 @@ export async function openDemo(): Promise<void> {
   await page.evaluate(async () => {
     const state = await window.api.projects.request({ action: 'state' })
     if (!state.ok) throw new Error(state.error)
-    const [{ id, name, description }] = state.workItems
+    const [{ id, assistanceMode }] = state.workItems
     // An assisted Work Item moves only through its stages.
     await window.api.projects.request({
       action: 'editWorkItem',
       workItemId: id,
-      name,
-      description,
-      assistanceMode: false
+      assistanceMode: false,
+      base: { assistanceMode }
     })
     const moved = await window.api.projects.request({
       action: 'moveWorkItem',

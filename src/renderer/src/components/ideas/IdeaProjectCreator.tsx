@@ -89,8 +89,8 @@ function useIdeaProjectCreator(props: IdeaProjectCreatorProps): ProjectCreatorSt
   }
   const create: CreateProject = async (request) => {
     const current = drafts.get(idea.id)
-    if (!current) return 'Open the Project draft before creating it.'
-    if (current.creating) return 'Project creation is already in progress.'
+    if (!current) return { error: 'Open the Project draft before creating it.' }
+    if (current.creating) return { error: 'Project creation is already in progress.' }
     current.creating = true
     return await (async () => {
       if (!current.projectId) {
@@ -101,21 +101,25 @@ function useIdeaProjectCreator(props: IdeaProjectCreatorProps): ProjectCreatorSt
         })
         if (failure) return failure
       }
-      if (!current.projectId) return 'Project creation did not return a Project ID.'
+      if (!current.projectId) return { error: 'Project creation did not return a Project ID.' }
       const attached = await window.api.ideas.request({
         action: 'attach',
         ideaId: idea.id,
         projectId: current.projectId
       })
       if (!attached.ok)
-        return `Project created; attachment failed: ${attached.error} Submit again to retry attachment.`
+        return {
+          error: `Project created; attachment failed: ${attached.error} Submit again to retry attachment.`
+        }
       drafts.delete(idea.id)
       return null
     })()
       .catch(() => {
-        return current.projectId
-          ? 'Project created; attachment failed. Submit again to retry attachment.'
-          : 'Project creation failed. Please try again.'
+        return {
+          error: current.projectId
+            ? 'Project created; attachment failed. Submit again to retry attachment.'
+            : 'Project creation failed. Please try again.'
+        }
       })
       .finally(() => {
         const retained = drafts.get(idea.id)

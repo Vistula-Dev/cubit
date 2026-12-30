@@ -112,7 +112,7 @@ function RemoveListModal({
             Cancel
           </Button>
           <Button
-            className="!bg-danger !text-foreground"
+            className="!bg-danger !text-on-accent"
             loading={busy}
             disabled={busy}
             onClick={onRemove}

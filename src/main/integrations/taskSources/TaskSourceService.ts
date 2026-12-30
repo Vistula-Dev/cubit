@@ -6,7 +6,11 @@ import type {
   TaskSourceRequest,
   TaskSourceSnapshot
 } from '../../../shared/integrations/taskSources/contracts.ts'
-import type { TaskEdit } from '../../../shared/integrations/taskSources/metadata.ts'
+import {
+  taskFieldLabels,
+  type TaskEdit,
+  type TaskUploadField
+} from '../../../shared/integrations/taskSources/metadata.ts'
 import type { PublicationPreview } from '../../../shared/integrations/taskSources/publication.ts'
 import type { WorkItemData } from '../../../shared/projects.ts'
 import {
@@ -388,7 +392,11 @@ export class TaskSourceService {
       case 'route':
         return this.apply(() => this.route(command))
       case 'edit':
-        return this.apply(() => this.edit(command))
+        return this.exclusive(async () => {
+          const fields = await this.runEdit(command, true)
+          this.refreshError = null
+          return { ...(await this.snapshot()), fields }
+        })
       case 'retryEdit':
         return this.apply(() => this.retryEdit(command.workItemId))
       case 'discardEdit':
@@ -649,7 +657,7 @@ export class TaskSourceService {
     retry = false,
     mappingEvent?: string,
     prepared?: PreparedEdit
-  ): Promise<boolean> {
+  ): Promise<TaskUploadField[]> {
     await this.updateItem(command.workItemId, (item) => {
       if (
         command.association.taskId !== item.externalTask.id ||
@@ -659,8 +667,13 @@ export class TaskSourceService {
         throw new TaskSourceError(
           `The reviewed ${this.source.label} association changed. Review this edit again.`
         )
-      if (item.externalTask.pendingEdit && !retry)
-        throw new TaskSourceError('Resolve or discard the existing approved edit first.')
+      if (
+        item.externalTask.pendingEdit &&
+        (!retry ||
+          (item.externalTask.pendingEdit.mappingEvent !== mappingEvent &&
+            !(mappingEvent && supersededUpdate(item.externalTask.pendingEdit, mappingEvent))))
+      )
+        throw new TaskSourceError('Another task update is pending.')
       return {
         ...item,
         externalTask: {
@@ -700,7 +713,7 @@ export class TaskSourceService {
     command: TaskEdit,
     mappingEvent?: string,
     prepared?: PreparedEdit
-  ): Promise<boolean> {
+  ): Promise<TaskUploadField[]> {
     const { item, remote, statuses } = prepared ?? (await this.prepareEdit(command.workItemId))
     if (command.labels !== undefined && this.source.mappedField !== 'labels')
       throw new TaskSourceError('Label editing is unavailable for this tracker.')
@@ -711,9 +724,12 @@ export class TaskSourceService {
       await this.checkMappedStage(command, item, mappingEvent)
     if (changesField('status') && !statuses.includes(command.status!))
       throw new TaskSourceError('Refresh Project List settings and choose an available status.')
-    if (changes.some(({ baseline, desired, read }) => ![baseline, desired].includes(read(remote))))
+    const conflicts = changes.filter(
+      ({ baseline, desired, read }) => ![baseline, desired].includes(read(remote))
+    )
+    if (conflicts.length)
       throw new TaskSourceError(
-        `This task changed in ${this.source.label}. Your draft is retained; reload the current content before saving.`,
+        `This task changed in ${this.source.label}. ${conflicts.map(({ field }) => taskFieldLabels[field]).join(', ')} also changed in ${this.source.label}.`,
         'conflict'
       )
     const missing = changes.filter(({ desired, read }) => read(remote) !== desired)
@@ -726,7 +742,10 @@ export class TaskSourceService {
         `${this.source.label} saved different content. Inspect the refreshed task before retrying; your draft was retained.`,
         'conflict'
       )
-    return missing.length > 0
+    return changes.map((change) => ({
+      field: change.field,
+      result: missing.includes(change) ? 'uploaded' : 'alreadyUpdated'
+    }))
   }
 
   /** Refuses a stage update whose mapping changed, and a manual status that a mapping controls. */
@@ -1277,10 +1296,11 @@ export class TaskSourceService {
         arrived ? latest.externalTask : confirmed
       )
       const prepared = { ...read, item: latest }
-      const updated =
+      const fields =
         pending && pending.mappingEvent !== event && !superseded
           ? await this.applyEdit(command, event, prepared)
           : await this.runEdit(command, Boolean(pending), event, prepared)
+      const updated = fields.some((field) => field.result === 'uploaded')
       if (existing) this.clearRetryTimer(existing.id)
       await this.recordProgressUpdate(
         item.id,

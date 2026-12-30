@@ -122,7 +122,7 @@ export function TaskSourceNotices(): React.JSX.Element | null {
                 </Text>
               )}
               {asking.map(({ id }) => (
-                <UpdatePermission key={id} projectId={id} {...{ snapshot, run, busy }} />
+                <UpdatePermission key={id} projectId={id} unframed {...{ snapshot, run, busy }} />
               ))}
               {items.map((item) => (
                 <TaskNotice key={item.id} {...{ item, snapshot, run, busy }} />

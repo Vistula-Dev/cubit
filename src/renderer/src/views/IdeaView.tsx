@@ -33,6 +33,7 @@ import { IdeaOverview, IdeaDecisions } from '../components/ideas/IdeaSidebar'
 import { IdeaDialogs } from '../components/ideas/IdeaDialogs'
 import { useTabValue } from '../components/workbench/tabContext'
 import { savedFlag } from '../utils/savedValues'
+import { NextResearchBaseline } from '../components/ideas/ResearchBaseline'
 import { IdeaSpecification } from '../components/ideas/IdeaSpecification'
 import { IdeaSpecificationActions } from '../components/ideas/IdeaSpecificationActions'
 import ConversationView from './ConversationView'
@@ -199,9 +200,12 @@ function Discussion(props: DiscussionProps): React.JSX.Element {
   )
   return (
     <section aria-label="Idea discovery" className="flex h-full min-h-0 flex-col gap-2">
-      <div>
+      <Group gap="xs">
         <ResearchMenu {...props} />
-      </div>
+        {!props.idea.archived && (
+          <NextResearchBaseline idea={props.idea} turn={conversation?.turns.at(-1)} />
+        )}
+      </Group>
       {props.idea.archived && <Text>This Idea is archived. Reopen it to continue discussion.</Text>}
       {!conversation?.turns.length && (
         <Text size="sm" className="!text-foreground-secondary">
@@ -416,7 +420,12 @@ export default function IdeaView(props: IdeaViewProps): React.JSX.Element {
       {workspace.researchError && <Text role="alert">{workspace.researchError}</Text>}
       <IdeaEditor
         delivery={
-          <IdeaDelivery {...props} conversations={conversations} conversationId={conversationId} />
+          <IdeaDelivery
+            {...props}
+            conversations={conversations}
+            conversationId={conversationId}
+            onSource={onSource}
+          />
         }
         mode={workspace.mode}
         onDiscussion={() => workspace.setMode('discussion')}
