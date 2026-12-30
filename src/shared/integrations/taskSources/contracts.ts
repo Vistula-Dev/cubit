@@ -5,7 +5,7 @@ import {
   taskSourceBindingSchema,
   taskSourceListSchema
 } from './externalTask.ts'
-import { taskEditSchema, taskOptionsSchema } from './metadata.ts'
+import { taskEditSchema, taskOptionsSchema, taskUploadFieldSchema } from './metadata.ts'
 import {
   linkPreviewSchema,
   publicationOutcomeSchema,
@@ -102,6 +102,7 @@ export const taskSourceReplies = {
   success: snapshotFields,
   failure: {},
   actions: {
+    edit: { fields: z.array(taskUploadFieldSchema) },
     lists: { lists: z.array(taskSourceListSchema) },
     taskOptions: { taskOptions: taskOptionsSchema },
     previewPublish: { publicationPreviews: z.array(publicationPreviewSchema) },

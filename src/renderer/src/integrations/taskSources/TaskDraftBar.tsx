@@ -1,3 +1,4 @@
+import { TaskUploadStatus, CopyDescription } from './TaskUploadStatus'
 import { Button, Group, Stack, Text } from '@mantine/core'
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { buttonClass, secondaryClass } from '../../components/controlClasses'
@@ -23,7 +24,11 @@ function UploadButton({
   const disabled = editor.uploading || controls.busy
   return (
     <Button size="xs" className={buttonClass} disabled={disabled} onClick={upload}>
-      {editor.uploading ? 'Uploading to ' + site + '…' : 'Upload to ' + site}
+      {editor.uploading
+        ? 'Uploading to ' + site + '…'
+        : editor.error
+          ? 'Upload again'
+          : 'Upload to ' + site}
     </Button>
   )
 }
@@ -53,6 +58,9 @@ function DraftActions({
       <Button size="xs" className={secondaryClass} aria-expanded={expanded} onClick={toggle}>
         {expanded ? 'Hide changes' : 'View changes'}
       </Button>
+      {editor.changes.some((change) => change.label === 'Description') && (
+        <CopyDescription html={editor.description} />
+      )}
       <Button size="xs" className={secondaryClass} disabled={disabled} onClick={discard}>
         Discard
       </Button>
@@ -117,6 +125,7 @@ export function TaskDraftBar(props: Props): React.JSX.Element {
       <span role="status" className="sr-only">
         {message}
       </span>
+      <TaskUploadStatus editor={editor} />
       {(editor.dirty || editor.uploading) && (
         <Stack ref={bar} gap="xs" className="rounded bg-background-secondary p-3 text-foreground">
           <DraftActions
