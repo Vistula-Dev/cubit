@@ -24,7 +24,7 @@ export function WorkItemAssistanceToggle({
             : 'color-mix(in srgb, var(--color-foreground-secondary) 20%, var(--color-background))',
           border: '1px solid var(--color-foreground-secondary)'
         },
-        thumb: { backgroundColor: 'var(--color-foreground)' }
+        thumb: { backgroundColor: checked ? 'var(--color-on-accent)' : 'var(--color-foreground)' }
       }}
     />
   )

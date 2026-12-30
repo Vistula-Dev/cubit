@@ -110,6 +110,16 @@ export const preferenceFields: PreferenceField[] = [
       'Show formatting buttons in work item descriptions. Formatting and Markdown remain supported.'
   },
   {
+    key: 'appearance.theme',
+    label: 'Theme',
+    description: 'Choose a color scheme for all Cubit windows.',
+    options: [
+      { value: 'dark', label: 'Dark' },
+      { value: 'light', label: 'Light' },
+      { value: 'system', label: 'Match system' }
+    ]
+  },
+  {
     key: 'appearance.fontFamily',
     label: 'Interface font',
     description:

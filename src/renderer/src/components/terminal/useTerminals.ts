@@ -1,3 +1,4 @@
+import { useMantineColorScheme } from '@mantine/core'
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import {
   addPane,
@@ -69,15 +70,19 @@ export function useTerminals(
   const fontSize = settings['terminal.fontSize']
   const cursorBlink = settings['terminal.cursorBlink']
   const scrollback = settings['terminal.scrollback']
+  const { colorScheme } = useMantineColorScheme()
   const options = useMemo(
     () =>
-      terminalOptions({
-        'terminal.fontFamily': fontFamily,
-        'terminal.fontSize': fontSize,
-        'terminal.cursorBlink': cursorBlink,
-        'terminal.scrollback': scrollback
-      }),
-    [fontFamily, fontSize, cursorBlink, scrollback]
+      terminalOptions(
+        {
+          'terminal.fontFamily': fontFamily,
+          'terminal.fontSize': fontSize,
+          'terminal.cursorBlink': cursorBlink,
+          'terminal.scrollback': scrollback
+        },
+        colorScheme
+      ),
+    [colorScheme, fontFamily, fontSize, cursorBlink, scrollback]
   )
   const projectGroups = layout.groups.filter(
     (group) => group.panes[0]?.scope.projectId === scope?.projectId

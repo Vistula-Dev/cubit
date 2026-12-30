@@ -61,7 +61,7 @@ export function ConfirmationContent({
       <Text>{text}</Text>
       <Group>
         <Button
-          className={destructive ? '!bg-danger !text-foreground hover:!bg-danger' : buttonClass}
+          className={destructive ? '!bg-danger !text-on-accent hover:!bg-danger' : buttonClass}
           onClick={onConfirm}
           type="button"
         >

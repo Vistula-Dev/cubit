@@ -114,7 +114,7 @@ function TaskContextHeading({
             className="self-start"
             style={{
               backgroundColor: column.badgeColor ?? column.color,
-              color: 'var(--color-foreground)'
+              color: 'var(--color-on-accent)'
             }}
           >
             {workItem.lifecycleState}

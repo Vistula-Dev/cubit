@@ -62,6 +62,8 @@ const api: AppApi = {
     onChanged: (listener) => listen('operations:changed', listener)
   },
   settings: {
+    colorScheme: () => ipcRenderer.invoke('settings:colorScheme'),
+    onColorScheme: (listener) => listen('settings:colorSchemeChanged', listener),
     request: (request) => ipcRenderer.invoke('settings:request', request),
     onChanged: (listener) => listen('settings:changed', listener)
   },
