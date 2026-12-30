@@ -780,11 +780,14 @@ test('GitHub Issues journey connects upstream, browses and imports reviewed work
   await expect(preview).toContainText('Reviewed Issue scope')
   await expect(preview.getByText('Suggested stage', { exact: true })).toBeVisible()
   await expect(preview.getByText('Review', { exact: true })).toBeVisible()
+  await expect(preview.getByRole('link', { name: /#42/ })).toBeHidden()
+  await expect(preview.getByLabel('Labels')).toContainText('bug')
   await preview.getByText('Show evidence').click()
   await expect(preview.getByRole('link', { name: /#42/ })).toHaveAttribute(
     'href',
     'https://github.com/team/upstream/pull/42'
   )
+  await preview.getByText('Show evidence').click()
   await preview.screenshot({ path: 'output/issue-after.png' })
   const importButton = preview.getByRole('button', { name: 'Import reviewed task', exact: true })
   await expect(importButton).toBeDisabled()

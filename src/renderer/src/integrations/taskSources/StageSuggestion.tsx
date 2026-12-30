@@ -1,8 +1,9 @@
-import { Anchor, Stack, Text } from '@mantine/core'
+import { Anchor, Badge, Stack, Text } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import type { StageSuggestion as Suggestion } from '../../../../shared/integrations/taskSources/stageSuggestion'
 import { useTaskSource } from './taskSourceContext'
 import { taskSourceAPI } from './useTaskSourceControls'
+import { kanbanColumns } from '../../models/kanban'
 
 function Fact({ url, children }: { url: string; children: React.ReactNode }): React.JSX.Element {
   return (
@@ -82,7 +83,14 @@ export function StageSuggestion({
           <Text size="xs" fw={600} className="!text-foreground-secondary">
             Suggested stage
           </Text>
-          <Text fw={600}>{result.stage}</Text>
+          <Badge
+            className="!text-foreground !normal-case"
+            style={{
+              backgroundColor: kanbanColumns.find((column) => column.name === result.stage)?.color
+            }}
+          >
+            {result.stage}
+          </Badge>
           <Text size="sm" className="!text-foreground-secondary">
             {result.reason}
           </Text>
