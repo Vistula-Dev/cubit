@@ -1,3 +1,4 @@
+import type { TaskEdit } from '../../../../src/shared/integrations/taskSources/metadata.ts'
 import { afterEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -638,7 +639,12 @@ test('task options follow the remote List, Workspace members, and multiple-assig
   )
 })
 
-async function linkedTaskForDateEdit() {
+async function linkedTaskForDateEdit(): Promise<{
+  f: PublicationFixture
+  task: ClickUpTask
+  dueDate: number
+  command: TaskEdit
+}> {
   const f = await fixture()
   const task: ClickUpTask = {
     id: 'incoming',
