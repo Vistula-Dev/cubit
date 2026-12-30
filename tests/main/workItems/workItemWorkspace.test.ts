@@ -510,13 +510,8 @@ test('generated Workspace names respect instruction precedence and keep collisio
       await projects.request({
         action: 'edit',
         projectId: project.id,
-        name: project.name,
-        description: project.description,
-        color: project.color,
-        checks: project.checks,
         standardsFiles: ['docs/branching.md'],
-        commitInstructions: project.commitInstructions,
-        branchInstructions: ''
+        base: { standardsFiles: project.standardsFiles }
       })
     ).ok
   )
@@ -535,12 +530,8 @@ test('generated Workspace names respect instruction precedence and keep collisio
       await projects.request({
         action: 'edit',
         projectId: project.id,
-        name: project.name,
-        description: project.description,
-        color: project.color,
-        checks: project.checks,
-        commitInstructions: project.commitInstructions,
-        branchInstructions: 'Use short branch names.'
+        branchInstructions: 'Use short branch names.',
+        base: { branchInstructions: '' }
       })
     ).ok
   )

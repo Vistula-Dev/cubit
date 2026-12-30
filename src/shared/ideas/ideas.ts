@@ -2,6 +2,7 @@ import { conversationModelTargetSchema } from '../modelTargets.ts'
 import { replySchemaFor, type ActionReply, type ReplyContract } from '../actionReply.ts'
 import { z } from 'zod'
 import { breakdownContentSchema, breakdownRevisionSchema } from './ideaDelivery.ts'
+import { researchBaselineSchema } from './researchBaseline.ts'
 import { skillMethodSchema } from '../skillMethods.ts'
 import {
   ideaRequirementSchema,
@@ -231,6 +232,7 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
     })
     .strict(),
   z.object({ action: z.literal('state') }).strict(),
+  z.object({ action: z.literal('researchBaseline'), ideaId: id }).strict(),
   z
     .object({
       action: z.literal('create'),
@@ -365,6 +367,8 @@ const ideaReplies = {
   },
   actions: {
     state: { ideas: z.array(ideaSchema) },
+    /** Null if the Idea has no Project. */
+    researchBaseline: { researchBaseline: researchBaselineSchema.nullable() },
     saveSpecification: { revision: specificationRevisionSchema },
     allocateSpecificationIds: {
       requirements: z.array(specificationRecordIdSchema),

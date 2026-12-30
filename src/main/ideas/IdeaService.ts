@@ -1,5 +1,6 @@
 import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { randomUUID } from 'node:crypto'
+import { observeResearch } from './researchBaseline.ts'
 import type { ActiveGeneration } from './ActiveGeneration.ts'
 import { IdeaGeneration } from './IdeaGeneration.ts'
 import { IdeaDeliveryService, isDeliveryRequest } from './IdeaDeliveryService.ts'
@@ -84,9 +85,23 @@ export class IdeaService {
       command.action === 'projectDefaults'
     )
       return this.generate(command)
+    // Changes nothing, so a slow repository does not hold up the queue.
+    if (command.action === 'researchBaseline') return this.researchBaseline(command.ideaId)
     const result = this.queue.then(() => this.execute(command))
     this.queue = result
     return result
+  }
+
+  /** What the next message of an Idea will read. */
+  private async researchBaseline(ideaId: string): Promise<IdeaReply> {
+    try {
+      const { projectId } = await this.idea(ideaId)
+      if (!projectId) return { ok: true, researchBaseline: null }
+      const directory = await this.projects.executionDirectory(projectId)
+      return { ok: true, researchBaseline: (await observeResearch(projectId, directory)).baseline }
+    } catch (error) {
+      return { ok: false, error: userMessage(error, 'The repository could not be read.') }
+    }
   }
 
   private async generate(command: GenerationRequest): Promise<IdeaReply> {

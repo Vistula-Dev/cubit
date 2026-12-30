@@ -1,14 +1,18 @@
 import { execFileSync } from 'node:child_process'
-import { mkdir, readdir, realpath, rename } from 'node:fs/promises'
+import { mkdir, readdir, realpath, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
+import { createRepository, git } from './support/repository'
 import {
+  attachProjectToIdea,
   createIdea,
   createProject,
   editIdeaSpecification,
   openIdeaSpecification,
   openIdeas,
+  saveLatestFinding,
+  sendMessage,
   showSpecificationView
 } from './support/steps'
 
@@ -885,7 +889,12 @@ test('Accepted work classifies exact differences, new uncovered scope, evidence-
       workItemId: historyItem.id,
       name: historyItem.name,
       description: historyItem.description,
-      assistanceMode: false
+      assistanceMode: false,
+      base: {
+        name: historyItem.name,
+        description: historyItem.description,
+        assistanceMode: historyItem.assistanceMode
+      }
     })
     if (!manual.ok) throw Error(manual.error)
     const complete = await window.api.projects.request({
@@ -1618,4 +1627,46 @@ test('failed or interrupted extraction keeps suggestions, edits, selection, and 
   await expect(restoredRight.getByRole('group', { name: 'Suggestion 1', exact: true })).toHaveCount(
     0
   )
+})
+
+test('an Idea shows which commit its next message, its Turns and its findings read', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  const repository = await createRepository({ 'a.txt': 'a', 'b.txt': 'b' })
+  git(repository, 'switch', '-c', 'dev')
+  const commit = git(repository, 'rev-parse', 'HEAD')
+  await createProject(repository)
+  await createIdea('Read the login', 'Research baseline')
+
+  const next = page.getByRole('group', { name: 'The next message reads', exact: true })
+  const messages = page.getByRole('region', { name: 'Conversation messages' })
+  const right = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
+
+  await expect(next).toHaveText('Without repository')
+  await sendMessage('Before a repository')
+  await expect(messages.getByText('Retained response', { exact: true })).toHaveCount(1)
+  await saveLatestFinding('Personal finding')
+
+  await attachProjectToIdea()
+  const clean = `dev · ${commit.slice(0, 7)} · no uncommitted files · live files`
+  await expect(next).toHaveText(clean)
+
+  await writeFile(join(repository, 'a.txt'), 'edited')
+  await writeFile(join(repository, 'b.txt'), 'edited')
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  const read = `dev · ${commit.slice(0, 7)} · 2 uncommitted files · live files`
+  await expect(next).toHaveText(read)
+
+  await sendMessage('With a repository')
+  await expect(messages.getByText('Retained response', { exact: true })).toHaveCount(2)
+  await saveLatestFinding('Repository finding')
+  await expect(right.getByText(/· Without repository$/).first()).toBeVisible()
+  await expect(right.getByText(new RegExp(` · repository · ${read}$`)).first()).toBeVisible()
+  await right.getByRole('button', { name: 'Copy full commit', exact: true }).first().click()
+  await expect.poll(() => app!.evaluate(({ clipboard }) => clipboard.readText())).toBe(commit)
+
+  await sendMessage('STREAM_PROBE')
+  await expect(messages.getByText('First', { exact: true })).toBeVisible()
+  git(repository, 'commit', '--all', '--message', 'While the agent reads')
+  await expect(messages.getByText(`${read} · changed during research`)).toBeVisible()
+  await expect(next).toContainText('no uncommitted files')
 })

@@ -281,7 +281,8 @@ For the Electron integration, one Codex app-server subprocess lives in the main 
 Project Conversations start with `thread/start`, continue with `thread/resume`, and send prompts
 with `turn/start`. The main process derives the Project directory. It fixes Idea and
 Planning Turns to read-only with no approvals; other Project Conversations use the permission chosen
-for each Turn, in the Project checkout. `turn/interrupt` stops a turn, and app shutdown terminates the
+for each Turn, in the Project checkout. `turn/steer` adds a message to a running Turn; a Codex without
+it, or a Turn that takes no input, leaves the message in the queue. `turn/interrupt` stops a turn, and app shutdown terminates the
 app-server process tree through `OwnedProcess`.
 
 Open a Project to use its Conversation. The Conversation header lists verified

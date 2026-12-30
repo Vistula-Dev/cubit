@@ -47,6 +47,8 @@ export interface ConversationSelection {
 export type SendMessage = (
   prompt: string,
   options: {
+    /** Adds the message to a running Turn instead of queueing it. */
+    steer: boolean
     permission: ConversationPermission
     branch?: string
     confirmUnownedBranch?: boolean
@@ -214,7 +216,7 @@ export function useConversation(
         await request({ action: 'selectTarget', conversationId: conversation.id, target })
       else setDraftTarget(target)
     },
-    send: (prompt, options) => {
+    send: (prompt, { steer, ...options }) => {
       if (!projectId && !conversationId) {
         const message = 'Select a Project before sending a message.'
         reportError(message)
@@ -242,7 +244,7 @@ export function useConversation(
       }
       return request(
         selectedId
-          ? { action: 'send', conversationId: selectedId, prompt, ...options }
+          ? { action: 'send', conversationId: selectedId, prompt, steer, ...options }
           : {
               action: 'send',
               projectId: projectId!,

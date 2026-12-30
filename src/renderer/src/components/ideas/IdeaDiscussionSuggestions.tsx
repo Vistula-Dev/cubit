@@ -9,18 +9,18 @@ import {
 import { useRef, useState } from 'react'
 import { Button, Checkbox, Group, Menu, Stack, Text, Textarea, Tooltip } from '@mantine/core'
 import type {
-  IdeaSource,
   SuggestedFinding as SuggestedFindingRecord,
   SuggestedQuestion as SuggestedQuestionRecord,
   SuggestionProvenance
 } from '../../../../shared/ideas/ideas'
-import type { IdeaSidebarProps, IdeaSourceProps, IdeaSuggestionProps } from './ideaViewProps'
+import type { IdeaSidebarProps, IdeaSuggestionProps } from './ideaViewProps'
 import {
   useSelectedSuggestion,
   useSuggestionDraft,
   type SuggestionDraftEdit
 } from './useIdeaDiscussion'
 import { SourceLinks } from './IdeaSources'
+import { FindingSources } from './ResearchBaseline'
 import { IconButton } from '../IconButton'
 import { StageModelSelect } from './StageModelSelect'
 import { SuggestionModelLabel, SuggestionStatus } from './SuggestionStatus'
@@ -83,7 +83,7 @@ export function DiscussionRefresh({
   const extractDisabled = idea.archived || discovery.pending || discovery.active
   return (
     <Stack gap="xs">
-      <Group justify="space-between" wrap="nowrap" gap="xs">
+      <Group justify="space-between" gap="xs">
         <Text size="sm" fw={600}>
           From discussion
         </Text>
@@ -115,26 +115,23 @@ function SuggestionCard({
   label,
   heading,
   provenance,
-  sources,
+  evidence,
   selected,
   onSelect,
   discovery,
-  conversations,
-  onSource,
   children,
   footer
-}: IdeaSourceProps &
-  Pick<IdeaSidebarProps, 'discovery'> & {
-    id: string
-    label?: string
-    heading?: string
-    provenance: SuggestionProvenance
-    sources: IdeaSource[]
-    selected: boolean
-    onSelect: () => void
-    children: React.ReactNode
-    footer?: React.ReactNode
-  }): React.JSX.Element {
+}: Pick<IdeaSidebarProps, 'discovery'> & {
+  id: string
+  label?: string
+  heading?: string
+  provenance: SuggestionProvenance
+  evidence: React.ReactNode
+  selected: boolean
+  onSelect: () => void
+  children: React.ReactNode
+  footer?: React.ReactNode
+}): React.JSX.Element {
   return (
     <Stack
       role={label ? 'group' : undefined}
@@ -157,7 +154,7 @@ function SuggestionCard({
         <SuggestionModelLabel provenance={provenance} currentTarget={discovery.stage.target} />
       )}
       {children}
-      <SourceLinks sources={sources} conversations={conversations} onSource={onSource} />
+      {evidence}
       {footer}
     </Stack>
   )
@@ -283,12 +280,16 @@ function SuggestedFinding({
       label={finding.text}
       heading="Suggested finding"
       provenance={finding}
-      sources={finding.sources}
+      evidence={
+        <FindingSources
+          sources={finding.sources}
+          conversations={conversations}
+          onSource={onSource}
+        />
+      }
       selected={selected}
       onSelect={() => selectSuggestion(finding.id)}
       discovery={discovery}
-      conversations={conversations}
-      onSource={onSource}
     >
       <Group justify="space-between" align="start" wrap="nowrap">
         {editing ? (
@@ -498,12 +499,12 @@ function SuggestedQuestion({
       id={question.id}
       label={question.text}
       provenance={question}
-      sources={question.sources}
+      evidence={
+        <SourceLinks sources={question.sources} conversations={conversations} onSource={onSource} />
+      }
       selected={selected}
       onSelect={() => selectSuggestion(question.id)}
       discovery={discovery}
-      conversations={conversations}
-      onSource={onSource}
     >
       <Group justify="space-between" align="start" wrap="nowrap">
         {editing ? (

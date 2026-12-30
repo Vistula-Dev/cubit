@@ -19,6 +19,7 @@ import { createConversationService } from '../../support/conversationService.ts'
 import { IdeaService } from '../../../src/main/ideas/IdeaService.ts'
 import type { ConversationSkillsEvent } from '../../../src/shared/conversations.ts'
 import { startFakeCodex } from '../../support/startFakeCodex.ts'
+import type { ResearchBaseline } from '../../../src/shared/ideas/researchBaseline.ts'
 import { waitFor } from '../../support/waitFor.ts'
 
 let directory: string
@@ -176,6 +177,98 @@ test('personal Turns stay read-only and Project attachment replaces sessions wit
       ])
     }
   })
+})
+
+test('each Idea Turn records the commit and local changes that it read', async () => {
+  const repository = join(directory, 'research-repository')
+  const git = (...args: string[]): Promise<unknown> =>
+    promisify(execFile)(
+      'git',
+      ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args],
+      { cwd: repository, windowsHide: true }
+    )
+  await mkdir(repository)
+  await git('init', '-b', 'dev')
+  await writeFile(join(repository, 'a.txt'), 'a')
+  await writeFile(join(repository, 'b.txt'), 'b')
+
+  runtime = startFakeCodex('ideas', directory)
+  let whileReading = async (): Promise<void> => {}
+  const projects = new ProjectService(persistence)
+  conversations = createConversationService({
+    executionDirectory: (id) => projects.executionDirectory(id),
+    connect: async () => {
+      await whileReading()
+      return { process: runtime! }
+    },
+    persistence
+  })
+  projects.connect({ conversationActive: () => conversations.hasActiveTurn() })
+  ideas = new IdeaService(persistence, projects, conversations)
+  const idea = await command({ action: 'create', title: 'Research', objective: 'Read the login' })
+  const [conversationId] = idea.conversationIds
+  const research = async (prompt: string): Promise<ResearchBaseline | null | undefined> => {
+    expect(await conversations.request({ action: 'send', conversationId, prompt })).toMatchObject({
+      ok: true
+    })
+    await waitForTurn(conversationId)
+    await conversations.flush()
+    const reply = await conversations.request({ action: 'read', conversationId })
+    return reply.ok ? reply.conversation?.turns.at(-1)?.researchBaseline : undefined
+  }
+  const next = { action: 'researchBaseline', ideaId: idea.id } as const
+
+  expect(await research('Before any repository')).toBeNull()
+  expect(await ideas.request(next)).toEqual({ ok: true, researchBaseline: null })
+
+  const project = await projects.request({
+    action: 'create',
+    name: 'Repo',
+    description: '',
+    color: 'theme',
+    repositoryLocation: repository
+  })
+  if (!project.ok) throw new Error(project.error)
+  await command({ action: 'attach', ideaId: idea.id, projectId: project.project.id })
+  expect(await research('Without commits')).toMatchObject({
+    head: { kind: 'branch', name: 'dev', commit: null },
+    uncommittedFiles: 2,
+    changedDuringResearch: false
+  })
+
+  await git('add', '-A')
+  await git('commit', '-m', 'first')
+  await writeFile(join(repository, 'a.txt'), 'edited')
+  await writeFile(join(repository, 'b.txt'), 'edited')
+  const { stdout } = await promisify(execFile)('git', ['rev-parse', 'HEAD'], { cwd: repository })
+  const expected = {
+    projectId: project.project.id,
+    source: 'live',
+    head: { kind: 'branch', name: 'dev', commit: stdout.trim() },
+    uncommittedFiles: 2
+  }
+  expect(await ideas.request(next)).toMatchObject({ ok: true, researchBaseline: expected })
+  expect(await research('With two edited files')).toMatchObject({
+    ...expected,
+    changedDuringResearch: false
+  })
+
+  whileReading = async () => {
+    await git('commit', '-am', 'second')
+  }
+  expect(await research('While somebody commits')).toMatchObject({
+    ...expected,
+    changedDuringResearch: true
+  })
+  const saved = await persistence.load()
+  expect(
+    saved.ok && saved.value?.conversations[0].turns.map(({ researchBaseline }) => researchBaseline)
+  ).toMatchObject([
+    null,
+    { changedDuringResearch: false },
+    { changedDuringResearch: false },
+    { changedDuringResearch: true }
+  ])
 })
 
 test('a message is not sent if its Idea changes while the runtime connects', async () => {

@@ -75,7 +75,7 @@ function PermissionPathRow({
         <Code className="!bg-background !text-foreground">{entry.path}</Code>
       )}
       {entry.outsideWorkspace && (
-        <Badge className="!bg-danger !text-foreground" size="xs">
+        <Badge className="!bg-danger !text-on-accent" size="xs">
           Outside working directory
         </Badge>
       )}

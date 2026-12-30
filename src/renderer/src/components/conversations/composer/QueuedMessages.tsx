@@ -2,6 +2,7 @@ import { ActionIcon, Button, Group, Stack, Text, Tooltip } from '@mantine/core'
 import { ClockIcon, PaperclipIcon, PauseCircleIcon, PlayIcon, XIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
 import type { QueuedMessage } from '../../../../../shared/conversations'
+import { providerNames } from '../../../../../shared/providers'
 import { ConfirmationModal } from '../../ConfirmationModal'
 
 function QueuedMessageFiles({ names }: { names: string[] }): React.JSX.Element | null {
@@ -25,6 +26,13 @@ function QueuedMessageFiles({ names }: { names: string[] }): React.JSX.Element |
   )
 }
 
+function queuedMessageStatus({ holdReason, holdDetail, steerRefusedBy }: QueuedMessage): string {
+  if (holdReason !== null) return holdDetail ? `Held · ${holdDetail}` : 'Held'
+  return steerRefusedBy
+    ? `Queued. ${providerNames[steerRefusedBy]} cannot take messages while it works.`
+    : 'Waiting'
+}
+
 function QueuedMessageStatus({ message }: { message: QueuedMessage }): React.JSX.Element {
   const held = message.holdReason !== null
   return (
@@ -39,7 +47,7 @@ function QueuedMessageStatus({ message }: { message: QueuedMessage }): React.JSX
         className={held ? '!text-kanban-planning' : '!text-foreground-secondary'}
         title={message.holdDetail ?? undefined}
       >
-        {held ? (message.holdDetail ? `Held · ${message.holdDetail}` : 'Held') : 'Waiting'}
+        {queuedMessageStatus(message)}
       </Text>
     </Group>
   )

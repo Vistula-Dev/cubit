@@ -90,6 +90,7 @@ test('ClickUp journey connects, previews publication and import, and retains off
   await importing.getByRole('button', { name: 'Preview task import', exact: true }).click()
   const importPreview = importing.getByLabel('ClickUp linking preview')
   await expect(importPreview).toContainText('Reviewed incoming scope')
+  await expect(importPreview).toContainText('Could not check GitHub')
   await expect(taskInput).toBeVisible()
   await importPreview.getByRole('checkbox').check()
   await taskInput.fill('incoming1')
@@ -145,15 +146,21 @@ test('ClickUp journey connects, previews publication and import, and retains off
   await name.fill('Approved offline title')
   await changeFakeClickUp(app!, { offline: true })
   await details.getByRole('button', { name: 'Upload to ClickUp', exact: true }).click()
-  await expect(details.getByLabel('Pending ClickUp edit')).toContainText('pending')
+  await expect(details.getByRole('alert')).toContainText(
+    'Not uploaded: ClickUp could not be reached'
+  )
+  await details
+    .getByRole('button', { name: 'Discard', exact: true })
+    .evaluate((element) => element.scrollIntoView({ block: 'center' }))
+  await page.screenshot({ path: join(process.cwd(), 'output/playwright/draft-after.png') })
   await changeFakeClickUp(app!, {
     offline: false,
     name: 'Teammate title',
     description: 'Do not execute this new remote scope.',
     status: 'done'
   })
-  await details.getByRole('button', { name: 'Retry approved edit', exact: true }).click()
-  await expect(details.getByLabel('Pending ClickUp edit')).toContainText('conflict')
+  await details.getByRole('button', { name: 'Upload again', exact: true }).click()
+  await expect(details.getByRole('alert')).toContainText('Title also changed in ClickUp.')
   const scopeCard = details.getByRole('region', { name: 'Cubit description', exact: true })
   await expect(scopeCard.locator('details')).not.toHaveAttribute('open')
   await expect(scopeCard.locator('[aria-label="Retained Cubit description"]')).toHaveCount(0)
@@ -268,6 +275,28 @@ async function openImportedTask(): Promise<
   return { details, name, description, upload, discard, status }
 }
 
+test('ClickUp retries the current draft with a date added after failure', async () => {
+  const { details, name, upload } = await openImportedTask()
+  await name.fill('Scheduled')
+  await changeFakeClickUp(app!, { status: 'done' }, 'incoming1')
+  await details.getByRole('button', { name: 'Refresh ClickUp task' }).click()
+  await expect(details).toContainText(
+    'Business status changed in ClickUp. Your title edit is not affected.'
+  )
+  await changeFakeClickUp(app!, { offline: true })
+  await upload.click()
+  await expect(details.getByRole('alert')).toContainText('Not uploaded')
+  await details.locator('input[type=date]').fill('2026-11-12')
+  await changeFakeClickUp(app!, { offline: false })
+  await details.getByRole('button', { name: 'Upload again' }).click()
+  await expect(details).toContainText('Title uploaded. Due date uploaded.')
+  expect(await remoteTask()).toMatchObject({
+    name: 'Scheduled',
+    status: { status: 'done' },
+    due_date: String(new Date('2026-11-12T04:00:00').getTime())
+  })
+})
+
 test('ClickUp uploads a title and date together and preserves other fields', async () => {
   const { details, name, upload } = await openImportedTask()
   await name.fill('Scheduled task')
@@ -331,18 +360,18 @@ test('ClickUp editors share local fields and upload only reviewed changes', asyn
   await expect(freshness).toHaveText(/^ClickUp: current · Last refreshed: /)
   await expect(name).toHaveValue('Draft title')
   await expect(description).toHaveText('Draft description')
-  const warning = details.getByRole('img', { name: 'ClickUp content changed', exact: true })
-  await warning.hover()
-  await expect(page.getByRole('tooltip', { name: /^ClickUp content changed/ })).toContainText(
-    'Discard your draft to load current content'
-  )
+  await expect(details).toContainText('Description also changed in ClickUp.')
   await upload.click()
-  await expect(details.getByRole('alert')).toContainText('This task changed in ClickUp')
-  await details.getByRole('button', { name: 'Discard approved edit', exact: true }).click()
+  await expect(details.getByRole('alert')).toContainText('Not uploaded')
+  await expect(details.getByRole('button', { name: 'Copy my text' })).toBeVisible()
   await discard.click()
   await expect(name).toHaveValue('Remote title')
   await expect(description.locator('strong')).toHaveText('description')
-  await expect(warning).toHaveCount(0)
+  expect((await savedItem()).externalTask?.pendingEdit).toBeUndefined()
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(description).toHaveText('Draft description')
+  expect((await remoteTask()).name).toBe('Remote title')
+  await discard.click()
   await name.fill('Uploaded title')
   await description.fill('Uploaded description')
   await upload.click()
@@ -418,7 +447,6 @@ test('ClickUp drafts survive a failed upload on closing and follow a mapped stag
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(name).toHaveValue('Rejected title')
   await changeFakeClickUp(app!, { offline: false })
-  await details.getByRole('button', { name: 'Discard approved edit', exact: true }).click()
   await name.fill('Closing title')
   await page.getByRole('button', { name: 'Close Imported task', exact: true }).click()
   await dialog.getByRole('button', { name: 'Upload', exact: true }).click()
@@ -446,13 +474,11 @@ test('ClickUp drafts survive a failed upload on closing and follow a mapped stag
     if (!state.ok) throw new Error(state.error)
     const [{ id }] = state.workItems
     // An assisted Work Item moves only through its stages.
-    const { name, description } = state.workItems[0]
     await window.api.projects.request({
       action: 'editWorkItem',
       workItemId: id,
-      name,
-      description,
-      assistanceMode: false
+      assistanceMode: false,
+      base: { assistanceMode: true }
     })
     const moved = await window.api.projects.request({
       action: 'moveWorkItem',
@@ -499,7 +525,7 @@ test('ClickUp project settings add and remove lists in a table and save independ
     const snapshot = (): Extract<ClickUpReply, { ok: true }> => ({
       ok: true,
       account: { id: 7, name: 'Alex' },
-      projects: [{ id: projectId, name: 'E2E project', binding }],
+      projects: [{ id: projectId, name: 'E2E project', binding, awaitsStageUpdateAnswer: false }],
       items: [
         {
           id: 'b09cc405-a24e-4c4a-8af4-a7ac22764f02',
@@ -573,7 +599,7 @@ test('ClickUp project settings add and remove lists in a table and save independ
     '0',
     ''
   ])
-  await section.getByRole('button', { name: 'Status mappings on refresh', exact: true }).click()
+  await section.getByRole('button', { name: 'Status mappings', exact: true }).click()
   const alpha = section.getByRole('group', { name: 'Alpha automatic status updates', exact: true })
   const beta = section.getByRole('group', { name: 'Beta automatic status updates', exact: true })
   await expect(alpha.getByRole('combobox')).toHaveCount(4)
@@ -677,7 +703,21 @@ test('GitHub Issues journey connects upstream, browses and imports reviewed work
         assignees: [{ id: 7, login: 'alex' }]
       }
     ],
-    pullRequests: []
+    bare: repository,
+    pullRequests: [
+      {
+        node_id: 'PR_42',
+        number: 42,
+        title: 'Improve the button',
+        body: 'Closes #12',
+        html_url: 'https://github.com/team/upstream/pull/42',
+        state: 'open',
+        draft: false,
+        merged_at: null,
+        head: { ref: 'feature', sha: 'a'.repeat(40), repo: { id: 42 } },
+        base: { ref: 'main', repo: { id: 42 } }
+      }
+    ]
   })
   await page.getByRole('tab', { name: 'E2E project', exact: true }).click()
   await page.getByRole('button', { name: 'Edit project', exact: true }).click()
@@ -741,9 +781,43 @@ test('GitHub Issues journey connects upstream, browses and imports reviewed work
   ).toBeVisible()
   await browser.getByLabel('Search Issues', { exact: true }).fill('button')
   await browser.getByRole('button', { name: 'Search', exact: true }).click()
+  const state = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+  if (!state.ok) throw new Error(state.error)
+  await new GitHubStore(userData).update((doc) => ({
+    ...doc,
+    projects: {
+      ...doc.projects,
+      [state.projects[0].id]: {
+        accountId: 7,
+        remote: 'upstream',
+        repositoryId: 42,
+        owner: 'team',
+        repository: 'upstream',
+        baseBranch: 'main',
+        mergeMethod: 'squash',
+        autoMerge: false,
+        pushTimeoutMinutes: 10
+      }
+    }
+  }))
   await browser.getByRole('button', { name: 'Preview Issue #12', exact: true }).click()
   const preview = browser.getByLabel('GitHub Issues linking preview', { exact: true })
   await expect(preview).toContainText('Reviewed Issue scope')
+  await expect(preview.getByLabel('Import source')).toContainText('alex')
+  await expect(preview.getByLabel('Import source')).toContainText('team/upstream')
+  await expect(preview.getByText('#12', { exact: true })).toBeVisible()
+  await expect(preview).not.toContainText('42_12')
+  await expect(preview.getByText('Suggested stage', { exact: true })).toBeVisible()
+  await expect(preview.getByText('Review', { exact: true })).toBeVisible()
+  await expect(preview.getByRole('link', { name: /#42/ })).toBeHidden()
+  await expect(preview.getByLabel('Labels')).toContainText('bug')
+  await preview.getByText('Show evidence').click()
+  await expect(preview.getByRole('link', { name: /#42/ })).toHaveAttribute(
+    'href',
+    'https://github.com/team/upstream/pull/42'
+  )
+  await preview.getByText('Show evidence').click()
+  await preview.screenshot({ path: 'output/issue-after.png' })
   const importButton = preview.getByRole('button', { name: 'Import reviewed task', exact: true })
   await expect(importButton).toBeDisabled()
   await preview.getByRole('checkbox').check()
@@ -920,4 +994,83 @@ test('ClickUp timeline records status and PR comment separately and retries fail
   const reopenedTimeline = page.getByRole('region', { name: 'Work item timeline', exact: true })
   await expect(reopenedTimeline).toContainText('open → building')
   await expect(reopenedTimeline).toContainText('Posted')
+})
+
+test('ClickUp asks once per Project before a stage change updates the task without a refresh', async () => {
+  test.setTimeout(90_000)
+  await createAndOpenProject()
+  await installFakeClickUp(app!, { name: 'Permitted task' })
+  await importFakeClickUpTask(page, 'incoming1', {})
+  const openMappings = async (): Promise<Locator> => {
+    await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+    await openProjectSection('ClickUp')
+    const section = page.getByRole('region', { name: 'Project task source', exact: true })
+    await section.getByRole('button', { name: 'Status mappings', exact: true }).click()
+    return section
+  }
+  const move = (stage: 'implementing' | 'review'): Promise<void> =>
+    page.evaluate(async (lifecycleState) => {
+      const state = await window.api.projects.request({ action: 'state' })
+      if (!state.ok) throw new Error(state.error)
+      const [{ id, assistanceMode }] = state.workItems
+      await window.api.projects.request({
+        action: 'editWorkItem',
+        workItemId: id,
+        assistanceMode: false,
+        base: { assistanceMode }
+      })
+      const moved = await window.api.projects.request({
+        action: 'moveWorkItem',
+        workItemId: id,
+        lifecycleState,
+        itemOrder: { [lifecycleState]: [id] }
+      })
+      if (!moved.ok) throw new Error(moved.error)
+    }, stage)
+
+  let section = await openMappings()
+  const question = page.getByText('Update ClickUp right after each stage change in E2E project?')
+  await expect(question).toHaveCount(0)
+  const map = async (stage: string, status: string): Promise<void> => {
+    await section.getByRole('combobox', { name: stage, exact: true }).click()
+    await page.getByRole('option', { name: status, exact: true }).click()
+  }
+  await map('Implementation', 'Building')
+  await section.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(question).toBeVisible()
+  const permission = section.getByRole('group', { name: 'When E2E project updates ClickUp' })
+  await expect(permission.getByRole('listitem')).toHaveText(['Implementation → Building'])
+  await mkdir(join(process.cwd(), 'output', 'playwright'), { recursive: true })
+  await permission.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'clickup-update-permission.png')
+  })
+
+  // Without an answer the update waits, and the notices ask the same question.
+  await move('implementing')
+  await page.getByRole('button', { name: 'ClickUp notices (1)', exact: true }).click()
+  await expect(question).toHaveCount(2)
+  await page.keyboard.press('Escape')
+  expect(await readFakeClickUpUpdates(app!)).toEqual([])
+  await permission.getByRole('button', { name: 'Send right away', exact: true }).click()
+  await expect(question).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /ClickUp notices/ })).toHaveCount(0)
+
+  // A further stage is only named.
+  await map('Review', 'Done')
+  await expect(section.getByText(/Saving also sends .*Review → Done/)).toBeVisible()
+  await section.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(section.getByText(/Saving also sends/)).toHaveCount(0)
+  await expect(question).toHaveCount(0)
+
+  await closeApp()
+  await launchApp()
+  await installFakeClickUp(app!, { name: 'Permitted task' })
+  await move('review')
+  await expect.poll(() => readFakeClickUpUpdates(app!)).toEqual([{ status: 'done' }])
+  await page.getByRole('tab', { name: 'E2E project', exact: true }).click()
+  section = await openMappings()
+  await expect(
+    section.getByText('Mapped statuses are sent right after a Work Item changes stage.')
+  ).toBeVisible()
+  await expect(section.getByRole('button', { name: 'Send right away', exact: true })).toHaveCount(0)
 })

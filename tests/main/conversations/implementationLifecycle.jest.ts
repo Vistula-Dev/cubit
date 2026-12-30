@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { getAcceptedPlans } from '../../../src/shared/workItems/planning.ts'
 import { getSavedVersions } from '../../../src/shared/workItems/savedVersions.ts'
@@ -51,11 +51,14 @@ test('saved versions with a clean worktree can be accepted and reviewed together
   expect(await fixture.git(['status', '--porcelain'], workspace)).toBe('')
   expect(getSavedVersions((await fixture.workItem()).timeline)).toHaveLength(2)
   expect(await fixture.lifecycle()).toBe('implementing')
-  expect(await fixture.run({ action: 'implementationStatus', conversationId: id })).toEqual({
-    ok: true,
-    hasChanges: true,
-    hasDiff: true,
-    hasUnsavedChanges: false
+  expect(await fixture.run({ action: 'implementationStatus', conversationId: id })).toMatchObject({
+    status: { state: 'ready' },
+    changeSet: {
+      files: [
+        { path: 'implementation.txt', group: 'new', uncommitted: false },
+        { path: 'second.txt', group: 'new', uncommitted: false }
+      ]
+    }
   })
   const changes = await fixture.run({ action: 'implementationChanges', conversationId: id })
   expect(changes.hasChanges).toBe(true)
@@ -80,6 +83,81 @@ test('saved versions with a clean worktree can be accepted and reviewed together
   expect(await fixture.refusal({ action: 'finishImplementation', conversationId: id })).toContain(
     'no changes'
   )
+})
+
+test('accepted changes stay listed when there is nothing new to accept', async () => {
+  const id = await fixture.implement()
+  await fixture.review(id)
+  expect(await fixture.run({ action: 'implementationStatus', conversationId: id })).toMatchObject({
+    status: { state: 'none' },
+    changeSet: { files: [{ path: 'implementation.txt', group: 'accepted' }] }
+  })
+})
+
+test('a worktree on another branch can be switched back only once it is clean', async () => {
+  const id = await fixture.implement()
+  const workspace = await fixture.workspace()
+  const recorded = (await fixture.workItem()).workspace!.branch
+  const status = (): Promise<unknown> =>
+    fixture.run({ action: 'implementationStatus', conversationId: id })
+  const switchBack = { action: 'returnToWorkItemBranch', conversationId: id } as const
+  // The branch need not contain the base, which other actions require.
+  await fixture.git(['checkout', '--orphan', 'experiment'], workspace)
+  await fixture.git(['commit', '-m', 'Unrelated'], workspace)
+  await writeFile(join(workspace, 'unsaved.txt'), 'unsaved')
+  expect(await status()).toMatchObject({
+    status: {
+      state: 'unavailable',
+      otherBranch: {
+        current: 'experiment',
+        recorded,
+        blocker: 'Commit or move 1 changed file on experiment first.'
+      }
+    }
+  })
+  expect(await fixture.refusal(switchBack)).toContain('Commit or move')
+  expect(await fixture.git(['branch', '--show-current'], workspace)).toBe('experiment')
+  expect(await readFile(join(workspace, 'unsaved.txt'), 'utf8')).toBe('unsaved')
+
+  await rm(join(workspace, 'unsaved.txt'))
+  expect(await status()).toMatchObject({ status: { otherBranch: { blocker: null } } })
+  await fixture.run(switchBack)
+  expect(await fixture.git(['branch', '--show-current'], workspace)).toBe(recorded)
+  expect(await status()).toMatchObject({ status: { state: 'ready' } })
+})
+
+test('switching back never replaces an ignored file or leaves commits without a branch', async () => {
+  const id = await fixture.implement()
+  const workspace = await fixture.workspace()
+  const switchBack = { action: 'returnToWorkItemBranch', conversationId: id } as const
+  await fixture.git(['switch', '-c', 'experiment', 'HEAD~1'], workspace)
+  await writeFile(join(workspace, '.gitignore'), 'implementation.txt\n')
+  await fixture.git(['add', '.'], workspace)
+  await fixture.git(['commit', '-m', 'Ignore'], workspace)
+  await writeFile(join(workspace, 'implementation.txt'), 'only copy')
+  expect(await fixture.refusal(switchBack)).toContain('Could not switch back')
+  expect(await readFile(join(workspace, 'implementation.txt'), 'utf8')).toBe('only copy')
+
+  await fixture.git(['checkout', '--detach'], workspace)
+  expect(await fixture.run({ action: 'implementationStatus', conversationId: id })).toMatchObject({
+    status: { state: 'unavailable', reason: expect.stringContaining('not on a branch') }
+  })
+  expect(await fixture.refusal(switchBack)).toContain('not on a branch')
+})
+
+test('a missing worktree folder makes changes unavailable until it returns', async () => {
+  const id = await fixture.implement()
+  const workspace = await fixture.workspace()
+  await rename(workspace, `${workspace}-moved`)
+  expect(await fixture.run({ action: 'implementationStatus', conversationId: id })).toEqual({
+    ok: true,
+    changeSet: null,
+    status: { state: 'unavailable', reason: expect.stringContaining('moved, renamed or deleted') }
+  })
+  await rename(`${workspace}-moved`, workspace)
+  expect(await fixture.run({ action: 'implementationStatus', conversationId: id })).toMatchObject({
+    status: { state: 'ready' }
+  })
 })
 
 test('a revised plan continues the same implementation and Review', async () => {

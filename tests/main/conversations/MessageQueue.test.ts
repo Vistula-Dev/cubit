@@ -13,6 +13,8 @@ import type {
   RuntimeInput,
   StartedTurn,
   OpenThreadRequest,
+  SteerOutcome,
+  SteerTurnRequest,
   StartTurnRequest
 } from '../../../src/main/providers/AgentRuntimeProcess.ts'
 import { unknownThreadContext } from '../../../src/main/conversations/CompactionPolicy.ts'
@@ -46,6 +48,8 @@ interface RecordedTurn {
 class FakeRuntimeProcess implements AgentRuntimeProcess {
   readonly startedTurns: RecordedTurn[] = []
   completeImmediately = false
+  readonly steered: SteerTurnRequest[] = []
+  steer: () => Promise<SteerOutcome> = async () => 'accepted'
   private readonly listeners = new Set<(message: unknown) => boolean | void>()
   private threadSeq = 0
   private turnSeq = 0
@@ -79,6 +83,11 @@ class FakeRuntimeProcess implements AgentRuntimeProcess {
       status: this.completeImmediately ? 'completed' : 'inProgress',
       error: null
     }
+  }
+
+  steerTurn(request: SteerTurnRequest): Promise<SteerOutcome> {
+    this.steered.push(request)
+    return this.steer()
   }
 
   async interruptTurn(threadId: string, turnId: string): Promise<void> {
@@ -209,6 +218,7 @@ async function createHarness(options?: { maxConcurrentRuns?: number }): Promise<
       persistence: p,
       executionDirectory: async () => currentRepo,
       workItemDirectory: async () => currentRepo,
+      locateWorkItemDirectory: async () => currentRepo,
       prepareWorkItemDirectory: async () => currentRepo,
       prepareWorkItemForExecution: async () => {},
       connect: async () => ({ process: runtime, model: target.modelId }),
@@ -1081,6 +1091,100 @@ test('writable message queued after terminal branch switch holds and resumes onc
     assert.equal(resumed.ok, true)
     await waitFor(() => harness.runtime.startedTurns.length === 2)
     assert.equal(readPrompt(harness.runtime.startedTurns[1]), 'Intended for main')
+  } finally {
+    await harness.cleanup()
+  }
+})
+
+async function startTurnToSteer(
+  harness: Awaited<ReturnType<typeof createHarness>>
+): Promise<{ conversationId: string; steer: () => ReturnType<ConversationService['request']> }> {
+  const first = await harness.service.request({
+    action: 'send',
+    projectId: harness.projectId,
+    prompt: 'First turn',
+    permission: 'allowSafe'
+  })
+  assert.ok(first.ok)
+  const conversationId = first.conversation.id
+  return {
+    conversationId,
+    steer: () =>
+      harness.service.request({
+        action: 'send',
+        conversationId,
+        prompt: 'Use local time',
+        permission: 'allowSafe',
+        steer: true
+      })
+  }
+}
+
+test('a Turn that completes while a message is accepted keeps the message and starts no other', async () => {
+  const harness = await createHarness()
+  try {
+    const { conversationId, steer } = await startTurnToSteer(harness)
+    const answer = Promise.withResolvers<SteerOutcome>()
+    harness.runtime.steer = () => answer.promise
+    const reply = steer()
+    await waitFor(() => harness.runtime.steered.length === 1)
+    harness.runtime.finishLatest('completed')
+    answer.resolve('accepted')
+    assert.ok((await reply).ok)
+    await waitFor(async () => {
+      const read = await harness.service.request({ action: 'read', conversationId })
+      return read.ok && read.conversation?.status === 'completed'
+    })
+    const read = await harness.service.request({ action: 'read', conversationId })
+    assert.ok(read.ok && read.conversation)
+    assert.deepEqual(
+      read.conversation.turns.map(({ messages }) => messages.map(({ content }) => content)),
+      [['First turn', 'Use local time']]
+    )
+    assert.deepEqual(read.conversation.queuedMessages, [])
+    assert.equal(harness.runtime.startedTurns.length, 1)
+  } finally {
+    await harness.cleanup()
+  }
+})
+
+test('a message that misses a stopped Turn waits in the queue instead of starting again', async () => {
+  const harness = await createHarness()
+  try {
+    const { conversationId, steer } = await startTurnToSteer(harness)
+    const answer = Promise.withResolvers<SteerOutcome>()
+    harness.runtime.steer = () => answer.promise
+    const reply = steer()
+    await waitFor(() => harness.runtime.steered.length === 1)
+    const stopped = harness.service.request({ action: 'stop', conversationId })
+    answer.resolve('turnEnded')
+    assert.ok((await stopped).ok)
+    assert.ok((await reply).ok)
+    await harness.service.settled(conversationId)
+    const read = await harness.service.request({ action: 'read', conversationId })
+    assert.ok(read.ok && read.conversation)
+    assert.deepEqual(
+      read.conversation.queuedMessages.map(({ prompt, holdReason }) => [prompt, holdReason]),
+      [['Use local time', 'stopped']]
+    )
+    assert.equal(harness.runtime.startedTurns.length, 1)
+  } finally {
+    await harness.cleanup()
+  }
+})
+
+test('a message that could not be delivered is reported and not kept', async () => {
+  const harness = await createHarness()
+  try {
+    const { conversationId, steer } = await startTurnToSteer(harness)
+    harness.runtime.steer = async () => {
+      throw new Error('Connection lost')
+    }
+    assert.equal((await steer()).ok, false)
+    const read = await harness.service.request({ action: 'read', conversationId })
+    assert.ok(read.ok && read.conversation)
+    assert.equal(read.conversation.turns[0].messages.length, 1)
+    assert.deepEqual(read.conversation.queuedMessages, [])
   } finally {
     await harness.cleanup()
   }

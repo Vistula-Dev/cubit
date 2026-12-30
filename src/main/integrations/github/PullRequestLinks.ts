@@ -1,8 +1,7 @@
 import { z } from 'zod'
 import type {
   GitHubBinding,
-  GitHubPullRequest,
-  GitHubPullRequestRequest
+  GitHubPullRequest
 } from '../../../shared/integrations/github/contracts.ts'
 import type { WorkItemData } from '../../../shared/projects.ts'
 import {
@@ -23,7 +22,10 @@ import { GitHubError } from './GitHubError.ts'
 import type { GitHubDocument, GitHubStore } from './GitHubStore.ts'
 import { pullRequestTimelineEntries } from './pullRequestTimeline.ts'
 
-export type ItemRequest = Extract<GitHubPullRequestRequest, { workItemId: string }>
+export interface ItemRequest {
+  projectId: string
+  workItemId: string
+}
 
 export interface WorkItemContext {
   item: WorkItemData

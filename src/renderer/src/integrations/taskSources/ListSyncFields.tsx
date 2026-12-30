@@ -7,7 +7,7 @@ import {
 } from '../../../../shared/integrations/taskSources/externalTask'
 import type { TaskSourceSnapshot } from '../../../../shared/integrations/taskSources/contracts'
 import type { TaskSourceControls } from './useTaskSourceControls'
-import { statusLabel } from './statusLabel'
+import { stageLabels, statusLabel } from './statusLabel'
 import { buttonClass, inputClasses } from '../../components/controlClasses'
 
 /** What a control needs to read and change the task source of a Project. */
@@ -22,12 +22,6 @@ interface ListSyncFieldsProps extends ProjectBindingProps {
   commentFallback?: boolean
   /** Settings that only one tracker has. */
   children?: ReactNode
-}
-const stageLabels: Record<TaskSyncEvent, string> = {
-  planning: 'Planning',
-  implementing: 'Implementation',
-  review: 'Review',
-  completed: 'Completed'
 }
 
 function StatusMappingRow({
@@ -72,6 +66,29 @@ function StatusMappingRow({
   )
 }
 
+/** Names what a save adds to the updates that the user already allowed for the Project. */
+function AddedUpdates({
+  saved,
+  draft
+}: {
+  saved: TaskSourceList
+  draft: TaskSourceList
+}): React.JSX.Element | null {
+  const added = taskSyncEvents.filter(
+    (event) => draft.mappings[event] && draft.mappings[event] !== saved.mappings[event]
+  )
+  if (!added.length) return null
+  return (
+    <Text size="sm" role="status">
+      Saving also sends right after a stage change:{' '}
+      {added
+        .map((event) => `${stageLabels[event]} → ${statusLabel(draft.mappings[event]!)}`)
+        .join(', ')}
+      .
+    </Text>
+  )
+}
+
 async function saveList(draft: TaskSourceList, props: ListSyncFieldsProps): Promise<void> {
   const saved = props.snapshot.projects.find(({ id }) => id === props.projectId)?.binding
   if (!saved) return
@@ -106,6 +123,7 @@ export function ListSyncFields(props: ListSyncFieldsProps): React.JSX.Element {
         />
       ))}
       {props.children}
+      {saved?.stageUpdates === 'stage' && <AddedUpdates saved={list} draft={draft} />}
       <Button
         className={`${buttonClass} self-start`}
         disabled={props.busy || !props.snapshot.account || !changed}
