@@ -307,6 +307,15 @@ export class RuntimeConversation {
     await this.changed()
   }
 
+  /** Records whether the repository changed while an Idea Turn read it. */
+  async setChangedDuringResearch(turnId: string, changedDuringResearch: boolean): Promise<void> {
+    const turn = this.record.turns.find(({ id }) => id === turnId)
+    if (!turn?.researchBaseline) return
+    turn.researchBaseline = { ...turn.researchBaseline, changedDuringResearch }
+    // The discussion stays the same, so its time does too: a new one would refuse drafts made from it.
+    await this.changed()
+  }
+
   summary(): ConversationSummary {
     return summarizeConversation(this.record)
   }

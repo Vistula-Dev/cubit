@@ -29,6 +29,12 @@ A human's early objective, explored in one or more Conversations before any Work
 collects findings, questions, and decisions, and may be personal or attached to a Project.
 _Avoid_: Work Item, draft ticket, backlog entry
 
+**Research Baseline**:
+The Project, repository, branch, commit, and uncommitted files that one Turn of an Idea read, saved on
+that Turn. A finding takes it from its source Turn. It is marked as changed during research if the
+commit or the local changes differ when the Turn ends, and is unknown where Git cannot tell.
+_Avoid_: Copy on the finding, Workspace base commit
+
 **Specification**:
 The problem, intended behavior, and testable requirements of an Idea, saved as numbered revisions.
 Only a revision that a human reviewed can be broken down into work.

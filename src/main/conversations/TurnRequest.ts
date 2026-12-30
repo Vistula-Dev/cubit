@@ -7,6 +7,7 @@ import type {
   ConversationSkill
 } from '../../shared/conversations.ts'
 import type { ExecutionInput } from '../../shared/ideas/executionInput.ts'
+import type { ResearchBaseline } from '../../shared/ideas/researchBaseline.ts'
 import type { SkillMethod } from '../../shared/skillMethods.ts'
 import type { ContinuationEvidence } from './continuationRecords.ts'
 import type { ConnectRuntime } from '../providers/RuntimeConnection.ts'
@@ -29,6 +30,8 @@ export interface TurnRequest {
   /** Records that the instructions mention but leave out, readable while the Turn runs. */
   evidence?: ContinuationEvidence
   executionInput?: ExecutionInput
+  /** What an Idea Turn reads, or null if its Idea has no repository. */
+  researchBaseline?: ResearchBaseline | null
   newAttempt?: boolean
   /** Nothing continues this Conversation, so its provider does not have to remember it. */
   singleTurn?: boolean

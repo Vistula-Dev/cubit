@@ -2,6 +2,7 @@ import { conversationModelTargetSchema } from './modelTargets.ts'
 import { replySchemaFor, type ActionReply, type ReplyContract } from './actionReply.ts'
 import { z } from 'zod'
 import { executionInputSchema } from './ideas/executionInput.ts'
+import { researchBaselineSchema } from './ideas/researchBaseline.ts'
 import {
   attachmentMaxFileBytes,
   attachmentMaxFiles,
@@ -179,6 +180,8 @@ export const conversationTurnRecordSchema = z
     implementationPlan: implementationPlanSchema.optional(),
     method: skillMethodSchema.optional(),
     executionInput: executionInputSchema.optional(),
+    /** Only for the Turns of an Idea. Null if the Idea had no Project, so no repository was read. */
+    researchBaseline: researchBaselineSchema.nullable().optional(),
     createdAt: timestamp,
     updatedAt: timestamp,
     runId: id.nullable().default(null),
