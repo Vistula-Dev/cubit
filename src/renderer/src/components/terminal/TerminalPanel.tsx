@@ -50,7 +50,14 @@ function TerminalAction(
   )
 }
 
-function useTerminalHost(instance: TerminalInstance) {
+interface TerminalHost {
+  host: React.RefObject<HTMLDivElement | null>
+  linkHint: string | null
+  paste?: PasteRequest
+  closePaste: () => void
+}
+
+function useTerminalHost(instance: TerminalInstance): TerminalHost {
   const [paste, setPaste] = useState<PasteRequest>()
   const ask = useSettings().reply.settings['terminal.askBeforeMultilinePaste']
   const review = useEffectEvent((request: PasteRequest) => {
