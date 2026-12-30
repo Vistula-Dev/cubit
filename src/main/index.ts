@@ -1,3 +1,4 @@
+import { registerHistoryImport } from './historyImport/registerHistoryImport.ts'
 import { app, BrowserWindow, dialog, nativeTheme, session, type Session } from 'electron'
 import { release } from 'node:os'
 import { join } from 'node:path'
@@ -227,6 +228,7 @@ async function start(): Promise<void> {
     activeWork,
     operations
   }
+  registerHistoryImport(services)
   const integrations = registerIntegrations(services)
   const conversations = await registerConversations(
     services,

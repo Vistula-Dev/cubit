@@ -12,7 +12,9 @@ import { ModelRecommendationPrompt } from './components/settings/ModelRecommenda
 import { OpenPlaceProvider } from './components/navigation/OpenPlaceProvider'
 import { useOpenPlace, type OpenPlace } from './components/navigation/placeContext'
 import { CaptureIdeaProvider } from './components/ideas/capture/CaptureIdeaProvider'
-import { NewProjectModal } from './components/projects/NewProjectModal'
+import { ImportButton, ImportProjectsModal } from './components/projects/ImportProjectsModal'
+import { getProjectColorSwatches } from './components/projects/getProjectColorSwatches'
+import { NewProjectModal, type ProjectCreationDraft } from './components/projects/NewProjectModal'
 import type { SupportingPanelSection } from './components/workbench/supportingPanelContext'
 import {
   activeContext,
@@ -121,10 +123,12 @@ function ContextSourceProvider({
 function TabLayout({
   workbench,
   newProjectOpen,
-  onNewProject
+  onNewProject,
+  onImport
 }: {
   workbench: Workbench
   newProjectOpen: boolean
+  onImport: () => void
   onNewProject: () => void
 }): React.JSX.Element {
   useEntityCommands(workbench, onNewProject)
@@ -164,6 +168,13 @@ function TabLayout({
         />
       }
     >
+      {ready && !tabs.session.tabs.length && (
+        <div className="relative">
+          <div className="absolute inset-x-0 top-12 z-10 flex justify-center">
+            <ImportButton onClick={onImport} />
+          </div>
+        </div>
+      )}
       {ready && (
         <WorkbenchEditors
           key={workbench.viewsRevision}
@@ -204,10 +215,62 @@ function WorkbenchNotices({ workbench }: { workbench: Workbench }): React.JSX.El
   )
 }
 
+type ProjectDialog = 'new' | 'import' | ProjectCreationDraft | null
+function isNewProjectOpen(dialog: ProjectDialog): boolean {
+  return dialog !== null && dialog !== 'import'
+}
+
+function ProjectDialogs({
+  dialog,
+  setDialog,
+  projects,
+  tabs
+}: {
+  dialog: ProjectDialog
+  setDialog: (dialog: ProjectDialog) => void
+  projects: Workbench['projects']
+  tabs: Workbench['tabs']
+}): React.JSX.Element {
+  const close = (): void => setDialog(null)
+  const openImport = (): void => setDialog('import')
+  const draft = dialog && typeof dialog === 'object' ? dialog : undefined
+  return (
+    <>
+      <NewProjectModal
+        opened={isNewProjectOpen(dialog)}
+        onClose={close}
+        draft={draft}
+        onImport={openImport}
+        onCreateProject={(request) =>
+          projects.createProject(request, (entityId) => {
+            if (request.newRepositoryName) tabs.open({ kind: 'project', entityId }, true)
+          })
+        }
+      />
+      {dialog === 'import' && (
+        <ImportProjectsModal
+          projects={projects}
+          onClose={close}
+          onChoose={(folder) =>
+            setDialog({
+              name: folder.split(/[\\/]/).pop() ?? '',
+              description: '',
+              color: getProjectColorSwatches()[0],
+              repository: { location: folder, createNew: false, customName: null }
+            })
+          }
+        />
+      )}
+    </>
+  )
+}
+
 export default function App(): React.JSX.Element {
   const workbench = useWorkbench()
-  const [newProjectOpen, setNewProjectOpen] = useState(false)
-  const openNewProject = (): void => setNewProjectOpen(true)
+  const [dialog, setDialog] = useState<ProjectDialog>(null)
+  const newProjectOpen = isNewProjectOpen(dialog)
+  const openNewProject = (): void => setDialog('new')
+  const openImport = (): void => setDialog('import')
   const { tabs, conversations, projects } = workbench
   useWorkbenchTabKeyboard(tabs)
   useTabCommands(tabs)
@@ -237,21 +300,13 @@ export default function App(): React.JSX.Element {
                 workbench={workbench}
                 newProjectOpen={newProjectOpen}
                 onNewProject={openNewProject}
+                onImport={openImport}
               />
             </CaptureIdeaProvider>
           </ContextSourceProvider>
         </OpenPlaceProvider>
       </ConversationNavigationContext.Provider>
-      <NewProjectModal
-        opened={newProjectOpen}
-        onClose={() => setNewProjectOpen(false)}
-        onCreateProject={(request) =>
-          projects.createProject(request, (entityId) => {
-            // Its board says what a new repository still needs.
-            if (request.newRepositoryName) tabs.open({ kind: 'project', entityId }, true)
-          })
-        }
-      />
+      <ProjectDialogs dialog={dialog} setDialog={setDialog} projects={projects} tabs={tabs} />
       <UnsavedTabModal tabs={tabs} />
       <WorkbenchNotices workbench={workbench} />
       <GitHubProjectSync projectIds={openProjectIds(workbench)} />
