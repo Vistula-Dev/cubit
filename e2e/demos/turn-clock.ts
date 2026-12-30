@@ -10,7 +10,9 @@ export async function openDemo(): Promise<void> {
   await page.getByRole('combobox', { name: 'Permission level' }).click()
   await page.getByRole('option', { name: 'Always ask', exact: true }).click()
   const composer = page.getByRole('textbox', { name: 'Message', exact: true })
-  await composer.fill('PERMISSION_COMMAND')
+  await composer.fill('PERMISSION_COMMAND_DELAYED')
   await composer.press('Enter')
-  await expect(page.getByRole('main').getByText('Waiting for you', { exact: false })).toBeVisible()
+  await expect(
+    page.getByRole('main').getByText(/Waiting for you · Elapsed (?:[1-9]\d*) seconds?/)
+  ).toBeVisible()
 }
