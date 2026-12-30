@@ -29,6 +29,7 @@ import { enterBranch } from './turnBranch.ts'
 import type { TurnRequest } from './TurnRequest.ts'
 import type { PlanningWorkflow } from './workflows/PlanningWorkflow.ts'
 import type { ReviewWorkflow } from './workflows/ReviewWorkflow.ts'
+import { implementationContinuity, planningContinuity } from './workflows/stageContinuity.ts'
 import type { WorkflowContext } from './workflows/WorkflowContext.ts'
 
 type SendRequest = Extract<ConversationRequest, { action: 'send' }>
@@ -462,7 +463,13 @@ export class ConversationTurns {
         ...(run ? { run: { id: run.id, target: run.profile.target } } : {}),
         ...methods.turnOptions(session, method, readSkills),
         executionInput: run ? run.executionInput : item?.executionInput,
-        ...this.discussionContext(subject, conversation, contextTokens),
+        ...(await this.discussionContext(
+          subject,
+          conversation,
+          cwd,
+          request.branch,
+          contextTokens
+        )),
         contextTokens,
         planningIsAbsurd:
           !!item &&
@@ -487,15 +494,32 @@ export class ConversationTurns {
     }
   }
 
-  private discussionContext(
+  private async discussionContext(
     subject: TurnSubject,
     conversation: Conversation,
+    cwd: string,
+    requestedBranch: string | undefined,
     contextTokens?: number | null
-  ): Pick<TurnRequest, 'developerInstructions' | 'evidence' | 'validateContext'> {
+  ): Promise<
+    Pick<TurnRequest, 'developerInstructions' | 'evidence' | 'stageRecord' | 'validateContext'>
+  > {
+    const { store } = this.context
     if (subject.kind === 'planning')
-      return { developerInstructions: planningConversationInstructions }
+      return {
+        ...planningContinuity(store, subject.item, conversation),
+        developerInstructions: planningConversationInstructions
+      }
     if (subject.kind === 'run')
-      return { developerInstructions: implementationConversationInstructions }
+      return {
+        ...(await implementationContinuity(
+          store,
+          subject.item,
+          subject.run.id,
+          cwd,
+          requestedBranch
+        )),
+        developerInstructions: implementationConversationInstructions
+      }
     if (subject.kind !== 'idea') return {}
     const { idea } = subject
     const related = idea.conversationIds.flatMap((id) =>

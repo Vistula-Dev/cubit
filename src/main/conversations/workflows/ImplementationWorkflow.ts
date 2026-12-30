@@ -42,6 +42,7 @@ import { implementationConversationInstructions } from '../prompts/implementatio
 import { commitWorkspace } from './commitWorkspace.ts'
 import type { PlanningWorkflow } from './PlanningWorkflow.ts'
 import type { ReviewWorkflow } from './ReviewWorkflow.ts'
+import { implementationContinuity } from './stageContinuity.ts'
 import type { WorkflowContext } from './WorkflowContext.ts'
 import { promptTasks } from '../prompts/promptTasks.ts'
 
@@ -397,7 +398,7 @@ export class ImplementationWorkflow {
         }
       })
       runs.startDeadline(session, workItemId, run)
-      await this.send(session, cwd, run, prompt)
+      await this.send(session, workItemId, cwd, run, prompt)
       return await sessions.reply(session)
     } catch (error) {
       await runs.abandon(workItemId, run.id, error)
@@ -429,17 +430,18 @@ export class ImplementationWorkflow {
   ): Promise<OpenConversationReply> {
     const { sessions, dependencies } = this.context
     const cwd = await dependencies.workItemDirectory(workItemId)
-    await this.send(session, cwd, run, prompt)
+    await this.send(session, workItemId, cwd, run, prompt)
     return sessions.reply(session)
   }
 
   private async send(
     session: RuntimeConversation,
+    workItemId: string,
     cwd: string,
     run: Run,
     prompt: string
   ): Promise<void> {
-    const { models, methods, runs, diffs, dependencies } = this.context
+    const { store, models, methods, runs, diffs, dependencies } = this.context
     runs.describe(run.id, () => session.work('implementing', run.profile.target.providerId))
     const capabilities = models.find(run.profile.target)?.capabilities
     const readSkills = methods.skillsReader(session, cwd, run.profile.target)
@@ -452,6 +454,12 @@ export class ImplementationWorkflow {
         run.method ??
         emptySkillMethod('implementation')
     })
+    const continuity = await implementationContinuity(
+      store,
+      await store.item(workItemId),
+      run.id,
+      cwd
+    )
     const before = await snapshotTree(cwd)
     await session.send({
       prompt,
@@ -462,6 +470,7 @@ export class ImplementationWorkflow {
       run: { id: run.id, target: run.profile.target },
       ...methods.turnOptions(session, method, readSkills),
       executionInput: run.executionInput,
+      ...continuity,
       developerInstructions: implementationConversationInstructions,
       contextTokens: capabilities?.configuredContextTokens ?? capabilities?.maxContextTokens
     })

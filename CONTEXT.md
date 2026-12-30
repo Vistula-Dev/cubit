@@ -223,7 +223,11 @@ _Avoid_: Treating session completion as Run completion
 
 **Run Continuity**:
 Human answers and resolved blockers resume the same Run. A changed Execution Profile or Git base
-creates another Run.
+creates another Run. When a full or lost Agent Session is replaced, the new one continues the same Run
+from the state that Cubit holds now: the accepted plan, the Workspace and its branch, recorded actions,
+and current Review evidence. A Turn that already started to work is not sent again, and a Workspace on
+another branch pauses the Run until a person returns to the right one. No record that is handed over
+grants a permission, accepts a plan, or approves work.
 _Avoid_: Mutating a terminal Run, treating every continuation as a new Run
 
 **Application Closure**:

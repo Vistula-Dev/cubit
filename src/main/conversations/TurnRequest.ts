@@ -24,8 +24,16 @@ export interface TurnRequest {
   skills?: SkillInput[]
   method?: SkillMethod
   validateMethod?: () => Promise<void>
-  /** Fails if the records behind this request changed or may no longer be used. */
+  /**
+   * Runs before every dispatch, to renew the files that the prompt names. Fails if the records
+   * behind this request changed or may no longer be used.
+   */
   validateContext?: () => Promise<void>
+  /**
+   * The current state of the Stage as one line, for a session that replaces another one. Fails if
+   * the Stage must not continue there.
+   */
+  stageRecord?: () => Promise<string>
   /** Records that the instructions mention but leave out, readable while the Turn runs. */
   evidence?: ContinuationEvidence
   executionInput?: ExecutionInput

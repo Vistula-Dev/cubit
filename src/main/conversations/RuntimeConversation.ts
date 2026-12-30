@@ -974,6 +974,7 @@ export class RuntimeConversation {
       prompt = handoffPrompt({
         conversationId: this.id,
         turns: this.retainedTurns(),
+        stage: await request.stageRecord?.(),
         request: current,
         freeTokens:
           effectiveTokens === null

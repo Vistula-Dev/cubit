@@ -10,6 +10,7 @@ import { PersistenceService } from '../../src/main/persistence/PersistenceServic
 import type { PersistedAppState } from '../../src/main/persistence/PersistenceService.ts'
 import { ProjectService } from '../../src/main/projects/ProjectService.ts'
 import type { CodexProcess } from '../../src/main/providers/codex/CodexProcess.ts'
+import type { ConnectRuntime } from '../../src/main/providers/RuntimeConnection.ts'
 import { UserFacingError } from '../../src/main/UserFacingError.ts'
 import type { ProjectCheck } from '../../src/shared/workItems/checks.ts'
 import {
@@ -104,6 +105,8 @@ export class ImplementationFixture {
   pullRequestConflict = false
   publicationChanges = 0
   beforeSave?: BeforeSave
+  /** Replaces the fake Codex for later Turns. */
+  connect?: ConnectRuntime
   private readonly directory: string
   private readonly repository: string
   private readonly persistence: PersistenceService
@@ -338,7 +341,8 @@ export class ImplementationFixture {
   private createService(): ConversationService {
     return createConversationService({
       executionDirectory: async () => this.repository,
-      connect: async () => {
+      connect: async (requested, signal) => {
+        if (this.connect) return this.connect(requested, signal)
         const child = startFakeCodex('implementation', this.repository)
         this.children.push(child)
         return { process: child }
