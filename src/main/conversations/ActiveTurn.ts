@@ -120,7 +120,15 @@ export class ActiveTurn {
   private planError?: string
 
   constructor(request: TurnRequest) {
-    const { prompt, run, attachments = [], context, executionInput, method } = request
+    const {
+      prompt,
+      run,
+      attachments = [],
+      context,
+      executionInput,
+      method,
+      researchBaseline
+    } = request
     const now = new Date().toISOString()
     this.permission = request.permission
     this.directory = request.cwd
@@ -131,6 +139,7 @@ export class ActiveTurn {
       activities: [],
       ...(executionInput ? { executionInput: structuredClone(executionInput) } : {}),
       ...(method ? { method: { ...method, dispatched: [] } } : {}),
+      ...(researchBaseline !== undefined ? { researchBaseline } : {}),
       promptOrigin: request.promptOrigin ?? 'user',
       permission: request.permission,
       attachmentNames: attachments.map(({ name }) => name),

@@ -15,6 +15,7 @@ import { canContinuePlanning } from '../../shared/workItems/planning.ts'
 import { getWorkItemLifecycle } from '../../shared/workItems/workItemLifecycle.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
 import { emptySkillMethod, type SkillMethod } from '../../shared/skillMethods.ts'
+import { observeResearch } from '../ideas/researchBaseline.ts'
 import { ideaConversationContext } from './prompts/ideaConversationPrompt.ts'
 import { continuationTurns } from './continuationRecords.ts'
 import { implementationConversationInstructions } from './prompts/implementationConversationPrompt.ts'
@@ -456,6 +457,10 @@ export class ConversationTurns {
       const contextTokens =
         available?.capabilities?.configuredContextTokens ??
         available?.capabilities?.maxContextTokens
+      const research =
+        subject.kind === 'idea' && subject.idea.projectId
+          ? await observeResearch(subject.idea.projectId, cwd)
+          : null
       const before = readOnly ? null : await snapshotTree(cwd)
       const turn: Parameters<typeof session.send>[0] = {
         prompt: request.prompt,
@@ -469,6 +474,7 @@ export class ConversationTurns {
         ...methods.turnOptions(session, method, readSkills),
         executionInput: run ? run.executionInput : item?.executionInput,
         ...this.discussionContext(subject, conversation, contextTokens),
+        ...(subject.kind === 'idea' ? { researchBaseline: research?.baseline ?? null } : {}),
         contextTokens,
         planningIsAbsurd:
           !!item &&
@@ -484,7 +490,13 @@ export class ConversationTurns {
           return session.send(turn)
         })
       else await session.send(turn)
-      diffs.track(session, cwd, before, discard)
+      const turnId = session.projection().turns.at(-1)!.id
+      diffs.track(session, cwd, before, async () => {
+        await discard()
+        const changed = await research?.changed()
+        if (changed !== undefined && sessions.get(session.id) === session)
+          await session.setChangedDuringResearch(turnId, changed)
+      })
     } catch (error) {
       await discard().catch(reportUnexpectedError)
       throw error
