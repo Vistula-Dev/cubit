@@ -4,6 +4,7 @@ import { Group, Stack, Text, Tooltip } from '@mantine/core'
 import type { IdeaDiscussionSuggestions } from '../../../../shared/ideas/ideas'
 import type { IdeaSidebarProps, IdeaSuggestionProps } from './ideaViewProps'
 import { SourceLinks } from './IdeaSources'
+import { FindingSources } from './ResearchBaseline'
 import { IconButton } from '../IconButton'
 import { StageModelSelect } from './StageModelSelect'
 
@@ -75,7 +76,7 @@ function SuggestedFinding({
           }}
         />
       </Group>
-      <SourceLinks sources={finding.sources} conversations={conversations} onSource={onSource} />
+      <FindingSources sources={finding.sources} conversations={conversations} onSource={onSource} />
     </Stack>
   )
 }

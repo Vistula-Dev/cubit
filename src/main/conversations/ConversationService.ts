@@ -478,6 +478,8 @@ export class ConversationService {
         return this.implementation.changes(request.conversationId)
       case 'implementationStatus':
         return this.implementation.status(request.conversationId)
+      case 'returnToWorkItemBranch':
+        return this.implementation.returnToBranch(request.conversationId)
       case 'saveVersion':
         return {
           ok: true,

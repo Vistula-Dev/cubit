@@ -9,9 +9,7 @@ import { UserFacingError, reportUnexpectedError, userMessage } from '../UserFaci
 import { executionInputContext } from '../../shared/ideas/executionInput.ts'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { getAttachmentPolicy, attachmentsIssue } from '../../shared/attachmentPolicy.ts'
 import {
   conversationTitleFromPrompt,
@@ -42,6 +40,7 @@ import type {
 } from '../providers/AgentRuntimeProcess.ts'
 import { compactionUpdatedSchema, type ThreadContext } from '../providers/threadContext.ts'
 import type { RuntimeConnection } from '../providers/RuntimeConnection.ts'
+import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import { isInsideWorkspace } from '../repository/isInsideWorkspace.ts'
 import { headCommit } from '../repository/git.ts'
 import { ActiveTurn, type PreparedAttachments, type PreparedTurnDispatch } from './ActiveTurn.ts'
@@ -145,6 +144,8 @@ export interface RuntimeConversationOptions {
   compactionWaitTimeoutMs?: number
   /** Maximum bounded recovery retries after a clean pre-execution context overflow. */
   maxRecoveryAttempts?: number
+  /** Where attached files are saved. A Conversation without it cannot receive any. */
+  attachmentStore?: Pick<PersistenceService, 'saveAttachments' | 'attachmentPaths'>
 }
 
 interface BackgroundCompactionWatcher {
@@ -177,6 +178,7 @@ export class RuntimeConversation {
   private readonly emitStream: (event: ConversationStreamEvent) => void
   private readonly coordinator: SessionCompactionCoordinator
   private readonly maxRecoveryAttempts: number
+  private readonly attachmentStore: RuntimeConversationOptions['attachmentStore']
   /** The latest Turn that this session started. It stays readable after it finishes. */
   private turn?: ActiveTurn
   private process?: AgentRuntimeProcess
@@ -229,6 +231,7 @@ export class RuntimeConversation {
     this.emitStream = emitStream
     this.coordinator = new SessionCompactionCoordinator(options.compactionWaitTimeoutMs)
     this.maxRecoveryAttempts = options.maxRecoveryAttempts ?? 1
+    this.attachmentStore = options.attachmentStore
   }
 
   get active(): boolean {
@@ -304,6 +307,15 @@ export class RuntimeConversation {
     if (!diff && turn.status === 'completed') return
     turn.diff = diff
     this.record.updatedAt = new Date().toISOString()
+    await this.changed()
+  }
+
+  /** Records whether the repository changed while an Idea Turn read it. */
+  async setChangedDuringResearch(turnId: string, changedDuringResearch: boolean): Promise<void> {
+    const turn = this.record.turns.find(({ id }) => id === turnId)
+    if (!turn?.researchBaseline) return
+    turn.researchBaseline = { ...turn.researchBaseline, changedDuringResearch }
+    // The discussion stays the same, so its time does too: a new one would refuse drafts made from it.
     await this.changed()
   }
 
@@ -780,14 +792,11 @@ export class RuntimeConversation {
     return turn
   }
 
-  /** Checks and saves attachments. Images are sent inline and other files by their path. */
+  /** Checks and saves attachments, and finds the files of all Turns for the agent. */
   private async prepareAttachments(
     turn: ActiveTurn,
-    { attachments, attachmentPolicy = getAttachmentPolicy(), saveAttachments }: TurnRequest
+    { attachments = [], attachmentPolicy = getAttachmentPolicy() }: TurnRequest
   ): Promise<PreparedAttachments> {
-    const inputs: RuntimeInput[] = []
-    const paths: string[] = []
-    if (!attachments?.length) return { inputs, paths }
     const issue = attachmentsIssue(
       attachments.map(({ name, mimeType, data }) => ({
         name,
@@ -797,18 +806,25 @@ export class RuntimeConversation {
       attachmentPolicy
     )
     if (issue) throw new UserFacingError(issue)
-    await saveAttachments?.(turn.record.id, attachments)
-    turn.attachmentDirectory = await mkdtemp(join(tmpdir(), 'cubit-attachment-'))
-    for (const [index, { name, mimeType, data }] of attachments.entries()) {
-      if (mimeType.startsWith('image/')) {
-        inputs.push({ type: 'image', url: `data:${mimeType};base64,${data}` })
-        continue
-      }
-      const path = join(turn.attachmentDirectory, `${index}-${basename(name)}`)
-      await writeFile(path, Buffer.from(data, 'base64'))
-      paths.push(path)
+    if (attachments.length) {
+      if (!this.attachmentStore)
+        throw new UserFacingError('This Conversation cannot receive files.')
+      await this.attachmentStore.saveAttachments(this.id, turn.record.id, attachments)
     }
-    return { inputs, paths }
+    const saved = new Map<string, Array<string | undefined>>()
+    for (const { id, attachmentNames } of this.record.turns)
+      if (this.attachmentStore && attachmentNames.length)
+        saved.set(id, await this.attachmentStore.attachmentPaths(this.id, id))
+    const inputs: RuntimeInput[] = []
+    const paths: string[] = []
+    for (const [index, { mimeType, data }] of attachments.entries()) {
+      const path = saved.get(turn.record.id)?.[index]
+      if (!path) throw new UserFacingError('An attached file could not be saved.')
+      paths.push(path)
+      if (mimeType.startsWith('image/'))
+        inputs.push({ type: 'image', url: `data:${mimeType};base64,${data}` })
+    }
+    return { inputs, paths, saved }
   }
 
   /** The earlier Turns that the current session may know. */
@@ -987,6 +1003,7 @@ export class RuntimeConversation {
       prompt = handoffPrompt({
         conversationId: this.id,
         turns: this.retainedTurns(),
+        attachmentPaths: attachments.saved,
         request: current,
         freeTokens:
           effectiveTokens === null
@@ -1003,6 +1020,7 @@ export class RuntimeConversation {
       await writeContextFile(
         this.id,
         replayHistory === undefined ? [] : this.retainedTurns(),
+        attachments.saved,
         request.evidence
       )
     }
@@ -1129,6 +1147,9 @@ export class RuntimeConversation {
         approvalPolicy: approvalPolicy(state.request.permission),
         sandbox: state.request.permission === 'restricted' ? 'read-only' : 'workspace-write',
         input: state.input,
+        readableFiles: [...state.attachments.saved.values()]
+          .flat()
+          .filter((path) => path !== undefined),
         ...(state.connection.model ? { model: state.connection.model } : {}),
         ...(state.connection.effort ? { effort: state.connection.effort } : {})
       },
@@ -1666,8 +1687,6 @@ export class RuntimeConversation {
       } else if (status === 'failed') {
         this.applyQueueHold('failed', queueHoldMessages.failed)
       }
-      if (turn.attachmentDirectory)
-        await rm(turn.attachmentDirectory, { recursive: true, force: true })
       if (turn.hasContextFile) await removeContextFile(this.id).catch(reportUnexpectedError)
       if (
         this.record.provider.replayHistory === true &&

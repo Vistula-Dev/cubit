@@ -158,7 +158,7 @@ function ProjectEditorTab(props: EntityTabProps): React.JSX.Element | null {
       project={project}
       onBack={(permanent) => openFrom(props, { kind: 'project', entityId: project.id }, permanent)}
       onDelete={() => deleteProject(project)}
-      onEdit={(draft) => editProject(project, draft)}
+      onEdit={(changes, base) => editProject(project, changes, base)}
     />
   ) : null
 }
@@ -178,7 +178,7 @@ function WorkItemTab(props: EntityTabProps): React.JSX.Element | null {
       conversationIds={workItemConversationIds(workItem.id, conversations.conversations)}
       onClose={(permanent) => openFrom(props, { kind: 'project', entityId: projectId }, permanent)}
       onDelete={() => void projects.deleteWorkItem(workItem)}
-      onEdit={(changes) => projects.editWorkItem(workItem, changes)}
+      onEdit={(changes, base) => projects.editWorkItem(workItem, changes, base)}
       onOpenIdea={(entityId) => openFrom(props, { kind: 'idea', entityId }, true)}
       onOpenConversation={(entityId) =>
         openFrom(props, { kind: 'conversation', entityId, projectId }, false)

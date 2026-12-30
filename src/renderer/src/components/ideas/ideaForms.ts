@@ -1,68 +1,32 @@
 import { formatRequirementNumber } from '../../../../shared/ideas/specificationIds.ts'
+import type { Idea, IdeaSource, SpecificationRevision } from '../../../../shared/ideas/ideas.ts'
 import type {
-  Idea,
-  IdeaSource,
-  SpecificationContent,
-  SpecificationRevision
-} from '../../../../shared/ideas/ideas.ts'
+  SpecificationDraft,
+  SpecificationDraftRequirement,
+  SpecificationTextField
+} from '../../../../shared/ideas/specificationDraft'
 import type { DraftChange } from '../workbench/tabContext'
 
+export function parseSources(keys: string[]): IdeaSource[] {
+  return keys.map((key) => {
+    const [conversationId, turnId, messageId] = key.split('/')
+    return { conversationId, turnId, messageId }
+  })
+}
+
 export function readSources(data: FormData, name: string): IdeaSource[] {
-  return String(data.get(name) ?? '')
-    .split(',')
-    .filter(Boolean)
-    .map((key) => {
-      const [conversationId, turnId, messageId] = key.split('/')
-      return { conversationId, turnId, messageId }
-    })
+  return parseSources(
+    String(data.get(name) ?? '')
+      .split(',')
+      .filter(Boolean)
+  )
 }
 
-function readIds(data: FormData, name: string): string[] {
-  return [
-    ...new Set(
-      String(data.get(name) ?? '')
-        .split(',')
-        .filter(Boolean)
-    )
-  ]
-}
-
-function readText(data: FormData, name: string): string {
-  return String(data.get(name) ?? '').replace(/\r\n?/g, '\n')
-}
-
-export function readSpecification(form: HTMLFormElement, idea: Idea): SpecificationContent {
-  const data = new FormData(form)
-  return {
-    problem: readText(data, 'problem'),
-    intendedBehavior: readText(data, 'intendedBehavior'),
-    constraints: readText(data, 'constraints'),
-    nonGoals: readText(data, 'nonGoals'),
-    sources: readSources(data, 'sources'),
-    decisionIds: idea.findings
-      .filter((finding) => finding.status === 'adopted')
-      .map((finding) => finding.id),
-    requirements: readIds(data, 'requirementIds').map((id) => ({
-      id,
-      number: Number(data.get(`${id}:number`)),
-      text: readText(data, `${id}:text`),
-      acceptanceCriteria: readIds(data, `${id}:criterionIds`).map((criterionId) => ({
-        id: criterionId,
-        number: Number(data.get(`${criterionId}:number`)),
-        text: readText(data, `${criterionId}:text`),
-        sources: readSources(data, `${criterionId}:sources`)
-      })),
-      sources: readSources(data, `${id}:sources`),
-      decisionIds: readIds(data, `${id}:decisionIds`),
-      questionIds: readIds(data, `${id}:questionIds`)
-    }))
-  }
-}
-
-type Requirement = SpecificationContent['requirements'][number]
-
-function requirementChanges(saved: Requirement[], edited: Requirement[]): DraftChange[] {
-  const text = (requirement: Requirement | undefined): string =>
+function requirementChanges(
+  saved: SpecificationDraftRequirement[],
+  edited: SpecificationDraftRequirement[]
+): DraftChange[] {
+  const text = (requirement: SpecificationDraftRequirement | undefined): string =>
     requirement
       ? [
           requirement.text.trim(),
@@ -100,15 +64,12 @@ function requirementChanges(saved: Requirement[], edited: Requirement[]): DraftC
 
 /** Names what a specification draft changes, including Idea context its revision lacks. */
 export function specificationChanges(
-  content: SpecificationContent,
+  content: SpecificationDraft,
   idea: Idea,
   revision: SpecificationRevision | undefined
 ): DraftChange[] {
   const saved = revision?.content
-  const field = (
-    label: string,
-    key: 'problem' | 'intendedBehavior' | 'constraints' | 'nonGoals'
-  ): DraftChange[] => {
+  const field = (label: string, key: SpecificationTextField): DraftChange[] => {
     const text = { saved: saved?.[key] ?? '', edited: content[key] }
     // The schema trims the required fields only, and the dirty check follows it.
     const same =

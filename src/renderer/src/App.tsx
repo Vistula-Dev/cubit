@@ -241,7 +241,12 @@ export default function App(): React.JSX.Element {
       <NewProjectModal
         opened={newProjectOpen}
         onClose={() => setNewProjectOpen(false)}
-        onCreateProject={projects.createProject}
+        onCreateProject={(request) =>
+          projects.createProject(request, (entityId) => {
+            // Its board says what a new repository still needs.
+            if (request.newRepositoryName) tabs.open({ kind: 'project', entityId }, true)
+          })
+        }
       />
       <UnsavedTabModal tabs={tabs} />
       <WorkbenchNotices workbench={workbench} />

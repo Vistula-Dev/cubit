@@ -31,6 +31,7 @@ import type {
   ContinuationRequirement,
   TurnFailureKind
 } from './CompactionPolicy.ts'
+import type { AttachmentPaths } from './continuationRecords.ts'
 import type { TurnRequest } from './TurnRequest.ts'
 import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
 import type { RuntimeConnection } from '../providers/RuntimeConnection.ts'
@@ -39,8 +40,12 @@ import type { ThreadContext } from '../providers/threadContext.ts'
 import type { ConversationSkill } from '../../shared/conversations.ts'
 
 export interface PreparedAttachments {
+  /** Images of this Turn, which are sent inline. */
   readonly inputs: RuntimeInput[]
+  /** The path of every file of this Turn, so that the agent also finds an image again later. */
   readonly paths: string[]
+  /** The saved files of every Turn by its ID. The agent may read exactly these. */
+  readonly saved: AttachmentPaths
 }
 
 export interface PreparedTurnDispatch {
@@ -96,7 +101,6 @@ export class ActiveTurn {
   /** Set once the Turn has to end early. An error means that it failed. */
   stop?: { endedBy?: TurnEnd; error?: unknown }
   finishing?: Promise<void>
-  attachmentDirectory?: string
   hasContextFile = false
   outputLimitExceeded = false
   compactionAttempts = 0
@@ -116,7 +120,15 @@ export class ActiveTurn {
   private planError?: string
 
   constructor(request: TurnRequest) {
-    const { prompt, run, attachments = [], context, executionInput, method } = request
+    const {
+      prompt,
+      run,
+      attachments = [],
+      context,
+      executionInput,
+      method,
+      researchBaseline
+    } = request
     const now = new Date().toISOString()
     this.permission = request.permission
     this.directory = request.cwd
@@ -127,6 +139,7 @@ export class ActiveTurn {
       activities: [],
       ...(executionInput ? { executionInput: structuredClone(executionInput) } : {}),
       ...(method ? { method: { ...method, dispatched: [] } } : {}),
+      ...(researchBaseline !== undefined ? { researchBaseline } : {}),
       promptOrigin: request.promptOrigin ?? 'user',
       permission: request.permission,
       attachmentNames: attachments.map(({ name }) => name),

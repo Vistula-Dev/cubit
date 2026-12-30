@@ -48,6 +48,12 @@ export function toolFilePaths({
   return [...new Set(paths)]
 }
 
+/** Every path that a tool only reads. A search names a folder or a single file. */
+export function readFilePaths(tool: OpenCodeTool): string[] {
+  if (toolKind(tool) === 'fileChange' || (tool.name !== 'read' && tool.name !== 'grep')) return []
+  return [...toolFilePaths(tool), text(tool.input.path)].filter(Boolean)
+}
+
 function toolFilePath(tool: OpenCodeTool): string {
   return toolFilePaths(tool)[0] ?? ''
 }
