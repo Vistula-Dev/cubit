@@ -35,7 +35,6 @@ export function TaskUploadStatus({ editor }: { editor: TaskSourceEditor }): Reac
       : 'Your edits are not affected.'
   return (
     <>
-      {!editor.uploading && editor.error && <Text role="alert">Not uploaded: {editor.error}</Text>}
       {editor.remoteChanges.map(({ field, conflict }) => (
         <Text key={field} size="sm" role="status">
           {taskFieldLabels[field]}{' '}
