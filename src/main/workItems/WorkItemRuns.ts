@@ -155,7 +155,7 @@ export class WorkItemRuns {
     const run = item?.[runCollection(item, runId)].find(({ id }) => id === runId)
     if (!run || run.finishedAt) return
     const failed = turn.status === 'failed'
-    const status = failed ? 'failed' : turn.status === 'interrupted' ? 'paused' : 'active'
+    const status = runStatusAfter(turn)
     const events = this.takeUnrecordedFailures(conversation, runId)
     if (failed) events.push(runFailure(runId, turn.error ?? 'Agent Runtime Turn failed.'))
     if (!isConversationTurnActive(turn)) this.settle(turn, runId)
@@ -313,6 +313,13 @@ export function appendToTimelineAt(
       ...entries.map((entry) => createWorkItemTimelineEntry(entry, timestamp))
     ]
   }
+}
+
+/** The status of an unfinished Run whose latest Turn is this one. */
+export function runStatusAfter({
+  status
+}: Pick<ConversationTurn, 'status'>): 'failed' | 'paused' | 'active' {
+  return status === 'failed' ? 'failed' : status === 'interrupted' ? 'paused' : 'active'
 }
 
 export function changeRun(

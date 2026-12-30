@@ -112,6 +112,16 @@ export function findAttachmentOwner(
     .find((owner) => owner.id === id)
 }
 
+/** The Turn with this id, in the active Turns or an earlier attempt. */
+export function findConversationTurn(
+  { turns, earlierAttempts }: Pick<Conversation, 'turns' | 'earlierAttempts'>,
+  turnId: string
+): ConversationTurn | undefined {
+  return [...turns, ...earlierAttempts.flatMap((attempt) => attempt.turns)].find(
+    ({ id }) => id === turnId
+  )
+}
+
 export function replaceRecord(
   conversations: ConversationRecord[],
   changed: ConversationRecord

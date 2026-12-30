@@ -72,8 +72,52 @@ function acceptTurn({ prompt, params }: FakeTurn): void {
     throw new FakeRefusal('wrong skill input')
 }
 
-function discoveries(evidence: IdeaEvidence): object {
+function discoveries(evidence: IdeaEvidence, model?: string): object | string {
   const latest = latestUserMessage(evidence)
+  if (evidence.title === 'Keep suggestions') {
+    const fresh = evidence.messages.filter(
+      (message) => !(message as { contextOnly?: boolean }).contextOnly
+    )
+    if (latest.text === 'Initial 20 suggestions') {
+      return {
+        title: 'Keep suggestions',
+        objective: 'Retain suggestions across errors',
+        findings: Array.from({ length: 20 }, (_, index) => ({
+          text: `Suggestion ${index + 1}`,
+          sources: [latest.source]
+        })),
+        questions: [],
+        answers: []
+      }
+    }
+    if (latest.text.startsWith('Follow-up')) {
+      return 'invalid JSON'
+    }
+    if (model === 'text-model') {
+      if (fresh.length === 8) {
+        return {
+          title: 'Keep suggestions',
+          objective: 'Retain suggestions across errors',
+          findings: [
+            { text: 'Suggestion 1', sources: [latest.source] },
+            { text: 'New from second model', sources: [latest.source] }
+          ],
+          questions: [],
+          answers: []
+        }
+      }
+      return {
+        title: 'Keep suggestions',
+        objective: 'Retain suggestions across errors',
+        findings: [
+          { text: 'Suggestion 1', sources: [latest.source] },
+          { text: 'Full reanalysis result', sources: [latest.source] }
+        ],
+        questions: [],
+        answers: []
+      }
+    }
+  }
   const suggested = [{ text: 'Which format?', blocking: true, sources: [latest.source] }]
   if (evidence.title === 'Question controls')
     suggested.push({ text: 'Which theme?', blocking: false, sources: [latest.source] })
@@ -90,7 +134,7 @@ function discoveries(evidence: IdeaEvidence): object {
   }
 }
 
-function ideaReply(prompt: string): string | null {
+function ideaReply(prompt: string, model?: string): string | null {
   const project = evidenceFor(promptTasks.projectDefaults, prompt)
   if (project)
     return latestUserMessage(project).text === 'FAIL_PROJECT'
@@ -106,7 +150,10 @@ function ideaReply(prompt: string): string | null {
       })
     )
   const discussion = evidenceFor(promptTasks.discoveries, prompt)
-  if (discussion) return JSON.stringify(discoveries(discussion))
+  if (discussion) {
+    const result = discoveries(discussion, model)
+    return typeof result === 'string' ? result : JSON.stringify(result)
+  }
   const specification = evidenceFor(promptTasks.specification, prompt)
   if (!specification) return null
   return JSON.stringify(
@@ -134,7 +181,7 @@ function reviewChangesEvidence(
   return JSON.parse(readFileSync(JSON.parse(match[1]) as string, 'utf8'))
 }
 
-function reply(prompt: string): string {
+function reply(prompt: string, model?: string): string {
   if (prompt === 'WEB_CITATIONS') return citationAnswer
   // The fence stays open, as it does while a code block is still streaming.
   if (prompt === 'CODE_BLOCK MENU_WAIT')
@@ -145,7 +192,7 @@ function reply(prompt: string): string {
     : prompt
   if (request.startsWith('PLAN_RESPONSE:')) return request.slice('PLAN_RESPONSE:'.length)
   if (prompt.startsWith(promptTasks.commitMessage)) return 'Implement the scoped change'
-  const generated = ideaReply(prompt)
+  const generated = ideaReply(prompt, model)
   if (generated) return generated
   if (prompt.startsWith(promptTasks.reviewChanges))
     return 'Drafted from review findings: fix the timezone conversion.'
@@ -157,7 +204,7 @@ function reply(prompt: string): string {
 }
 
 /** When the answer and the end of a Turn arrive, in milliseconds after it starts. */
-function timing(prompt: string): { answer: number; end: number } {
+function timing(prompt: string, model?: string): { answer: number; end: number } {
   if (prompt.startsWith(promptTasks.commitMessage) && existsSync(join(home, 'slow-commit-message')))
     return { answer: 2000, end: 2500 }
   if (prompt.includes('MENU_WAIT')) return { answer: 500, end: 60_000 }
@@ -169,6 +216,13 @@ function timing(prompt: string): { answer: number; end: number } {
   )
     return { answer: 15_000, end: 60_000 }
   if (prompt.startsWith(promptTasks.implementation)) return { answer: 1000, end: 2000 }
+  const discussion = evidenceFor(promptTasks.discoveries, prompt)
+  if (
+    discussion?.title === 'Keep suggestions' &&
+    model !== 'text-model' &&
+    latestUserMessage(discussion).text.includes('INTERRUPT_EXTRACT')
+  )
+    return { answer: 500, end: 60_000 }
   const slowDraft = evidenceFor(promptTasks.specification, prompt)?.title === 'Discussed color'
   return slowDraft ? { answer: 2500, end: 2700 } : { answer: 500, end: 700 }
 }
@@ -340,8 +394,8 @@ function runTurn(turn: FakeTurn): void {
     running.set(turn.id, { turn, timers })
     return
   }
-  const { answer, end } = timing(prompt)
-  const text = reply(prompt)
+  const { answer, end } = timing(prompt, turn.params.model)
+  const text = reply(prompt, turn.params.model)
   const timers = [
     setTimeout(() => turn.delta(text), answer),
     setTimeout(() => {

@@ -66,3 +66,18 @@ export function useWorkbenchCommand(id: WorkbenchCommandId): WorkbenchCommandSta
   const getSnapshot = useCallback(() => workbenchCommands.getSnapshot(id), [id])
   return useSyncExternalStore(subscribe, getSnapshot)
 }
+
+export function useCommandShortcut(id: WorkbenchCommandId): string | undefined {
+  const getSnapshot = useCallback(() => workbenchCommands.getShortcut(id), [id])
+  return useSyncExternalStore(workbenchCommands.subscribeKeybindings, getSnapshot)
+}
+
+export function useCommandLabel(label: string, id: WorkbenchCommandId): string {
+  const shortcut = useCommandShortcut(id)
+  return shortcut ? `${label} (${shortcut})` : label
+}
+
+export function useCommandAriaKeyshortcuts(id: WorkbenchCommandId): string | undefined {
+  const getSnapshot = useCallback(() => workbenchCommands.getAriaKeyshortcuts(id), [id])
+  return useSyncExternalStore(workbenchCommands.subscribeKeybindings, getSnapshot)
+}

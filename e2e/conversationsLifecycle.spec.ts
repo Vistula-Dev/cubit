@@ -1,3 +1,4 @@
+import { promptTasks } from '../src/main/conversations/prompts/promptTasks'
 import { planningConversation } from '../tests/support/planningConversation'
 import type { ConversationModelTarget } from '../src/shared/modelTargets'
 import { implementationPlanSections } from '../src/shared/workItems/implementationPlan'
@@ -441,6 +442,82 @@ test('an accepted plan is implemented, reviewed with its checks and corrected in
   await expect
     .poll(async () => (await readConversation('implementation'))!.turns.at(-1)?.status)
     .toBe('completed')
+})
+
+test('goes back to a saved version with its messages and returns to the later one', async () => {
+  test.setTimeout(90_000)
+  await restorePlanning([proposedTurn])
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await planActions()
+    .getByRole('button', { name: 'Accept implementation plan', exact: true })
+    .click()
+  await page
+    .getByRole('dialog', { name: 'Start implementation', exact: true })
+    .getByRole('button', { name: 'Accept plan and implement', exact: true })
+    .click()
+  await expect(implementationTab()).toHaveAttribute('aria-selected', 'true')
+  const savedVersions = (): Promise<number> =>
+    page.evaluate(async () => {
+      const state = await window.api.projects.request({ action: 'state' })
+      if (!state.ok) throw new Error(state.error)
+      return state.workItems[0].timeline.filter(({ type }) => type === 'version_saved').length
+    })
+  await expect.poll(savedVersions, { timeout: 20_000 }).toBe(1)
+  const secondPrompt = `${promptTasks.implementation} with a startup banner.`
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill(secondPrompt)
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  const goBack = page.getByRole('button', { name: 'Go back to version 1…', exact: true })
+  await expect.poll(savedVersions, { timeout: 20_000 }).toBe(2)
+
+  const { cwd } = await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const context = await window.api.conversations.request({
+      action: 'gitContext',
+      projectId: state.projects[0].id,
+      workItemId: state.workItems[0].id
+    })
+    if (!context.ok) throw new Error(context.error)
+    return { cwd: context.gitContext.worktree }
+  })
+  await writeFile(join(cwd, 'startup.ts'), 'edited by hand')
+
+  await expect(goBack).toBeEnabled()
+  await mkdir(join(process.cwd(), 'output', 'playwright'), { recursive: true })
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'saved-versions.png')
+  })
+  await goBack.click()
+  const dialog = page.getByRole('dialog', { name: 'Go back to version 1', exact: true })
+  await expect(dialog.getByRole('list', { name: 'Files that change' })).toContainText(
+    'startup.ts (with your unsaved edits)'
+  )
+  await expect(
+    dialog.getByRole('list', { name: 'Messages that move to Earlier attempt' })
+  ).toContainText('with a startup banner.')
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'go-back-dialog.png')
+  })
+  await dialog.getByRole('button', { name: 'Go back', exact: true }).click()
+  // Own edits are saved under a generated commit message first.
+  await expect(dialog).toHaveCount(0, { timeout: 20_000 })
+  await expect(page.getByText(/^Version 4, saved .*, restores version 1$/)).toBeVisible()
+  await expect(readFile(join(cwd, 'startup.ts'))).rejects.toThrow()
+  expect((await readConversation('implementation'))!.turns).toHaveLength(1)
+
+  await page.getByText('Earlier attempt', { exact: true }).click()
+  const returnToLater = page.getByRole('button', { name: 'Return to version 3…', exact: true })
+  await expect(returnToLater).toBeEnabled()
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'earlier-attempt.png')
+  })
+  await returnToLater.click()
+  const returning = page.getByRole('dialog', { name: 'Return to version 3', exact: true })
+  await returning.getByRole('button', { name: 'Return', exact: true }).click()
+  await expect(returning).toHaveCount(0, { timeout: 20_000 })
+  await expect(page.getByText('Earlier attempt', { exact: true })).toHaveCount(0)
+  expect(await readFile(join(cwd, 'startup.ts'), 'utf8')).toBe('edited by hand')
+  expect((await readConversation('implementation'))!.turns).toHaveLength(2)
 })
 
 test('one line says how many files are ready to accept, or why accepting is not possible', async () => {
