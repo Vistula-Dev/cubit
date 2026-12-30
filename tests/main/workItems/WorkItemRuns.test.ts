@@ -149,9 +149,7 @@ test('waiting preserves the slot and the limit follows elapsed work after a cloc
   runs.startDeadline(
     {
       active: true,
-      get turnElapsedMs() {
-        return clock.elapsed()
-      },
+      turnClock: clock,
       stop
     },
     workItemId,
@@ -166,4 +164,22 @@ test('waiting preserves the slot and the limit follows elapsed work after a cloc
   t.mock.timers.setTime(Date.now() + run.profile.executionLimits.wallClockMinutes * 60000)
   t.mock.timers.tick(1000)
   assert.equal(stop.mock.callCount(), 1)
+})
+
+test('finishing after a long wait does not expire the Run during its final save', async (t) => {
+  const { runs, run, workItemId, released } = await activeRun()
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const session = { active: false, turnClock: new TurnClock(), stop: async () => {} }
+  runs.startDeadline(session, workItemId, run)
+  session.turnClock = new TurnClock()
+  session.active = true
+  session.turnClock.setPending(1)
+  t.mock.timers.tick(7200000)
+  session.turnClock.setPending(0)
+  session.turnClock.stop()
+  session.active = false
+  t.mock.timers.tick(1000)
+  await new Promise(setImmediate)
+  assert.deepEqual(released, [])
+  runs.release(run.id)
 })

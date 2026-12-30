@@ -28,6 +28,7 @@ import type {
 } from '../providers/AgentRuntimeProcess.ts'
 import type { RuntimeConnection } from '../providers/RuntimeConnection.ts'
 import { isInsideWorkspace } from '../repository/isInsideWorkspace.ts'
+import type { TurnClock } from '../workItems/TurnClock.ts'
 import { ActiveTurn } from './ActiveTurn.ts'
 import { mergeCitations } from './mergeCitations.ts'
 import { stringifyDetail } from './describeActivityItem.ts'
@@ -125,8 +126,8 @@ export class RuntimeConversation {
     return isConversationTurnActive(this.record.turns.at(-1))
   }
 
-  get turnElapsedMs(): number | undefined {
-    return this.active ? this.turn?.clock.elapsed() : undefined
+  get turnClock(): TurnClock | undefined {
+    return this.turn?.clock
   }
 
   get finalAssistantText(): string {

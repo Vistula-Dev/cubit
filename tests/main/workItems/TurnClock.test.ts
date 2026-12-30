@@ -1,3 +1,4 @@
+import { previousTurnWork } from '../../../src/shared/turnTiming.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { TurnClock } from '../../../src/main/workItems/TurnClock.ts'
@@ -16,5 +17,10 @@ test('only the last answer resumes work, and another Turn starts at zero', (t) =
   clock.setPending(0)
   t.mock.timers.tick(2000)
   assert.equal(clock.elapsed(), 7000)
-  assert.equal(new TurnClock().elapsed(), 0)
+  clock.stop()
+  const followUp = new TurnClock()
+  const turns = [{ timing: clock.snapshot }, { timing: followUp.snapshot }]
+  assert.equal(followUp.elapsed(), 0)
+  t.mock.timers.tick(3000)
+  assert.equal(previousTurnWork(turns) + followUp.elapsed(), 10000)
 })

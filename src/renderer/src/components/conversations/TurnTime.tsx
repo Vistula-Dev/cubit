@@ -1,7 +1,7 @@
 import { Text } from '@mantine/core'
 import { useEffect, useReducer } from 'react'
 import { isConversationTurnActive, type Conversation } from '../../../../shared/conversations'
-import { elapsedWork, type TurnTiming } from '../../../../shared/turnTiming'
+import { elapsedWork, previousTurnWork, type TurnTiming } from '../../../../shared/turnTiming'
 
 function duration(ms: number): string {
   const seconds = Math.floor(ms / 1000)
@@ -21,9 +21,19 @@ export function TurnTime({ timing, waiting, total }: TurnTimeProps): React.JSX.E
   const [, refresh] = useReducer((tick: number) => tick + 1, 0)
   useEffect(() => {
     if (timing.runningSince === null) return
-    const timer = setInterval(refresh, 1000)
-    return () => clearInterval(timer)
-  }, [timing.runningSince])
+    let timer: ReturnType<typeof setTimeout>
+    const schedule = (): void => {
+      timer = setTimeout(
+        () => {
+          refresh()
+          schedule()
+        },
+        1000 - (elapsedWork(timing) % 1000)
+      )
+    }
+    schedule()
+    return () => clearTimeout(timer)
+  }, [timing])
   const elapsed = elapsedWork(timing)
   return (
     <Text size="sm" className="!text-foreground-secondary" aria-live="off">
@@ -50,9 +60,7 @@ export function ConversationTime({
     : conversation.turns
   const turn = turns.at(-1)
   if (!turn?.timing || (!run && !isConversationTurnActive(turn))) return null
-  const previousMs = run
-    ? turns.slice(0, -1).reduce((sum, t) => sum + (t.timing?.elapsedMs ?? 0), 0)
-    : 0
+  const previousMs = run ? previousTurnWork(turns) : 0
   return (
     <TurnTime
       timing={turn.timing}
