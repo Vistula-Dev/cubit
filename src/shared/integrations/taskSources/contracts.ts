@@ -3,6 +3,7 @@ import { z } from 'zod'
 import type { ActionReply, ReplyContract } from '../../actionReply.ts'
 import {
   externalTaskSchema,
+  stageUpdateTimingSchema,
   taskSourceBindingSchema,
   taskSourceListSchema
 } from './externalTask.ts'
@@ -62,6 +63,13 @@ export const taskSourceRequestSchema = z.discriminatedUnion('action', [
     .strict(),
   z
     .object({
+      action: z.literal('answerStageUpdates'),
+      projectId: z.uuid(),
+      when: stageUpdateTimingSchema
+    })
+    .strict(),
+  z
+    .object({
       action: z.literal('refresh'),
       projectId: z.uuid().optional(),
       workItemId: z.uuid().optional()
@@ -82,7 +90,13 @@ export type TaskSourceRequest = z.infer<typeof taskSourceRequestSchema>
 const snapshotFields = {
   account: z.object({ id: z.number(), name: z.string() }).nullable(),
   projects: z.array(
-    z.object({ id: z.uuid(), name: z.string(), binding: taskSourceBindingSchema.nullable() })
+    z.object({
+      id: z.uuid(),
+      name: z.string(),
+      binding: taskSourceBindingSchema.nullable(),
+      /** Whether a mapped update waits because the user was not asked yet when to send it. */
+      awaitsStageUpdateAnswer: z.boolean()
+    })
   ),
   items: z.array(
     z.object({

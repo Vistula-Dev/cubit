@@ -16,15 +16,12 @@ import { GitHubIssuesCredentials } from './GitHubIssuesCredentials.ts'
 import { GitHubIssuesClient } from './GitHubIssuesClient.ts'
 import type { GitHubClient } from './GitHubClient.ts'
 import { gitHubRemotes } from '../../repository/git.ts'
-import { getWorkItemLifecycle } from '../../../shared/workItems/workItemLifecycle.ts'
-import { mappedTaskStatus } from '../../../shared/integrations/taskSources/externalTask.ts'
 
 export class GitHubIssuesService {
   private readonly github: GitHubClient
   private readonly repositoryRemotes: typeof gitHubRemotes
   private readonly tracking: TaskSourceService
   private readonly client: GitHubIssuesClient
-  private readonly unsubscribe: () => void
   constructor(
     persistence: PersistenceService,
     github: GitHubClient,
@@ -45,28 +42,6 @@ export class GitHubIssuesService {
       async () => null,
       stageLookup
     )
-    this.unsubscribe = persistence.onSaved((state, previous) => {
-      const priorItems = new Map(previous.workItems.map((item) => [item.id, item]))
-      for (const item of state.workItems) {
-        const task = item.externalTask
-        if (task?.vendor !== 'github' || item.archivedAt) continue
-        const prior = priorItems.get(item.id)
-        if (
-          prior === item ||
-          prior?.projectId !== item.projectId ||
-          prior.externalTask?.vendor !== 'github' ||
-          prior.externalTask.id !== task.id ||
-          prior.externalTask.accountId !== task.accountId ||
-          prior.externalTask.listId !== task.listId
-        )
-          continue
-        const stage = getWorkItemLifecycle(item.timeline, item.implementationRuns)
-        if (stage === getWorkItemLifecycle(prior.timeline, prior.implementationRuns)) continue
-        const binding = state.projects.find(({ id }) => id === item.projectId)?.githubIssuesSource
-        if (mappedTaskStatus(binding, task.listId, stage))
-          void this.tracking.refresh({ workItemId: item.id }).catch(() => undefined)
-      }
-    })
   }
   private async remotes(projectId: string): Promise<IssueRemote[]> {
     const state = await this.tracking.state()
@@ -137,7 +112,6 @@ export class GitHubIssuesService {
     return this.tracking.prepareTaskForExecution(id)
   }
   close(): Promise<void> {
-    this.unsubscribe()
     return this.tracking.close()
   }
 }

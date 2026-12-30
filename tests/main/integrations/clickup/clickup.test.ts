@@ -26,12 +26,17 @@ import {
   type TaskProgressUpdateEntry,
   type TaskPullRequestCommentEntry
 } from '../../../../src/shared/workItems/workItemTimeline.ts'
-import { taskPRReference } from '../../../../src/shared/integrations/taskSources/externalTask.ts'
+import {
+  taskPRReference,
+  type TaskSourceBinding,
+  type TaskSourceList
+} from '../../../../src/shared/integrations/taskSources/externalTask.ts'
 import { clickUpRequestSchema } from '../../../../src/shared/integrations/clickup/contracts.ts'
 import { projectRequestSchema } from '../../../../src/shared/projects.ts'
 import { savedState } from '../../../support/persistence.ts'
 import { refreshTasks } from '../../../support/taskSources.ts'
 import { refused } from '../../../support/refused.ts'
+import { waitFor } from '../../../support/waitFor.ts'
 
 const encryption = {
   isEncryptionAvailable: () => true,
@@ -62,7 +67,11 @@ async function fixture(): Promise<{
     task: ClickUpTask
     assigned: boolean
     fail: boolean
+    offline: boolean
+    requests: string[]
     failStatusUpdate: boolean
+    loseUpdateAnswer: boolean
+    onTaskRead: (() => Promise<void>) | null
     failComment: boolean
     rateLimitUpdates: number
     rateLimitComments: number
@@ -112,7 +121,11 @@ async function fixture(): Promise<{
     task: task(),
     assigned: true,
     fail: false,
+    offline: false,
+    requests: [] as string[],
     failStatusUpdate: false,
+    loseUpdateAnswer: false,
+    onTaskRead: null as (() => Promise<void>) | null,
     failComment: false,
     rateLimitUpdates: 0,
     rateLimitComments: 0,
@@ -123,6 +136,8 @@ async function fixture(): Promise<{
   const fetcher: typeof fetch = async (url, options) => {
     if (remote.fail) return new Response('{}', { status: 403 })
     const path = new URL(String(url)).pathname
+    remote.requests.push(`${options?.method ?? 'GET'} ${path}`)
+    if (remote.offline) throw new Error('offline')
     let body: unknown
     if (path.endsWith('/user')) body = { user: { id: 7, username: 'Me' } }
     else if (/\/list\/\d+\/task$/.test(path))
@@ -172,6 +187,11 @@ async function fixture(): Promise<{
         if (update.markdown_content !== undefined)
           remote.task.markdown_description = update.markdown_content
         if (update.status !== undefined) remote.task.status = { status: update.status }
+        if (remote.loseUpdateAnswer) throw new Error('Timed out after server saved')
+      } else {
+        const interrupt = remote.onTaskRead
+        remote.onTaskRead = null
+        await interrupt?.()
       }
       body = remote.task
     } else throw new Error(`Unexpected test request ${path}`)
@@ -1419,4 +1439,222 @@ test('missing ClickUp credential prevents a request', async () => {
     async () => assert.fail()
   )
   await assert.rejects(client.account(), { reason: 'signedOut', sent: 'no' })
+})
+
+type Fixture = Awaited<ReturnType<typeof fixture>>
+
+async function mapStages(
+  f: Fixture,
+  mappings: TaskSourceList['mappings'],
+  binding: Partial<TaskSourceBinding> = {}
+): Promise<void> {
+  await f.persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      projects: state.projects.map((project) => ({
+        ...project,
+        taskSource: {
+          ...project.taskSource!,
+          ...binding,
+          lists: project.taskSource!.lists.map((list) => ({ ...list, mappings }))
+        }
+      }))
+    }
+  }))
+}
+
+async function moveTo(
+  f: Fixture,
+  type: 'moved_to_planning' | 'moved_to_implementing' | 'moved_to_review' | 'moved_to_complete'
+): Promise<void> {
+  await f.persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      workItems: state.workItems.map((item) => ({
+        ...item,
+        timeline: [...item.timeline, createWorkItemTimelineEntry({ type, description: 'Moved.' })]
+      }))
+    }
+  }))
+}
+
+/** The recorded status updates. The refused request only waits for everything queued before it. */
+async function progressUpdates(f: Fixture): Promise<TaskProgressUpdateEntry[]> {
+  await f.service.request({ action: 'answerStageUpdates', projectId: randomUUID(), when: 'stage' })
+  return (await savedState(f.persistence)).workItems[0].timeline.filter(
+    (entry): entry is TaskProgressUpdateEntry => entry.type === 'task_progress_updated'
+  )
+}
+
+test('a permitted stage change sends one update without a refresh in at most five requests', async () => {
+  const f = await fixture()
+  await mapStages(f, { review: 'building' }, { stageUpdates: 'stage', commentFallback: true })
+  f.remote.requests.length = 0
+  await moveTo(f, 'moved_to_review')
+  await waitFor(() => f.remote.updates.length > 0)
+  const updates = await progressUpdates(f)
+  assert.deepEqual(f.remote.updates, [{ status: 'building' }])
+  assert.deepEqual(
+    updates.map(({ payload }) => payload.result),
+    ['sent']
+  )
+  assert.deepEqual(f.remote.requests, [
+    'GET /api/v2/user',
+    'GET /api/v2/list/100',
+    'GET /api/v2/task/abc123',
+    'PUT /api/v2/task/abc123',
+    'GET /api/v2/task/abc123'
+  ])
+})
+
+test('without permission an update waits for a refresh, and the answer survives a restart', async () => {
+  const f = await fixture()
+  await mapStages(f, { review: 'building' })
+  const waits = async (): Promise<boolean> => {
+    const reply = await f.service.request({ action: 'state' })
+    assert.ok(reply.ok)
+    return reply.projects[0].awaitsStageUpdateAnswer
+  }
+  assert.equal(await waits(), false)
+  f.remote.requests.length = 0
+  await moveTo(f, 'moved_to_review')
+  assert.deepEqual(await progressUpdates(f), [])
+  assert.deepEqual(f.remote.requests, [])
+  assert.equal(await waits(), true)
+
+  await refreshTasks(f.service, { workItemId: (await savedState(f.persistence)).workItems[0].id })
+  assert.deepEqual(f.remote.updates, [{ status: 'building' }])
+  assert.equal(f.remote.requests.length, 5)
+
+  await mapStages(f, { review: 'building', completed: 'done' })
+  await moveTo(f, 'moved_to_complete')
+  assert.equal(await waits(), true)
+  const answer = await f.service.request({
+    action: 'answerStageUpdates',
+    projectId: f.projectId,
+    when: 'refresh'
+  })
+  assert.ok(answer.ok)
+  await f.service.close()
+  const restarted = new ClickUpService(f.persistence, f.credentials, f.client)
+  cleanup.push(() => restarted.close())
+  const reply = await restarted.request({ action: 'state' })
+  assert.ok(reply.ok)
+  assert.equal(reply.projects[0].awaitsStageUpdateAnswer, false)
+  assert.equal(reply.projects[0].binding?.stageUpdates, 'refresh')
+  assert.equal(f.remote.updates.length, 1)
+})
+
+test('two quick stage changes send only the latest status', async () => {
+  const f = await fixture()
+  await mapStages(f, { review: 'building', completed: 'done' }, { stageUpdates: 'stage' })
+  await Promise.all([moveTo(f, 'moved_to_review'), moveTo(f, 'moved_to_complete')])
+  await waitFor(() => f.remote.updates.length > 0)
+  assert.equal((await progressUpdates(f)).length, 1)
+  assert.deepEqual(f.remote.updates, [{ status: 'done' }])
+})
+
+test('an update lost offline keeps the stage and Try again in two windows sends it once', async () => {
+  const f = await fixture()
+  await mapStages(f, { review: 'building' }, { stageUpdates: 'stage' })
+  f.remote.offline = true
+  await moveTo(f, 'moved_to_review')
+  const [failed] = await progressUpdates(f)
+  assert.equal(failed.payload.result, 'failed')
+  const item = (await savedState(f.persistence)).workItems[0]
+  assert.equal(getWorkItemLifecycle(item.timeline, item.implementationRuns), 'review')
+  assert.match(item.externalTask!.writeError!, /could not be reached/)
+  assert.equal(item.externalTask!.availability, 'assigned')
+
+  f.remote.offline = false
+  const retry = { action: 'retryUpdate', workItemId: item.id, entryId: failed.id } as const
+  const replies = await Promise.all([f.service.request(retry), f.service.request(retry)])
+  assert.ok(replies.every(({ ok }) => ok))
+  assert.deepEqual(f.remote.updates, [{ status: 'building' }])
+  assert.deepEqual(
+    (await progressUpdates(f)).map(({ payload }) => payload.result),
+    ['sent']
+  )
+})
+
+test('a failed update gives way to later stages and is sent again when the work returns to it', async () => {
+  const f = await fixture()
+  await mapStages(f, { review: 'building', completed: 'done' }, { stageUpdates: 'stage' })
+  f.remote.failStatusUpdate = true
+  await moveTo(f, 'moved_to_review')
+  await progressUpdates(f)
+  await moveTo(f, 'moved_to_complete')
+  assert.deepEqual(
+    (await progressUpdates(f)).map(({ payload }) => payload.result),
+    ['failed', 'failed']
+  )
+  f.remote.failStatusUpdate = false
+  await moveTo(f, 'moved_to_review')
+  await progressUpdates(f)
+  assert.deepEqual(f.remote.updates, [{ status: 'building' }])
+  const { externalTask, timeline } = (await savedState(f.persistence)).workItems[0]
+  assert.equal(externalTask!.pendingEdit, undefined)
+  assert.equal(externalTask!.writeError, null)
+  assert.ok(
+    timeline.every(
+      (entry) => entry.type !== 'task_progress_updated' || entry.payload.result !== 'failed'
+    )
+  )
+})
+
+test('a failure before writing leaves no warning once a later stage has arrived', async () => {
+  const f = await fixture()
+  await mapStages(f, { review: 'building', completed: 'done' }, { stageUpdates: 'stage' })
+  f.remote.offline = true
+  await moveTo(f, 'moved_to_review')
+  await progressUpdates(f)
+  f.remote.offline = false
+  await moveTo(f, 'moved_to_complete')
+  const updates = await progressUpdates(f)
+  assert.deepEqual(
+    updates.map(({ payload }) => payload.result),
+    ['skipped', 'sent']
+  )
+  assert.equal((await savedState(f.persistence)).workItems[0].externalTask!.writeError, null)
+})
+
+test('an update whose answer was lost is not mistaken for a change by somebody else', async () => {
+  const f = await fixture()
+  await mapStages(f, { review: 'building', completed: 'done' }, { stageUpdates: 'stage' })
+  f.remote.loseUpdateAnswer = true
+  await moveTo(f, 'moved_to_review')
+  assert.equal((await progressUpdates(f))[0].payload.result, 'failed')
+  f.remote.loseUpdateAnswer = false
+  await moveTo(f, 'moved_to_complete')
+  await progressUpdates(f)
+  assert.deepEqual(f.remote.updates, [{ status: 'building' }, { status: 'done' }])
+})
+
+test('a stage that changes while the task is read still protects a status set in ClickUp', async () => {
+  const f = await fixture()
+  await mapStages(f, { review: 'building', completed: 'building' }, { stageUpdates: 'stage' })
+  f.remote.task.status = { status: 'done' }
+  f.remote.onTaskRead = () => moveTo(f, 'moved_to_complete')
+  await moveTo(f, 'moved_to_review')
+  await waitFor(async () => (await progressUpdates(f)).length > 0)
+  const updates = await progressUpdates(f)
+  assert.deepEqual(
+    updates.map(({ payload }) => [payload.stage, payload.result]),
+    [['completed', 'failed']]
+  )
+  assert.deepEqual(f.remote.updates, [])
+})
+
+test('a stage change does not overwrite a status that somebody changed in ClickUp', async () => {
+  const f = await fixture()
+  await mapStages(f, { review: 'building', completed: 'open' }, { stageUpdates: 'stage' })
+  f.remote.task.status = { status: 'done' }
+  await moveTo(f, 'moved_to_review')
+  assert.equal((await progressUpdates(f))[0].payload.result, 'failed')
+  // The conflict waits for a decision, also when the work moves on.
+  await moveTo(f, 'moved_to_complete')
+  await progressUpdates(f)
+  assert.deepEqual(f.remote.updates, [])
 })

@@ -525,7 +525,7 @@ test('ClickUp project settings add and remove lists in a table and save independ
     const snapshot = (): Extract<ClickUpReply, { ok: true }> => ({
       ok: true,
       account: { id: 7, name: 'Alex' },
-      projects: [{ id: projectId, name: 'E2E project', binding }],
+      projects: [{ id: projectId, name: 'E2E project', binding, awaitsStageUpdateAnswer: false }],
       items: [
         {
           id: 'b09cc405-a24e-4c4a-8af4-a7ac22764f02',
@@ -599,7 +599,7 @@ test('ClickUp project settings add and remove lists in a table and save independ
     '0',
     ''
   ])
-  await section.getByRole('button', { name: 'Status mappings on refresh', exact: true }).click()
+  await section.getByRole('button', { name: 'Status mappings', exact: true }).click()
   const alpha = section.getByRole('group', { name: 'Alpha automatic status updates', exact: true })
   const beta = section.getByRole('group', { name: 'Beta automatic status updates', exact: true })
   await expect(alpha.getByRole('combobox')).toHaveCount(4)
@@ -994,4 +994,83 @@ test('ClickUp timeline records status and PR comment separately and retries fail
   const reopenedTimeline = page.getByRole('region', { name: 'Work item timeline', exact: true })
   await expect(reopenedTimeline).toContainText('open → building')
   await expect(reopenedTimeline).toContainText('Posted')
+})
+
+test('ClickUp asks once per Project before a stage change updates the task without a refresh', async () => {
+  test.setTimeout(90_000)
+  await createAndOpenProject()
+  await installFakeClickUp(app!, { name: 'Permitted task' })
+  await importFakeClickUpTask(page, 'incoming1', {})
+  const openMappings = async (): Promise<Locator> => {
+    await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+    await openProjectSection('ClickUp')
+    const section = page.getByRole('region', { name: 'Project task source', exact: true })
+    await section.getByRole('button', { name: 'Status mappings', exact: true }).click()
+    return section
+  }
+  const move = (stage: 'implementing' | 'review'): Promise<void> =>
+    page.evaluate(async (lifecycleState) => {
+      const state = await window.api.projects.request({ action: 'state' })
+      if (!state.ok) throw new Error(state.error)
+      const [{ id, assistanceMode }] = state.workItems
+      await window.api.projects.request({
+        action: 'editWorkItem',
+        workItemId: id,
+        assistanceMode: false,
+        base: { assistanceMode }
+      })
+      const moved = await window.api.projects.request({
+        action: 'moveWorkItem',
+        workItemId: id,
+        lifecycleState,
+        itemOrder: { [lifecycleState]: [id] }
+      })
+      if (!moved.ok) throw new Error(moved.error)
+    }, stage)
+
+  let section = await openMappings()
+  const question = page.getByText('Update ClickUp right after each stage change in E2E project?')
+  await expect(question).toHaveCount(0)
+  const map = async (stage: string, status: string): Promise<void> => {
+    await section.getByRole('combobox', { name: stage, exact: true }).click()
+    await page.getByRole('option', { name: status, exact: true }).click()
+  }
+  await map('Implementation', 'Building')
+  await section.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(question).toBeVisible()
+  const permission = section.getByRole('group', { name: 'When E2E project updates ClickUp' })
+  await expect(permission.getByRole('listitem')).toHaveText(['Implementation → Building'])
+  await mkdir(join(process.cwd(), 'output', 'playwright'), { recursive: true })
+  await permission.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'clickup-update-permission.png')
+  })
+
+  // Without an answer the update waits, and the notices ask the same question.
+  await move('implementing')
+  await page.getByRole('button', { name: 'ClickUp notices (1)', exact: true }).click()
+  await expect(question).toHaveCount(2)
+  await page.keyboard.press('Escape')
+  expect(await readFakeClickUpUpdates(app!)).toEqual([])
+  await permission.getByRole('button', { name: 'Send right away', exact: true }).click()
+  await expect(question).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /ClickUp notices/ })).toHaveCount(0)
+
+  // A further stage is only named.
+  await map('Review', 'Done')
+  await expect(section.getByText(/Saving also sends .*Review → Done/)).toBeVisible()
+  await section.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(section.getByText(/Saving also sends/)).toHaveCount(0)
+  await expect(question).toHaveCount(0)
+
+  await closeApp()
+  await launchApp()
+  await installFakeClickUp(app!, { name: 'Permitted task' })
+  await move('review')
+  await expect.poll(() => readFakeClickUpUpdates(app!)).toEqual([{ status: 'done' }])
+  await page.getByRole('tab', { name: 'E2E project', exact: true }).click()
+  section = await openMappings()
+  await expect(
+    section.getByText('Mapped statuses are sent right after a Work Item changes stage.')
+  ).toBeVisible()
+  await expect(section.getByRole('button', { name: 'Send right away', exact: true })).toHaveCount(0)
 })
