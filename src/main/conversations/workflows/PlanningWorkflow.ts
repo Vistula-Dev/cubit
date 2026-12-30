@@ -28,6 +28,7 @@ import { canRestartMethod } from '../ConversationMethods.ts'
 import { isPlanningConversation, replaceRecord, toRecord } from '../conversationRecords.ts'
 import type { RuntimeConversation } from '../RuntimeConversation.ts'
 import { SkillMethodError } from '../skills/SkillMethodError.ts'
+import { planningContinuity } from './stageContinuity.ts'
 import type { WorkflowContext } from './WorkflowContext.ts'
 
 type StartRequest = Omit<Extract<ConversationRequest, { action: 'startPlanning' }>, 'action'>
@@ -234,6 +235,7 @@ export class PlanningWorkflow {
         promptOrigin: 'injected',
         ...methods.turnOptions(session, method, readSkills),
         executionInput: item.executionInput,
+        ...planningContinuity(store, item, conversation),
         developerInstructions: planningConversationInstructions,
         contextTokens:
           available.capabilities?.configuredContextTokens ??
@@ -419,6 +421,7 @@ export class PlanningWorkflow {
       permission: 'restricted',
       newAttempt: true,
       executionInput: item.executionInput,
+      ...planningContinuity(store, item, session.projection()),
       promptOrigin: 'injected',
       planningIsAbsurd: estimate.difficulty === 'absurd',
       developerInstructions: planningConversationInstructions,
