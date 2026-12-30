@@ -19,14 +19,12 @@ function Fact({ url, children }: { url: string; children: React.ReactNode }): Re
 }
 
 function Evidence({ result }: { result: Suggestion }): React.JSX.Element {
-  const { statusLabel } = useTaskSource()
   return (
     <details>
-      <summary className="cursor-pointer text-sm text-foreground-secondary">Show evidence</summary>
-      <Stack gap={4}>
-        <Fact url={result.url}>
-          {statusLabel}: {result.status}
-        </Fact>
+      <summary className="cursor-pointer text-sm text-foreground-secondary hover:text-foreground">
+        Show evidence
+      </summary>
+      <Stack gap={4} className="mt-2 border-l border-foreground-secondary/30 pl-3">
         {result.pullRequests.map((pr) => (
           <Fact key={pr.number} url={pr.url}>
             #{pr.number} {pr.title} · {pr.state}
@@ -67,25 +65,37 @@ export function StageSuggestion({
   }, [vendor, projectId, taskId])
   if (!result)
     return (
-      <Text size="sm" role="status">
+      <Text size="sm" role="status" className="!text-foreground-secondary">
         {result === null
           ? 'Could not check the suggested stage.'
           : 'Checking GitHub for related work…'}
       </Text>
     )
   return (
-    <Stack gap={4} aria-live="polite" className="[overflow-wrap:anywhere]">
+    <Stack
+      gap="xs"
+      aria-live="polite"
+      className="rounded border border-foreground-secondary/30 bg-background-secondary p-3 [overflow-wrap:anywhere]"
+    >
       {result.stage && (
-        <Text size="sm">
-          <strong>Suggested: {result.stage}</strong>, because {result.reason}
-        </Text>
+        <div>
+          <Text size="xs" fw={600} className="!text-foreground-secondary">
+            Suggested stage
+          </Text>
+          <Text fw={600}>{result.stage}</Text>
+          <Text size="sm" className="!text-foreground-secondary">
+            {result.reason}
+          </Text>
+        </div>
       )}
       {result.unchecked.map((message) => (
-        <Text key={message} size="sm">
+        <Text key={message} size="sm" role="status">
           {message}
         </Text>
       ))}
-      <Evidence result={result} />
+      {(result.pullRequests.length > 0 || result.branches.length > 0) && (
+        <Evidence result={result} />
+      )}
     </Stack>
   )
 }

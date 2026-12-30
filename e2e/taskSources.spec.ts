@@ -778,7 +778,8 @@ test('GitHub Issues journey connects upstream, browses and imports reviewed work
   await browser.getByRole('button', { name: 'Preview Issue #12', exact: true }).click()
   const preview = browser.getByLabel('GitHub Issues linking preview', { exact: true })
   await expect(preview).toContainText('Reviewed Issue scope')
-  await expect(preview).toContainText('Suggested: Review')
+  await expect(preview.getByText('Suggested stage', { exact: true })).toBeVisible()
+  await expect(preview.getByText('Review', { exact: true })).toBeVisible()
   await preview.getByText('Show evidence').click()
   await expect(preview.getByRole('link', { name: /#42/ })).toHaveAttribute(
     'href',
