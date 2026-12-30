@@ -31,18 +31,28 @@ export interface WorktreeStatus {
   output: string
 }
 
-/** Writes the working tree, including untracked files, to a Git tree without touching the index. */
-export async function snapshotTree(cwd: string): Promise<string> {
+/** Runs Git commands with an empty index of their own, so that the user's index stays as it is. */
+export async function withTemporaryIndex<Result>(
+  run: (options: { env: NodeJS.ProcessEnv }) => Promise<Result>
+): Promise<Result> {
   const index = join(tmpdir(), `cubit-index-${randomUUID()}`)
-  const options = { env: { ...process.env, GIT_INDEX_FILE: index } }
   try {
-    await git(cwd, ['read-tree', 'HEAD'], options)
-    await git(cwd, ['add', '-A', '--', '.'], options)
-    return (await git(cwd, ['write-tree'], options)).trim()
-  } catch (error) {
-    throw new WorkspaceGitError('prepare the Work Item Workspace', error)
+    return await run({ env: { ...process.env, GIT_INDEX_FILE: index } })
   } finally {
     await rm(index, { force: true })
+  }
+}
+
+/** Writes the working tree, including untracked files, to a Git tree without touching the index. */
+export async function snapshotTree(cwd: string): Promise<string> {
+  try {
+    return await withTemporaryIndex(async (options) => {
+      await git(cwd, ['read-tree', 'HEAD'], options)
+      await git(cwd, ['add', '-A', '--', '.'], options)
+      return (await git(cwd, ['write-tree'], options)).trim()
+    })
+  } catch (error) {
+    throw new WorkspaceGitError('prepare the Work Item Workspace', error)
   }
 }
 

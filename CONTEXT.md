@@ -29,6 +29,12 @@ A human's early objective, explored in one or more Conversations before any Work
 collects findings, questions, and decisions, and may be personal or attached to a Project.
 _Avoid_: Work Item, draft ticket, backlog entry
 
+**Research Baseline**:
+The Project, repository, branch, commit, and uncommitted files that one Turn of an Idea read, saved on
+that Turn. A finding takes it from its source Turn. It is marked as changed during research if the
+commit or the local changes differ when the Turn ends, and is unknown where Git cannot tell.
+_Avoid_: Copy on the finding, Workspace base commit
+
 **Specification**:
 The problem, intended behavior, and testable requirements of an Idea, saved as numbered revisions.
 Only a revision that a human reviewed can be broken down into work.
@@ -246,7 +252,8 @@ Implementation and Review Conversations may edit and test only in their Work Ite
 Planning Turns are read-only. A Project Conversation without a Work Item works in the Project checkout
 with the Conversation Permission chosen for each Turn.
 Agents never create commits; the application commits on human Implementation acceptance and when
-preparing Review changes for publication or local completion. For Projects without a valid GitHub
+preparing Review changes for publication or local completion. It also makes the first commit of a
+Project's repository in the primary checkout when the user asks for it on the board. For Projects without a valid GitHub
 remote, human Review completion merges the verified commit into the clean source branch in the
 primary checkout. Review preparation reruns checks. Externally visible mutations require Publication
 Approval.

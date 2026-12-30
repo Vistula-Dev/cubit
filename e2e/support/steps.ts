@@ -100,6 +100,38 @@ export async function createAndOpenProject(repository?: string): Promise<void> {
     .dblclick()
 }
 
+export async function sendMessage(message: string): Promise<void> {
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill(message)
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+}
+
+/** Saves the latest answer of the open Idea discussion as a finding. */
+export async function saveLatestFinding(text: string): Promise<void> {
+  const messages = page.getByRole('region', { name: 'Conversation messages' })
+  const answers = messages.getByText('Retained response', { exact: true })
+  const save = messages.getByRole('button', { name: 'Save finding', exact: true })
+  // An answer shows before its Turn ends, and only then gets its button.
+  await expect(save).toHaveCount(await answers.count())
+  await answers.last().hover()
+  await save.last().click()
+  const dialog = page.getByRole('dialog', { name: 'Save a finding', exact: true })
+  await dialog.getByRole('textbox', { name: 'Proposed finding', exact: true }).fill(text)
+  await dialog.getByRole('button', { name: 'Save finding', exact: true }).click()
+  await expect(dialog).toBeHidden()
+}
+
+/** Attaches the Project that `createProject` made to the open Idea. */
+export async function attachProjectToIdea(): Promise<void> {
+  const sidebar = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
+  await sidebar.getByRole('tab', { name: 'Idea', exact: true }).click()
+  await sidebar.getByRole('button', { name: 'Attach Project', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Project context', exact: true })
+  await dialog.getByRole('combobox', { name: 'Attach existing Project', exact: true }).click()
+  await page.getByRole('option', { name: 'E2E project', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Attach Project', exact: true }).click()
+  await expect(dialog).toBeHidden()
+}
+
 /**
  * Opens the comparison of two saved revisions of a new Idea. The second one moves R-004, edits a
  * criterion of R-014, adds R-015, removes R-002 and withdraws a decision. The Specification editor
