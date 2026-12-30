@@ -7,6 +7,7 @@ import { readSources } from './ideaForms'
 import type { IdeaDialogKind, IdeaWorkspaceProps } from './ideaViewProps'
 import { IdeaForm, QuestionForm } from './IdeaForm'
 import { SourceLinks, SourceSelect } from './IdeaSources'
+import { SuggestionModelLabel } from './SuggestionStatus'
 import { buttonClass, inputClasses } from '../controlClasses'
 
 interface IdeaDialogsProps extends IdeaWorkspaceProps {
@@ -160,6 +161,9 @@ function EditIdeaDialog({
       >
         Use discussion summary
       </Button>
+      {suggestion && (
+        <SuggestionModelLabel provenance={suggestion} currentTarget={discovery.stage.target} />
+      )}
       <IdeaForm
         key={summary ? 'discussion' : 'saved'}
         state={state}

@@ -3,28 +3,33 @@ import { PaperPlaneTiltIcon, StopIcon } from '@phosphor-icons/react'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { isMac } from '../../../utils/platform'
 import type { Preferences } from '../../../../../shared/settings'
-import {
-  formatCommandShortcut,
-  stopShortcutLabel
-} from '../../workbench/workbenchCommandDefinitions'
 import { oppositeSendShortcut } from '../../richTextEditor/editorEvents'
+import {
+  currentKeybindingPlatform,
+  formatKeybinding
+} from '../../workbench/keybindings/keybindings'
+import { useCommandShortcut } from '../../workbench/useWorkbenchCommands'
 import { BUTTON_SWAP_GUARD_MS, type DraftPresence } from './sendButtonGuard'
 
 function sendButtonLabels(
   showStop: boolean,
   active: boolean,
   sending: boolean,
-  whileActive: Preferences['conversation.whileActive']
+  whileActive: Preferences['conversation.whileActive'],
+  stopKey: string | undefined
 ): { ariaLabel: string; tooltip: string } {
-  const stopKey = stopShortcutLabel(isMac)
-  if (showStop) return { ariaLabel: 'Stop', tooltip: `Stop (${stopKey})` }
+  const stopSuffix = stopKey ? ` (${stopKey})` : ''
+  if (showStop) return { ariaLabel: 'Stop', tooltip: `Stop${stopSuffix}` }
   if (active) {
     const [send, opposite] =
       whileActive === 'steer' ? ['Steer the agent', 'Queue'] : ['Send to queue', 'Steer the agent']
-    const oppositeKey = formatCommandShortcut(oppositeSendShortcut, isMac)
+    const oppositeKey = formatKeybinding(
+      isMac ? oppositeSendShortcut.replace('Ctrl', 'Cmd') : oppositeSendShortcut,
+      currentKeybindingPlatform()
+    )
     return {
       ariaLabel: 'Send',
-      tooltip: `${send} · ${opposite} (${oppositeKey}) · Stop (${stopKey})`
+      tooltip: `${send} · ${opposite} (${oppositeKey}) · Stop${stopSuffix}`
     }
   }
   return sending
@@ -64,7 +69,8 @@ export function SendButton({
     return () => clearTimeout(timeout)
   }, [guard, showStop])
 
-  const { ariaLabel, tooltip } = sendButtonLabels(showStop, active, sending, whileActive)
+  const stopKey = useCommandShortcut('run.stop')
+  const { ariaLabel, tooltip } = sendButtonLabels(showStop, active, sending, whileActive, stopKey)
 
   return (
     <Tooltip label={tooltip}>

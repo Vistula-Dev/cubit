@@ -94,16 +94,19 @@ function useConsequenceDialog(
   return { working, error, cancelRef, confirm, cancel }
 }
 
-function ConsequenceList({
+export function ConsequenceList({
   heading,
   items,
-  tone
+  tone,
+  empty
 }: {
   heading: string
   items: string[]
   tone: 'lost' | 'kept'
+  /** Shown in place of the items when there are none. Without it the list is left out. */
+  empty?: string
 }): React.JSX.Element | null {
-  if (items.length === 0) return null
+  if (items.length === 0 && !empty) return null
   return (
     <Stack gap={4}>
       <Text
@@ -113,13 +116,22 @@ function ConsequenceList({
       >
         {heading}
       </Text>
-      <ul className="list-disc space-y-1 pl-5 text-sm text-foreground">
-        {items.map((item, index) => (
-          <li key={`${index}-${item}`} className="break-words">
-            {item}
-          </li>
-        ))}
-      </ul>
+      {items.length === 0 ? (
+        <Text size="sm" className="!text-foreground-secondary">
+          {empty}
+        </Text>
+      ) : (
+        <ul
+          aria-label={heading}
+          className="max-h-40 list-disc space-y-1 overflow-y-auto pl-5 text-sm text-foreground"
+        >
+          {items.map((item, index) => (
+            <li key={`${index}-${item}`} className="break-words">
+              {item}
+            </li>
+          ))}
+        </ul>
+      )}
     </Stack>
   )
 }

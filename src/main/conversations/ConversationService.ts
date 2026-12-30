@@ -16,6 +16,7 @@ import {
 } from '../../shared/conversations.ts'
 import type { PersistedAppState, PersistenceResult } from '../persistence/PersistenceService.ts'
 import { UserFacingError, reportUnexpectedError, userMessage } from '../UserFacingError.ts'
+import { RestoreVersion } from '../workItems/restoreVersion.ts'
 import { SavedVersions } from '../workItems/SavedVersions.ts'
 import { WorkItemRuns, recoverInterruptedWorkItem } from '../workItems/WorkItemRuns.ts'
 import { SavedState } from '../persistence/SavedState.ts'
@@ -103,6 +104,7 @@ export class ConversationService {
   private readonly review: ReviewWorkflow
   private readonly turns: ConversationTurns
   private readonly queue: MessageQueue
+  private readonly restoreVersion: RestoreVersion
   private loadFailure: string | null = null
 
   constructor(dependencies: ConversationDependencies) {
@@ -161,6 +163,7 @@ export class ConversationService {
       diffs,
       savedVersions
     }
+    this.restoreVersion = new RestoreVersion(this.context, (session) => this.isBusy(session))
     this.ideaAgents = new IdeaAgents(this.context)
     this.presets = new SkillPresets(this.catalog, methods.skillMethods, store)
     this.citations = new CitationRecovery(dependencies.connect, sessions)
@@ -492,6 +495,21 @@ export class ConversationService {
             trigger: 'user'
           }))
         }
+      case 'goBackStatus':
+        return { ok: true, blocked: await this.restoreVersion.blocked(request.conversationId) }
+      case 'previewGoBack':
+        return {
+          ok: true,
+          preview: await this.restoreVersion.preview(request.conversationId, request.target)
+        }
+      case 'goBack':
+        return {
+          ok: true,
+          ...(await this.restoreVersion.goBack(request.conversationId, request.target))
+        }
+      case 'finishGoBack':
+        await this.restoreVersion.finish(request.conversationId)
+        return { ok: true }
       case 'finishImplementation':
         return this.implementation.finish(request.conversationId, request.target)
       case 'applyReviewChanges':

@@ -8,7 +8,8 @@ import {
 import { currentBranch, gitErrorOutput, isMergeOrRebaseInProgress } from '../repository/git.ts'
 import { hasUncommittedChanges } from '../repository/workspaceChanges.ts'
 import { WorkspaceGitError } from '../repository/WorkspaceGitError.ts'
-import { userMessage } from '../UserFacingError.ts'
+import { UserFacingError, userMessage } from '../UserFacingError.ts'
+import type { WorkItemData } from '../../shared/projects.ts'
 import type { ConversationDependencies } from '../conversations/ConversationDependencies.ts'
 import type { ConversationSessions } from '../conversations/ConversationSessions.ts'
 import type { ModelTargets } from '../conversations/ModelTargets.ts'
@@ -89,19 +90,23 @@ export class SavedVersions {
     while (this.pending.size > 0) await Promise.all([...this.pending.values()])
   }
 
+  isSaving(workItemId: string): boolean {
+    return this.pending.has(workItemId)
+  }
+
   /** Commits uncommitted implementation changes as the next numbered saved version. */
   async save(input: SaveVersionInput): Promise<SaveVersionResult> {
     const session = this.context.sessions.get(input.conversationId)
     const initial = session?.projection()
     if (!session || !initial?.workItemId || initial.purpose !== 'implementation')
       return { notSaved: 'Implementation was not found.' }
-    return this.runExclusive(initial.workItemId, () => this.performSave(initial.workItemId!, input))
+    return this.runExclusive(initial.workItemId, () =>
+      this.saveExclusively(initial.workItemId!, input)
+    )
   }
 
-  private async performSave(
-    workItemId: string,
-    input: SaveVersionInput
-  ): Promise<SaveVersionResult> {
+  /** Saves a version for a caller that already holds the Work Item through `runExclusive`. */
+  async saveExclusively(workItemId: string, input: SaveVersionInput): Promise<SaveVersionResult> {
     const { sessions, store, models, diffs, dependencies } = this.context
     const currentSession = sessions.get(input.conversationId)
     if (!currentSession) return { notSaved: 'Implementation was not found.' }
@@ -152,29 +157,16 @@ export class SavedVersions {
         fallbackMessage: fallbackCommitMessage(item.name, number),
         beforeSave: input.beforeSave ?? this.beforeSave
       })
-      const savedAt = new Date().toISOString()
-      let saved: SavedVersion | undefined
-      await store.updateItem(workItemId, (current) => {
-        const versionNumber = Math.max(number, nextSavedVersionNumber(current.timeline))
-        saved = savedVersionSchema.parse({
-          number: versionNumber,
-          commit: committed.commit,
-          message: committed.message,
-          runId,
-          conversationId: input.conversationId,
-          turnId: turn.id,
-          files: committed.files,
-          savedAt,
-          trigger: input.trigger
-        })
-        return appendToTimelineAt(current, savedAt, {
-          agentRunId: runId,
-          type: 'version_saved',
-          description: `Saved version ${saved.number}.`,
-          payload: saved
-        })
+      const saved = await this.record(workItemId, {
+        commit: committed.commit,
+        message: committed.message,
+        runId,
+        conversationId: input.conversationId,
+        turnId: turn.id,
+        files: committed.files,
+        savedAt: new Date().toISOString(),
+        trigger: input.trigger
       })
-      if (!saved) return { notSaved: 'Work Item was not found.' }
       await sessions.announce(session)
       return { saved }
     } catch (error) {
@@ -185,5 +177,31 @@ export class SavedVersions {
       }
       return { notSaved: userMessage(error, 'Not saved') }
     }
+  }
+
+  /** Adds a commit to the history of the Work Item under the next version number. */
+  async record(
+    workItemId: string,
+    version: Omit<SavedVersion, 'number'>,
+    change: (item: WorkItemData) => WorkItemData = (item) => item
+  ): Promise<SavedVersion> {
+    let saved: SavedVersion | undefined
+    await this.context.store.updateItem(workItemId, (current) => {
+      saved = savedVersionSchema.parse({
+        ...version,
+        number: nextSavedVersionNumber(current.timeline)
+      })
+      const restored = saved.restores ? ` It restores version ${saved.restores}.` : ''
+      return change(
+        appendToTimelineAt(current, saved.savedAt, {
+          agentRunId: saved.runId,
+          type: 'version_saved',
+          description: `Saved version ${saved.number}.${restored}`,
+          payload: saved
+        })
+      )
+    })
+    if (!saved) throw new UserFacingError('Work Item was not found.')
+    return saved
   }
 }

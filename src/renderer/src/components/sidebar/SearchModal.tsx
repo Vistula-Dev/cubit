@@ -269,7 +269,7 @@ export function SearchModal(props: SearchModalProps): React.JSX.Element {
   return (
     <Modal.Root onClose={handleDismiss} opened={props.opened} returnFocus={false} size="lg">
       <Modal.Overlay />
-      <Modal.Content aria-label="Search">
+      <Modal.Content aria-hidden={!props.opened || undefined} aria-label="Search">
         <Modal.Body>
           <SearchDialogBody
             key={`${props.mode}:${props.openCount}`}

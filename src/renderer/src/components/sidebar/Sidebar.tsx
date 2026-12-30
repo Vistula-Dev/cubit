@@ -1,4 +1,3 @@
-import { isMac } from '../../utils/platform'
 import { IconButton } from '../IconButton'
 import { savedNumber } from '../../utils/savedValues'
 import { Group, TextInput } from '@mantine/core'
@@ -14,7 +13,7 @@ import { SidebarFooter, type SidebarFooterProps } from './SidebarFooter'
 import { SidebarIdeas, type SidebarIdeasProps } from './SidebarIdeas'
 import { SidebarProjects, type SidebarProjectsProps } from './SidebarProjects'
 import { SidebarSplit } from './SidebarSplit'
-import { useWorkbenchCommands } from '../workbench/useWorkbenchCommands'
+import { useCommandAriaKeyshortcuts, useWorkbenchCommands } from '../workbench/useWorkbenchCommands'
 
 interface SidebarProps
   extends SidebarConversationsProps, SidebarProjectsProps, SidebarIdeasProps, SidebarFooterProps {
@@ -33,11 +32,12 @@ function SidebarSearch({
   onNewProject,
   onSearch
 }: SidebarSearchProps): React.JSX.Element {
+  const searchKeyshortcuts = useCommandAriaKeyshortcuts('go.search')
   return (
     <Group gap="xs" wrap="nowrap">
       <TextInput
         aria-label="Search"
-        aria-keyshortcuts={isMac ? 'Meta+P' : 'Control+P'}
+        aria-keyshortcuts={searchKeyshortcuts}
         className="min-w-0 flex-1"
         classNames={{ input: '!border-foreground-secondary/40 !bg-background !text-foreground' }}
         leftSection={<MagnifyingGlassIcon aria-hidden size={14} />}
@@ -63,25 +63,6 @@ function SidebarSearch({
   )
 }
 
-function useSearchShortcut(triggerSearch: () => void): void {
-  useWorkbenchCommands([{ id: 'go.search', run: triggerSearch }])
-  useEffect(() => {
-    const onShortcut = (event: KeyboardEvent): void => {
-      if (
-        event.key.toLowerCase() === 'p' &&
-        (event.ctrlKey || event.metaKey) &&
-        !event.shiftKey &&
-        !event.altKey
-      ) {
-        event.preventDefault()
-        triggerSearch()
-      }
-    }
-    window.addEventListener('keydown', onShortcut, true)
-    return () => window.removeEventListener('keydown', onShortcut, true)
-  }, [triggerSearch])
-}
-
 function useSidebarSearch(): {
   mode: SearchModeId
   opened: boolean
@@ -105,7 +86,7 @@ function useSidebarSearch(): {
   }, [])
   useEffect(() => registerSearchOpener(openInMode), [openInMode])
   const open = useCallback(() => openInMode('records'), [openInMode])
-  useSearchShortcut(open)
+  useWorkbenchCommands([{ id: 'go.search', run: open }])
   const close = useCallback((restoreFocus = true) => {
     openedRef.current = false
     setSearchState((current) => ({ ...current, opened: false }))
