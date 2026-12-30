@@ -5,6 +5,7 @@ import { ClickUpProjectLists } from './ClickUpProjectLists'
 import { ClickUpTaskImport } from './ClickUpTaskImport'
 import { TaskSourceContext } from '../taskSources/taskSourceContext'
 import { useTaskSourceControls } from '../taskSources/useTaskSourceControls'
+import { UpdatePermission } from './UpdatePermission'
 import { ProjectPublication } from '../taskSources/ProjectPublication'
 
 function CommentPermission({
@@ -43,6 +44,7 @@ function SyncOptions(props: ProjectBindingProps): React.JSX.Element {
         Import works without these options. Saved mappings authorize status updates during explicit
         refreshes.
       </Text>
+      <UpdatePermission {...props} />
       {lists.map((list) => (
         <Stack
           key={JSON.stringify(list)}
@@ -93,7 +95,7 @@ function ConnectedOptions(props: ProjectBindingProps): React.JSX.Element {
       }}
     >
       <Accordion.Item value="sync">
-        <Accordion.Control>Status mappings on refresh</Accordion.Control>
+        <Accordion.Control>Status mappings</Accordion.Control>
         <Accordion.Panel>
           <SyncOptions {...props} />
         </Accordion.Panel>

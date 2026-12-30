@@ -1,7 +1,9 @@
+import { stageSuggestionSchema } from './stageSuggestion.ts'
 import { z } from 'zod'
 import type { ActionReply, ReplyContract } from '../../actionReply.ts'
 import {
   externalTaskSchema,
+  stageUpdateTimingSchema,
   taskSourceBindingSchema,
   taskSourceListSchema
 } from './externalTask.ts'
@@ -41,6 +43,9 @@ export const taskSourceRequestSchema = z.discriminatedUnion('action', [
       workItemId: z.uuid().optional()
     })
     .strict(),
+  z
+    .object({ action: z.literal('suggestStage'), projectId: z.uuid(), taskId: taskIdSchema })
+    .strict(),
   z.object({ action: z.literal('link'), preview: linkPreviewSchema }).strict(),
   z.object({ action: z.literal('unlink'), ...item }).strict(),
   z.object({ action: z.literal('state') }).strict(),
@@ -54,6 +59,13 @@ export const taskSourceRequestSchema = z.discriminatedUnion('action', [
       projectId: z.uuid(),
       reviewedLinkedChanges: z.boolean().optional(),
       binding: taskSourceBindingSchema.nullable()
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('answerStageUpdates'),
+      projectId: z.uuid(),
+      when: stageUpdateTimingSchema
     })
     .strict(),
   z
@@ -78,7 +90,13 @@ export type TaskSourceRequest = z.infer<typeof taskSourceRequestSchema>
 const snapshotFields = {
   account: z.object({ id: z.number(), name: z.string() }).nullable(),
   projects: z.array(
-    z.object({ id: z.uuid(), name: z.string(), binding: taskSourceBindingSchema.nullable() })
+    z.object({
+      id: z.uuid(),
+      name: z.string(),
+      binding: taskSourceBindingSchema.nullable(),
+      /** Whether a mapped update waits because the user was not asked yet when to send it. */
+      awaitsStageUpdateAnswer: z.boolean()
+    })
   ),
   items: z.array(
     z.object({
@@ -106,6 +124,7 @@ export const taskSourceReplies = {
     lists: { lists: z.array(taskSourceListSchema) },
     taskOptions: { taskOptions: taskOptionsSchema },
     previewPublish: { publicationPreviews: z.array(publicationPreviewSchema) },
+    suggestStage: { suggestion: stageSuggestionSchema },
     previewLink: { linkPreview: linkPreviewSchema }
   }
 } satisfies ReplyContract

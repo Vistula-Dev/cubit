@@ -1,3 +1,4 @@
+import { suggestStage, type StageLookup } from './taskSources/suggestStage.ts'
 import type { AppServices } from '../AppServices.ts'
 import { randomUUID } from 'node:crypto'
 import { safeStorage } from 'electron'
@@ -185,14 +186,23 @@ export function registerIntegrations({
     ipc.broadcast('integrations:github-issues-changed')
   }
   const credentials = new ClickUpCredentials(directory, safeStorage)
+  const stageLookup: StageLookup = (projectId, task) =>
+    suggestStage(task, () => connection.verifiedBinding(projectId), client)
   const clickup = new ClickUpService(
     persistence,
     credentials,
     new ClickUpClient(() => credentials.token()),
     trackersChanged,
-    (item) => linkedPullRequest(store, item)
+    (item) => linkedPullRequest(store, item),
+    stageLookup
   )
-  const issues = new GitHubIssuesService(persistence, client, trackersChanged)
+  const issues = new GitHubIssuesService(
+    persistence,
+    client,
+    trackersChanged,
+    undefined,
+    stageLookup
+  )
 
   ipc.handle('integrations:clickup', (input) => clickup.request(input))
   ipc.handle('integrations:github-issues', (input) => issues.request(input))
