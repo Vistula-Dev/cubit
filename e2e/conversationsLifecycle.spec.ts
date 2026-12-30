@@ -1066,12 +1066,8 @@ test('change request draft survives a restart, supports stopping drafting, and e
     const updated = await window.api.projects.request({
       action: 'edit',
       projectId: project.id,
-      name: project.name,
-      description: project.description,
-      color: project.color,
       checks: project.checks.filter((check) => check.name !== 'Review failure'),
-      commitInstructions: project.commitInstructions,
-      branchInstructions: project.branchInstructions
+      base: { checks: project.checks }
     })
     if (!updated.ok) throw new Error(updated.error)
   })

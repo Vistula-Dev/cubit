@@ -195,6 +195,139 @@ test('deleting a Work Item removes its Conversation from the sidebar and its ope
   await expect(tab).toHaveCount(0)
 })
 
+interface EditedText {
+  name?: string
+  description?: string
+}
+
+/** Saves an edit the way another window does, from the latest saved values. */
+async function saveElsewhere(record: 'workItem' | 'project', changes: EditedText): Promise<void> {
+  await page.evaluate(
+    async ({ record, changes }) => {
+      const state = await window.api.projects.request({ action: 'state' })
+      if (!state.ok) throw new Error(state.error)
+      const { id, name, description } = (record === 'project' ? state.projects : state.workItems)[0]
+      const edit = { ...changes, base: { name, description } }
+      const reply = await window.api.projects.request(
+        record === 'project'
+          ? { action: 'edit', projectId: id, ...edit }
+          : { action: 'editWorkItem', workItemId: id, ...edit }
+      )
+      if (!reply.ok) throw new Error(reply.error)
+    },
+    { record, changes }
+  )
+}
+
+async function savedText(record: 'workItem' | 'project'): Promise<Required<EditedText>> {
+  return page.evaluate(async (record) => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const { name, description } = (record === 'project' ? state.projects : state.workItems)[0]
+    return { name, description }
+  }, record)
+}
+
+test('a description changed elsewhere is compared and combined instead of overwritten', async () => {
+  await createWorkItem('Compare versions')
+  const details = page.getByRole('region', { name: 'Work item details', exact: true })
+  const name = details.getByRole('textbox', { name: 'Name', exact: true })
+  const description = details.getByRole('textbox', { name: 'Description', exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Compare versions', exact: true })
+  const save = dialog.getByRole('button', { name: 'Save', exact: true })
+
+  // Changes of different fields are combined without a question.
+  await description.fill('My first text')
+  await saveElsewhere('workItem', { name: 'Renamed elsewhere' })
+  await expect(name).toHaveValue('Renamed elsewhere')
+  await name.focus()
+  await expect
+    .poll(() => savedText('workItem'))
+    .toEqual({ name: 'Renamed elsewhere', description: '<p>My first text</p>' })
+  await expect(dialog).toHaveCount(0)
+
+  await description.fill('My text')
+  await saveElsewhere('workItem', { description: '<p>Their text</p>' })
+  await name.focus()
+  await expect(dialog).toContainText('Their text')
+  await expect(dialog).toContainText('My text')
+  await expect(save).toBeDisabled()
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(description).toHaveText('My text')
+  expect((await savedText('workItem')).description).toBe('<p>Their text</p>')
+  await expect(details.getByRole('alert')).toContainText('Your draft is kept')
+
+  await description.focus()
+  await name.focus()
+  await dialog.getByRole('radio', { name: 'Combine', exact: true }).check()
+  const combined = dialog.getByRole('textbox', { name: 'Combined description', exact: true })
+  const result = dialog.getByRole('region', { name: 'Resulting description', exact: true })
+  await expect(combined).toContainText('My text')
+  await expect(combined).toContainText('Their text')
+  await combined.press('ControlOrMeta+End')
+  await combined.pressSequentially(' and more')
+  await expect(result).toContainText('My text')
+  await expect(result).toContainText('Their text and more')
+  await mkdir(join(process.cwd(), 'output', 'playwright'), { recursive: true })
+  await page.screenshot({
+    animations: 'disabled',
+    path: join(process.cwd(), 'output', 'playwright', 'compare-versions.png')
+  })
+
+  await saveElsewhere('workItem', { description: '<p>Newer text</p>' })
+  await expect(dialog.getByRole('status')).toContainText('changed again')
+  await expect(dialog).toContainText('Newer text')
+  await expect(result).toContainText('Their text and more')
+  expect((await savedText('workItem')).description).toBe('<p>Newer text</p>')
+  await save.click()
+  await expect(dialog).toHaveCount(0)
+  await expect
+    .poll(async () => (await savedText('workItem')).description)
+    .toBe('<p>My text</p><p>Their text and more</p>')
+  await expect(description).toContainText('My text')
+  await expect(details.getByRole('alert')).toHaveCount(0)
+  await expect(details.getByText('Unsaved changes')).toHaveCount(0)
+
+  // The next edit starts from the combined text.
+  await description.fill('Final text')
+  await name.focus()
+  await expect.poll(async () => (await savedText('workItem')).description).toBe('<p>Final text</p>')
+  await expect(dialog).toHaveCount(0)
+})
+
+test('a Project draft combines with other fields and is compared for the same field', async () => {
+  await createWorkItem('Project versions')
+  await page
+    .getByRole('region', { name: 'Work item details', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  const details = page.getByRole('region', { name: 'Project details', exact: true })
+  const name = details.getByRole('textbox', { name: 'Name', exact: true })
+  const description = details.getByRole('textbox', { name: 'Description', exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Compare versions', exact: true })
+  await description.fill('My text')
+  await saveElsewhere('project', { name: 'Renamed elsewhere' })
+  await expect(name).toHaveValue('Renamed elsewhere')
+  await name.focus()
+  await expect
+    .poll(() => savedText('project'))
+    .toEqual({ name: 'Renamed elsewhere', description: '<p>My text</p>' })
+
+  await name.fill('My name')
+  await saveElsewhere('project', { name: 'Their name' })
+  await description.focus()
+  await dialog.getByRole('radio', { name: 'Use the other version', exact: true }).check()
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(name).toHaveValue('Their name')
+  await name.fill('Final name')
+  await description.focus()
+  await expect.poll(async () => (await savedText('project')).name).toBe('Final name')
+  await expect(dialog).toHaveCount(0)
+})
+
 test('work item timeline filters levels and keeps details collapsed', async () => {
   await createWorkItem('Timeline levels')
   await closeApp()

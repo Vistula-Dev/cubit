@@ -14,10 +14,17 @@ import { ProjectColorInput } from '../components/projects/ProjectColorInput'
 import { RichTextEditor } from '../components/richTextEditor/RichTextEditor'
 import type { Project } from '../../../shared/projects'
 import { saveOnBlur } from '../components/workbench/autosave'
+import { projectStore } from '../components/workbench/entityStores'
+import { useEntity } from '../components/workbench/useEntityStore'
 import { useSettings } from '../components/workbench/useSettings'
+import { SavedRecordComparison } from '../components/SavedRecordComparison'
 import {
+  projectChanges,
+  projectDraft,
+  projectFieldDefinitions,
   useProjectEditor,
   type EditProject,
+  type ProjectDraft,
   type ProjectEditor
 } from '../components/projects/useProjectEditor'
 
@@ -160,6 +167,27 @@ function ProjectAgentInstructions({ editor }: { editor: ProjectEditor }): React.
   )
 }
 
+/** Compares the draft with a version saved elsewhere, and follows that version while it is open. */
+function ProjectComparison({
+  project,
+  editor
+}: {
+  project: Project
+  editor: ProjectEditor
+}): React.JSX.Element {
+  const saved = useEntity(projectStore, project.id) ?? project
+  const values = projectDraft(saved)
+  return (
+    <SavedRecordComparison
+      comparison={editor.comparison}
+      name={saved.name}
+      saved={(field) => values[field as keyof ProjectDraft]}
+      definitions={projectFieldDefinitions}
+      changes={projectChanges(values, editor.draft)}
+    />
+  )
+}
+
 export default function ProjectEditorView({
   project,
   onBack,
@@ -197,6 +225,7 @@ export default function ProjectEditorView({
         <CollapsibleCard title="GitHub Issues">
           <GitHubIssuesProjectSettings projectId={project.id} />
         </CollapsibleCard>
+        <ProjectComparison project={project} editor={editor} />
         {editor.error && <Text role="alert">{editor.error}</Text>}
         <Divider className="!border-foreground-secondary/20" />
         <DeleteConfirmationControl
