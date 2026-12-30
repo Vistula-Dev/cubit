@@ -19,6 +19,8 @@ export interface TurnRequest {
   connect: ConnectRuntime
   /** The one source of what the agent may do. */
   permission: ConversationPermission
+  /** Whether to also save this permission as the Conversation's choice for later Turns. */
+  rememberPermission?: boolean
   /** The Work Item Run that this Turn belongs to. */
   run?: { id: string; target: ConversationModelTarget }
   /** Skills that the user mentioned, used when no method dispatches its own. */
@@ -33,6 +35,8 @@ export interface TurnRequest {
   /** What an Idea Turn reads, or null if its Idea has no repository. */
   researchBaseline?: ResearchBaseline | null
   newAttempt?: boolean
+  /** Fails before the agent is asked unless its session is known to compact by itself. */
+  requiresAutomaticCompaction?: boolean
   /** Nothing continues this Conversation, so its provider does not have to remember it. */
   singleTurn?: boolean
   planningIsAbsurd?: boolean
@@ -43,7 +47,6 @@ export interface TurnRequest {
   context?: ContextChip[]
   attachments?: ConversationAttachment[]
   attachmentPolicy?: AttachmentPolicy
-  saveAttachments?: (turnId: string, attachments: ConversationAttachment[]) => Promise<void>
 }
 
 type SkillInput = ConversationSkill & { path: string }

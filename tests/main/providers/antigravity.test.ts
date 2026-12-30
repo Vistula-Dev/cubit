@@ -165,9 +165,9 @@ lines.on('line', (line) => {
             sessionUpdate: 'tool_call',
             toolCallId: 'read-1',
             title: 'Read file',
-            kind: 'read',
+            kind: process.env.OUTSIDE_KIND || 'read',
             status: 'in_progress',
-            locations: [{ path: '../secret.txt' }]
+            locations: [{ path: process.env.OUTSIDE_PATH || '../secret.txt' }]
           }
         }
       })
@@ -180,7 +180,7 @@ lines.on('line', (line) => {
           toolCall: {
             toolCallId: 'read-1',
             title: 'Read file',
-            kind: 'read'
+            kind: process.env.OUTSIDE_KIND || 'read'
           },
           options: [
             { optionId: 'allow', name: 'Allow once', kind: 'allow_once' },
@@ -336,7 +336,8 @@ interface RecordedMessage {
 
 async function withFakeAgy(
   mode: string,
-  run: (runtime: AntigravityProcess, dir: string) => Promise<void>
+  run: (runtime: AntigravityProcess, dir: string) => Promise<void>,
+  env: NodeJS.ProcessEnv = {}
 ): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), 'cubit-agy-test-'))
   const script = join(dir, 'agy.cjs')
@@ -344,7 +345,7 @@ async function withFakeAgy(
   const runtime = new AntigravityProcess({
     executable: process.execPath,
     args: [script],
-    env: { ...process.env, FAKE_AGY_MODE: mode },
+    env: { ...process.env, ...env, FAKE_AGY_MODE: mode },
     homeDirectory: dir
   })
   try {
@@ -354,6 +355,67 @@ async function withFakeAgy(
     await rm(dir, { recursive: true, force: true })
   }
 }
+
+test('Antigravity reads exactly the attached files without asking', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-agy-attached-'))
+  const attached = join(directory, '0-startup.log')
+  const neighbor = join(directory, '1-other.log')
+  await writeFile(attached, 'error')
+  await writeFile(neighbor, 'secret')
+  const attempt = async (
+    kind: string,
+    path: string
+  ): Promise<{ asked: boolean; status: unknown }> => {
+    const messages: RecordedMessage[] = []
+    await withFakeAgy(
+      'read-outside',
+      async (runtime, cwd) => {
+        const thread = await runtime.openThread({
+          cwd,
+          approvalPolicy: 'never',
+          sandbox: 'workspace-write'
+        })
+        const done = new Promise<void>((resolve) => {
+          runtime.onMessage((raw) => {
+            const message = raw as RecordedMessage
+            messages.push(message)
+            if (message.method === 'turn/completed') resolve()
+            return false
+          })
+        })
+        await runtime.startTurn({
+          threadId: thread.id,
+          cwd,
+          input: [{ type: 'text', text: 'Read' }],
+          readableFiles: [attached]
+        })
+        await done
+      },
+      { OUTSIDE_KIND: kind, OUTSIDE_PATH: path }
+    )
+    const item = messages.find(({ method }) => method === 'item/completed')?.params.item
+    return {
+      asked: messages.some(({ method }) => method.endsWith('/requestApproval')),
+      status: (item as { status?: unknown } | undefined)?.status
+    }
+  }
+  try {
+    const [read, search, folder, other, write] = await Promise.all([
+      attempt('read', attached),
+      attempt('search', attached),
+      attempt('search', directory),
+      attempt('read', neighbor),
+      attempt('edit', attached)
+    ])
+    assert.deepEqual(read, { asked: false, status: 'completed' })
+    assert.deepEqual(search, { asked: false, status: 'completed' })
+    assert.deepEqual(folder, { asked: false, status: 'declined' })
+    assert.deepEqual(other, { asked: false, status: 'declined' })
+    assert.deepEqual(write, { asked: false, status: 'declined' })
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
 
 test('AntigravityProcess rejects unsupported versions even without a probe', async () => {
   await withFakeAgy('old', async (runtime, dir) => {

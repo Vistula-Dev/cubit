@@ -107,11 +107,13 @@ test('stopped and failed Turns do not auto-save and allow saving via saveVersion
     [1]
   )
   expect(await fixture.git(['status', '--porcelain'], workspace)).toContain('partial.txt')
-  expect(await fixture.run({ action: 'implementationStatus', conversationId: id })).toEqual({
-    ok: true,
-    hasChanges: true,
-    hasDiff: true,
-    hasUnsavedChanges: true
+  expect(await fixture.run({ action: 'implementationStatus', conversationId: id })).toMatchObject({
+    status: { state: 'ready' },
+    changeSet: {
+      files: expect.arrayContaining([
+        expect.objectContaining({ path: 'partial.txt', uncommitted: true })
+      ])
+    }
   })
 
   // Explicit saveVersion creates version 2.
@@ -122,11 +124,13 @@ test('stopped and failed Turns do not auto-save and allow saving via saveVersion
     trigger: 'user'
   })
   expect(await fixture.git(['status', '--porcelain'], workspace)).toBe('')
-  expect(await fixture.run({ action: 'implementationStatus', conversationId: id })).toEqual({
-    ok: true,
-    hasChanges: true,
-    hasDiff: true,
-    hasUnsavedChanges: false
+  expect(await fixture.run({ action: 'implementationStatus', conversationId: id })).toMatchObject({
+    status: { state: 'ready' },
+    changeSet: {
+      files: expect.arrayContaining([
+        expect.objectContaining({ path: 'partial.txt', uncommitted: false })
+      ])
+    }
   })
 
   // A failed Turn also does not auto-save, and saveVersion creates version 3.
