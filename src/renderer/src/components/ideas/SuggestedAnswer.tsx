@@ -1,14 +1,18 @@
 import { Button, Group, Stack, Text } from '@mantine/core'
 import { memo, useState } from 'react'
+import type { ConversationModelTarget } from '../../../../shared/modelTargets'
 import type { IdeaDiscussionSuggestions } from '../../../../shared/ideas/ideas'
 import { QuotedEvidence } from './IdeaSources'
 import type { IdeaSuggestionProps } from './ideaViewProps'
+import { SuggestionModelLabel } from './SuggestionStatus'
+import { useSelectedSuggestion } from './useIdeaDiscussion'
 import { buttonClass } from '../controlClasses'
 
 export type SuggestedAnswerCandidate = IdeaDiscussionSuggestions['answers'][number]
 
 export interface SuggestedAnswerProps extends IdeaSuggestionProps {
   answer: SuggestedAnswerCandidate
+  currentTarget?: ConversationModelTarget | null
   onEdit: (answer: SuggestedAnswerCandidate) => void
   onConfirmed?: () => Promise<void> | void
 }
@@ -28,7 +32,7 @@ function SuggestedAnswerActions({
 }): React.JSX.Element {
   const busy = pending !== null
   return (
-    <Group gap="xs" wrap="wrap">
+    <Group gap="xs" wrap="wrap" onClick={(event) => event.stopPropagation()}>
       <Button
         className={buttonClass}
         size="xs"
@@ -67,8 +71,11 @@ function useSuggestedAnswerAction({
   answer,
   idea,
   state,
-  onConfirmed
-}: Pick<SuggestedAnswerProps, 'answer' | 'idea' | 'state' | 'onConfirmed'>): {
+  onConfirmed,
+  onSettled
+}: Pick<SuggestedAnswerProps, 'answer' | 'idea' | 'state' | 'onConfirmed'> & {
+  onSettled: () => void
+}): {
   pending: 'confirm' | 'dismiss' | null
   run: (kind: 'confirm' | 'dismiss') => Promise<void>
 } {
@@ -78,14 +85,24 @@ function useSuggestedAnswerAction({
     return await (async () => {
       const reply =
         kind === 'confirm'
-          ? await state.request({ action: 'confirmAnswer', ideaId: idea.id, ...answer })
+          ? await state.request({
+              action: 'confirmAnswer',
+              ideaId: idea.id,
+              questionId: answer.questionId,
+              answer: answer.answer,
+              sources: answer.sources,
+              suggestionId: answer.id
+            })
           : await state.request({
               action: 'dismissAnswer',
               ideaId: idea.id,
               questionId: answer.questionId,
               sources: answer.sources
             })
-      if (reply && kind === 'confirm') await onConfirmed?.()
+      if (reply) {
+        onSettled()
+        if (kind === 'confirm') await onConfirmed?.()
+      }
     })().finally(() => {
       setPending(null)
     })
@@ -95,6 +112,7 @@ function useSuggestedAnswerAction({
 
 export const SuggestedAnswer = memo(function SuggestedAnswer({
   answer,
+  currentTarget = null,
   idea,
   state,
   conversations,
@@ -102,18 +120,39 @@ export const SuggestedAnswer = memo(function SuggestedAnswer({
   onEdit,
   onConfirmed
 }: SuggestedAnswerProps): React.JSX.Element {
-  const { pending, run } = useSuggestedAnswerAction({ answer, idea, state, onConfirmed })
+  const [selectedId, selectSuggestion] = useSelectedSuggestion()
+  const selected = selectedId === answer.id
+  const { pending, run } = useSuggestedAnswerAction({
+    answer,
+    idea,
+    state,
+    onConfirmed,
+    onSettled: () => {
+      if (selected) selectSuggestion(null)
+    }
+  })
   return (
     <Stack
       role="region"
       aria-label="Suggested answer"
+      aria-current={selected ? 'true' : undefined}
+      data-suggestion-id={answer.id}
+      data-selected={selected || undefined}
       gap="xs"
       mt="xs"
-      className="rounded border border-foreground-secondary/20 bg-background-secondary/40 p-2"
+      className={
+        selected
+          ? 'rounded border border-foreground-secondary/50 bg-foreground/5 p-2'
+          : 'rounded border border-foreground-secondary/20 bg-background-secondary/40 p-2'
+      }
+      onClick={() => selectSuggestion(answer.id)}
     >
-      <Text size="xs" className="!text-foreground-secondary">
-        Answer found in your messages
-      </Text>
+      <Group justify="space-between" gap="xs">
+        <Text size="xs" className="!text-foreground-secondary">
+          Answer found in your messages
+        </Text>
+        <SuggestionModelLabel provenance={answer} currentTarget={currentTarget} />
+      </Group>
       <Text size="sm" className="whitespace-pre-wrap break-words">
         {answer.answer}
       </Text>
@@ -122,7 +161,10 @@ export const SuggestedAnswer = memo(function SuggestedAnswer({
         disabled={idea.archived}
         pending={pending}
         onConfirm={() => void run('confirm')}
-        onEdit={() => onEdit(answer)}
+        onEdit={() => {
+          selectSuggestion(answer.id)
+          onEdit(answer)
+        }}
         onDismiss={() => void run('dismiss')}
       />
     </Stack>

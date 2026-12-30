@@ -13,6 +13,11 @@ import {
   type SpecificationCounters,
   type SpecificationRecordId
 } from '../../shared/ideas/specificationIds.ts'
+import {
+  pruneSettledSuggestions,
+  settleSuggestion,
+  type SettledSuggestion
+} from '../../shared/ideas/suggestions.ts'
 import { specificationHasChanges } from '../../shared/ideas/specificationChanges.ts'
 import type { PersistedAppState } from '../persistence/schemas.ts'
 import { UserFacingError } from '../UserFacingError.ts'
@@ -136,6 +141,17 @@ function changeIdea(
   return { ...state, ideas: state.ideas.map((other) => (other.id === idea.id ? idea : other)) }
 }
 
+function settleIdeaSuggestion(
+  idea: Idea,
+  kind?: SettledSuggestion['kind'],
+  suggestionId?: string
+): void {
+  if (!idea.suggestions) return
+  if (kind && suggestionId)
+    idea.suggestions = settleSuggestion(idea.suggestions, kind, suggestionId)
+  if (idea.suggestions) idea.suggestions = pruneSettledSuggestions(idea.suggestions, idea)
+}
+
 function edit(command: IdeaEdit, idea: Idea, state: PersistedAppState): void {
   switch (command.action) {
     case 'edit':
@@ -156,6 +172,7 @@ function edit(command: IdeaEdit, idea: Idea, state: PersistedAppState): void {
         sources: command.sources,
         status: 'proposed'
       })
+      settleIdeaSuggestion(idea, 'finding', command.suggestionId)
       break
     case 'decide': {
       const finding = idea.findings.find(({ id }) => id === command.findingId)
@@ -170,9 +187,11 @@ function edit(command: IdeaEdit, idea: Idea, state: PersistedAppState): void {
         blocking: command.blocking,
         answer: null
       })
+      settleIdeaSuggestion(idea, 'question', command.suggestionId)
       break
     case 'dismissQuestion':
       idea.dismissedQuestions = [...new Set([...(idea.dismissedQuestions ?? []), command.text])]
+      settleIdeaSuggestion(idea, 'question', command.suggestionId)
       break
     case 'dismissScopeProposal':
       idea.scopeProposals = idea.scopeProposals?.filter(({ id }) => id !== command.proposalId)
@@ -190,6 +209,7 @@ function edit(command: IdeaEdit, idea: Idea, state: PersistedAppState): void {
         delete question.answerSources
       }
       question.answer = command.answer
+      settleIdeaSuggestion(idea)
       break
     }
     case 'confirmAnswer': {
@@ -201,6 +221,7 @@ function edit(command: IdeaEdit, idea: Idea, state: PersistedAppState): void {
       validateDiscussionSources(command.sources, discussionRecords(state, idea), 'user')
       question.answer = command.answer
       question.answerSources = command.sources
+      settleIdeaSuggestion(idea, 'answer', command.suggestionId)
       break
     }
     case 'dismissAnswer': {
@@ -214,6 +235,7 @@ function edit(command: IdeaEdit, idea: Idea, state: PersistedAppState): void {
             entry.questionId === command.questionId ? { ...entry, sources: merged } : entry
           )
         : [...existing, { questionId: command.questionId, sources: merged }]
+      settleIdeaSuggestion(idea)
       break
     }
     case 'saveSpecification':
