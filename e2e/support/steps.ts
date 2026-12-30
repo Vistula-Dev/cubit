@@ -1,4 +1,5 @@
 import { expect } from '@playwright/test'
+import type { Idea } from '../../src/shared/ideas/ideas'
 import { page } from './app'
 
 export async function openProjectSection(title: string): Promise<void> {
@@ -91,4 +92,97 @@ export async function createAndOpenProject(repository?: string): Promise<void> {
     .getByRole('region', { name: 'Projects', exact: true })
     .getByRole('button', { name: 'E2E project', exact: true })
     .dblclick()
+}
+
+/**
+ * Opens the comparison of two saved revisions of a new Idea. The second one moves R-004, edits a
+ * criterion of R-014, adds R-015, removes R-002 and withdraws a decision. The Specification editor
+ * cannot move requirements yet, so the revisions are saved through the app's own API.
+ */
+export async function openRevisionComparison(): Promise<void> {
+  await createIdea('Decide what to keep', 'Log retention')
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Keep logs for 30 days')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(
+    page.getByRole('group', { name: 'Idea specification actions', exact: true })
+  ).toBeVisible()
+  await page.evaluate(async () => {
+    const readIdea = async (): Promise<Idea> => {
+      const state = await window.api.ideas.request({ action: 'state' })
+      if (!state.ok) throw new Error(state.error)
+      return state.ideas[0]
+    }
+    const { id: ideaId, conversationIds } = await readIdea()
+    const read = await window.api.conversations.request({
+      action: 'read',
+      conversationId: conversationIds[0]
+    })
+    if (!read.ok) throw new Error(read.error)
+    const conversation = read.conversation!
+    const turn = conversation.turns[0]
+    const source = {
+      conversationId: conversation.id,
+      turnId: turn.id,
+      messageId: turn.messages[0].id
+    }
+    for (const text of ['Store logs as JSON', 'Keep logs on this computer'])
+      await window.api.ideas.request({ action: 'propose', ideaId, text, sources: [source] })
+    const [withdrawn, kept] = (await readIdea()).findings.map(({ id }) => id)
+    for (const findingId of [withdrawn, kept])
+      await window.api.ideas.request({ action: 'decide', ideaId, findingId, status: 'adopted' })
+    const ids = await window.api.ideas.request({
+      action: 'allocateSpecificationIds',
+      ideaId,
+      requirements: 15,
+      criteria: 15
+    })
+    if (!ids.ok) throw new Error(ids.error)
+    const requirements = ids.requirements.map((record, index) => ({
+      ...record,
+      text: `Logs of area ${record.number} are kept for 30 days`,
+      acceptanceCriteria: [
+        { ...ids.criteria[index], text: 'A log older than 30 days is deleted', sources: [] }
+      ],
+      sources: [],
+      decisionIds: [],
+      questionIds: []
+    }))
+    const content = {
+      problem: 'Old logs fill the disk',
+      intendedBehavior: 'Cubit deletes old logs by itself',
+      requirements: requirements.slice(0, 14),
+      constraints: '',
+      nonGoals: '',
+      decisionIds: [withdrawn, kept],
+      sources: []
+    }
+    const first = await window.api.ideas.request({
+      action: 'saveSpecification',
+      ideaId,
+      baseRevisionId: null,
+      content
+    })
+    if (!first.ok) throw new Error(first.error)
+    await window.api.ideas.request({
+      action: 'decide',
+      ideaId,
+      findingId: withdrawn,
+      status: 'rejected'
+    })
+    const [one, , three, four, ...rest] = requirements
+    rest[9].acceptanceCriteria = [
+      { ...rest[9].acceptanceCriteria[0], text: 'A log older than 14 days is deleted' }
+    ]
+    const second = await window.api.ideas.request({
+      action: 'saveSpecification',
+      ideaId,
+      baseRevisionId: first.revision.id,
+      content: { ...content, requirements: [four, one, three, ...rest], decisionIds: [kept] }
+    })
+    if (!second.ok) throw new Error(second.error)
+  })
+  await openIdeaSpecification()
+  const summary = page.locator('summary').filter({ hasText: 'Compare saved revisions' })
+  await summary.click()
+  await summary.evaluate((element) => element.scrollIntoView({ block: 'start' }))
 }
