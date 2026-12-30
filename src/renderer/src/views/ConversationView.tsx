@@ -282,7 +282,11 @@ function ConversationComposerSection({
       aria-label="Message composer"
       className={`mt-4 flex min-h-0 flex-col [&_[role=textbox]]:max-h-40 [&_[role=textbox]]:overflow-y-auto ${workItem ? (stage === 'planning' ? 'overflow-y-auto' : 'max-h-[calc(100%-8rem)] shrink-0 overflow-y-auto') : ''}`}
     >
-      {conversation && <ConversationTime conversation={conversation} />}
+      {conversation && (
+        <div className="text-center [&:not(:empty)]:mb-3">
+          <ConversationTime conversation={conversation} />
+        </div>
+      )}
       {conversation && (
         <ConversationStageActions
           conversation={conversation}
