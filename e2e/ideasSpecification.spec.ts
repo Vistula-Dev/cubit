@@ -5,10 +5,11 @@ import { expect } from '@playwright/test'
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
 import {
   createAndOpenProject,
+  createIdea,
   createProject,
   editIdeaSpecification,
   openIdeaSpecification,
-  openIdeas
+  openRevisionComparison
 } from './support/steps'
 
 async function specificationMenuAction(name: string): Promise<void> {
@@ -18,11 +19,7 @@ async function specificationMenuAction(name: string): Promise<void> {
 
 test('Idea discussion supplies findings, questions, answers, summaries and research without retyping', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
-  await page.getByRole('button', { name: 'All Ideas', exact: true }).click()
-  await page
-    .getByRole('textbox', { name: 'Objective', exact: true })
-    .fill('Explore task persistence')
-  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await createIdea('Explore task persistence')
   await expect(
     page.getByRole('heading', { name: 'Explore task persistence', exact: true })
   ).toBeVisible()
@@ -40,16 +37,11 @@ test('Idea discussion supplies findings, questions, answers, summaries and resea
   await right.getByRole('button', { name: 'Confirm answer', exact: true }).click()
   await expect(right.getByText('Answer: JSON', { exact: true })).toBeVisible()
   await right.getByRole('button', { name: 'Edit answer', exact: true }).click()
-  const answerDialog = page.getByRole('dialog', { name: 'Edit answer', exact: true })
-  await expect(answerDialog.getByText('Which format?', { exact: true })).toBeVisible()
-  await expect(
-    answerDialog.getByRole('textbox', { name: 'Human answer', exact: true })
-  ).toHaveValue('JSON')
-  await expect(
-    answerDialog.getByRole('textbox', { name: 'Human answer', exact: true })
-  ).toHaveJSProperty('tagName', 'TEXTAREA')
+  const answerInput = right.getByRole('textbox', { name: 'Human answer', exact: true })
+  await expect(answerInput).toHaveValue('JSON')
+  await expect(answerInput).toHaveJSProperty('tagName', 'TEXTAREA')
   await page.screenshot({
-    path: join(process.cwd(), 'output/playwright/question-answer-modal.png')
+    path: join(process.cwd(), 'output/playwright/question-answer-inline.png')
   })
   await page.keyboard.press('Escape')
   await right.getByRole('button', { name: 'Research this question', exact: true }).hover()
@@ -85,11 +77,7 @@ test('Idea discussion supplies findings, questions, answers, summaries and resea
 
 test('specification saves require changes and reverting edits restores the unchanged state', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
-  await openIdeas()
-  await page
-    .getByRole('textbox', { name: 'Objective', exact: true })
-    .fill('Avoid duplicate specifications')
-  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await createIdea('Avoid duplicate specifications')
   await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Use indigo')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await openIdeaSpecification()
@@ -157,9 +145,7 @@ test('specification saves require changes and reverting edits restores the uncha
 
 test('an unedited Idea proposal follows new choices in the discussion', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
-  await openIdeas()
-  await page.getByRole('textbox', { name: 'Objective', exact: true }).fill('Choose an action color')
-  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await createIdea('Choose an action color')
   const message = page.getByRole('textbox', { name: 'Message', exact: true })
   await message.fill('Compare possible primary colors')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
@@ -215,10 +201,7 @@ test('an unedited Idea proposal follows new choices in the discussion', async ()
 
 test('Idea specification drafts directly from discussion without manually saving findings', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
-  await openIdeas()
-  await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Discussed color')
-  await page.getByRole('textbox', { name: 'Objective', exact: true }).fill('Choose an action color')
-  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await createIdea('Choose an action color', 'Discussed color')
   await page
     .getByRole('textbox', { name: 'Message', exact: true })
     .fill('Use indigo for primary actions')
@@ -290,12 +273,7 @@ test('Idea specification drafts directly from discussion without manually saving
 test('Idea discovery retains personal history, focused decisions and exact reviewed revisions after restart', async () => {
   test.setTimeout(90_000)
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
-  await page.getByRole('button', { name: 'All Ideas', exact: true }).click()
-  await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Offline discovery')
-  await page
-    .getByRole('textbox', { name: 'Objective', exact: true })
-    .fill('Retain research before choosing a repository')
-  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await createIdea('Retain research before choosing a repository', 'Offline discovery')
   await expect(page.getByRole('heading', { name: 'Offline discovery', exact: true })).toBeVisible()
   const center = page.getByRole('tabpanel', { name: 'Offline discovery', exact: true })
   const right = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
@@ -405,10 +383,10 @@ test('Idea discovery retains personal history, focused decisions and exact revie
   await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Review revision 1', exact: true })).toBeDisabled()
   await page.getByRole('button', { name: 'Answer blocking question “Which format?”' }).click()
-  await page.getByRole('button', { name: 'Edit answer', exact: true }).click()
+  await page.getByRole('button', { name: 'Answer', exact: true }).click()
   await page.getByRole('textbox', { name: 'Human answer', exact: true }).fill('JSON')
   await page.getByRole('button', { name: 'Save answer', exact: true }).click()
-  await expect(page.getByRole('dialog', { name: 'Edit answer', exact: true })).toBeHidden()
+  await expect(page.getByRole('textbox', { name: 'Human answer', exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: 'Edit answer', exact: true }).click()
   await expect(page.getByRole('textbox', { name: 'Human answer', exact: true })).toHaveValue('JSON')
   await page.keyboard.press('Escape')
@@ -541,7 +519,7 @@ test('Idea specification protects structural edits, evidence edits, stale drafts
     'Retained response'
   )
   await page.locator('summary').filter({ hasText: 'How are drafts retained?' }).click()
-  await page.getByRole('button', { name: 'Edit answer', exact: true }).click()
+  await page.getByRole('button', { name: 'Answer', exact: true }).click()
   await page
     .getByRole('textbox', { name: 'Human answer', exact: true })
     .fill('Keep this pending answer')
@@ -553,7 +531,7 @@ test('Idea specification protects structural edits, evidence edits, stale drafts
       .getByRole('heading', { name: 'Specification', exact: true })
   ).toHaveCount(0)
   await page.getByRole('tab', { name: 'Draft safety', exact: true }).click()
-  await page.getByRole('button', { name: 'Edit answer', exact: true }).click()
+  await page.getByRole('button', { name: 'Answer', exact: true }).click()
   await expect(page.getByRole('textbox', { name: 'Human answer', exact: true })).toHaveValue(
     'Keep this pending answer'
   )
@@ -690,12 +668,7 @@ test('Idea Project removal is rejected before child runs are discarded', async (
 test('requirements and multiline criteria keep stable numbers and links across removal and restart', async () => {
   test.setTimeout(90_000)
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
-  await openIdeas()
-  await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Stable IDs')
-  await page
-    .getByRole('textbox', { name: 'Objective', exact: true })
-    .fill('Preserve requirement numbers and multiline criteria')
-  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await createIdea('Preserve requirement numbers and multiline criteria', 'Stable IDs')
   await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Keep IDs stable')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Conversation messages' })).toContainText(
@@ -765,4 +738,34 @@ test('requirements and multiline criteria keep stable numbers and links across r
   expect(requirements[0].acceptanceCriteria[0]).toMatchObject({ number: 1, text: gwt })
   expect(requirements[0].decisionIds).toEqual([saved.findings[0].id])
   expect(requirements[0].questionIds).toEqual([saved.questions[0].id])
+})
+
+test('a comparison counts changes by record and a count opens its first change', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await openRevisionComparison()
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/specification-changes.png')
+  })
+  const counts = page.getByRole('group', { name: 'Changes between the revisions', exact: true })
+  for (const name of ['1 added', '1 edited', '2 removed', '1 moved'])
+    await expect(counts.getByRole('button', { name, exact: true })).toBeEnabled()
+
+  await counts.getByRole('button', { name: '1 edited', exact: true }).click()
+  const highlighted = page.locator('[data-place-highlight]')
+  await expect(highlighted).toContainText('A log older than 14 days is deleted')
+  await expect(highlighted).toBeInViewport()
+  await expect(highlighted).toBeFocused()
+  await counts.getByRole('button', { name: '1 moved', exact: true }).click()
+  await expect(highlighted).toContainText('Moved from position 4')
+  await counts.getByRole('button', { name: '2 removed', exact: true }).click()
+  await expect(highlighted).toContainText('Logs of area 2 are kept')
+  await expect(page.getByText('Withdrawn', { exact: true })).toHaveCount(1)
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/specification-changes-reveal.png')
+  })
+
+  // Comparing a revision with itself leaves nothing to open.
+  await page.getByRole('combobox', { name: 'Earlier revision', exact: true }).click()
+  await page.getByRole('option', { name: 'Revision 2 · Draft', exact: true }).click()
+  await expect(counts.getByRole('button', { name: '0 edited', exact: true })).toBeDisabled()
 })

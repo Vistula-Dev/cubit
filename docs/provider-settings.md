@@ -72,6 +72,14 @@ The model catalog holds what is known before a Thread exists: `maxContextTokens`
 `opencode models --verbose`, and `configuredContextTokens` from the Codex configuration. Both also
 set the request size for Idea specifications.
 
+An Idea discussion that does not fit in one such request is first condensed into decisions with their
+sources. If the opened session reports `automatic: 'supported'` compaction, one read-only agent reads
+the discussion from files in a temporary directory, which is its working directory, and returns the
+receipt at the end of each file. Otherwise, or if a receipt is missing, Cubit sends the discussion in
+chunks. Decisions that are still too large for one request are drafted into the specification part by
+part. Without a known context size, requests hold at most 90,000 bytes, and are halved when the
+provider rejects them as too large.
+
 Readings belong to one runtime process, and so to one installation and account. They are dropped
 when the model changes, when a session is opened or resumed, when the Thread closes, and when the
 provider process exits. Pass the model of the next Turn to `readContext`; a size measured with

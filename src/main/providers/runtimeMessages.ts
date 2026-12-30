@@ -159,6 +159,8 @@ const commandItemSchema = z.object({
   type: z.literal('commandExecution'),
   id: z.string().min(1).max(200),
   command: z.string().max(100_000),
+  cwd: z.string().max(4096).nullish(),
+  commandActions: z.array(commandActionSchema).max(100).nullish(),
   status: itemStatusSchema,
   aggregatedOutput: z.string().max(1_000_000).nullish(),
   exitCode: z.number().int().nullable().optional()
@@ -308,8 +310,19 @@ export const runtimeMessageSchema = z.discriminatedUnion('method', [
       /** A directory outside the workspace that a file change asks to write to. */
       grantRoot: z.string().max(4096).nullish(),
       questions: z.unknown().optional(),
+      command: z.string().max(100_000).nullish(),
       cwd: z.string().max(4096).nullable().optional(),
-      commandActions: z.array(commandActionSchema).max(100).nullable().optional()
+      commandActions: z.array(commandActionSchema).max(100).nullable().optional(),
+      permissions: z
+        .object({
+          fileSystem: z
+            .object({
+              read: z.array(z.string().max(4096)).max(1000).nullish(),
+              write: z.array(z.string().max(4096)).max(1000).nullish()
+            })
+            .nullish()
+        })
+        .nullish()
     })
   })
 ])

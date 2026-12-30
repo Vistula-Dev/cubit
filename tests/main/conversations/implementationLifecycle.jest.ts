@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { getAcceptedPlans } from '../../../src/shared/workItems/planning.ts'
 import { getSavedVersions } from '../../../src/shared/workItems/savedVersions.ts'
 import { ImplementationFixture, otherTarget, target } from '../../support/implementationFixture.ts'
+import { waitFor } from '../../support/waitFor.ts'
 
 let fixture: ImplementationFixture
 
@@ -284,7 +285,7 @@ test('summary of a stopped Run describes kept work, attachments, skill changes, 
     model: { label: 'test-model', available: true, reason: null },
     method: { label: 'method', skills: ['method'], changes: [], available: true, reason: null },
     branch: { name: 'cubit/yellow-interface', available: true, reason: null },
-    accessLevel: { permission: 'allowAll', label: 'Allow all' },
+    accessLevel: { permission: 'allowSafe', label: 'Allow safe' },
     timeLimit: { wallClockMinutes: 90, restartsPerTurn: true }
   })
   expect(summary.timeLimit.label).toContain('90 minutes')
@@ -372,4 +373,117 @@ test('summary of a stopped Run describes kept work, attachments, skill changes, 
       expectedTurnId: failedTurnId
     })
   ).toContain('cannot be retried')
+})
+
+test('retrying an implementation uses the selected permission level and keeps pending requests open if raised', async () => {
+  const id = await fixture.implement()
+  expect(fixture.latest(id).turns[0].permission).toBe('allowAll')
+
+  await fixture.run({
+    action: 'send',
+    conversationId: id,
+    prompt: 'fail turn',
+    permission: 'allowSafe'
+  })
+  expect(await fixture.finished(id, 2)).toMatchObject({
+    status: 'failed',
+    permission: 'allowSafe'
+  })
+
+  expect(
+    await fixture.refusal({
+      action: 'selectPermission',
+      conversationId: fixture.planningId,
+      permission: 'allowAll'
+    })
+  ).toContain('read-only')
+  expect(
+    await fixture.refusal({
+      action: 'selectPermission',
+      conversationId: id,
+      permission: 'restricted'
+    })
+  ).toContain('requires write permission')
+  expect(
+    await fixture.refusal({
+      action: 'retryImplementation',
+      conversationId: id,
+      permission: 'restricted'
+    })
+  ).toContain('requires write permission')
+
+  const selected = await fixture.run({
+    action: 'selectPermission',
+    conversationId: id,
+    permission: 'alwaysAsk'
+  })
+  expect(selected.conversation.permission).toBe('alwaysAsk')
+  const planning = await fixture.run({ action: 'read', conversationId: fixture.planningId })
+  expect(planning.conversation?.permission).toBeUndefined()
+
+  await fixture.run({
+    action: 'retryImplementation',
+    conversationId: id,
+    permission: 'alwaysAsk'
+  })
+  const pending = await waitFor(() => {
+    const turn = fixture.latest(id).turns[2]
+    const request = turn?.activities.find(
+      (activity) => activity.type === 'permission' && activity.status === 'pending'
+    )
+    return request ? { turn, request } : null
+  })
+  expect(pending.turn.permission).toBe('alwaysAsk')
+
+  const raised = await fixture.run({
+    action: 'selectPermission',
+    conversationId: id,
+    permission: 'allowAll'
+  })
+  expect(raised.conversation.permission).toBe('allowAll')
+  expect(raised.conversation.turns[2].permission).toBe('alwaysAsk')
+  expect(
+    raised.conversation.turns[2].activities.find(
+      ({ id: activityId }) => activityId === pending.request.id
+    )?.status
+  ).toBe('pending')
+  expect(fixture.service.pendingPermissions().map(({ activityId }) => activityId)).toContain(
+    pending.request.id
+  )
+
+  await fixture.run({
+    action: 'respondToPermission',
+    conversationId: id,
+    activityId: pending.request.id,
+    decision: 'allowOnce'
+  })
+  const resumed = await fixture.finished(id, 3)
+  expect(resumed.status).toBe('completed')
+  expect(resumed.turns[2].permission).toBe('alwaysAsk')
+  expect(await readFile(join(await fixture.workspace(), 'implementation.txt'), 'utf8')).toBe(
+    'recovered yellow'
+  )
+
+  await fixture.run({ action: 'send', conversationId: id, prompt: 'continue with raised level' })
+  const next = await fixture.finished(id, 4)
+  expect(next.turns[3].permission).toBe('allowAll')
+})
+
+test('a queued message runs at its own level without replacing a later choice', async () => {
+  const id = await fixture.implement()
+  await fixture.run({ action: 'send', conversationId: id, prompt: 'wait to stop' })
+  await fixture.run({
+    action: 'send',
+    conversationId: id,
+    prompt: 'queued change',
+    permission: 'allowSafe'
+  })
+  await fixture.run({ action: 'stop', conversationId: id })
+  await fixture.finished(id, 2)
+  await fixture.run({ action: 'selectPermission', conversationId: id, permission: 'alwaysAsk' })
+
+  await fixture.run({ action: 'resumeQueue', conversationId: id })
+
+  expect((await fixture.finished(id, 3)).turns[2].permission).toBe('allowSafe')
+  expect(fixture.latest(id).permission).toBe('alwaysAsk')
 })

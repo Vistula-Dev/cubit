@@ -223,7 +223,14 @@ export class ConversationSessions {
   /** Opens a saved record, replacing the Conversation that was open before it changed. */
   async open(record: ConversationRecord): Promise<void> {
     this.sessions.get(record.id)?.dispose()
-    await this.announce(this.add(this.create(record.projectId, record)))
+    const session = this.add(this.create(record.projectId, record))
+    try {
+      await this.announce(session)
+    } catch (error) {
+      this.sessions.delete(record.id)
+      session.dispose()
+      throw error
+    }
   }
 
   /** Waits until everything said in idle Conversations is saved. */
