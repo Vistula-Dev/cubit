@@ -70,6 +70,7 @@ function conversationResult(
     name: item.title,
     iconKind: 'Conversation',
     iconLabel: 'Conversation',
+    archived: Boolean(item.archivedAt),
     open: (permanent?: boolean) => source.onOpenConversation(item, permanent)
   }
 }

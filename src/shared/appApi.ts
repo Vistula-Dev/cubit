@@ -1,4 +1,5 @@
 import type { ActiveWorkAPI } from './activeWork.ts'
+import type { HistoryAPI } from './historyImport.ts'
 import type { AppUpdatesAPI } from './appUpdates.ts'
 import type { AttentionAPI } from './attention.ts'
 import type { DraftsAPI } from './drafts.ts'
@@ -32,6 +33,7 @@ export interface AppApi {
   settings: SettingsAPI
   performance: PerformanceAPI
   providers: ProviderAPI
+  history: HistoryAPI
   projects: ProjectAPI
   conversations: ConversationAPI
   terminal: TerminalAPI

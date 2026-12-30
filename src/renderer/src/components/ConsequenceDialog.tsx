@@ -159,7 +159,7 @@ function ConsequenceActions({
   onConfirm: () => void
 }): React.JSX.Element {
   const confirmClass = destructive
-    ? '!bg-danger !text-foreground hover:!bg-danger disabled:!opacity-50'
+    ? '!bg-danger !text-on-accent hover:!bg-danger disabled:!opacity-50'
     : buttonClass
   return (
     <Group justify="flex-end" gap="xs">

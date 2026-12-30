@@ -16,6 +16,7 @@ export interface SearchResultItem {
   iconKind: SearchResultIconKind
   iconLabel: string
   snippet?: SearchFragment[]
+  archived?: boolean
   badge?: string
   open: (permanent?: boolean) => void
 }

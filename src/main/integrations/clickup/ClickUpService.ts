@@ -1,3 +1,4 @@
+import type { StageLookup } from '../taskSources/suggestStage.ts'
 import { reportUnexpectedError } from '../../UserFacingError.ts'
 import { answerRequest } from '../../answerRequest.ts'
 import {
@@ -26,7 +27,8 @@ export class ClickUpService {
     credentials: ClickUpCredentials,
     client: ClickUpClient,
     changed: () => void = () => {},
-    pullRequest: (item: WorkItemData) => Promise<string | null> = async () => null
+    pullRequest: (item: WorkItemData) => Promise<string | null> = async () => null,
+    stageLookup?: StageLookup
   ) {
     this.credentials = credentials
     this.client = client
@@ -36,7 +38,8 @@ export class ClickUpService {
       credentials,
       client,
       changed,
-      pullRequest
+      pullRequest,
+      stageLookup
     )
     this.delivery = new ClickUpDelivery(persistence, credentials, client, pullRequest, (command) =>
       this.tracking.edit(command)

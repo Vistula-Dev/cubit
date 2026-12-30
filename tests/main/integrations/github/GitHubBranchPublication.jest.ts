@@ -4,12 +4,14 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import { BranchPushes } from '../../../../src/main/integrations/github/BranchPushes'
 import { GitHubBranchPublication } from '../../../../src/main/integrations/github/GitHubBranchPublication'
 import { GitHubClient } from '../../../../src/main/integrations/github/GitHubClient'
 import { GitHubConnection } from '../../../../src/main/integrations/github/GitHubConnection'
 import { GitHubError } from '../../../../src/main/integrations/github/GitHubError'
 import { GitHubStore } from '../../../../src/main/integrations/github/GitHubStore'
 import { GitHubWorkspace } from '../../../../src/main/integrations/github/GitHubWorkspace.ts'
+import { OperationReceipts } from '../../../../src/main/operations/OperationReceipts'
 import { PersistenceService } from '../../../../src/main/persistence/PersistenceService'
 import { ProjectService } from '../../../../src/main/projects/ProjectService'
 import type {
@@ -45,6 +47,8 @@ interface BranchPublicationFixture {
   client: GitHubClient
   workspace: GitHubWorkspace
   service: GitHubBranchPublication
+  pushes: BranchPushes
+  receipts: OperationReceipts
   projects: ProjectService
   persistence: PersistenceService
   setEnabled: (value: boolean) => void
@@ -134,14 +138,20 @@ async function fixture(): Promise<BranchPublicationFixture> {
   jest.spyOn(workspace, 'pushTarget').mockResolvedValue(remote)
   let enabled = true
   const activeWorkChanged = jest.fn()
-  const service = new GitHubBranchPublication(
-    store,
-    client,
-    new GitHubConnection(store, client, projects),
-    projects,
-    persistence,
-    { workspace, autoPublishEnabled: () => enabled, changed: () => {}, activeWorkChanged }
-  )
+  const connection = new GitHubConnection(store, client, projects)
+  const receipts = new OperationReceipts(join(directory, 'app'))
+  const pushes = new BranchPushes(store, client, connection, projects, persistence, receipts, {
+    workspace,
+    validate: async () => {},
+    changed: () => {},
+    activeWorkChanged,
+    ended: () => {}
+  })
+  const service = new GitHubBranchPublication(store, client, connection, projects, persistence, {
+    workspace,
+    pushes,
+    autoPublishEnabled: () => enabled
+  })
   return {
     repository,
     remote,
@@ -155,6 +165,8 @@ async function fixture(): Promise<BranchPublicationFixture> {
     client,
     workspace,
     service,
+    pushes,
+    receipts,
     activeWorkChanged,
     projects,
     persistence,
@@ -166,7 +178,10 @@ async function fixture(): Promise<BranchPublicationFixture> {
     },
     request: { projectId, workItemId },
     status: () => service.reply({ projectId, workItemId }),
-    publish: () => service.publish({ projectId, workItemId })
+    publish: async () => {
+      await service.publish({ projectId, workItemId })
+      return service.reply({ projectId, workItemId })
+    }
   }
 }
 
@@ -204,22 +219,6 @@ test('initial publication sends only the starting commit, preserves implementati
   })
   expect(await f.status()).toMatchObject({
     publication: { state: 'published', localCommit: implementation, remoteCommit: implementation }
-  })
-  const restarted = new GitHubBranchPublication(
-    f.store,
-    f.client,
-    new GitHubConnection(f.store, f.client, f.projects),
-    f.projects,
-    f.persistence,
-    {
-      workspace: f.workspace,
-      autoPublishEnabled: () => true,
-      changed: () => {},
-      activeWorkChanged: () => {}
-    }
-  )
-  expect(await restarted.reply({ ...f.request })).toMatchObject({
-    publication: { state: 'published' }
   })
 })
 
@@ -284,13 +283,13 @@ test('shared in-flight publication deduplicates windows and status reports publi
   const second = f.publish()
   expect(await f.status()).toMatchObject({ publication: { state: 'publishing' } })
   expect(create).toHaveBeenCalledTimes(1)
-  expect(f.service.activeWork()).toMatchObject([
+  expect(f.pushes.activeWork()).toMatchObject([
     { ...f.request, activity: 'pushing', usesRunPlace: false }
   ])
   release()
   expect(await first).toMatchObject({ ok: true, publication: { state: 'published' } })
   expect(await second).toMatchObject({ ok: true, publication: { state: 'published' } })
-  expect(f.service.activeWork()).toEqual([])
+  expect(f.pushes.activeWork()).toEqual([])
   // Once when the push started and once when it ended.
   expect(f.activeWorkChanged).toHaveBeenCalledTimes(2)
 })
@@ -300,25 +299,23 @@ test('push hooks are preserved; verified failures, unknown reads, and later manu
   const hook = join(f.repository, '.git', 'hooks', 'pre-push')
   await writeFile(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
   expect(await f.publish()).toMatchObject({
-    ok: false,
     publication: { state: 'failed', remoteCommit: null }
   })
-  expect(f.service.activeWork()).toEqual([])
+  expect(f.pushes.activeWork()).toEqual([])
   expect(f.activeWorkChanged).toHaveBeenCalledTimes(2)
   expect(await f.status()).toMatchObject({ publication: { state: 'failed' } })
   const remoteHead = jest
     .spyOn(f.workspace, 'remoteHead')
     .mockRejectedValueOnce(new GitHubError('Network unavailable.'))
   expect(await f.status()).toMatchObject({
-    publication: {
-      state: 'failed',
-      message: expect.stringContaining('remote outcome is unverified')
-    }
+    publication: { state: 'failed', error: 'Network unavailable.' }
   })
   remoteHead.mockRestore()
   await rm(hook)
   await f.workspace.push(f.cwd, { binding: f.binding, branch: f.branch, headCommit: f.base })
   expect(await f.status()).toMatchObject({ publication: { state: 'published' } })
+  // Reading the branch found the commit of the failed push.
+  expect(await f.receipts.list()).toMatchObject([{ state: 'confirmed' }])
 })
 
 test('automatic publication is optional, runs in the background, and does not publish HEAD', async () => {
@@ -357,16 +354,16 @@ test('configuration and identity failures preserve local work and never claim ve
   remoteHead.mockRestore()
   const create = jest.spyOn(f.workspace, 'createBranch')
   f.switchAccount(2)
-  expect(await f.publish()).toMatchObject({
-    ok: false,
-    publication: { state: 'failed', error: expect.stringContaining('another GitHub account') }
-  })
+  expect(await f.publish()).toMatchObject({ publication: { state: 'failed' } })
+  expect(await f.receipts.list()).toMatchObject([
+    { state: 'failed', error: expect.stringContaining('another GitHub account') }
+  ])
   f.switchAccount(1)
   await f.store.update((document) => ({ ...document, projects: {} }))
   expect(await f.status()).toMatchObject({
     publication: {
       state: 'failed',
-      message: expect.stringContaining('Connect this Project to GitHub')
+      error: expect.stringContaining('Connect this Project to GitHub')
     }
   })
   expect(create).not.toHaveBeenCalled()

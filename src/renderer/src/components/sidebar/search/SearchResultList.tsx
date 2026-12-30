@@ -40,6 +40,14 @@ function SearchResultLabel({ result }: { result: SearchResultItem }): React.JSX.
     <span className="flex items-center gap-2">
       <Icon aria-label={result.iconLabel} className="shrink-0" size={16} />
       <span className="min-w-0 truncate">{result.name}</span>
+      {result.archived && (
+        <Badge
+          className="shrink-0 !bg-foreground-secondary/20 !text-foreground !normal-case"
+          size="xs"
+        >
+          Archived
+        </Badge>
+      )}
       {result.badge && (
         <Badge
           className="shrink-0 !bg-foreground-secondary/20 !text-foreground !normal-case"

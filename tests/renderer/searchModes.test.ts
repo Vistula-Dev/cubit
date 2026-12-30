@@ -87,7 +87,7 @@ test('buildRecordSearchResults matches names and conversation titles immediately
   const workItems = [workItem('w1', 'p1', 'Add dark mode')]
   const conversations = [
     conversation('c1', 'Dark mode notes'),
-    conversation('c2', 'Unrelated title')
+    { ...conversation('c2', 'Unrelated title'), archivedAt: '2026-01-02T00:00:00.000Z' }
   ]
 
   // While message search is pending (empty matches map), conversation title still matches immediately
@@ -148,6 +148,7 @@ test('buildRecordSearchResults matches names and conversation titles immediately
       ['Conversation', 'c2', true, 'Earlier attempt']
     ]
   )
+  assert.equal(withMessages.results.find((result) => result.id === 'c2')?.archived, true)
 })
 
 test('fuzzy matching finds skipped letters when on and requires contiguous text when off', () => {

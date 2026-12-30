@@ -39,6 +39,12 @@ export interface FakeSkill {
   userInvocable?: boolean
 }
 
+export interface FakeSteerParams {
+  threadId: string
+  expectedTurnId: string
+  input: FakeInput[]
+}
+
 interface IncomingMessage {
   id?: string | number
   method?: string
@@ -56,6 +62,8 @@ export interface FakeCodexScenario {
   /** Checks a Turn before the server accepts it. */
   acceptTurn?: (turn: FakeTurn) => void
   runTurn: (turn: FakeTurn) => void
+  /** Takes input for the running Turn. Without it this Codex is too old to know the request. */
+  steerTurn?: (params: FakeSteerParams) => void
   interruptTurn?: (turn: { threadId: string; turnId: string }) => void
   /** Receives the client's answer to a request that a Turn made. */
   answered?: (id: string | number, result: NonNullable<IncomingMessage['result']>) => void
@@ -149,6 +157,12 @@ export function serveFakeCodex(scenario: FakeCodexScenario): void {
       return { thread: { id: params.threadId } }
     },
     'thread/unsubscribe': () => ({}),
+    'turn/steer': (params: FakeSteerParams) => {
+      if (!scenario.steerTurn)
+        throw new FakeRefusal('Invalid request: unknown variant `turn/steer`', -32600)
+      scenario.steerTurn(params)
+      return { turnId: params.expectedTurnId }
+    },
     'turn/interrupt': (params: { threadId: string; turnId: string }) => {
       scenario.interruptTurn?.(params)
       return {}

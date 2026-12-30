@@ -209,7 +209,7 @@ test('a changed repository binding invalidates approval and publication locks ac
   await pushing
   expect(await f.service.request({ action: 'unbind', projectId: f.projectId })).toMatchObject({
     ok: false,
-    error: expect.stringContaining('action is running')
+    error: 'Pushing a branch in “Project” is running. Wait for it to finish and retry.'
   })
   finish()
   expect(await publication).toMatchObject({ ok: true })

@@ -3,6 +3,7 @@ import { Button, Group, Popover, ScrollArea, Select, Stack, Text } from '@mantin
 import { useState } from 'react'
 import { buttonClass, inputClasses, secondaryClass } from '../../components/controlClasses'
 import type { TaskSourceSnapshot } from '../../../../shared/integrations/taskSources/contracts'
+import { UpdatePermission } from '../clickup/UpdatePermission'
 import { useTaskSourceControls, type TaskSourceControls } from './useTaskSourceControls'
 
 type TaskItem = TaskSourceSnapshot['items'][number]
@@ -95,8 +96,10 @@ export function TaskSourceNotices(): React.JSX.Element | null {
     snapshot?.items.filter(
       ({ task, archivedAt }) => task.notice || task.writeError || archivedAt
     ) ?? []
+  const asking = snapshot?.projects.filter((project) => project.awaitsStageUpdateAnswer) ?? []
   const message = error || snapshot?.refreshError
-  if (!snapshot || (!items.length && !message)) return null
+  const count = items.length + asking.length + (message ? 1 : 0)
+  if (!snapshot || !count) return null
   return (
     <div
       className={
@@ -106,7 +109,7 @@ export function TaskSourceNotices(): React.JSX.Element | null {
       <Popover position="top-end" width="min(420px, calc(100vw - 32px))">
         <Popover.Target>
           <Button className={buttonClass}>
-            {label} notices ({items.length + (message ? 1 : 0)})
+            {label} notices ({count})
           </Button>
         </Popover.Target>
         <Popover.Dropdown className="!bg-background !text-foreground !border-foreground-secondary/30">
@@ -118,6 +121,9 @@ export function TaskSourceNotices(): React.JSX.Element | null {
                   Request budget resets: {new Date(snapshot.nextRefreshAt).toLocaleTimeString()}
                 </Text>
               )}
+              {asking.map(({ id }) => (
+                <UpdatePermission key={id} projectId={id} unframed {...{ snapshot, run, busy }} />
+              ))}
               {items.map((item) => (
                 <TaskNotice key={item.id} {...{ item, snapshot, run, busy }} />
               ))}

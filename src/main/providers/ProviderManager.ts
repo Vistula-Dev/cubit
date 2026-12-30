@@ -79,6 +79,10 @@ export class ProviderManager {
     this.hooks = hooks
   }
 
+  historyHome(id: 'claude' | 'codex'): string | null {
+    return this.host(id).home()
+  }
+
   statuses(): ProviderStatus[] {
     return this.store.redact(
       providerIds.map((id) => {

@@ -57,6 +57,9 @@ class StubRuntimeProcess implements AgentRuntimeProcess {
     return { id: turnId, status: 'inProgress', error: null }
   }
 
+  async steerTurn(): Promise<'unsupported'> {
+    return 'unsupported'
+  }
   async interruptTurn(): Promise<void> {
     return undefined
   }

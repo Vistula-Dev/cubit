@@ -22,7 +22,7 @@ export function WorkbenchNavigation({
   const [deleting, setDeleting] = useState<ConversationSummary | null>(null)
   const captureIdea = useCaptureIdea()
   const { projects, ideas, tabs } = workbench
-  const { conversations, rename, remove } = workbench.conversations
+  const { conversations, rename, remove, archive, restore } = workbench.conversations
   const ideaConversations = useMemo(
     () => conversations.filter(({ projectId }) => projectId === null),
     [conversations]
@@ -66,6 +66,8 @@ export function WorkbenchNavigation({
         onOpenWorkItem={({ id }, permanent) =>
           tabs.open({ kind: 'workItem', entityId: id }, permanent)
         }
+        onArchiveConversation={(conversation) => void archive(conversation)}
+        onRestoreConversation={(conversation) => void restore(conversation)}
         onDeleteConversation={setDeleting}
         onRenameConversation={({ id }) => setRenamingId(id)}
       />

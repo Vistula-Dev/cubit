@@ -1,4 +1,5 @@
 import {
+  taskFieldLabels,
   taskPriorities,
   type TaskEdit,
   type TaskEditOptions
@@ -6,6 +7,7 @@ import {
 import { taskDate } from '../../../../shared/integrations/taskSources/date'
 
 export interface TaskDraftChange {
+  field: keyof typeof taskFieldLabels
   label: string
   oldValue: string
   newValue: string
@@ -22,21 +24,26 @@ export function taskDraftChanges(
   const people = (ids: number[] = []): string =>
     ids.map((id) => names.get(id) || 'Unknown member').join(', ')
   const changes: TaskDraftChange[] = []
-  function add(label: string, oldValue: string, newValue: string): void {
-    changes.push({ label, oldValue: oldValue || 'None', newValue: newValue || 'None' })
+  function add(field: TaskDraftChange['field'], oldValue: string, newValue: string): void {
+    changes.push({
+      field,
+      label: taskFieldLabels[field],
+      oldValue: oldValue || 'None',
+      newValue: newValue || 'None'
+    })
   }
-  if (edit.name !== before.name) add('Title', before.name, edit.name)
+  if (edit.name !== before.name) add('name', before.name, edit.name)
   if (edit.description !== before.description)
-    add('Description', before.description, edit.description)
+    add('description', before.description, edit.description)
   if (edit.status !== undefined && edit.status !== before.status)
-    add('Business status', before.status, edit.status)
+    add('status', before.status, edit.status)
   if (edit.priority !== undefined)
-    add('Priority', before.priority ?? '', edit.priority ? taskPriorities[edit.priority - 1] : '')
+    add('priority', before.priority ?? '', edit.priority ? taskPriorities[edit.priority - 1] : '')
   if (edit.assigneeIds !== undefined)
-    add('Assignees', people(before.assigneeIds), people(edit.assigneeIds))
+    add('assigneeIds', people(before.assigneeIds), people(edit.assigneeIds))
   if (edit.labels !== undefined)
-    add('Labels', before.labels?.join(', ') ?? '', edit.labels.join(', '))
+    add('labels', before.labels?.join(', ') ?? '', edit.labels.join(', '))
   if (edit.dueDate !== undefined)
-    add('Due date', taskDate(before.dueDate ?? null), taskDate(edit.dueDate))
+    add('dueDate', taskDate(before.dueDate ?? null), taskDate(edit.dueDate))
   return changes
 }

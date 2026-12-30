@@ -1,6 +1,7 @@
 import { type ConversationSummary } from '../../../../shared/conversations.ts'
 
-export type ConversationFilter = 'waitingForPermission' | 'failed' | 'unread'
+export type ConversationCountKind = 'waitingForPermission' | 'failed' | 'unread'
+export type ConversationFilter = ConversationCountKind | 'archived'
 
 export interface SidebarConversationState {
   waitingForPermission: boolean
@@ -15,16 +16,22 @@ export interface ProjectConversationCounts {
   unread: number
 }
 
-export const conversationFilterOrder: readonly ConversationFilter[] = [
+export const conversationCountOrder: readonly ConversationCountKind[] = [
   'waitingForPermission',
   'failed',
   'unread'
 ]
 
+export const conversationFilterOrder: readonly ConversationFilter[] = [
+  ...conversationCountOrder,
+  'archived'
+]
+
 export const conversationStateLabels: Record<ConversationFilter, string> = {
   waitingForPermission: 'Waiting for permission',
   failed: 'Failed',
-  unread: 'Unread'
+  unread: 'Unread',
+  archived: 'Archived'
 }
 
 export function avatarTextColor(color: string): string {
@@ -35,7 +42,9 @@ export function avatarTextColor(color: string): string {
       ? [...hex].map((digit) => parseInt(digit, 16) * 17)
       : [0, 2, 4].map((index) => parseInt(hex.slice(index, index + 2), 16))
   const brightness = (channels[0] * 299 + channels[1] * 587 + channels[2] * 114) / 1000
-  return brightness > 150 ? 'var(--color-background)' : 'var(--color-foreground)'
+  return brightness > 150
+    ? 'light-dark(var(--color-foreground), var(--color-background))'
+    : 'var(--color-on-accent)'
 }
 
 export function latestMessage(conversation: ConversationSummary): string | null {
@@ -65,6 +74,7 @@ export function countConversationStates(
     unread: 0
   }
   for (const conversation of conversations) {
+    if (conversation.archivedAt) continue
     const state = getConversationState(conversation, seen[conversation.id])
     if (state.waitingForPermission) counts.waitingForPermission++
     if (state.failed) counts.failed++
@@ -77,11 +87,14 @@ export function hasProjectConversationCounts(counts: ProjectConversationCounts):
   return counts.waitingForPermission > 0 || counts.failed > 0 || counts.unread > 0
 }
 
+/** Archived Conversations appear only under their own filter. */
 export function matchesConversationFilter(
   conversation: ConversationSummary,
   filter: ConversationFilter | null,
   seenMessageId?: string
 ): boolean {
+  if (filter === 'archived') return Boolean(conversation.archivedAt)
+  if (conversation.archivedAt) return false
   if (!filter) return true
   return getConversationState(conversation, seenMessageId)[filter]
 }
@@ -106,10 +119,9 @@ export function filterConversations(
   filter: ConversationFilter | null,
   seen: Record<string, string>
 ): ConversationSummary[] {
-  const matching = filter
-    ? conversations.filter((conversation) =>
-        matchesConversationFilter(conversation, filter, seen[conversation.id])
-      )
-    : conversations
-  return sortConversations(matching)
+  return sortConversations(
+    conversations.filter((conversation) =>
+      matchesConversationFilter(conversation, filter, seen[conversation.id])
+    )
+  )
 }

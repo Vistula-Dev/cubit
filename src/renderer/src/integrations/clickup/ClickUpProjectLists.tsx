@@ -26,7 +26,8 @@ async function addLists(
     vendor: 'clickup',
     accountId: snapshot.account.id,
     lists: [...lists.values()],
-    commentFallback: saved?.commentFallback ?? false
+    commentFallback: saved?.commentFallback ?? false,
+    stageUpdates: saved?.stageUpdates
   }
   const result = await run({ action: 'bind', projectId, binding })
   if (!result.ok) return result.error
@@ -111,7 +112,7 @@ function RemoveListModal({
             Cancel
           </Button>
           <Button
-            className="!bg-danger !text-foreground"
+            className="!bg-danger !text-on-accent"
             loading={busy}
             disabled={busy}
             onClick={onRemove}

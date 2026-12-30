@@ -18,6 +18,9 @@ import {
   reportUnexpectedError,
   userMessage
 } from '../UserFacingError.ts'
+import type { AttachmentPolicy } from '../../shared/attachmentPolicy.ts'
+import type { ProviderId } from '../../shared/providers.ts'
+import type { SteerOutcome } from '../providers/AgentRuntimeProcess.ts'
 import type { ConversationSessions } from './ConversationSessions.ts'
 import type { RuntimeConversation } from './RuntimeConversation.ts'
 
@@ -32,6 +35,8 @@ export interface PreparedQueuedMessage {
   branch: string | null
   checkoutBranch: string | null
   confirmUnownedBranch: boolean
+  attachmentPolicy: AttachmentPolicy
+  providerId: ProviderId
 }
 
 export interface MessageQueueHost {
@@ -73,10 +78,14 @@ export class MessageQueue {
     this.host = host
   }
 
-  /** Saves a message at the end of the Conversation's queue, including any attachments. */
+  /**
+   * Saves a message at the end of the Conversation's queue, including any attachments. `refused`
+   * says why the running Turn did not take it.
+   */
   async enqueue(
     session: RuntimeConversation,
-    request: SendRequest
+    request: SendRequest,
+    refused?: Exclude<SteerOutcome, 'accepted'>
   ): Promise<OpenConversationReply> {
     const prepared = await this.host.prepareQueued(session, request)
     const attachments = request.attachments ?? []
@@ -93,13 +102,14 @@ export class MessageQueue {
       holdReason: null,
       holdDetail: null,
       ...(request.context?.length ? { context: request.context } : {}),
+      ...(refused === 'unsupported' ? { steerRefusedBy: prepared.providerId } : {}),
       createdAt: new Date().toISOString()
     }
     if (attachments.length) {
       await this.persistence.saveAttachments(session.id, message.id, attachments)
     }
     try {
-      await session.enqueueMessage(message)
+      await session.enqueueMessage(message, refused !== undefined)
     } catch (error) {
       if (attachments.length)
         await this.persistence.deleteTurnAttachments(session.id, message.id).catch(() => undefined)

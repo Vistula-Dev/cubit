@@ -196,7 +196,8 @@ export function TaskMetadataFields(props: MetadataProps): React.JSX.Element {
   const { label } = useTaskSource()
   const editor = props.editor
   const source = props.source
-  const disabled = props.controls.busy || editor.uploading || Boolean(props.item.task.pendingEdit)
+  const disabled =
+    props.controls.busy || editor.uploading || Boolean(props.item.task.pendingEdit?.mappingEvent)
   return (
     <Stack gap="xs">
       <Stack
