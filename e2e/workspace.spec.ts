@@ -560,7 +560,11 @@ test('closing six tabs asks about each draft and uploads or sends nothing', asyn
   await expect(
     draft('Imported task').getByRole('radio', { name: 'Upload to ClickUp', exact: true })
   ).not.toBeChecked()
-  await page.screenshot({ path: join(process.cwd(), 'output/playwright/close-drafts.png') })
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/close-drafts.png'),
+    // Otherwise the radio buttons can be caught while they are still filling.
+    animations: 'disabled'
+  })
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(dialog).toHaveCount(0)
   await expect(tabs.getByRole('tab')).toHaveCount(7)
