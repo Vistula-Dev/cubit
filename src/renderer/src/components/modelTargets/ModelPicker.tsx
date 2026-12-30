@@ -34,6 +34,7 @@ interface ModelPickerProps {
   selected: ConversationModelTarget | null | undefined
   targets: AvailableModelTarget[]
   onSelect: (target: ConversationModelTarget) => void
+  triggerRef?: React.Ref<HTMLButtonElement>
 }
 
 function targetValue(target: Pick<ConversationModelTarget, 'providerId' | 'modelId'>): string {
@@ -265,13 +266,18 @@ function ModelTrigger({
   label,
   showLabels,
   selected,
+  triggerRef,
   onClick
-}: Pick<ModelPickerProps, 'disabled' | 'id' | 'label' | 'showLabels' | 'selected'> & {
+}: Pick<
+  ModelPickerProps,
+  'disabled' | 'id' | 'label' | 'showLabels' | 'selected' | 'triggerRef'
+> & {
   onClick: () => void
 }): React.JSX.Element {
   return (
     <Combobox.Target targetType="button" withExpandedAttribute>
       <Button
+        ref={triggerRef}
         id={id}
         aria-label="Model Target"
         disabled={disabled}

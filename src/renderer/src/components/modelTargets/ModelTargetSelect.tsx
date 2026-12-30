@@ -15,6 +15,7 @@ interface ModelTargetSelectProps {
   onSelect: (target: ConversationModelTarget) => void
   selected: ConversationModelTarget | null | undefined
   targets: AvailableModelTarget[]
+  triggerRef?: React.Ref<HTMLButtonElement>
 }
 
 const defaultEffortValue = '__default__'
@@ -30,7 +31,8 @@ export function ModelTargetSelect({
   showLabels = true,
   onSelect,
   selected,
-  targets
+  targets,
+  triggerRef
 }: ModelTargetSelectProps): React.JSX.Element {
   const model = targets.find(
     (target) => target.providerId === selected?.providerId && target.modelId === selected?.modelId
@@ -48,6 +50,7 @@ export function ModelTargetSelect({
         selected={selected}
         targets={targets}
         onSelect={onSelect}
+        triggerRef={triggerRef}
       />
       {model?.efforts?.length ? (
         <>

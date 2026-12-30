@@ -5,10 +5,12 @@ import { ModelTargetSelect } from '../modelTargets/ModelTargetSelect'
 
 export function StageModelSelect({
   stage,
-  disabled
+  disabled,
+  triggerRef
 }: {
   stage: StageTarget
   disabled: boolean
+  triggerRef?: React.Ref<HTMLButtonElement>
 }): React.JSX.Element {
   const id = useId()
   const targets = useModelTargets()
@@ -21,6 +23,7 @@ export function StageModelSelect({
       selected={stage.target}
       targets={targets}
       onSelect={stage.select}
+      triggerRef={triggerRef}
     />
   )
 }

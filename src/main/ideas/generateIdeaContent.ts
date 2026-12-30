@@ -246,16 +246,24 @@ export function validateDiscussionSources(
   }
 }
 
+export const ideaContentMaxContextLength = 90_000
+
+export interface IdeaContentContext {
+  messages: DiscussionMessage[]
+  [key: string]: unknown
+}
+
 export async function generateIdeaContent<T extends z.ZodType>(
   input: IdeaGenerationInput,
   schema: T,
   task: string,
-  instructions: string
+  instructions: string,
+  customContext?: IdeaContentContext
 ): Promise<z.output<T>> {
-  const context = ideaContext(input)
+  const context = customContext ?? ideaContext(input)
   if (!context.messages.length)
     throw new UserFacingError('Discuss your Idea before extracting content.')
-  if (JSON.stringify(context).length > 90_000)
+  if (JSON.stringify(context).length > ideaContentMaxContextLength)
     throw new UserFacingError(
       'This Idea exceeds the current generation limit. Your discussion is preserved.'
     )

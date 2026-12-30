@@ -325,7 +325,7 @@ export class IdeaDeliveryService {
   private perform(command: DeliveryRequest): Promise<void> {
     switch (command.action) {
       case 'cancelGeneration':
-        return this.generation.cancel(command.ideaId)
+        return this.generation.cancel(command.ideaId, command.kind)
       case 'generateBreakdown':
         return this.generation.run(command.ideaId, 'artifact', (active) =>
           this.generateBreakdown(command, active)
