@@ -8,6 +8,7 @@ import { getAttachmentPolicy } from '../../../shared/attachmentPolicy.ts'
 import type { CheckResult, ProjectCheck } from '../../../shared/workItems/checks.ts'
 import type {
   Conversation,
+  ConversationPermission,
   ConversationReply,
   OpenConversationReply,
   ConversationRequest
@@ -142,7 +143,8 @@ export class ReviewWorkflow {
   /** Continues the Review Conversation with a message from the user. */
   async followUp(
     session: RuntimeConversation,
-    request: SendRequest
+    request: SendRequest,
+    remember: boolean
   ): Promise<OpenConversationReply> {
     const { sessions, store, models, runs } = this.context
     const conversation = await sessions.describe(session.projection())
@@ -151,12 +153,15 @@ export class ReviewWorkflow {
       throw new UserFacingError('Retry Review before continuing.')
     const item = await store.item(workItemId)
     assertInReview(item, 'Accept implementation before continuing Review.')
-    if (request.permission === 'restricted')
+    const permission = request.permission ?? conversation.permission ?? 'allowAll'
+    if (permission === 'restricted')
       throw new UserFacingError('Review requires workspace-write access.')
     if (request.branch && request.branch !== item.workspace?.branch)
       throw new UserFacingError('Review must stay on the Work Item branch.')
     models.require(run.profile.target)
-    await runs.continue(session, workItemId, run, () => this.send(session, run, request))
+    await runs.continue(session, workItemId, run, () =>
+      this.send(session, run, request, permission, remember && Boolean(request.permission))
+    )
     return sessions.reply(session)
   }
 
@@ -429,10 +434,17 @@ export class ReviewWorkflow {
     return headCommit(cwd)
   }
 
-  private async send(session: RuntimeConversation, run: Run, request?: SendRequest): Promise<void> {
+  private async send(
+    session: RuntimeConversation,
+    run: Run,
+    request?: SendRequest,
+    permission?: ConversationPermission,
+    rememberPermission = false
+  ): Promise<void> {
     const { store, models, runs, dependencies } = this.context
     runs.describe(run.id, () => session.work('reviewing', run.profile.target.providerId))
     const conversation = session.projection()
+    const nextPermission = permission ?? conversation.permission ?? 'allowAll'
     const item = await store.item(conversation.workItemId)
     const cwd = await dependencies.workItemDirectory(item.id)
     const { workspace } = item
@@ -457,7 +469,8 @@ export class ReviewWorkflow {
         prompt,
         cwd,
         connect: dependencies.connect,
-        permission: request?.permission ?? 'allowAll',
+        permission: nextPermission,
+        rememberPermission,
         run: { id: run.id, target: run.profile.target },
         ...(request ? {} : { promptOrigin: 'injected' }),
         developerInstructions: reviewConversationInstructions,
@@ -497,9 +510,7 @@ export class ReviewWorkflow {
         contextTokens: capabilities?.configuredContextTokens ?? capabilities?.maxContextTokens,
         context: request?.context,
         attachments: request?.attachments,
-        attachmentPolicy: getAttachmentPolicy(capabilities),
-        saveAttachments: (turnId, attachments) =>
-          dependencies.persistence.saveAttachments(session.id, turnId, attachments)
+        attachmentPolicy: getAttachmentPolicy(capabilities)
       })
       void session.whenFinished().finally(discard).catch(reportUnexpectedError)
     } catch (error) {

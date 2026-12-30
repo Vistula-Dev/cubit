@@ -209,6 +209,7 @@ async function createHarness(options?: { maxConcurrentRuns?: number }): Promise<
       persistence: p,
       executionDirectory: async () => currentRepo,
       workItemDirectory: async () => currentRepo,
+      locateWorkItemDirectory: async () => currentRepo,
       prepareWorkItemDirectory: async () => currentRepo,
       prepareWorkItemForExecution: async () => {},
       connect: async () => ({ process: runtime, model: target.modelId }),

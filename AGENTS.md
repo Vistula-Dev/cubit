@@ -87,3 +87,7 @@ This repository uses a single-context domain layout. See `docs/agents/domain.md`
 ### UI changes
 
 Before adding new UI elements or substantially changing existing ones, read and follow [your-ui-is-ass](.agents/skills/your-ui-is-ass/SKILL.md).
+
+### Pull request repair
+
+When asked to fix or handle a pull request, read and follow [unfuck-pr](.agents/skills/unfuck-pr/SKILL.md).

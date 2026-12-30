@@ -281,9 +281,9 @@ export function permissionPathsOutsideWorkspace(
   request: AcpPermissionRequest,
   cwd: string,
   previous?: TrackedAcpToolCall
-): boolean {
+): string[] {
   const paths = extractPaths(request.toolCall.locations, asRecord(request.toolCall.rawInput))
-  return [...(previous?.locations ?? []), ...paths].some(
+  return [...(previous?.locations ?? []), ...paths].filter(
     (targetPath) => !isInsideWorkspace(cwd, targetPath)
   )
 }

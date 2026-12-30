@@ -5,7 +5,8 @@ import { usePlaceRequest, usePlaceRequests } from './placeContext'
 const highlightMs = 3000
 let clearHighlight: (() => void) | null = null
 
-function reveal(element: HTMLElement): void {
+/** Unfolds, scrolls to, focuses and briefly highlights an element. */
+export function reveal(element: HTMLElement): void {
   clearHighlight?.()
   let section = element.closest('details')
   while (section) {

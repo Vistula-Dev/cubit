@@ -372,6 +372,7 @@ export class ImplementationFixture {
         if (this.activities.at(-1) !== activity) this.activities.push(activity)
       },
       workItemDirectory: (id) => this.projects.workspaces.directory(id),
+      locateWorkItemDirectory: (id) => this.projects.workspaces.locate(id),
       prepareWorkItemDirectory: (id) => this.projects.workspaces.prepare(id),
       prepareWorkItemForExecution: async () => {
         if (this.executionBlocked) throw new UserFacingError('Task source blocks execution.')

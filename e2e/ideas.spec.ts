@@ -8,7 +8,8 @@ import {
   createProject,
   editIdeaSpecification,
   openIdeaSpecification,
-  openIdeas
+  openIdeas,
+  showSpecificationView
 } from './support/steps'
 
 test('Idea overview organizes tracked and suggested questions and remembers discarded suggestions', async () => {
@@ -259,7 +260,8 @@ test('reviewed Idea delivery generates editable slices, creates one local batch,
     .fill('High contrast indicators')
   await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
   await page.getByRole('button', { name: 'Review revision 2', exact: true }).click()
-  await expect(page.getByText('Accepted scope changed', { exact: true })).toBeVisible()
+  await expect(page.getByText('Needs your assessment', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText('Triggered by: Shared constraints', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Adopt reviewed specification', exact: true }).click()
   await expect(page.getByText('Current accepted specification', { exact: true })).toBeVisible()
   await page.screenshot({
@@ -318,7 +320,7 @@ test('Idea results follow the planning pattern with a readable proposal and expl
     .getByRole('textbox', { name: 'Problem', exact: true })
     .fill('Primary actions need a recognizable color')
   await page.getByRole('textbox', { name: 'Non-goals', exact: true }).fill('Do not alter fonts')
-  await page.getByRole('button', { name: 'Preview specification', exact: true }).click()
+  await showSpecificationView('Document')
   await expect(document).toContainText('Primary actions need a recognizable color')
   await expect(page.getByRole('textbox', { name: 'Problem', exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
@@ -738,6 +740,386 @@ test('Project scaffolding from an Idea retains dismissed edits and creates only 
     await realpath(join(userData, 'action-repository'))
   )
   expect(await readdir(join(userData, 'action-repository'))).toContain('.git')
+})
+
+test('Accepted work classifies exact differences, new uncovered scope, evidence-only edits, removed references, and delivered labels', async () => {
+  test.setTimeout(90_000)
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  const repository = join(userData, 'impact-compare-repository')
+  await mkdir(repository)
+  execFileSync('git', ['init', repository], { windowsHide: true })
+  await createProject(repository)
+  await createIdea('Compare accepted work against reviewed specifications', 'Daily Briefing')
+  await page
+    .getByRole('textbox', { name: 'Message', exact: true })
+    .fill('Evidence for daily briefing')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Conversation messages' })).toContainText(
+    'Retained response'
+  )
+
+  const setup = await page.evaluate(async () => {
+    const projects = await window.api.projects.request({ action: 'state' })
+    const ideas = await window.api.ideas.request({ action: 'state' })
+    if (!projects.ok || !ideas.ok) throw Error('Cannot read state')
+    const projectId = projects.projects[0].id
+    const idea = ideas.ideas[0]
+    const conversationId = idea.conversationIds[0]
+    const convReply = await window.api.conversations.request({ action: 'read', conversationId })
+    if (!convReply.ok || !convReply.conversation) throw Error('Cannot read conversation')
+    const turn = convReply.conversation.turns.find((t) => t.status === 'completed')!
+    const evidenceSource = {
+      conversationId,
+      turnId: turn.id,
+      messageId: turn.messages[0].id
+    }
+    const attach = await window.api.ideas.request({
+      action: 'attach',
+      ideaId: idea.id,
+      projectId
+    })
+    if (!attach.ok) throw Error(attach.error)
+    const historyReqId = crypto.randomUUID()
+    const emailReqId = crypto.randomUUID()
+    const historyCriterionId = crypto.randomUUID()
+    const emailCriterionId = crypto.randomUUID()
+    const saveRev1 = await window.api.ideas.request({
+      action: 'saveSpecification',
+      ideaId: idea.id,
+      baseRevisionId: null,
+      content: {
+        problem: 'Users need a daily briefing',
+        intendedBehavior: 'Show usage history and send email alerts',
+        constraints: 'Keep storage local',
+        nonGoals: 'No cloud sync',
+        requirements: [
+          {
+            id: historyReqId,
+            number: 1,
+            text: 'Keep 30 days of history',
+            acceptanceCriteria: [
+              { id: historyCriterionId, number: 1, text: 'History shows 30 days', sources: [] }
+            ],
+            sources: [],
+            decisionIds: [],
+            questionIds: []
+          },
+          {
+            id: emailReqId,
+            number: 2,
+            text: 'Send email alerts',
+            acceptanceCriteria: [
+              { id: emailCriterionId, number: 2, text: 'Daily email alert is sent', sources: [] }
+            ],
+            sources: [],
+            decisionIds: [],
+            questionIds: []
+          }
+        ],
+        decisionIds: [],
+        sources: []
+      }
+    })
+    if (!saveRev1.ok) throw Error(saveRev1.error)
+    const rev1 = saveRev1.revision
+    const reviewRev1 = await window.api.ideas.request({
+      action: 'reviewSpecification',
+      ideaId: idea.id,
+      revisionId: rev1.id
+    })
+    if (!reviewRev1.ok) throw Error(reviewRev1.error)
+    const saveBreakdown = await window.api.ideas.request({
+      action: 'saveBreakdown',
+      ideaId: idea.id,
+      revisionId: rev1.id,
+      baseBreakdownId: null,
+      content: {
+        tickets: [
+          {
+            id: crypto.randomUUID(),
+            title: 'Usage history',
+            objective: 'Retain 30 days of history',
+            exclusions: 'No email alerts',
+            acceptanceCriteria: ['History shows 30 days'],
+            requirementIds: [historyReqId],
+            decisionIds: [],
+            blockers: []
+          },
+          {
+            id: crypto.randomUUID(),
+            title: 'Email alerts',
+            objective: 'Deliver email alerts',
+            exclusions: 'No usage history',
+            acceptanceCriteria: ['Daily email alert is sent'],
+            requirementIds: [emailReqId],
+            decisionIds: [],
+            blockers: []
+          }
+        ],
+        deferrals: []
+      }
+    })
+    if (!saveBreakdown.ok) throw Error(saveBreakdown.error)
+    const afterBreakdown = await window.api.ideas.request({ action: 'state' })
+    if (!afterBreakdown.ok) throw Error(afterBreakdown.error)
+    const breakdownId = afterBreakdown.ideas[0].breakdowns!.at(-1)!.id
+    const reviewBreakdown = await window.api.ideas.request({
+      action: 'reviewBreakdown',
+      ideaId: idea.id,
+      breakdownId
+    })
+    if (!reviewBreakdown.ok) throw Error(reviewBreakdown.error)
+    const batch = await window.api.ideas.request({
+      action: 'createBatch',
+      ideaId: idea.id,
+      breakdownId,
+      conversationId
+    })
+    if (!batch.ok) throw Error(batch.error)
+    const afterBatch = await window.api.projects.request({ action: 'state' })
+    if (!afterBatch.ok) throw Error(afterBatch.error)
+    const historyItem = afterBatch.workItems.find((item) => item.name === 'Usage history')!
+    const emailItem = afterBatch.workItems.find((item) => item.name === 'Email alerts')!
+    const manual = await window.api.projects.request({
+      action: 'editWorkItem',
+      workItemId: historyItem.id,
+      name: historyItem.name,
+      description: historyItem.description,
+      assistanceMode: false
+    })
+    if (!manual.ok) throw Error(manual.error)
+    const complete = await window.api.projects.request({
+      action: 'moveWorkItem',
+      workItemId: historyItem.id,
+      lifecycleState: 'completed',
+      itemOrder: { draft: [emailItem.id], completed: [historyItem.id] }
+    })
+    if (!complete.ok) throw Error(complete.error)
+    return {
+      ideaId: idea.id,
+      rev1Id: rev1.id,
+      historyReqId,
+      emailReqId,
+      historyCriterionId,
+      emailCriterionId,
+      evidenceSource
+    }
+  })
+
+  await openIdeaSpecification()
+
+  // Revision 2: 30 days -> 90 days of history; email item stays unchanged; completed item stays Delivered
+  const rev2Id = await page.evaluate(
+    async ({ ideaId, rev1Id, historyReqId, emailReqId, historyCriterionId, emailCriterionId }) => {
+      const save = await window.api.ideas.request({
+        action: 'saveSpecification',
+        ideaId,
+        baseRevisionId: rev1Id,
+        content: {
+          problem: 'Users need a daily briefing',
+          intendedBehavior: 'Show usage history and send email alerts',
+          constraints: 'Keep storage local',
+          nonGoals: 'No cloud sync',
+          requirements: [
+            {
+              id: historyReqId,
+              number: 1,
+              text: 'Keep 90 days of history',
+              acceptanceCriteria: [
+                { id: historyCriterionId, number: 1, text: 'History shows 90 days', sources: [] }
+              ],
+              sources: [],
+              decisionIds: [],
+              questionIds: []
+            },
+            {
+              id: emailReqId,
+              number: 2,
+              text: 'Send email alerts',
+              acceptanceCriteria: [
+                { id: emailCriterionId, number: 2, text: 'Daily email alert is sent', sources: [] }
+              ],
+              sources: [],
+              decisionIds: [],
+              questionIds: []
+            }
+          ],
+          decisionIds: [],
+          sources: []
+        }
+      })
+      if (!save.ok) throw Error(save.error)
+      const review = await window.api.ideas.request({
+        action: 'reviewSpecification',
+        ideaId,
+        revisionId: save.revision.id
+      })
+      if (!review.ok) throw Error(review.error)
+      return save.revision.id
+    },
+    setup
+  )
+
+  const historyCard = page.getByRole('article', { name: 'Accepted work item: Usage history' })
+  const emailCard = page.getByRole('article', { name: 'Accepted work item: Email alerts' })
+  await expect(historyCard.getByText('Scope changed', { exact: true }).first()).toBeVisible()
+  await expect(historyCard.getByText('Delivered · completed', { exact: true })).toBeVisible()
+  await expect(
+    historyCard.getByText('Accepted under revision 1. Revision 2 asks for more.', { exact: true })
+  ).toBeVisible()
+  await expect(historyCard).toContainText('Keep 30 days of history')
+  await expect(historyCard).toContainText('Keep 90 days of history')
+  await expect(emailCard.getByText('Unchanged', { exact: true })).toBeVisible()
+  await page
+    .getByRole('heading', { name: 'Accepted work', exact: true })
+    .evaluate((element) => element.scrollIntoView({ block: 'start' }))
+  await page.screenshot({ path: join(process.cwd(), 'output/playwright/accepted-work.png') })
+
+  // Open read-only snapshot from accepted versions
+  await historyCard.getByRole('button', { name: 'Specification rev 1', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Specification revision 1', exact: true })
+  await expect(modal).toContainText('Read-only snapshot')
+  await expect(modal).toContainText('Keep 30 days of history')
+  await page.keyboard.press('Escape')
+  await expect(modal).toHaveCount(0)
+
+  // Revision 3: evidence-only link added to email + new uncovered timezone requirement
+  const rev3Id = await page.evaluate(
+    async ({
+      ideaId,
+      rev2Id,
+      historyReqId,
+      emailReqId,
+      historyCriterionId,
+      emailCriterionId,
+      evidenceSource
+    }) => {
+      const save = await window.api.ideas.request({
+        action: 'saveSpecification',
+        ideaId,
+        baseRevisionId: rev2Id,
+        content: {
+          problem: 'Users need a daily briefing',
+          intendedBehavior: 'Show usage history and send email alerts',
+          constraints: 'Keep storage local',
+          nonGoals: 'No cloud sync',
+          requirements: [
+            {
+              id: historyReqId,
+              number: 1,
+              text: 'Keep 90 days of history',
+              acceptanceCriteria: [
+                { id: historyCriterionId, number: 1, text: 'History shows 90 days', sources: [] }
+              ],
+              sources: [],
+              decisionIds: [],
+              questionIds: []
+            },
+            {
+              id: emailReqId,
+              number: 2,
+              text: 'Send email alerts',
+              acceptanceCriteria: [
+                { id: emailCriterionId, number: 2, text: 'Daily email alert is sent', sources: [] }
+              ],
+              sources: [evidenceSource],
+              decisionIds: [],
+              questionIds: []
+            },
+            {
+              id: crypto.randomUUID(),
+              number: 3,
+              text: 'Support timezone preference',
+              acceptanceCriteria: [
+                {
+                  id: crypto.randomUUID(),
+                  number: 3,
+                  text: 'Briefing times follow chosen timezone',
+                  sources: []
+                }
+              ],
+              sources: [],
+              decisionIds: [],
+              questionIds: []
+            }
+          ],
+          decisionIds: [],
+          sources: []
+        }
+      })
+      if (!save.ok) throw Error(save.error)
+      const review = await window.api.ideas.request({
+        action: 'reviewSpecification',
+        ideaId,
+        revisionId: save.revision.id
+      })
+      if (!review.ok) throw Error(review.error)
+      return save.revision.id
+    },
+    { ...setup, rev2Id }
+  )
+
+  await expect(
+    emailCard.getByText('Wording or evidence only', { exact: true }).first()
+  ).toBeVisible()
+  const newScope = page.getByRole('region', { name: 'New scope without work', exact: true })
+  await expect(newScope).toBeVisible()
+  await expect(newScope).toContainText('Support timezone preference')
+
+  // Revision 4: remove the email requirement
+  await page.evaluate(
+    async ({ ideaId, rev3Id, historyReqId, historyCriterionId }) => {
+      const save = await window.api.ideas.request({
+        action: 'saveSpecification',
+        ideaId,
+        baseRevisionId: rev3Id,
+        content: {
+          problem: 'Users need a daily briefing',
+          intendedBehavior: 'Show usage history',
+          constraints: 'Keep storage local',
+          nonGoals: 'No cloud sync',
+          requirements: [
+            {
+              id: historyReqId,
+              number: 1,
+              text: 'Keep 90 days of history',
+              acceptanceCriteria: [
+                { id: historyCriterionId, number: 1, text: 'History shows 90 days', sources: [] }
+              ],
+              sources: [],
+              decisionIds: [],
+              questionIds: []
+            }
+          ],
+          decisionIds: [],
+          sources: []
+        }
+      })
+      if (!save.ok) throw Error(save.error)
+      const review = await window.api.ideas.request({
+        action: 'reviewSpecification',
+        ideaId,
+        revisionId: save.revision.id
+      })
+      if (!review.ok) throw Error(review.error)
+    },
+    { ...setup, rev3Id }
+  )
+
+  await expect(emailCard.getByText('Reference removed', { exact: true }).first()).toBeVisible()
+  await expect(emailCard.getByRole('alert')).toContainText('Send email alerts')
+  await expect(
+    emailCard.getByRole('button', { name: 'Review new breakdown', exact: true })
+  ).toBeVisible()
+  const finalItems = await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw Error(state.error)
+    return state.workItems
+  })
+  expect(finalItems.map((item) => item.name)).toEqual(['Usage history', 'Email alerts'])
+  expect(
+    finalItems.find((item) => item.name === 'Email alerts')?.executionInput?.requirements[0].text
+  ).toBe('Send email alerts')
 })
 
 test('capture dialog saves above Payments, restores focus without provider calls, and supports Save & discuss', async () => {
