@@ -420,6 +420,7 @@ async function runningConversation(permission: ConversationPermission = 'alwaysA
     },
     openThread: async () => ({ id: 'thread' }),
     startTurn: async () => ({ id: 'turn', status: 'inProgress' }),
+    steerTurn: async () => 'unsupported',
     interruptTurn: async () => endTurn('interrupted'),
     closeThread: async () => {},
     readContext: async () => {

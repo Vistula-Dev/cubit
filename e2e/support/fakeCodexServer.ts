@@ -360,6 +360,13 @@ serveFakeCodex({
   resumeThread: openThread,
   acceptTurn,
   runTurn,
+  steerTurn({ expectedTurnId }) {
+    const turn = running.get(expectedTurnId)?.turn
+    if (!turn) throw new FakeRefusal('no active turn to steer', -32600)
+    if (turn.prompt === 'MENU_WAIT NO_STEER')
+      throw new FakeRefusal('cannot steer a review turn', -32600)
+    setTimeout(() => turn.delta(' Steered response'), 100)
+  },
   answered(id, result) {
     const waiting = awaitingPermission.get(String(id))
     if (!waiting) return

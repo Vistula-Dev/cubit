@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { latestTimelineEntry } from '../../shared/workItems/workItemTimeline.ts'
 import { getAttachmentPolicy, attachmentsIssue } from '../../shared/attachmentPolicy.ts'
 import {
@@ -19,6 +20,7 @@ import { ideaConversationContext } from './prompts/ideaConversationPrompt.ts'
 import { continuationTurns } from './continuationRecords.ts'
 import { implementationConversationInstructions } from './prompts/implementationConversationPrompt.ts'
 import { planningConversationInstructions } from './prompts/planningConversationPrompt.ts'
+import type { SteerOutcome } from '../providers/AgentRuntimeProcess.ts'
 import { currentBranch, git } from '../repository/git.ts'
 import { snapshotTree } from '../repository/workspaceChanges.ts'
 import { UserFacingError, reportUnexpectedError } from '../UserFacingError.ts'
@@ -60,7 +62,11 @@ export class ConversationTurns {
 
   async send(
     request: SendRequest,
-    enqueue?: (session: RuntimeConversation, request: SendRequest) => Promise<OpenConversationReply>
+    enqueue?: (
+      session: RuntimeConversation,
+      request: SendRequest,
+      refused?: Exclude<SteerOutcome, 'accepted'>
+    ) => Promise<OpenConversationReply>
   ): Promise<OpenConversationReply> {
     const { sessions } = this.context
     const session =
@@ -76,9 +82,59 @@ export class ConversationTurns {
       session.projection().queuedMessages[0]?.holdReason === null
     if (busy) {
       if (!enqueue) throw new UserFacingError('A Conversation Turn is already active.')
-      return enqueue(session, request)
+      // Without an active Turn only preparation or the queue is busy, which takes no messages.
+      const steer = 'conversationId' in request && request.steer && session.active
+      const outcome = steer ? await this.steer(session, request) : undefined
+      if (outcome === 'accepted') return sessions.reply(session)
+      return enqueue(session, request, outcome)
     }
     return this.dispatchTurn(session, request)
+  }
+
+  /** Offers a message to the running Turn, whose branch, access and method it uses. */
+  private async steer(session: RuntimeConversation, request: SendRequest): Promise<SteerOutcome> {
+    const { methods, dependencies } = this.context
+    const { prompt, context, attachments } = request
+    const turn = session.projection().turns.at(-1)
+    const cwd = session.turnDirectory
+    if (!turn || !cwd) return 'turnEnded'
+    const { attachmentPolicy } = await this.prepareQueued(session, {
+      ...request,
+      permission: undefined,
+      branch: undefined
+    })
+    const readSkills = methods.skillsReader(session, cwd)
+    const skills = await methods.mentioned(prompt, readSkills)
+    // Checks the packages, and that a Stage keeps to the method that its attempt began with.
+    if (skills.length)
+      await methods.prepare(session, {
+        cwd,
+        direct: skills,
+        readSkills,
+        slot: null,
+        pinned: turn.method?.slot ? turn.method : undefined
+      })
+    const id = randomUUID()
+    let outcome: SteerOutcome | undefined
+    try {
+      outcome = await session.steer({
+        id,
+        turnId: turn.id,
+        prompt,
+        skills,
+        context,
+        attachments,
+        attachmentPolicy,
+        saveAttachments: (messageId, files) =>
+          dependencies.persistence.saveAttachments(session.id, messageId, files)
+      })
+      return outcome
+    } finally {
+      if (outcome !== 'accepted' && attachments?.length)
+        await dependencies.persistence
+          .deleteTurnAttachments(session.id, id)
+          .catch(reportUnexpectedError)
+    }
   }
 
   /** Validates a message being queued and records its permission, checkout, and branch. */
@@ -146,13 +202,14 @@ export class ConversationTurns {
           'The selected Model Target is unavailable. Retry or choose another target.'
         )
       : undefined
+    const attachmentPolicy = getAttachmentPolicy(available?.capabilities)
     const attachmentProblem = attachmentsIssue(
       (request.attachments ?? []).map(({ name, mimeType, data }) => ({
         name,
         mimeType,
         size: Buffer.byteLength(data, 'base64')
       })),
-      getAttachmentPolicy(available?.capabilities)
+      attachmentPolicy
     )
     if (attachmentProblem) throw new UserFacingError(attachmentProblem)
 
@@ -163,7 +220,10 @@ export class ConversationTurns {
       checkout,
       branch,
       checkoutBranch,
-      confirmUnownedBranch: request.confirmUnownedBranch ?? false
+      confirmUnownedBranch: request.confirmUnownedBranch ?? false,
+      attachmentPolicy,
+      // A Conversation without a target works on Codex.
+      providerId: target?.providerId ?? 'codex'
     }
   }
 

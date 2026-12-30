@@ -54,6 +54,16 @@ export interface StartedTurn {
   error?: { message: string } | null
 }
 
+export interface SteerTurnRequest {
+  threadId: string
+  /** The Turn that must still be running. */
+  turnId: string
+  input: RuntimeInput[]
+}
+
+/** What a runtime did with input for a running Turn. Only accepted input reaches the agent. */
+export type SteerOutcome = 'accepted' | 'unsupported' | 'turnEnded'
+
 export interface RewindThreadRequest {
   threadId: string
   /** Number of active Turns to keep in the provider Thread. */
@@ -77,6 +87,8 @@ export interface AgentRuntimeProcess extends ProviderProcess {
   onMessage: (listener: RuntimeMessageListener) => () => void
   openThread: (request: OpenThreadRequest, signal?: AbortSignal) => Promise<OpenedThread>
   startTurn: (request: StartTurnRequest, signal?: AbortSignal) => Promise<StartedTurn>
+  /** Adds input to a running Turn without stopping it. */
+  steerTurn: (request: SteerTurnRequest) => Promise<SteerOutcome>
   interruptTurn: (threadId: string, turnId: string) => Promise<void>
   closeThread: (threadId: string) => Promise<void>
   /** Reads how full the context of an open Thread is, without a model request. */

@@ -1028,13 +1028,13 @@ test('Send replaces Stop while active, Stop shortcut keeps text, and queued mess
 
   await message.fill('Queued first')
   await expect(sendButton).toBeVisible()
-  await message.press('Enter')
+  await message.press('ControlOrMeta+Shift+Enter')
   await expect(message).toHaveText('')
   await expect(message).toBeFocused()
   await expect(queueSection.getByText('Queued first', { exact: true })).toBeVisible()
 
   await message.fill('Queued second')
-  await message.press('Enter')
+  await message.press('ControlOrMeta+Shift+Enter')
   await expect(queueSection.getByRole('listitem')).toHaveCount(2)
   await expect(stopButton).toBeVisible()
 
@@ -1054,6 +1054,41 @@ test('Send replaces Stop while active, Stop shortcut keeps text, and queued mess
   await expect(page.getByText('Retained response', { exact: true })).toHaveCount(2, {
     timeout: 15_000
   })
+})
+
+test('a message steers the running Turn, and is queued with the reason if the provider refuses', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 1000))
+  await createAndOpenProject()
+  await restoreProjectConversation(page)
+  const message = page.getByRole('textbox', { name: 'Message', exact: true })
+  const stopButton = page.getByRole('button', { name: 'Stop', exact: true })
+  const queueSection = page.getByRole('region', { name: 'Queued messages', exact: true })
+
+  await message.fill('MENU_WAIT')
+  await message.press('Enter')
+  await expect(page.getByText('Retained response')).toBeVisible()
+  await message.fill('Use local time')
+  await page.getByRole('button', { name: 'Send', exact: true }).hover()
+  await expect(page.getByRole('tooltip', { name: 'Steer the agent · Queue (' })).toBeVisible()
+  await message.press('Enter')
+  await expect(sentMessage('Use local time')).toHaveCount(1)
+  await expect(page.getByText('Sent while the agent worked')).toBeVisible()
+  await expect(page.getByText('Steered response')).toBeVisible()
+  await expect(queueSection).toHaveCount(0)
+  await expect(stopButton).toBeVisible()
+  await page.screenshot({ path: join(process.cwd(), 'output/playwright/steer-turn-after.png') })
+
+  await stopButton.click()
+  await expect(stopButton).toHaveCount(0)
+  await message.fill('MENU_WAIT NO_STEER')
+  await message.press('Enter')
+  await expect(stopButton).toBeVisible()
+  await message.fill('Refused message')
+  await message.press('Enter')
+  await expect(
+    queueSection.getByText('Queued. Codex cannot take messages while it works.', { exact: true })
+  ).toBeVisible()
+  await page.screenshot({ path: join(process.cwd(), 'output/playwright/steer-refused-after.png') })
 })
 
 test('change request draft survives a restart, supports stopping drafting, and explains no-changes state', async () => {

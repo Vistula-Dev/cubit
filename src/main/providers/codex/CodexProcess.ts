@@ -6,7 +6,9 @@ import type {
   OpenThreadRequest,
   RuntimeMessageListener,
   StartedTurn,
-  StartTurnRequest
+  StartTurnRequest,
+  SteerOutcome,
+  SteerTurnRequest
 } from '../AgentRuntimeProcess.ts'
 import type { ProviderInspection } from '../Provider.ts'
 import { OwnedProcess, type OwnedProcessOptions } from '../OwnedProcess.ts'
@@ -38,6 +40,7 @@ import { ContextMeasurements } from '../ContextMeasurements.ts'
 import { CodexCompactions } from './CodexCompactions.ts'
 import {
   codexContextMessageSchema,
+  codexSteerRefusal,
   isUnknownCodexRequest,
   readCodexContextConfig,
   type CodexContextMessage
@@ -268,6 +271,23 @@ export class CodexProcess implements AgentRuntimeProcess {
     } catch (error) {
       this.setBusy(threadId, false)
       throw error
+    }
+  }
+
+  async steerTurn({ threadId, turnId, input }: SteerTurnRequest): Promise<SteerOutcome> {
+    try {
+      await this.rpc.request(
+        'turn/steer',
+        { threadId, expectedTurnId: turnId, input },
+        // Any answer but an error means that Codex took the input.
+        z.unknown(),
+        requestTimeoutMs
+      )
+      return 'accepted'
+    } catch (error) {
+      const refusal = codexSteerRefusal(error)
+      if (!refusal) throw error
+      return refusal
     }
   }
 

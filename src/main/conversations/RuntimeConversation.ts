@@ -38,7 +38,8 @@ import type {
   AgentRuntimeProcess,
   RuntimeApprovalPolicy,
   RuntimeInput,
-  StartedTurn
+  StartedTurn,
+  SteerOutcome
 } from '../providers/AgentRuntimeProcess.ts'
 import { compactionUpdatedSchema, type ThreadContext } from '../providers/threadContext.ts'
 import type { RuntimeConnection } from '../providers/RuntimeConnection.ts'
@@ -75,7 +76,7 @@ import {
   type ApprovalRequest
 } from './describeActivityItem.ts'
 import { SessionCompactionCoordinator } from './SessionCompactionCoordinator.ts'
-import type { TurnRequest } from './TurnRequest.ts'
+import type { SteerRequest, TurnRequest } from './TurnRequest.ts'
 import { cubitMethodInstructions, requestedSkills } from '../../shared/skillMethods.ts'
 
 type Change = 'activity' | 'checkpoint' | 'both'
@@ -504,7 +505,7 @@ export class RuntimeConversation {
       const expectedTarget = target ? { ...target } : null
 
       try {
-        const attachments = await this.prepareAttachments(turn, request)
+        const attachments = await this.prepareAttachments(turn, request, turn.record.id)
         await this.changed()
         const thread = await this.openThread(turn, request, expectedTarget, startup.signal)
         await revalidate(request)
@@ -526,6 +527,46 @@ export class RuntimeConversation {
     }
   }
 
+  /** Where the latest Turn of this process works. */
+  get turnDirectory(): string | undefined {
+    return this.turn?.directory
+  }
+
+  /** Adds a message to the running Turn. Unless it is accepted, nothing of it is kept. */
+  async steer(request: SteerRequest): Promise<SteerOutcome> {
+    const { turn } = this
+    if (!turn || turn.record.id !== request.turnId) return 'turnEnded'
+    await turn.ready.promise
+    // A recovery can compact the session, and messages must arrive in the order they were sent.
+    for (let busy = turn.recovery ?? turn.steering; busy; busy = turn.recovery ?? turn.steering)
+      await busy
+    const delivery = this.deliverSteer(turn, request).finally(() => (turn.steering = undefined))
+    turn.steering = delivery.then(
+      () => undefined,
+      () => undefined
+    )
+    return await delivery
+  }
+
+  private async deliverSteer(turn: ActiveTurn, request: SteerRequest): Promise<SteerOutcome> {
+    const ended = (): boolean =>
+      this.turn !== turn || !this.active || !!turn.finishing || !!turn.stop
+    const { process } = this
+    const { threadId, turnId } = this.record.provider
+    if (ended() || !process?.running || !threadId || !turnId) return 'turnEnded'
+    const attachments = await this.prepareAttachments(turn, request, request.id)
+    if (ended()) return 'turnEnded'
+    const outcome = await process.steerTurn({
+      threadId,
+      turnId,
+      input: messageInput(request.skills ?? [], withContext(request), attachments)
+    })
+    if (outcome !== 'accepted') return outcome
+    turn.addSteeredMessage(request)
+    this.saveProgress()
+    return outcome
+  }
+
   async rename(title: string): Promise<void> {
     this.record.title = title
     this.record.titleIsCustom = true
@@ -533,10 +574,15 @@ export class RuntimeConversation {
     await this.changed()
   }
 
-  async enqueueMessage(message: QueuedMessage): Promise<void> {
+  /** Queues a message. One written for a Turn that ended early waits like the rest of its queue. */
+  async enqueueMessage(message: QueuedMessage, missedTurn = false): Promise<void> {
     if (this.record.queuedMessages.length >= queuedMessagesMax)
       throw new UserFacingError(`At most ${queuedMessagesMax} messages can be queued.`)
-    this.record.queuedMessages.push(cloneQueuedMessage(message))
+    const hold = missedTurn ? turnEndHold(this.record.turns.at(-1)) : null
+    this.record.queuedMessages.push({
+      ...cloneQueuedMessage(message),
+      ...(hold ? { holdReason: hold, holdDetail: queueHoldMessages[hold] } : {})
+    })
     this.record.updatedAt = new Date().toISOString()
     await this.changed()
   }
@@ -770,7 +816,12 @@ export class RuntimeConversation {
   /** Checks and saves attachments. Images are sent inline and other files by their path. */
   private async prepareAttachments(
     turn: ActiveTurn,
-    { attachments, attachmentPolicy = getAttachmentPolicy(), saveAttachments }: TurnRequest
+    {
+      attachments,
+      attachmentPolicy = getAttachmentPolicy(),
+      saveAttachments
+    }: Pick<TurnRequest, 'attachments' | 'attachmentPolicy' | 'saveAttachments'>,
+    ownerId: string
   ): Promise<PreparedAttachments> {
     const inputs: RuntimeInput[] = []
     const paths: string[] = []
@@ -784,9 +835,10 @@ export class RuntimeConversation {
       attachmentPolicy
     )
     if (issue) throw new UserFacingError(issue)
-    await saveAttachments?.(turn.record.id, attachments)
-    turn.attachmentDirectory = await mkdtemp(join(tmpdir(), 'cubit-attachment-'))
-    for (const [index, { name, mimeType, data }] of attachments.entries()) {
+    await saveAttachments?.(ownerId, attachments)
+    turn.attachmentDirectory ??= await mkdtemp(join(tmpdir(), 'cubit-attachment-'))
+    for (const { name, mimeType, data } of attachments) {
+      const index = turn.attachmentCount++
       if (mimeType.startsWith('image/')) {
         inputs.push({ type: 'image', url: `data:${mimeType};base64,${data}` })
         continue
@@ -939,15 +991,8 @@ export class RuntimeConversation {
     attachments: PreparedAttachments
   ): Promise<PreparedTurnDispatch> {
     const { connection, threadId, existing, context } = opened
-    const quotedContext = renderContextChips(request.context ?? [])
-    const current =
-      request.prompt +
-      (quotedContext ? `\n\n${quotedContext}` : '') +
-      executionInputContext(turn.record.executionInput)
+    const current = withContext(request) + executionInputContext(turn.record.executionInput)
     const skills = request.method ? requestedSkills(request.method) : (request.skills ?? [])
-    const listing = attachments.paths.length
-      ? `\n\nAttached files:\n${attachments.paths.join('\n')}`
-      : ''
     const estimate = (pendingInput: string, isExisting: boolean): ContextBudgetEstimate =>
       estimatePendingBudget({
         pendingInput,
@@ -958,7 +1003,7 @@ export class RuntimeConversation {
         ),
         skills,
         attachments: request.attachments ?? [],
-        attachmentPathListing: listing
+        attachmentPathListing: fileListing(attachments)
       })
     const { replayHistory } = this.record.provider
     let prompt = current
@@ -993,11 +1038,6 @@ export class RuntimeConversation {
         request.evidence
       )
     }
-    const input: RuntimeInput[] = [
-      ...skills.map(({ name, path }) => ({ type: 'skill' as const, name, path })),
-      { type: 'text', text: `${prompt}${listing}` },
-      ...attachments.inputs
-    ]
     const budget = (isExisting: boolean): ContextBudgetEstimate => estimate(prompt, isExisting)
     return {
       request,
@@ -1006,7 +1046,7 @@ export class RuntimeConversation {
       existing,
       target,
       epoch: opened.epoch,
-      input,
+      input: messageInput(skills, prompt, attachments),
       attachments,
       ...(handoff ? { handoff } : {}),
       skills,
@@ -1614,6 +1654,7 @@ export class RuntimeConversation {
   ): Promise<void> {
     try {
       await turn.ready.promise
+      await turn.steering
       this.flushStream()
       this.closePendingActivity(turn, reported)
       const previousProcess = this.process
@@ -1644,15 +1685,8 @@ export class RuntimeConversation {
       }
       this.record.status = status
       this.record.error = error
-      if (status === 'interrupted') {
-        const restarted = turn.stop?.endedBy === 'quit' || turn.stop?.endedBy === 'restart'
-        this.applyQueueHold(
-          restarted ? 'restarted' : 'stopped',
-          restarted ? queueHoldMessages.restarted : queueHoldMessages.stopped
-        )
-      } else if (status === 'failed') {
-        this.applyQueueHold('failed', queueHoldMessages.failed)
-      }
+      const hold = turnEndHold(turn.record)
+      if (hold) this.applyQueueHold(hold, queueHoldMessages[hold])
       if (turn.attachmentDirectory)
         await rm(turn.attachmentDirectory, { recursive: true, force: true })
       if (turn.hasContextFile) await removeContextFile(this.id).catch(reportUnexpectedError)
@@ -1858,6 +1892,37 @@ const sameModelTarget = (
     a.providerId === b.providerId &&
     a.modelId === b.modelId &&
     (a.effort ?? null) === (b.effort ?? null))
+
+/** Why queued messages wait after a Turn, or null if the next one may start. */
+function turnEndHold(
+  turn?: ConversationTurnRecord
+): Extract<QueuedMessageHoldReason, keyof typeof queueHoldMessages> | null {
+  if (turn?.status === 'failed') return 'failed'
+  if (turn?.status !== 'interrupted') return null
+  return turn.endedBy === 'quit' || turn.endedBy === 'restart' ? 'restarted' : 'stopped'
+}
+
+/** The text of a message, followed by the context that it quotes. */
+function withContext({ prompt, context }: Pick<TurnRequest, 'prompt' | 'context'>): string {
+  const quoted = renderContextChips(context ?? [])
+  return quoted ? `${prompt}\n\n${quoted}` : prompt
+}
+
+function fileListing({ paths }: PreparedAttachments): string {
+  return paths.length ? `\n\nAttached files:\n${paths.join('\n')}` : ''
+}
+
+function messageInput(
+  skills: readonly { name: string; path: string }[],
+  text: string,
+  attachments: PreparedAttachments
+): RuntimeInput[] {
+  return [
+    ...skills.map(({ name, path }) => ({ type: 'skill' as const, name, path })),
+    { type: 'text', text: `${text}${fileListing(attachments)}` },
+    ...attachments.inputs
+  ]
+}
 
 function turnFailure(error: StartedTurn['error']): string {
   return error?.message || 'Agent Runtime Turn failed.'

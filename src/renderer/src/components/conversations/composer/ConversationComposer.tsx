@@ -18,6 +18,7 @@ import { ModelTargetSelect } from '../../modelTargets/ModelTargetSelect'
 import { RichTextEditor } from '../../richTextEditor/RichTextEditor'
 import { isEditorBlank } from '../../richTextEditor/useDescriptionEditor'
 import { useTabValue } from '../../workbench/tabContext'
+import { useSettings } from '../../workbench/useSettings'
 import { useWorkbenchCommands } from '../../workbench/useWorkbenchCommands'
 import type { ReportError, SendMessage } from '../useConversation'
 import { AttachButton } from './AttachButton'
@@ -112,7 +113,7 @@ function MessageInput({
   files: MessageAttachments
   locked: boolean
   onChange: (editor: Editor) => void
-  onSend: () => void
+  onSend: (opposite: boolean) => void
 }): React.JSX.Element {
   return (
     <>
@@ -220,10 +221,11 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
   const writable = permission !== 'restricted'
   const git = useMessageBranch({ projectId, workItemId, active, writable })
   const sendUnavailable = disabled || blocked || (active && !conversationId)
-  const attachUnavailable = active || disabled || blocked
+  const whileActive = useSettings().reply.settings['conversation.whileActive']
   const message = useMessageSending({
     unavailable: sendUnavailable,
-    attachUnavailable,
+    active,
+    whileActive,
     draft,
     files,
     git: advisory ? null : git,
@@ -232,9 +234,8 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
     onError: props.onError
   })
   const sendLocked = sendUnavailable || message.sending
-  const attachLocked = attachUnavailable || message.sending
   const drop = useFileDrop({
-    locked: attachLocked,
+    locked: sendLocked,
     available: files.available,
     onFiles: message.attach
   })
@@ -268,12 +269,12 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
             {...props}
             draft={draft}
             files={files}
-            locked={attachLocked}
+            locked={sendLocked}
             onChange={(editor) => {
               draft.save(editor)
               draftPresence.set(!isEditorBlank(editor))
             }}
-            onSend={() => void message.send()}
+            onSend={(opposite) => void message.send(opposite)}
           />
         </div>
         <Group className="shrink-0" justify="space-between" mt="sm" wrap="wrap">
@@ -281,11 +282,12 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
           <Group gap="xs">
             <AttachButton
               policy={files.policy}
-              disabled={attachLocked || !files.available}
+              disabled={sendLocked || !files.available}
               onFiles={message.attach}
             />
             <SendButton
               active={active}
+              whileActive={whileActive}
               draftPresence={draftPresence}
               hasFiles={files.ready.length > 0}
               sending={message.sending}

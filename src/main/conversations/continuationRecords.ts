@@ -1,7 +1,7 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { ConversationTurnRecord } from '../../shared/conversations.ts'
+import { steeredMessages, type ConversationTurnRecord } from '../../shared/conversations.ts'
 import { renderContextChips } from '../../shared/contextChips.ts'
 import type { Idea } from '../../shared/ideas/ideas.ts'
 import { estimateTextTokens } from './CompactionPolicy.ts'
@@ -44,31 +44,33 @@ export function turnRecords(
       ...(turn.status === 'completed' ? {} : { status: turn.status, error: turn.error })
     }
     const latest = turn === turns.at(-1)
-    const records = turn.messages.map(
-      ({ id, role, content, context, createdAt }): ContinuationRecord => {
-        const human = role === 'user'
-        // Cubit writes the first message of a Run, which holds its accepted scope and plan.
-        const opening = human && index === 0 && turn.promptOrigin === 'injected'
-        return {
-          rank: opening
-            ? recordRank.required
-            : latest
-              ? recordRank.latest
-              : human
-                ? recordRank.human
-                : recordRank.agent,
-          line: JSON.stringify({
-            ...source,
-            message: id,
-            role,
-            createdAt,
-            ...(human && turn.attachmentNames.length ? { attachments: turn.attachmentNames } : {}),
-            content,
-            ...(context?.length ? { quotedContext: renderContextChips(context) } : {})
-          })
-        }
+    const steered = steeredMessages(turn)
+    const records = turn.messages.map((message): ContinuationRecord => {
+      const { id, role, content, context, createdAt } = message
+      const human = role === 'user'
+      const { attachmentNames = [] } = steered.includes(message) ? message : turn
+      // Cubit writes the first message of a Run, which holds its accepted scope and plan.
+      const opening =
+        human && index === 0 && turn.promptOrigin === 'injected' && !steered.includes(message)
+      return {
+        rank: opening
+          ? recordRank.required
+          : latest
+            ? recordRank.latest
+            : human
+              ? recordRank.human
+              : recordRank.agent,
+        line: JSON.stringify({
+          ...source,
+          message: id,
+          role,
+          createdAt,
+          ...(human && attachmentNames.length ? { attachments: attachmentNames } : {}),
+          content,
+          ...(context?.length ? { quotedContext: renderContextChips(context) } : {})
+        })
       }
-    )
+    })
     if (turn.implementationPlan)
       records.push({
         rank: turn === latestPlan ? recordRank.required : recordRank.agent,

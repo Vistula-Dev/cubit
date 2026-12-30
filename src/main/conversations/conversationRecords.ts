@@ -1,7 +1,9 @@
 import {
   isConversationTurnActive,
   queueHoldMessages,
+  steeredMessages,
   type Conversation,
+  type ConversationMessage,
   type ConversationRecord,
   type ConversationTurn,
   type ConversationTurnRecord
@@ -91,18 +93,14 @@ export function withoutProviderSession(
   }
 }
 
-/** Finds a Turn in either the active Conversation or one of its earlier attempts. */
-export function findConversationTurn<T extends { id: string }>(
-  conversation: { turns: readonly T[]; earlierAttempts?: readonly { turns: readonly T[] }[] },
-  turnId: string
-): T | undefined {
-  const active = conversation.turns.find(({ id }) => id === turnId)
-  if (active) return active
-  for (const attempt of conversation.earlierAttempts ?? []) {
-    const archived = attempt.turns.find(({ id }) => id === turnId)
-    if (archived) return archived
-  }
-  return undefined
+/** The Turn or steered message with this id, in the active Turns or an earlier attempt. */
+export function findAttachmentOwner(
+  { turns, earlierAttempts }: Pick<Conversation, 'turns' | 'earlierAttempts'>,
+  id: string
+): Pick<ConversationMessage, 'attachmentNames' | 'attachmentMimeTypes'> | undefined {
+  return [...turns, ...earlierAttempts.flatMap((attempt) => attempt.turns)]
+    .flatMap((turn) => [turn, ...steeredMessages(turn)])
+    .find((owner) => owner.id === id)
 }
 
 export function replaceRecord(
