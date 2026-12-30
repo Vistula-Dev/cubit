@@ -36,6 +36,7 @@ import { WorkbenchNavigation } from './app/WorkbenchNavigation'
 import { workbenchSupportingSections } from './app/workbenchSupportingSections'
 import { WorkbenchTabContent } from './app/WorkbenchTabContent'
 import { TransferNotices } from './components/workbench/TransferNotice'
+import { CloseDraftsDialog } from './components/workbench/CloseDraftsDialog'
 import { UnsavedTabModal } from './components/workbench/UnsavedTabModal'
 import { GitHubProjectSync } from './integrations/github/GitHubProjectSync'
 import { TaskSourceNotices } from './integrations/taskSources/TaskSourceNotices'
@@ -328,6 +329,7 @@ export default function App(): React.JSX.Element {
       </ConversationNavigationContext.Provider>
       <ProjectDialogs dialog={dialog} setDialog={setDialog} projects={projects} tabs={tabs} />
       <UnsavedTabModal tabs={tabs} />
+      <CloseDraftsDialog tabs={tabs} title={(tab) => tabTitle(tab, workbench)} />
       <WorkbenchNotices workbench={workbench} />
       <GitHubProjectSync projectIds={openProjectIds(workbench)} />
       <ModelRecommendationPrompt />

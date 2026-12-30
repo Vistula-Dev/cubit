@@ -126,7 +126,16 @@ function useWorkItemCreator({
       assistanceMode ||
       status !== 'draft' ||
       selectedProjectId !== projectId,
+    describe: () => ({
+      id: 'new-work-item',
+      name: name.trim() || 'Untitled Work Item',
+      type: 'New Work Item',
+      project: projects.find(({ id }) => id === selectedProjectId)?.name,
+      changes: []
+    }),
+    creates: true,
     save,
+    keep: () => null,
     discard: close
   })
   const createWorkItem = async (event: SubmitEvent<HTMLFormElement>): Promise<void> => {

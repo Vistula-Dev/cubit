@@ -232,6 +232,8 @@ export function useProjectEditor(project: Project, onEdit: EditProject): Project
       changes: projectChanges(original, draft)
     }),
     save,
+    saveIssue: () => invalidReason(normalize(current.current.changes)),
+    keep: () => null,
     discard: () => {
       replace(noEdits)
       setError(null)

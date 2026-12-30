@@ -1,5 +1,5 @@
 import type { WorkbenchSessionStore } from './WorkbenchSessionStore'
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   contentKey,
   openTab,
@@ -17,6 +17,8 @@ import {
 } from '../../models/workbenchDrag'
 import { useTabDetach, type TabDetach } from './useTabDetach'
 import { useTabGuards, type TabGuards } from './useTabGuards'
+import type { KeptTab } from './closeDrafts'
+import { KeptViews, showKeptView } from './KeptViews'
 import { useWindowClose } from './useWindowClose'
 import { useWorkbenchSession } from './useWorkbenchSession'
 import {
@@ -34,6 +36,8 @@ import {
 
 export interface WorkbenchTabs
   extends Pick<TabGuards, 'pending' | 'resolve' | 'registerGuard'>, TabDetach {
+  /** Stores the views of tabs that are about to close, and returns why it failed. */
+  keepViews: (tabs: KeptTab[]) => Promise<string | null>
   session: WorkbenchSession
   getSession: WorkbenchSessionStore['getSession']
   getDraft: WorkbenchSessionStore['getDraft']
@@ -84,7 +88,37 @@ export function useWorkbenchTabs(): WorkbenchTabs {
     onError: setActionError
   })
   const { transferring } = detaching
-  useWindowClose({ session, getSession, protect, transferring, onError: setActionError })
+  useWindowClose({
+    session,
+    getSession,
+    setSession,
+    protect,
+    transferring,
+    onError: setActionError
+  })
+  const [keptViews] = useState(() => new KeptViews(window.api.drafts))
+  useEffect(() => keptViews.connect(), [keptViews])
+  const keepViews = (kept: KeptTab[]): Promise<string | null> => {
+    const { tabs } = getSession()
+    return keptViews.keep(
+      kept.flatMap(({ tabId, title }) =>
+        tabs.filter(({ id }) => id === tabId).map((tab) => ({ tab, title }))
+      )
+    )
+  }
+  /** Opens a new tab with the given ID, showing the drafts that were kept for its content. */
+  const openKept = (
+    content: TabContent,
+    id: string,
+    change: (session: WorkbenchSession) => WorkbenchSession
+  ): void => {
+    const kept = keptViews.find(content, id)
+    setSession((current) => {
+      const next = change(current)
+      return kept ? showKeptView(next, id, kept.view) : next
+    })
+    if (kept) void keptViews.remove(kept.key)
+  }
   const open = (content: TabContent, permanent = false, sourceId?: string): void => {
     const session = getSession()
     if (permanent) cancelPreview()
@@ -105,26 +139,29 @@ export function useWorkbenchTabs(): WorkbenchTabs {
         : undefined
     protect(
       replaced ? [replaced] : [],
-      () =>
-        setSession((current) =>
-          openTab(current, content, crypto.randomUUID(), {
-            permanent,
-            sourceId,
-            keep: transferring
-          })
-        ),
+      () => {
+        const id = crypto.randomUUID()
+        const change = (current: WorkbenchSession): WorkbenchSession =>
+          openTab(current, content, id, { permanent, sourceId, keep: transferring })
+        if (existing) setSession(change)
+        else openKept(content, id, change)
+      },
       { preview: true }
     )
   }
   const close = (id: string, scope: TabCloseScope = 'tab'): void => {
     const targets = closeCandidates(session, id, scope).filter(({ id }) => !transferring.has(id))
-    protect(targets, () =>
-      setSession((current) =>
-        closeWorkbenchTabs(
-          current,
-          targets.map(({ id }) => id)
-        )
-      )
+    protect(
+      targets,
+      (outcome) =>
+        setSession((current) =>
+          closeWorkbenchTabs(
+            current,
+            targets.map(({ id }) => id),
+            outcome
+          )
+        ),
+      { closing: scope === 'tab' ? 'tab' : 'tabs' }
     )
   }
   const focus = (id: string, mode: 'single' | 'toggle' | 'range' = 'single'): void =>
@@ -142,7 +179,14 @@ export function useWorkbenchTabs(): WorkbenchTabs {
       innerFocusedId: inner ? id : undefined
     }))
   const pin = (id: string): void => setSession((current) => pinTab(current, id))
-  const reopen = (): void => setSession(reopenTab)
+  const reopen = (): void => {
+    const tab = getSession().closedTabs?.at(-1)
+    if (!tab) return
+    const { tabs } = reopenTab(getSession())
+    // Reopening can focus an open tab instead, which keeps what it shows.
+    if (tabs.length === getSession().tabs.length) setSession(reopenTab)
+    else openKept(tab.content, tab.id, reopenTab)
+  }
   const preset = (preset: WorkbenchPreset): void =>
     setSession((current) => applyPreset(current, preset))
   const lock = (id: string): void => setSession((current) => toggleGroupLock(current, id))
@@ -176,7 +220,10 @@ export function useWorkbenchTabs(): WorkbenchTabs {
   const drop = (drag: WorkbenchDrag, destination: DropDestination): void => {
     if (guards.isWaiting() || draggedTabIds(getSession(), drag).some((id) => transferring.has(id)))
       return
-    setSession((current) => dropWorkbenchTab(current, drag, destination))
+    if (!('content' in drag))
+      return setSession((current) => dropWorkbenchTab(current, drag, destination))
+    const id = crypto.randomUUID()
+    openKept(drag.content, id, (current) => dropWorkbenchTab(current, drag, destination, id))
   }
   const promote = (id: string): void =>
     setSession((current) => ({
@@ -204,6 +251,7 @@ export function useWorkbenchTabs(): WorkbenchTabs {
   )
   return {
     ...storage,
+    keepViews,
     open,
     close,
     focus,

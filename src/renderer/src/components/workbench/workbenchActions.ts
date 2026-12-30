@@ -9,6 +9,7 @@ import {
   type WorkbenchTab
 } from '../../models/workbenchTabs.ts'
 import { workbenchRegions } from './tabLayout.ts'
+import { closeEverything, type CloseOutcome } from './closeDrafts.ts'
 import type { SplitSide } from '../../models/workbenchTabs.ts'
 
 export type WorkbenchPreset = 'single' | 'columns' | 'rows' | 'threeColumns' | 'grid'
@@ -55,9 +56,17 @@ export function closeCandidates(
   )
 }
 
-export function closeWorkbenchTabs(session: WorkbenchSession, ids: string[]): WorkbenchSession {
-  const removed = session.tabs.filter((tab) => ids.includes(tab.id))
-  const next = ids.reduce(closeTab, session)
+export function closeWorkbenchTabs(
+  session: WorkbenchSession,
+  ids: string[],
+  { open, kept }: CloseOutcome = closeEverything
+): WorkbenchSession {
+  const closing = ids.filter((id) => !open.has(id))
+  const removed = session.tabs
+    .filter((tab) => closing.includes(tab.id))
+    // The drafts of a kept view are stored elsewhere, so reopening must not repeat them.
+    .map((tab) => (kept.has(tab.id) ? { ...tab, values: {}, innerView: undefined } : tab))
+  const next = closing.reduce(closeTab, session)
   return { ...next, closedTabs: [...(session.closedTabs ?? []), ...removed].slice(-20) }
 }
 

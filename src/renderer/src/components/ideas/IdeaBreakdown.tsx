@@ -11,7 +11,7 @@ import {
   PlusIcon,
   StopIcon
 } from '@phosphor-icons/react'
-import { useRef, useState } from 'react'
+import { useContext, useRef, useState } from 'react'
 import {
   breakdownContentSchema,
   breakdownIssues,
@@ -21,7 +21,8 @@ import type { Idea, IdeaRequest, SpecificationRevision } from '../../../../share
 import { breakdownChanges, mergeTickets, readBreakdown } from './breakdownForms'
 import { discardedRevisionNote } from './ideaForms'
 import { projectStore } from '../workbench/entityStores'
-import { useTabGuard } from '../workbench/tabContext'
+import { TabContext, useTabGuard } from '../workbench/tabContext'
+import { breakdownDraftKey, keptBreakdownSchema } from './keptIdeaDrafts'
 import type { IdeaState } from './useIdeas'
 import { BreakdownCoverage, TicketFields } from './BreakdownFields'
 import { IconButton } from '../IconButton'
@@ -367,9 +368,20 @@ function useBreakdownEditor(
   const latest = props.idea.breakdowns
     ?.filter((item) => item.specificationRevisionId === revision.id)
     .at(-1)
-  const [edited, setEdited] = useState<BreakdownContent | null>(null)
-  const [dirty, setDirty] = useState(false)
-  const [base, setBase] = useState(latest)
+  const tab = useContext(TabContext)
+  const keptKey = breakdownDraftKey(props.idea.id)
+  const [kept] = useState(() => keptBreakdownSchema.safeParse(tab?.getValue(keptKey)).data)
+  const [edited, setEdited] = useState<BreakdownContent | null>(kept?.content ?? null)
+  const [dirty, setDirty] = useState(!!kept)
+  const [base, setBase] = useState(() =>
+    // The Specification may have a newer revision than the one these edits began from.
+    kept
+      ? props.idea.breakdowns?.find(
+          ({ id, specificationRevisionId }) =>
+            id === kept.baseId && specificationRevisionId === revision.id
+        )
+      : latest
+  )
   const current = dirty ? base : latest
   const [version, setVersion] = useState(0)
   const [error, setError] = useState<string | null>(null)
@@ -387,13 +399,13 @@ function useBreakdownEditor(
     setVersion((value) => value + 1)
   }
   const discard = (): void => {
+    tab?.setValue(keptKey, undefined)
     setEdited(null)
     setDirty(false)
     setVersion((value) => value + 1)
     setError(null)
   }
-  const save = async (): Promise<string | null> => {
-    const next = read()
+  const saveIssue = (next: BreakdownContent): string | null => {
     const schema = breakdownContentSchema.safeParse(next)
     const errors = breakdownIssues(
       next,
@@ -401,9 +413,15 @@ function useBreakdownEditor(
       revision.decisions.map(({ id }) => id),
       false
     )
-    const message = !schema.success
-      ? schema.error.issues.map((issue) => issue.message).join(' ')
-      : errors.join(' ')
+    return (
+      (schema.success
+        ? errors.join(' ')
+        : schema.error.issues.map((issue) => issue.message).join(' ')) || null
+    )
+  }
+  const save = async (): Promise<string | null> => {
+    const next = read()
+    const message = saveIssue(next)
     if (message) {
       setError(message)
       return message
@@ -435,6 +453,11 @@ function useBreakdownEditor(
       ? 'Save or discard the breakdown draft before opening a floating window.'
       : undefined,
     save,
+    saveIssue: () => (saveIssue(read()) ? 'Complete every ticket and coverage field.' : null),
+    keep: () => {
+      tab?.setValue(keptKey, { baseId: current?.id ?? null, content: read() })
+      return null
+    },
     discard
   })
   return {

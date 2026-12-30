@@ -4,7 +4,14 @@ import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { restoreProjectConversation } from './support/restoreProjectConversation'
 import { app, launchApp, page, test, userData } from './support/app'
-import { createProject, createWorkItem, openInboxMenu, topMenuAction } from './support/steps'
+import {
+  createIdea,
+  createProject,
+  createWorkItem,
+  editIdeaSpecification,
+  openInboxMenu,
+  topMenuAction
+} from './support/steps'
 
 test('floating windows move drafts, share project changes, restore sessions and protect closing', async () => {
   await createWorkItem('Floating item')
@@ -43,13 +50,92 @@ test('floating windows move drafts, share project changes, restore sessions and 
       .find((window) => window.webContents.getURL().includes('#workspace='))!
       .close()
   )
-  await restored.getByRole('button', { name: 'Discard changes', exact: true }).click()
+  await restored.getByRole('radio', { name: 'Discard', exact: true }).check()
+  await restored.getByRole('button', { name: 'Close window', exact: true }).click()
   await expect.poll(() => app!.windows().length).toBe(1)
   await page.getByRole('main').getByText('Floating draft', { exact: true }).click()
   await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
     'Floating draft'
   )
   await expect(page.getByText('· Unsaved changes', { exact: true })).toHaveCount(0)
+})
+
+test('a message and a specification kept from a closed floating window open in the main window', async () => {
+  await createIdea('Replace passwords', 'Passkeys')
+  await page.evaluate(async () => {
+    const state = await window.api.ideas.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const record = { id: crypto.randomUUID(), number: 1, sources: [] }
+    const reply = await window.api.ideas.request({
+      action: 'saveSpecification',
+      ideaId: state.ideas[0].id,
+      baseRevisionId: null,
+      content: {
+        problem: 'Passwords are reused',
+        intendedBehavior: 'Sign in with a passkey',
+        constraints: '',
+        nonGoals: '',
+        decisionIds: [],
+        sources: [],
+        requirements: [
+          {
+            ...record,
+            text: 'Offer passkeys',
+            acceptanceCriteria: [{ ...record, id: crypto.randomUUID(), text: 'Works offline' }],
+            decisionIds: [],
+            questionIds: []
+          }
+        ]
+      }
+    })
+    if (!reply.ok) throw new Error(reply.error)
+  })
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Compare the options')
+  const tab = page.getByRole('tab', { name: 'Passkeys', exact: true })
+  await tab.dblclick()
+  await tab.click({ button: 'right' })
+  const opened = app!.waitForEvent('window')
+  await page.getByRole('menuitem', { name: 'Move into New Window', exact: true }).click()
+  const floating = await opened
+  await expect(floating.getByRole('textbox', { name: 'Message', exact: true })).toHaveText(
+    'Compare the options'
+  )
+  await expect(tab).toHaveCount(0)
+  // A floating window can hide its supporting panel, so this uses the button of the Conversation.
+  await floating.getByRole('tabpanel').getByRole('button', { name: 'Open specification' }).click()
+  await editIdeaSpecification(floating)
+  await floating.getByRole('textbox', { name: 'Constraints', exact: true }).fill('No new packages')
+  // Without its problem, the specification cannot be saved.
+  await floating.getByRole('textbox', { name: 'Problem', exact: true }).fill('')
+  await app!.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()
+      .find((window) => window.webContents.getURL().includes('#workspace='))!
+      .close()
+  )
+  const dialog = floating.getByRole('dialog', { name: 'Unsaved changes', exact: true })
+  await expect(dialog).toContainText('1 tab closing. 2 drafts need a decision.')
+  await dialog.getByRole('button', { name: 'Save all locally', exact: true }).click()
+  await expect(dialog.getByRole('status').locator(':scope > *')).toHaveText([
+    '0 to save',
+    '2 to keep as drafts',
+    '0 to discard',
+    '0 to upload'
+  ])
+  await dialog.getByRole('button', { name: 'Close window', exact: true }).click()
+  await expect.poll(() => app!.windows().length).toBe(1)
+  await page
+    .getByRole('region', { name: 'Ideas', exact: true })
+    .getByRole('button', { name: /Passkeys/ })
+    .click()
+  await editIdeaSpecification()
+  await expect(page.getByRole('textbox', { name: 'Problem', exact: true })).toHaveValue('')
+  await expect(page.getByRole('textbox', { name: 'Constraints', exact: true })).toHaveValue(
+    'No new packages'
+  )
+  await page.getByRole('button', { name: 'Back to discussion', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveText(
+    'Compare the options'
+  )
 })
 
 function workItemPanes(window: Page): Locator {
