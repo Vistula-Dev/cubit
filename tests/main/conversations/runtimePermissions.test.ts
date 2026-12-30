@@ -844,3 +844,53 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     await rm(workspace, { recursive: true, force: true })
   }
 })
+
+test('active Turn records its permission and stays unaffected when Conversation permission changes', async () => {
+  let listener: RuntimeMessageListener = () => false
+  const decisions: string[] = []
+  const process: AgentRuntimeProcess = {
+    running: true,
+    onMessage: (next) => {
+      listener = next
+      return () => {}
+    },
+    openThread: async () => ({ id: 'thread' }),
+    startTurn: async () => ({ id: 'turn', status: 'inProgress' }),
+    interruptTurn: async () => {},
+    closeThread: async () => {},
+    readContext: async () => {
+      throw new Error('Not needed')
+    },
+    compactThread: async () => ({ status: 'unsupported' }),
+    listSkills: async () => [],
+    supportsDelegation: async () => false,
+    approve: () => decisions.push('approved'),
+    decline: () => decisions.push('declined'),
+    declineElicitation: () => {},
+    stop: async () => {}
+  }
+  const conversation = new RuntimeConversation(null, () => {})
+  await conversation.send({
+    prompt: 'Work',
+    cwd: tmpdir(),
+    connect: async () => ({ process }),
+    permission: 'alwaysAsk',
+    rememberPermission: true
+  })
+  assert.equal(conversation.projection().permission, 'alwaysAsk')
+  assert.equal(conversation.projection().turns[0].permission, 'alwaysAsk')
+
+  listener({
+    id: 1,
+    method: 'item/commandExecution/requestApproval',
+    params: { threadId: 'thread', turnId: 'turn', itemId: 'item', cwd: tmpdir() }
+  })
+  assert.equal(decisions.length, 0)
+  assert.equal(conversation.pendingPermissions().length, 1)
+
+  await conversation.selectPermission('allowAll')
+  assert.equal(conversation.projection().permission, 'allowAll')
+  assert.equal(conversation.projection().turns[0].permission, 'alwaysAsk')
+  assert.equal(decisions.length, 0)
+  assert.equal(conversation.pendingPermissions().length, 1)
+})

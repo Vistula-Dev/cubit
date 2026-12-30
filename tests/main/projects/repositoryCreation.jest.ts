@@ -197,8 +197,9 @@ describe('the first commit', () => {
   let projectId: string
   let repository: string
 
+  // A child process of a test sees changes to `process.env` only if it is passed explicitly.
   const inRepository = async (...args: string[]): Promise<string> =>
-    (await execute('git', ['-C', repository, ...args])).stdout.trim()
+    (await execute('git', ['-C', repository, ...args], { env: process.env })).stdout.trim()
   const state = async (): Promise<RepositoryState> => {
     const reply = await projects.request({ action: 'repositoryState', projectId })
     if (!reply.ok) throw new Error(reply.error)

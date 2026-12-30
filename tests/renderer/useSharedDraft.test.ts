@@ -177,6 +177,41 @@ test('text typed back to the old value during a save is kept as an edit', async 
   })
 })
 
+test('a draft keeps the saved value its editing started from', async () => {
+  await withDrafts(async ({ openWindow }) => {
+    const view = openWindow()
+    view.setValue('name', 'M', 'Old')
+    // Another writer changes the record between two keystrokes.
+    view.setValue('name', 'Mine', 'Theirs')
+    assert.equal(view.base('name'), 'Old')
+    await view.flush()
+    view.setValue('name', 'Mine too', 'Theirs')
+    await view.flush()
+    assert.equal(view.base('name'), 'Old')
+  })
+})
+
+test('text typed in any view during a save starts from what that save stored', async () => {
+  await withDrafts(async ({ openWindow, deliver }) => {
+    const left = openWindow()
+    const right = openWindow()
+    left.setValue('name', 'Saved', 'Old')
+    await left.flush()
+    deliver()
+    await left.save(async () => {
+      right.setValue('name', 'Saved and more', 'Old')
+      await left.saved({ name: 'Saved' })
+      return null
+    })
+    await right.flush()
+    deliver()
+    for (const view of [left, right]) {
+      assert.equal(view.read('name'), 'Saved and more')
+      assert.equal(view.base('name'), 'Saved')
+    }
+  })
+})
+
 test('returning to the saved value or discarding leaves no draft in any window', async () => {
   await withDrafts(async ({ openWindow, deliver, restart }) => {
     const left = openWindow()

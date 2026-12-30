@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import test from 'node:test'
 import { PersistenceService } from '../../../src/main/persistence/PersistenceService.ts'
 import { SavedState } from '../../../src/main/persistence/SavedState.ts'
@@ -39,6 +39,51 @@ function makeWorkItem(projectId: string, name = 'Task'): WorkItemData {
     timeline: [createWorkItemTimelineEntry({ type: 'work_item_created', description: 'Created.' })]
   })
 }
+
+test('attachments keep their names where a path allows it and stay in the folder of their Turn', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-attachment-names-'))
+  const persistence = new PersistenceService(directory)
+  const names = [
+    'startup.log',
+    'startup.log',
+    '../../escape\\to:here?.txt',
+    'line\nbreak.md',
+    `${'漢'.repeat(250)}.json`,
+    '..'
+  ]
+  try {
+    await persistence.saveAttachments(
+      'conversation',
+      'turn',
+      names.map((name, index) => ({ name, mimeType: 'text/plain', data: btoa(String(index)) }))
+    )
+    const paths = (await persistence.attachmentPaths('conversation', 'turn')).filter(
+      (path) => path !== undefined
+    )
+    assert.equal(paths.length, names.length)
+    for (const [index, path] of paths.entries()) {
+      assert.equal(dirname(path), join(directory, 'attachments', 'conversation', 'turn'))
+      assert.equal(await readFile(path, 'utf8'), String(index))
+      assert.equal(
+        await persistence.readAttachment('conversation', 'turn', index),
+        btoa(String(index))
+      )
+    }
+    assert.deepEqual(
+      paths.slice(0, 4).map((path) => basename(path)),
+      ['0-startup.log', '1-startup.log', '2-.._.._escape_to_here_.txt', '3-line_break.md']
+    )
+    assert.match(basename(paths[4]), /^4-漢+\.json$/)
+
+    // Files are found by their number, so previews of files saved without a name still open.
+    await writeFile(join(dirname(paths[0]), '6'), 'old')
+    assert.equal(await persistence.readAttachment('conversation', 'turn', 6), btoa('old'))
+    await assert.rejects(persistence.readAttachment('conversation', 'turn', 7))
+    assert.deepEqual(await persistence.attachmentPaths('conversation', 'missing'), [])
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
 
 // Windows refuses to replace a file that is being read.
 test('saves succeed while the state is read constantly', async () => {

@@ -5,12 +5,14 @@ import {
   projectRequestSchema,
   type CreateProjectRequest,
   type Project,
+  type ProjectChanges,
   type ProjectReply,
   type ProjectRequest
 } from '../../shared/projects.ts'
 import type { PersistedAppState, PersistenceService } from '../persistence/PersistenceService.ts'
 import { SavedState } from '../persistence/SavedState.ts'
 import { ExpiringCache } from '../ExpiringCache.ts'
+import { assertUnchanged, EditConflict } from '../EditConflict.ts'
 import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { applyWorkItemCommand } from '../workItems/workItemCommands.ts'
 import { WorkItemWorkspaces, type WorkspaceHooks } from '../workItems/WorkItemWorkspaces.ts'
@@ -18,8 +20,6 @@ import { makeFirstCommit } from './firstCommit.ts'
 import { createRepository, repositoryState, resolveRepository } from './projectRepository.ts'
 import { RepositoryRecoveryError } from './RepositoryRecoveryError.ts'
 import { discoverProjectStandards, resolveStandardFile } from './projectStandards.ts'
-
-type EditRequest = Extract<ProjectRequest, { action: 'edit' }>
 
 export interface ProjectHooks extends WorkspaceHooks {
   conversationActive: (projectId: string) => boolean
@@ -68,7 +68,11 @@ export class ProjectService {
       projectRequestSchema,
       input,
       { invalid: 'Invalid Project request.', failed: 'Project operation failed.' },
-      (request) => this.answer(request)
+      (request) =>
+        this.answer(request).catch((error: unknown) => {
+          if (!(error instanceof EditConflict)) throw error
+          return { ok: false, error: error.message, conflict: error.fields }
+        })
     )
   }
 
@@ -131,8 +135,11 @@ export class ProjectService {
           created: await makeFirstCommit(directory, command.message, command.files)
         }
       }
-      case 'edit':
-        return { ok: true, project: await this.edit(command) }
+      case 'edit': {
+        const { action: _action, projectId, base, ...changes } = command
+        void _action
+        return { ok: true, project: await this.edit(projectId, changes, base) }
+      }
       case 'delete':
         if (this.hooks.conversationActive(command.projectId))
           throw new UserFacingError(
@@ -180,27 +187,36 @@ export class ProjectService {
     return project
   }
 
-  private async edit(command: EditRequest): Promise<Project> {
-    const { projectId, name, description, color, checks, commitInstructions, branchInstructions } =
-      command
+  private async edit(
+    projectId: string,
+    changes: ProjectChanges,
+    base: ProjectChanges
+  ): Promise<Project> {
     const { repositoryLocation } = await this.store.project(projectId)
     await Promise.all(
-      (command.standardsFiles ?? []).map((path) => resolveStandardFile(repositoryLocation, path))
+      (changes.standardsFiles ?? []).map((path) => resolveStandardFile(repositoryLocation, path))
     )
     let edited: Project | undefined
     await this.store.update((state) => {
       const project = state.projects.find(({ id }) => id === projectId)
       if (!project) throw new UserFacingError('Project was not found.')
-      edited = {
-        ...project,
-        name,
-        description,
-        color,
-        checks,
-        commitInstructions,
-        branchInstructions,
-        standardsFiles: command.standardsFiles ?? project.standardsFiles
-      }
+      // A Project without its own list is edited as one with an empty list.
+      const { name, description, color, checks, commitInstructions, branchInstructions } = project
+      const { standardsFiles = [] } = project
+      assertUnchanged(
+        {
+          name,
+          description,
+          color,
+          checks,
+          commitInstructions,
+          branchInstructions,
+          standardsFiles
+        },
+        changes,
+        base
+      )
+      edited = { ...project, ...changes }
       const replacement = edited
       return {
         ...state,

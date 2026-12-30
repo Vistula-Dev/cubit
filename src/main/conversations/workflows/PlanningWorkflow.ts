@@ -97,8 +97,10 @@ export class PlanningWorkflow {
       throw new UserFacingError('Choose a completed assistant design.')
     const dirtyFiles = await repositoryStatus(await directories.forConversation(conversation))
     const workItemId = randomUUID()
+    const { permission: _permission, ...rest } = toRecord(conversation)
+    void _permission
     const promoted = {
-      ...toRecord(conversation),
+      ...rest,
       workItemId,
       updatedAt: new Date().toISOString()
     }

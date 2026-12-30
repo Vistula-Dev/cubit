@@ -2,12 +2,12 @@ import { randomUUID } from 'node:crypto'
 import type { ConversationRecord } from '../../shared/conversations.ts'
 import {
   ideaSchema,
-  ideaSourceKey,
   type Idea,
   type IdeaRequest,
   type IdeaSource,
   type SpecificationContent
 } from '../../shared/ideas/ideas.ts'
+import { ideaSourceKey } from '../../shared/ideas/ideaEvidence.ts'
 import {
   highestSpecificationCounters,
   type SpecificationCounters,

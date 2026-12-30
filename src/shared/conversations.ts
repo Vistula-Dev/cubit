@@ -1,6 +1,7 @@
 import { conversationModelTargetSchema } from './modelTargets.ts'
 import { replySchemaFor, type ActionReply, type ReplyContract } from './actionReply.ts'
 import { z } from 'zod'
+import { changeSetSchema, changeStatusSchema } from './workItems/changeSet.ts'
 import { executionInputSchema } from './ideas/executionInput.ts'
 import {
   attachmentMaxFileBytes,
@@ -168,6 +169,7 @@ export const conversationTurnRecordSchema = z
     citations: z.array(conversationCitationSchema).max(1000).optional(),
     activities: z.array(conversationActivitySchema).max(10_000).default([]),
     promptOrigin: z.enum(['user', 'injected']).default('user'),
+    permission: conversationPermissionSchema.optional(),
     attachmentNames: z.array(z.string().min(1).max(255)).default([]),
     attachmentMimeTypes: z.array(z.string().max(100)).default([]),
     status: z.enum(['starting', 'active', 'completed', 'interrupted', 'failed']),
@@ -257,6 +259,7 @@ export const conversationRecordSchema = z
     target: conversationModelTargetSchema.nullable().default(null),
     workItemId: id.nullable().default(null),
     purpose: z.enum(['general', 'planning', 'implementation', 'review']).default('general'),
+    permission: conversationPermissionSchema.optional(),
     queuedMessages: z.array(queuedMessageRecordSchema).max(queuedMessagesMax).default([])
   })
   .strict()
@@ -448,7 +451,8 @@ export const conversationRequestSchema = z.union([
     .object({
       action: z.literal('retryImplementation'),
       conversationId: id,
-      expectedTurnId: id.nullable().optional()
+      expectedTurnId: id.nullable().optional(),
+      permission: conversationPermissionSchema.optional()
     })
     .strict(),
   z
@@ -479,6 +483,7 @@ export const conversationRequestSchema = z.union([
   z.object({ action: z.literal('applyReviewChanges'), conversationId: id, prompt }).strict(),
   z.object({ action: z.literal('implementationChanges'), conversationId: id }).strict(),
   z.object({ action: z.literal('implementationStatus'), conversationId: id }).strict(),
+  z.object({ action: z.literal('returnToWorkItemBranch'), conversationId: id }).strict(),
   z.object({ action: z.literal('saveVersion'), conversationId: id }).strict(),
   z.object({ action: z.literal('promote'), conversationId: id, turnId: id }).strict(),
   z
@@ -503,6 +508,13 @@ export const conversationRequestSchema = z.union([
       conversationId: id,
       activityId: id,
       decision: permissionDecisionSchema
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('selectPermission'),
+      conversationId: id,
+      permission: conversationPermissionSchema
     })
     .strict(),
   z
@@ -556,10 +568,11 @@ const conversationReplies = {
     acceptPlan: { ...openConversation, implementationTargetRequired: z.boolean() },
     implementationChanges: { diff: z.string().max(10_000_000), hasChanges: z.boolean() },
     implementationStatus: {
-      hasChanges: z.boolean(),
-      hasDiff: z.boolean(),
-      hasUnsavedChanges: z.boolean()
+      /** Null when the changes could not be read. */
+      changeSet: changeSetSchema.nullable(),
+      status: changeStatusSchema
     },
+    returnToWorkItemBranch: {},
     saveVersion: {
       saved: savedVersionSchema.optional(),
       notSaved: z.string().min(1).max(10_000).optional(),
@@ -581,6 +594,7 @@ const conversationReplies = {
     send: openConversation,
     rename: openConversation,
     respondToPermission: openConversation,
+    selectPermission: openConversation,
     selectTarget: openConversation,
     stop: openConversation,
     removeQueuedMessage: openConversation,

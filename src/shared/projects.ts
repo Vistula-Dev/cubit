@@ -109,13 +109,23 @@ export const repositoryStateSchema = z.discriminatedUnion('status', [
 export type RepositoryState = z.infer<typeof repositoryStateSchema>
 export type RepositoryWithoutCommit = Extract<RepositoryState, { status: 'noCommit' }>
 
-const projectFields = projectSchema.omit({
-  id: true,
-  repositoryLocation: true,
-  skillPreset: true,
-  taskSource: true,
-  githubIssuesSource: true
-})
+const { commitInstructions, branchInstructions, checks } = projectSchema.shape
+const projectChangesSchema = projectSchema
+  .omit({
+    id: true,
+    repositoryLocation: true,
+    skillPreset: true,
+    taskSource: true,
+    githubIssuesSource: true
+  })
+  // An omitted field stays as it is, so it must not take its default.
+  .extend({
+    commitInstructions: commitInstructions.unwrap(),
+    branchInstructions: branchInstructions.unwrap(),
+    checks: checks.unwrap()
+  })
+  .partial()
+export type ProjectChanges = z.infer<typeof projectChangesSchema>
 const workItemFields = workItemSchema.omit({
   sourceSpecification: true,
   executionInput: true,
@@ -134,6 +144,9 @@ const workItemFields = workItemSchema.omit({
   clickUpPublication: true,
   githubIssuePublication: true
 })
+const workItemChangesSchema = workItemFields.partial()
+export type WorkItemChanges = z.infer<typeof workItemChangesSchema>
+
 export const projectRequestSchema = z.discriminatedUnion('action', [
   projectSchema
     .omit({
@@ -152,7 +165,14 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
       recovery: repositoryRecoverySchema.optional()
     })
     .strict(),
-  projectFields.extend({ action: z.literal('edit'), projectId: z.uuid() }).strict(),
+  projectChangesSchema
+    .extend({
+      action: z.literal('edit'),
+      projectId: z.uuid(),
+      /** The saved value from which the draft of each changed field started. */
+      base: projectChangesSchema
+    })
+    .strict(),
   z.object({ action: z.literal('delete'), projectId: z.uuid() }).strict(),
   z.object({ action: z.literal('repositoryState'), projectId: z.uuid() }).strict(),
   z
@@ -172,9 +192,13 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
     })
     .extend(workItemFields.shape)
     .strict(),
-  z
-    .object({ action: z.literal('editWorkItem'), workItemId: z.uuid() })
-    .extend(workItemFields.partial().shape)
+  workItemChangesSchema
+    .extend({
+      action: z.literal('editWorkItem'),
+      workItemId: z.uuid(),
+      /** The saved value from which the draft of each changed field started. */
+      base: workItemChangesSchema
+    })
     .strict(),
   z.object({ action: z.literal('archiveWorkItem'), workItemId: z.uuid() }).strict(),
   z
@@ -202,7 +226,11 @@ export type ProjectRequest = z.infer<typeof projectRequestSchema>
 
 const projectReplies = {
   success: {},
-  failure: { recovery: repositoryRecoverySchema.optional() },
+  failure: {
+    recovery: repositoryRecoverySchema.optional(),
+    /** `conflict` names the edited fields that were saved with other values in the meantime. */
+    conflict: z.array(z.string()).optional()
+  },
   actions: {
     state: { projects: z.array(projectSchema), workItems: z.array(workItemSchema) },
     create: { project: projectSchema },
