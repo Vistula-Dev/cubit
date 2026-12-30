@@ -3,7 +3,7 @@ import { ArrowCounterClockwiseIcon } from '@phosphor-icons/react'
 import { Fragment, memo, useState } from 'react'
 import type { Conversation, ConversationEarlierAttempt } from '../../../../shared/conversations'
 import { formatMessageTimestamp } from '../../utils/formatMessageTimestamp'
-import { GoBackButton, SavedVersionLine } from './SavedVersionLine'
+import { GoBackButton } from './SavedVersionLine'
 import { TurnView } from './TurnView'
 import type { GoBackControls } from './useGoBack'
 
@@ -64,11 +64,9 @@ function EarlierAttemptTurns({
               onOpenDiff={onOpenDiff}
               onOpenAttachment={onOpenAttachment}
               turn={turn}
+              versions={goBack.versionsByTurn.get(turn.id)}
             />
           </div>
-          {goBack.versionsByTurn.get(turn.id)?.map((version) => (
-            <SavedVersionLine key={version.number} version={version} />
-          ))}
           {(nestedByAnchor?.get(turn.id) ?? []).map((nested) => (
             <EarlierAttempt
               key={nested.id}

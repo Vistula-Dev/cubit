@@ -22,7 +22,6 @@ import { ConversationScrollArea } from '../components/conversations/Conversation
 import { SavedAttachmentPreview } from '../components/conversations/ConversationSidePanels'
 import { EarlierAttempt } from '../components/conversations/EarlierAttempt'
 import { GoBackSection } from '../components/conversations/GoBackDialog'
-import { SavedVersionLine } from '../components/conversations/SavedVersionLine'
 import { ConversationStageActions } from '../components/conversations/stages/ConversationStageActions'
 import { PlanningEstimate } from '../components/conversations/stages/PlanningEstimate'
 import { ReviewChecks } from '../components/conversations/stages/ReviewChecks'
@@ -207,11 +206,11 @@ function ConversationTurns({
               sentAt={index === turns.length - 1 ? sentAt : undefined}
               turn={turn}
               onSaveFinding={onSaveFinding}
+              versions={goBack.controls.versionsByTurn.get(turn.id)}
+              // Only Turns with versions are drawn again when going back changes.
+              goBack={goBack.controls.versionsByTurn.has(turn.id) ? goBack.controls : undefined}
             />
           </div>
-          {goBack.controls.versionsByTurn.get(turn.id)?.map((version) => (
-            <SavedVersionLine key={version.number} version={version} controls={goBack.controls} />
-          ))}
           <EarlierAttemptList attempts={byAnchor.get(turn.id) ?? []} {...sharedAttemptProps} />
         </Fragment>
       ))}
