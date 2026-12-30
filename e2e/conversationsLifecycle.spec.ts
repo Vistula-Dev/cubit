@@ -1423,7 +1423,7 @@ test('an archived Conversation can be restored by Undo, found again and continue
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+P' : 'Control+P')
   const search = page.getByRole('dialog', { name: 'Search', exact: true })
   await search.getByRole('textbox').fill('Refine this plan.')
-  const result = search.getByRole('button', { name: /Refine this plan/ })
+  const result = search.getByRole('option', { name: /Refine this plan/ })
   await expect(result.getByText('Archived', { exact: true })).toBeVisible()
   await result.press('Enter')
   await expect(search).toHaveCount(0)

@@ -30,7 +30,6 @@ export const defaultKeybindings: readonly KeybindingRule[] = [
   // Global navigation, preferences, and panels.
   { key: 'ctrl+,', mac: 'cmd+,', command: 'file.settings' },
   { key: 'ctrl+p', mac: 'cmd+p', command: 'go.search' },
-  { key: 'ctrl+k', mac: 'cmd+k', command: 'go.search' },
   { key: 'ctrl+b', mac: 'cmd+b', command: 'view.navigation' },
   { key: 'ctrl+alt+b', mac: 'cmd+alt+b', command: 'view.support' },
   { key: 'ctrl+`', command: 'view.terminal' },

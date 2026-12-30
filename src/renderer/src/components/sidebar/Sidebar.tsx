@@ -2,11 +2,12 @@ import { IconButton } from '../IconButton'
 import { savedNumber } from '../../utils/savedValues'
 import { Group, TextInput } from '@mantine/core'
 import { MagnifyingGlassIcon, PlusIcon } from '@phosphor-icons/react'
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import banner from '../../../../../resources/banner.png'
 import { useSavedState } from '../../utils/useSavedState'
 import { useSettings } from '../workbench/useSettings'
 import { SearchModal } from './SearchModal'
+import { registerSearchOpener, type SearchModeId } from './search/searchModes'
 import { SidebarConversations, type SidebarConversationsProps } from './SidebarConversations'
 import { SidebarFooter, type SidebarFooterProps } from './SidebarFooter'
 import { SidebarIdeas, type SidebarIdeasProps } from './SidebarIdeas'
@@ -42,7 +43,10 @@ function SidebarSearch({
         leftSection={<MagnifyingGlassIcon aria-hidden size={14} />}
         onClick={onSearch}
         onKeyDown={(event) => {
-          if (event.key === 'Enter' || event.key === ' ') onSearch()
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            onSearch()
+          }
         }}
         placeholder="Search"
         radius="xl"
@@ -59,6 +63,44 @@ function SidebarSearch({
   )
 }
 
+function useSidebarSearch(): {
+  mode: SearchModeId
+  opened: boolean
+  openCount: number
+  open: () => void
+  close: (restoreFocus?: boolean) => void
+} {
+  const [searchState, setSearchState] = useState<{
+    mode: SearchModeId
+    opened: boolean
+    openCount: number
+  }>({ mode: 'records', opened: false, openCount: 0 })
+  const openedRef = useRef(false)
+  const previousFocusRef = useRef<HTMLElement | null>(null)
+  const openInMode = useCallback((mode: SearchModeId = 'records') => {
+    if (!openedRef.current && document.activeElement instanceof HTMLElement) {
+      previousFocusRef.current = document.activeElement
+    }
+    openedRef.current = true
+    setSearchState((current) => ({ mode, opened: true, openCount: current.openCount + 1 }))
+  }, [])
+  useEffect(() => registerSearchOpener(openInMode), [openInMode])
+  const open = useCallback(() => openInMode('records'), [openInMode])
+  useWorkbenchCommands([{ id: 'go.search', run: open }])
+  const close = useCallback((restoreFocus = true) => {
+    openedRef.current = false
+    setSearchState((current) => ({ ...current, opened: false }))
+    const target = previousFocusRef.current
+    previousFocusRef.current = null
+    if (restoreFocus && target?.isConnected) {
+      window.setTimeout(() => {
+        if (target.isConnected) target.focus({ preventScroll: true })
+      }, 10)
+    }
+  }, [])
+  return { ...searchState, open, close }
+}
+
 /** Moves focus between sidebar rows with the arrow keys. */
 function moveRowFocus(event: React.KeyboardEvent<HTMLElement>): void {
   if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return
@@ -73,9 +115,7 @@ function moveRowFocus(event: React.KeyboardEvent<HTMLElement>): void {
 export function Sidebar(props: SidebarProps): React.JSX.Element {
   const { reply, request } = useSettings()
   const [ideasSplit, setIdeasSplit] = useSavedState('sidebar-ideas-split', savedNumber, 67)
-  const [searchOpen, setSearchOpen] = useState(false)
-  const openSearch = useCallback(() => setSearchOpen(true), [])
-  useWorkbenchCommands([{ id: 'go.search', run: openSearch }])
+  const search = useSidebarSearch()
   return (
     <aside
       aria-label="Main navigation"
@@ -88,7 +128,7 @@ export function Sidebar(props: SidebarProps): React.JSX.Element {
         className="mx-auto mt-2 mb-4 h-6 w-auto shrink-0 object-contain"
         src={banner}
       />
-      <SidebarSearch {...props} onSearch={openSearch} />
+      <SidebarSearch {...props} onSearch={search.open} />
       <SidebarSplit
         className="mt-2"
         label="Resize Projects and Ideas"
@@ -106,7 +146,13 @@ export function Sidebar(props: SidebarProps): React.JSX.Element {
         <SidebarIdeas {...props} />
       </SidebarSplit>
       <SidebarFooter {...props} />
-      <SearchModal {...props} onClose={() => setSearchOpen(false)} opened={searchOpen} />
+      <SearchModal
+        {...props}
+        mode={search.mode}
+        openCount={search.openCount}
+        onClose={search.close}
+        opened={search.opened}
+      />
     </aside>
   )
 }

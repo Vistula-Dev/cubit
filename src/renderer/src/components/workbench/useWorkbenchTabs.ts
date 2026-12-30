@@ -21,6 +21,7 @@ import type { KeptTab } from './closeDrafts'
 import { KeptViews, showKeptView } from './KeptViews'
 import { useWindowClose } from './useWindowClose'
 import { useWorkbenchSession } from './useWorkbenchSession'
+import { recordRecentTabContent } from '../sidebar/search/useRecentItems'
 import {
   applyPreset,
   adjacentGroup,
@@ -140,6 +141,7 @@ export function useWorkbenchTabs(): WorkbenchTabs {
     protect(
       replaced ? [replaced] : [],
       () => {
+        recordRecentTabContent(content)
         const id = crypto.randomUUID()
         const change = (current: WorkbenchSession): WorkbenchSession =>
           openTab(current, content, id, { permanent, sourceId, keep: transferring })
@@ -232,6 +234,7 @@ export function useWorkbenchTabs(): WorkbenchTabs {
     }))
   const adoptConversation = useCallback(
     (id: string, entityId: string, projectId: string | null): void => {
+      recordRecentTabContent({ kind: 'conversation', entityId, projectId })
       setSession((current) => {
         return {
           ...current,
