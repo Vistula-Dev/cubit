@@ -1,6 +1,5 @@
-import { useCallback, useEffect } from 'react'
+import { useCallback } from 'react'
 import { useWorkbenchCommands } from '../components/workbench/useWorkbenchCommands'
-import { isMac } from '../utils/platform'
 import { savedFlag, savedNumber } from '../utils/savedValues'
 import { useSavedState } from '../utils/useSavedState'
 
@@ -71,21 +70,7 @@ function useSavedPanel(
   return { defaultSize: initial.size, open, setOpen, toggle, size, setSize }
 }
 
-function useSideBarShortcuts(toggleNavigation: () => void, toggleSupport: () => void): void {
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      const command = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
-      if (event.repeat || event.shiftKey || event.code !== 'KeyB' || !command) return
-      event.preventDefault()
-      if (event.altKey) toggleSupport()
-      else toggleNavigation()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [toggleNavigation, toggleSupport])
-}
-
-/** The saved state of the panels around the editor, with the commands and shortcuts that toggle them. */
+/** The saved state of the panels around the editor, with the commands that toggle them. */
 export function useWorkbenchPanels(terminalAvailable: boolean): WorkbenchPanels {
   const navigation = useSavedPanel('workspace-navigationOpen', 'workspace-navigationWidth', {
     open: true,
@@ -117,6 +102,5 @@ export function useWorkbenchPanels(terminalAvailable: boolean): WorkbenchPanels 
       run: terminal.toggle
     }
   ])
-  useSideBarShortcuts(navigation.toggle, support.toggle)
   return { navigation, support, terminal }
 }

@@ -117,6 +117,24 @@ function ContextSourceProvider({
   )
 }
 
+function hasActiveTabRun(workbench: Workbench): boolean {
+  const { tab, workItem } = activeContext(workbench)
+  const activeConversationId = tab?.content.kind === 'conversation' ? tab.content.entityId : null
+  const activeConversation = activeConversationId
+    ? workbench.conversations.conversations.find(({ id }) => id === activeConversationId)
+    : undefined
+  if (activeConversation?.status === 'starting' || activeConversation?.status === 'active')
+    return true
+  return (
+    !!workItem &&
+    workbench.conversations.conversations.some(
+      (entry) =>
+        entry.workItemId === workItem.id &&
+        (entry.status === 'starting' || entry.status === 'active')
+    )
+  )
+}
+
 function TabLayout({
   workbench,
   newProjectOpen,
@@ -150,6 +168,8 @@ function TabLayout({
       terminalScope={
         project ? { projectId: project.id, workItemId: workItem?.id ?? null } : undefined
       }
+      activeWorkItem={Boolean(workItem)}
+      runningAgent={hasActiveTabRun(workbench)}
       supportingContextKey={viewId ?? 'empty'}
       supportingSections={sections}
       hasContent={ready && !!tabs.session.tabs.length}

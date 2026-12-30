@@ -4,7 +4,7 @@ import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { restoreProjectConversation } from './support/restoreProjectConversation'
 import { app, launchApp, page, test, userData } from './support/app'
-import { createProject, createWorkItem, openInboxMenu } from './support/steps'
+import { createProject, createWorkItem, openInboxMenu, topMenuAction } from './support/steps'
 
 test('floating windows move drafts, share project changes, restore sessions and protect closing', async () => {
   await createWorkItem('Floating item')
@@ -879,4 +879,102 @@ test('sidebar counts permissions, failures and unread messages, filters groups a
     'aria-expanded',
     'false'
   )
+})
+
+test('command registry blocks held Ctrl+W repeats, dialog bleed-through and Polish AltGr keys', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 800))
+  await createWorkItem('Registry item')
+  await openInboxMenu()
+  await topMenuAction('Go', 'Ideas')
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .dblclick()
+  await topMenuAction('File', 'New Conversation')
+  const tabs = page.getByRole('tablist', { name: 'Workspace tabs' }).getByRole('tab')
+  await expect(tabs).toHaveCount(5)
+
+  // Holding Ctrl+W closes only one tab; repeated keydown events do not close more.
+  const closeMod = process.platform === 'darwin' ? { metaKey: true } : { ctrlKey: true }
+  await page.evaluate((modifier) => {
+    for (const repeat of [false, true, true, true]) {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'w',
+          code: 'KeyW',
+          ...modifier,
+          repeat,
+          bubbles: true,
+          cancelable: true
+        })
+      )
+    }
+  }, closeMod)
+  await expect(tabs).toHaveCount(4)
+
+  // Opening a dialog and pressing Ctrl+W leaves all tabs behind it intact.
+  await page.keyboard.press('ControlOrMeta+,')
+  await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toBeVisible()
+  await page.keyboard.press('ControlOrMeta+w')
+  await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(tabs).toHaveCount(4)
+
+  // Polish AltGr characters arrive in a prompt, a title, and a terminal without triggering commands.
+  const assertAltGrPassthrough = async (): Promise<void> => {
+    const prevented = await page.evaluate(() => {
+      const target = document.activeElement ?? document.body
+      const pairs: Array<[string, string]> = [
+        ['ą', 'KeyA'],
+        ['ę', 'KeyE'],
+        ['ł', 'KeyL'],
+        ['ś', 'KeyS']
+      ]
+      return pairs.map(([key, code]) => {
+        const event = new KeyboardEvent('keydown', {
+          key,
+          code,
+          ctrlKey: true,
+          altKey: true,
+          bubbles: true,
+          cancelable: true
+        })
+        target.dispatchEvent(event)
+        return event.defaultPrevented
+      })
+    })
+    expect(prevented).toEqual([false, false, false, false])
+  }
+
+  // 1. Work Item title
+  await tabs.filter({ hasText: 'Registry item' }).click()
+  const title = page.getByRole('textbox', { name: 'Name', exact: true })
+  await title.click()
+  await assertAltGrPassthrough()
+  await page.keyboard.insertText(' ąęłś')
+  await expect(title).toHaveValue('Registry item ąęłś')
+
+  // 2. Conversation prompt
+  await topMenuAction('File', 'New Conversation')
+  const prompt = page.getByRole('textbox', { name: 'Message', exact: true })
+  await prompt.click()
+  await assertAltGrPassthrough()
+  await page.keyboard.insertText('ąęłś')
+  await expect(prompt).toContainText('ąęłś')
+
+  // 3. Terminal
+  await page.keyboard.press('Control+Backquote')
+  const panel = page.getByRole('region', { name: 'Terminal panel' })
+  await expect(
+    panel.getByRole('button', { name: 'New terminal (Ctrl+Shift+`)', exact: true })
+  ).toBeEnabled()
+  const terminalInput = panel.locator('.xterm:visible .xterm-helper-textarea')
+  await terminalInput.focus()
+  await assertAltGrPassthrough()
+  await terminalInput.pressSequentially('ąęłś')
+  await expect
+    .poll(() => terminalInput.inputValue())
+    .toEqual(expect.stringMatching(/^(?=.*ą)(?=.*ę)(?=.*ł)(?=.*ś)/))
+  await expect(tabs).toHaveCount(5)
 })

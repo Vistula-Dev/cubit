@@ -36,21 +36,6 @@ function useSettingsDialog(): SettingsDialogState {
       window.removeEventListener('open-diagnostics-settings', diagnostics)
     }
   }, [])
-  useEffect(() => {
-    const key = (event: KeyboardEvent): void => {
-      if (
-        (event.ctrlKey || event.metaKey) &&
-        !event.altKey &&
-        !event.shiftKey &&
-        event.key === ','
-      ) {
-        event.preventDefault()
-        open()
-      }
-    }
-    window.addEventListener('keydown', key)
-    return () => window.removeEventListener('keydown', key)
-  }, [])
   return {
     opened,
     section,

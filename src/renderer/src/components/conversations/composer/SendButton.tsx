@@ -1,18 +1,18 @@
 import { ActionIcon, Tooltip } from '@mantine/core'
 import { PaperPlaneTiltIcon, StopIcon } from '@phosphor-icons/react'
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { isMac } from '../../../utils/platform'
-import { stopShortcutLabel } from '../../workbench/workbenchCommandDefinitions'
+import { useCommandShortcut } from '../../workbench/useWorkbenchCommands'
 import { BUTTON_SWAP_GUARD_MS, type DraftPresence } from './sendButtonGuard'
 
 function sendButtonLabels(
   showStop: boolean,
   active: boolean,
-  sending: boolean
+  sending: boolean,
+  stopKey: string | undefined
 ): { ariaLabel: string; tooltip: string } {
-  const stopKey = stopShortcutLabel(isMac)
-  if (showStop) return { ariaLabel: 'Stop', tooltip: `Stop (${stopKey})` }
-  if (active) return { ariaLabel: 'Send', tooltip: `Send to queue · Stop (${stopKey})` }
+  const stopSuffix = stopKey ? ` (${stopKey})` : ''
+  if (showStop) return { ariaLabel: 'Stop', tooltip: `Stop${stopSuffix}` }
+  if (active) return { ariaLabel: 'Send', tooltip: `Send to queue · Stop${stopSuffix}` }
   return sending
     ? { ariaLabel: 'Sending', tooltip: 'Sending' }
     : { ariaLabel: 'Send', tooltip: 'Send' }
@@ -48,7 +48,8 @@ export function SendButton({
     return () => clearTimeout(timeout)
   }, [guard, showStop])
 
-  const { ariaLabel, tooltip } = sendButtonLabels(showStop, active, sending)
+  const stopKey = useCommandShortcut('run.stop')
+  const { ariaLabel, tooltip } = sendButtonLabels(showStop, active, sending, stopKey)
 
   return (
     <Tooltip label={tooltip}>

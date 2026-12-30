@@ -318,7 +318,7 @@ export function SearchModal(props: SearchModalProps): React.JSX.Element {
   return (
     <Modal.Root onClose={props.onClose} opened={props.opened} size="lg">
       <Modal.Overlay />
-      <Modal.Content aria-label="Search">
+      <Modal.Content aria-hidden={!props.opened || undefined} aria-label="Search">
         <Modal.Body>
           <SearchControls
             fuzzy={fuzzy}
