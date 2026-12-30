@@ -8,6 +8,7 @@ import {
   type LiveDraftReply,
   type LiveDraftRequest
 } from '../../shared/liveDrafts.ts'
+import { sameValue } from '../../shared/sameValue.ts'
 import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import type { DraftStore } from './DraftStore.ts'
 
@@ -18,16 +19,29 @@ interface OpenDraft {
   fields: Record<string, LiveDraftField>
   /** The revision that last changed the text of each field, including fields without a draft now. */
   changed: Map<string, number>
+  /** The last value a save stored for each field, and the revision in which it did. */
+  settled: Map<string, { revision: number; value: JsonValue }>
   storedAt: string | null
   written: Promise<void>
 }
 
-function sameValue(a: JsonValue, b: JsonValue): boolean {
-  return JSON.stringify(a) === JSON.stringify(b)
-}
-
 function snapshot({ document, revision, fields }: OpenDraft): LiveDraft {
   return { document, revision, fields: { ...fields } }
+}
+
+/**
+ * The saved value a draft started from. It stays the same while the draft lives. Text typed while
+ * another view saved the field continues from what that save stored.
+ */
+function baseOf(
+  draft: OpenDraft,
+  field: string,
+  edit: LiveDraftField,
+  revision: number
+): JsonValue {
+  const settled = draft.settled.get(field)
+  if (settled && settled.revision > revision) return settled.value
+  return (draft.fields[field] ?? edit).base
 }
 
 /** Holds the one draft of each document that every view in every window edits. */
@@ -67,7 +81,11 @@ export class LiveDrafts {
         }
       draft.revision++
       draft.changed.set(request.field, draft.revision)
-      if (request.edit) draft.fields[request.field] = request.edit
+      if (request.edit)
+        draft.fields[request.field] = {
+          value: request.edit.value,
+          base: baseOf(draft, request.field, request.edit, request.revision)
+        }
       else delete draft.fields[request.field]
     } else {
       draft.revision++
@@ -112,6 +130,7 @@ export class LiveDrafts {
   /** Clears the fields whose text was saved. Text that is newer than the save stays. */
   private settle(draft: OpenDraft, values: Record<string, JsonValue>): void {
     for (const [field, value] of Object.entries(values)) {
+      draft.settled.set(field, { revision: draft.revision, value })
       const current = draft.fields[field]
       if (!current) continue
       if (sameValue(current.value, value)) delete draft.fields[field]
@@ -144,6 +163,7 @@ export class LiveDrafts {
       revision,
       fields,
       changed: new Map(Object.keys(fields).map((field) => [field, revision])),
+      settled: new Map(),
       storedAt: stored?.updatedAt ?? null,
       written: Promise.resolve()
     }

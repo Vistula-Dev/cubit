@@ -6,6 +6,7 @@ import {
   createWorkItemTimelineEntry,
   getCompletedWorkItemCommit
 } from '../../shared/workItems/workItemTimeline.ts'
+import { errorCode } from '../errorCode.ts'
 import { ExpiringCache } from '../ExpiringCache.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import { SavedState } from '../persistence/SavedState.ts'
@@ -43,6 +44,10 @@ export interface WorkspaceHooks {
 
 async function sharedGitDirectory(cwd: string): Promise<string> {
   return realpath(resolve(cwd, (await git(cwd, ['rev-parse', '--git-common-dir'])).trim()))
+}
+
+function mismatchedWorkspace(): UserFacingError {
+  return new UserFacingError('Work Item Workspace no longer matches its recorded branch and base.')
 }
 
 /** The Git Worktrees in which Work Items are implemented and reviewed. */
@@ -85,6 +90,14 @@ export class WorkItemWorkspaces {
 
   /** The directory of an existing Workspace, once it is known to be the recorded one. */
   async directory(workItemId: string): Promise<string> {
+    const path = await this.locate(workItemId)
+    const { workspace } = await this.store.item(workItemId)
+    if (!workspace || !(await this.matchesRecord(path, workspace))) throw mismatchedWorkspace()
+    return path
+  }
+
+  /** The directory of an existing Workspace, whatever it has checked out. */
+  async locate(workItemId: string): Promise<string> {
     const { workspace, projectId } = await this.store.item(workItemId)
     if (!workspace) throw new UserFacingError('Create a Work Item Workspace before execution.')
     const main = await this.projectDirectory(projectId)
@@ -94,12 +107,18 @@ export class WorkItemWorkspaces {
       const topLevel = await git(path, ['rev-parse', '--show-toplevel'])
       if ((await realpath(topLevel.trim())) !== path) throw new Error('Not a Worktree root.')
     } catch (cause) {
-      throw new UserFacingError('Work Item Workspace is unavailable.', { cause })
-    }
-    if (!(await this.matchesRecord(path, main, workspace)))
       throw new UserFacingError(
-        'Work Item Workspace no longer matches its recorded branch and base.'
+        errorCode(cause) === 'ENOENT'
+          ? 'Work Item Workspace is unavailable. Its folder was moved, renamed or deleted.'
+          : 'Work Item Workspace is unavailable.',
+        { cause }
       )
+    }
+    const [worktreeGit, mainGit] = await Promise.all([
+      sharedGitDirectory(path),
+      sharedGitDirectory(main)
+    ])
+    if (worktreeGit !== mainGit) throw mismatchedWorkspace()
     return path
   }
 
@@ -189,17 +208,9 @@ export class WorkItemWorkspaces {
     return this.persistence.workspaceDirectory(workItemId, branch.split('/').at(-1)!)
   }
 
-  private async matchesRecord(
-    path: string,
-    main: string,
-    workspace: WorkItemWorkspace
-  ): Promise<boolean> {
-    const [worktreeGit, mainGit, branch] = await Promise.all([
-      sharedGitDirectory(path),
-      sharedGitDirectory(main),
-      currentBranch(path)
-    ])
-    if (!branch || worktreeGit !== mainGit) return false
+  private async matchesRecord(path: string, workspace: WorkItemWorkspace): Promise<boolean> {
+    const branch = await currentBranch(path)
+    if (!branch) return false
     return (
       branch === workspace.branch ||
       workspace.approvedBranches?.includes(branch) ||

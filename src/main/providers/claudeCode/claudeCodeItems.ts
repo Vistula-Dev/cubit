@@ -37,6 +37,11 @@ export function toolFilePath(block: Pick<ClaudeToolUseBlock, 'input'>): string {
   return text(block.input.file_path) || text(block.input.notebook_path)
 }
 
+/** The path that a tool only reads. A search names a folder or a single file. */
+export function readFilePath({ name, input }: Pick<ClaudeToolUseBlock, 'name' | 'input'>): string {
+  return name === 'Read' ? text(input.file_path) : name === 'Grep' ? text(input.path) : ''
+}
+
 /** Codex `commandActions` for a command-like Claude Code tool, used for permission decisions. */
 export function commandActions(
   block: Pick<ClaudeToolUseBlock, 'name' | 'input'>

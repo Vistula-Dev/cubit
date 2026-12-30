@@ -116,14 +116,15 @@ test('specificationImpact reports changes only when text, criteria, or evidence 
         decisionIds: [randomUUID()],
         questionIds: [randomUUID()]
       })
-    ),
-    false
+    ).classification,
+    'unchanged'
   )
 
-  // Changing requirement text, criterion text, criterion evidence, or requirement evidence does.
+  // Changing requirement text or criterion text changes scope; changing only evidence is wording/evidence only.
   assert.equal(
-    specificationImpact(input, revisionWith({ ...baseRequirement, text: 'Updated requirement' })),
-    true
+    specificationImpact(input, revisionWith({ ...baseRequirement, text: 'Updated requirement' }))
+      .classification,
+    'scope_changed'
   )
   assert.equal(
     specificationImpact(
@@ -132,8 +133,8 @@ test('specificationImpact reports changes only when text, criteria, or evidence 
         ...baseRequirement,
         acceptanceCriteria: [{ ...baseRequirement.acceptanceCriteria[0], text: 'Updated AC' }]
       })
-    ),
-    true
+    ).classification,
+    'scope_changed'
   )
   assert.equal(
     specificationImpact(
@@ -142,11 +143,12 @@ test('specificationImpact reports changes only when text, criteria, or evidence 
         ...baseRequirement,
         acceptanceCriteria: [{ ...baseRequirement.acceptanceCriteria[0], sources: [source] }]
       })
-    ),
-    true
+    ).classification,
+    'wording_or_evidence_only'
   )
   assert.equal(
-    specificationImpact(input, revisionWith({ ...baseRequirement, sources: [source] })),
-    true
+    specificationImpact(input, revisionWith({ ...baseRequirement, sources: [source] }))
+      .classification,
+    'wording_or_evidence_only'
   )
 })
