@@ -193,7 +193,14 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
       revisionId: id,
       inputId: id,
       mode: z.enum(['adopt', 'followUp']),
-      conversationId: id
+      conversationId: id,
+      replacements: z
+        .object({
+          requirements: z.record(id, id).optional(),
+          decisions: z.record(id, id).optional()
+        })
+        .strict()
+        .optional()
     })
     .strict(),
   z.object({ action: z.literal('cancelGeneration'), ideaId: id }).strict(),
