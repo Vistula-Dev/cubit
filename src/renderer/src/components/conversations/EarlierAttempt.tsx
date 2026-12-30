@@ -3,7 +3,9 @@ import { ArrowCounterClockwiseIcon } from '@phosphor-icons/react'
 import { Fragment, memo, useState } from 'react'
 import type { Conversation, ConversationEarlierAttempt } from '../../../../shared/conversations'
 import { formatMessageTimestamp } from '../../utils/formatMessageTimestamp'
+import { GoBackButton, SavedVersionLine } from './SavedVersionLine'
 import { TurnView } from './TurnView'
+import type { GoBackControls } from './useGoBack'
 
 export interface EarlierAttemptProps {
   attempt: ConversationEarlierAttempt
@@ -11,6 +13,7 @@ export interface EarlierAttemptProps {
   conversationId: string
   purpose?: Conversation['purpose']
   hasWorkItem: boolean
+  goBack: GoBackControls
   onOpenDiff: (diff: string, file?: string) => void
   onOpenAttachment?: (turnId: string, index: number, name: string) => void
 }
@@ -43,6 +46,7 @@ function EarlierAttemptTurns({
   conversationId,
   purpose,
   hasWorkItem,
+  goBack,
   onOpenDiff,
   onOpenAttachment
 }: EarlierAttemptProps): React.JSX.Element {
@@ -62,6 +66,9 @@ function EarlierAttemptTurns({
               turn={turn}
             />
           </div>
+          {goBack.versionsByTurn.get(turn.id)?.map((version) => (
+            <SavedVersionLine key={version.number} version={version} />
+          ))}
           {(nestedByAnchor?.get(turn.id) ?? []).map((nested) => (
             <EarlierAttempt
               key={nested.id}
@@ -70,6 +77,7 @@ function EarlierAttemptTurns({
               conversationId={conversationId}
               purpose={purpose}
               hasWorkItem={hasWorkItem}
+              goBack={goBack}
               onOpenDiff={onOpenDiff}
               onOpenAttachment={onOpenAttachment}
             />
@@ -96,6 +104,15 @@ export const EarlierAttempt = memo(function EarlierAttempt(
         createdAt={props.attempt.createdAt}
       />
       {expanded && <EarlierAttemptTurns {...props} />}
+      {expanded && props.attempt.version !== undefined && (
+        <Group gap="xs" mt="md">
+          <GoBackButton
+            label={`Return to version ${props.attempt.version}…`}
+            target={{ attemptId: props.attempt.id }}
+            controls={props.goBack}
+          />
+        </Group>
+      )}
     </details>
   )
 })

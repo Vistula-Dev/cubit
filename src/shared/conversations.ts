@@ -202,6 +202,8 @@ export const conversationEarlierAttemptRecordSchema = z
     id,
     createdAt: timestamp,
     afterTurnId: id.nullable(),
+    /** The saved version that held the files when these Turns were moved. */
+    version: z.number().int().positive().optional(),
     turns: z.array(conversationTurnRecordSchema).min(1).max(10_000)
   })
   .strict()
@@ -326,6 +328,13 @@ export function summarizeConversation(record: ConversationRecord): ConversationS
     )
   }
 }
+
+/** What to go back to: a saved version of the active Turns, or an earlier attempt with its files. */
+export const goBackTargetSchema = z.union([
+  z.object({ version: z.number().int().positive() }).strict(),
+  z.object({ attemptId: id }).strict()
+])
+export type GoBackTarget = z.infer<typeof goBackTargetSchema>
 
 export const conversationRequestSchema = z.union([
   z
@@ -480,6 +489,18 @@ export const conversationRequestSchema = z.union([
   z.object({ action: z.literal('implementationChanges'), conversationId: id }).strict(),
   z.object({ action: z.literal('implementationStatus'), conversationId: id }).strict(),
   z.object({ action: z.literal('saveVersion'), conversationId: id }).strict(),
+  z.object({ action: z.literal('goBackStatus'), conversationId: id }).strict(),
+  z
+    .object({
+      action: z.literal('previewGoBack'),
+      conversationId: id,
+      target: goBackTargetSchema
+    })
+    .strict(),
+  z
+    .object({ action: z.literal('goBack'), conversationId: id, target: goBackTargetSchema })
+    .strict(),
+  z.object({ action: z.literal('finishGoBack'), conversationId: id }).strict(),
   z.object({ action: z.literal('promote'), conversationId: id, turnId: id }).strict(),
   z
     .object({
@@ -530,6 +551,20 @@ const skillPresetReply = {
   presetConfigured: z.boolean(),
   compatibility: z.array(skillCompatibilitySchema)
 }
+/** Both effects of going back to a saved version, before anything changes. */
+export const goBackPreviewSchema = z
+  .object({
+    version: savedVersionSchema,
+    files: z.array(z.string()),
+    /** Files with changes that no version holds yet. */
+    unsavedFiles: z.array(z.string()),
+    movedTurnIds: z.array(id),
+    /** Whether accepted or pushed work is undone, so that the result needs a new Review. */
+    undoesDelivery: z.boolean()
+  })
+  .strict()
+export type GoBackPreview = z.infer<typeof goBackPreviewSchema>
+
 const openConversation = { conversation: conversationSchema }
 const conversationReplies = {
   success: {},
@@ -565,6 +600,16 @@ const conversationReplies = {
       notSaved: z.string().min(1).max(10_000).optional(),
       output: z.string().max(1_000_000).optional()
     },
+    goBackStatus: { blocked: z.string().nullable() },
+    previewGoBack: { preview: goBackPreviewSchema },
+    goBack: {
+      /** Why nothing was restored, with the output of Git or its hooks. */
+      notRestored: z.string().min(1).max(10_000).optional(),
+      output: z.string().max(1_000_000).optional(),
+      /** Why the messages stayed although the files were restored. */
+      messagesNotMoved: z.string().min(1).max(10_000).optional()
+    },
+    finishGoBack: {},
     generateReviewChanges: { implementationChangePrompt: prompt },
     cancelReviewChanges: {},
     read: { conversation: conversationSchema.nullable() },

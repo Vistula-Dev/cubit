@@ -124,6 +124,14 @@ export interface ConversationRewindOptions {
   changing?: boolean
   /** Live runtime process, when checking or using a verified native thread rewind. */
   process?: AgentRuntimeProcess
+  /** The saved version that held the files of the Turns that move to an earlier attempt. */
+  version?: number
+}
+
+interface ReplacedTurns {
+  afterTurnId: string
+  version?: number
+  turns: ConversationTurnRecord[]
 }
 
 export interface ConversationSearchMatch {
@@ -415,6 +423,7 @@ export class RuntimeConversation {
         id: randomUUID(),
         createdAt: now,
         afterTurnId: turnId,
+        ...(options.version === undefined ? {} : { version: options.version }),
         turns: this.record.turns.slice(keepTurnCount)
       }
       this.record.turns = this.record.turns.slice(0, keepTurnCount)
@@ -447,6 +456,11 @@ export class RuntimeConversation {
     return { ok: true, mode: 'newSession', movedTurnCount }
   }
 
+  /** The active Turns that move away when an earlier attempt returns. */
+  turnsReplacedBy(attemptId: string): string[] {
+    return this.resolveAttemptRestore(attemptId)?.activeReplaced.map(({ id }) => id) ?? []
+  }
+
   /** Makes an earlier attempt active again and preserves any replaced Turns as new attempts. */
   async restoreAttempt(
     attemptId: string,
@@ -465,6 +479,7 @@ export class RuntimeConversation {
           id: randomUUID(),
           createdAt: now,
           afterTurnId: resolved.activeCutAfterTurnId,
+          ...(options.version === undefined ? {} : { version: options.version }),
           turns: resolved.activeReplaced
         })
       }
@@ -473,6 +488,7 @@ export class RuntimeConversation {
           id: randomUUID(),
           createdAt: now,
           afterTurnId: replaced.afterTurnId,
+          ...(replaced.version === undefined ? {} : { version: replaced.version }),
           turns: replaced.turns
         })
       }
@@ -1786,7 +1802,7 @@ export class RuntimeConversation {
     activeReplaced: ConversationTurnRecord[]
     activeCutAfterTurnId: string | null
     consumedIds: Set<string>
-    intermediateReplaced: Array<{ afterTurnId: string; turns: ConversationTurnRecord[] }>
+    intermediateReplaced: ReplacedTurns[]
     restoredTurns: ConversationTurnRecord[]
   } | null {
     const initial = this.record.earlierAttempts.find(({ id }) => id === attemptId)
@@ -1794,7 +1810,7 @@ export class RuntimeConversation {
     let current: ConversationEarlierAttemptRecord = initial
     const consumedIds = new Set<string>([current.id])
     const segments: ConversationTurnRecord[][] = [current.turns]
-    const intermediateReplaced: Array<{ afterTurnId: string; turns: ConversationTurnRecord[] }> = []
+    const intermediateReplaced: ReplacedTurns[] = []
 
     for (;;) {
       const anchor: string | null = current.afterTurnId
@@ -1828,7 +1844,11 @@ export class RuntimeConversation {
       consumedIds.add(parent.id)
       const parentSuffix = parent.turns.slice(parentIndex + 1)
       if (parentSuffix.length > 0)
-        intermediateReplaced.push({ afterTurnId: anchor, turns: parentSuffix })
+        intermediateReplaced.push({
+          afterTurnId: anchor,
+          version: parent.version,
+          turns: parentSuffix
+        })
       segments.unshift(parent.turns.slice(0, parentIndex + 1))
       current = parent
     }

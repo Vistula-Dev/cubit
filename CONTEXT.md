@@ -94,6 +94,19 @@ A rewind, a restored attempt, or a provider switch starts a new one with the sam
 Records from before a reset, such as a new planning attempt or Run, are never handed over.
 _Avoid_: Run, stage
 
+**Saved Version**:
+A numbered commit on the Work Item branch that holds the files after an implementation Turn or after
+the user's own edits. Saving is not Stage Acceptance, and a number is never used twice. Going back
+to a Saved Version adds a new one with the same files, never resets the branch, and moves the later
+messages to an Earlier Attempt. Accepted work that is undone this way needs acceptance and Review
+again.
+_Avoid_: Checkpoint, revision, branch reset
+
+**Earlier Attempt**:
+Conversation Turns that were cut off by going back. They stay readable, the agent no longer sees
+them, and they can return together with the Saved Version that held their files.
+_Avoid_: Deleted messages, Conversation branch
+
 **Action Ledger**:
 The compact retained history of a Run's commands, changed files, permission decisions, timestamps,
 and outcomes after raw transcript retention ends.
@@ -235,8 +248,8 @@ _Avoid_: Silent cancellation, MVP background service
 Implementation and Review Conversations may edit and test only in their Work Item Workspace. Idea and
 Planning Turns are read-only. A Project Conversation without a Work Item works in the Project checkout
 with the Conversation Permission chosen for each Turn.
-Agents never create commits; the application commits on human Implementation acceptance and when
-preparing Review changes for publication or local completion. For Projects without a valid GitHub
+Agents never create commits; the application commits Saved Versions, on human Implementation
+acceptance, and when preparing Review changes for publication or local completion. For Projects without a valid GitHub
 remote, human Review completion merges the verified commit into the clean source branch in the
 primary checkout. Review preparation reruns checks. Externally visible mutations require Publication
 Approval.

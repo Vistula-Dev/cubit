@@ -69,6 +69,27 @@ export async function commitMessageOf(cwd: string, commit = 'HEAD'): Promise<str
   return (await git(cwd, ['log', '-1', '--format=%B', commit])).trim()
 }
 
+/** The tree of a commit, or null if the repository no longer has it. */
+export async function treeOf(cwd: string, commit: string): Promise<string | null> {
+  try {
+    return (await git(cwd, ['rev-parse', '--verify', '--quiet', `${commit}^{tree}`])).trim()
+  } catch (error) {
+    if (errorCode(error) === 1 || errorCode(error) === 128) return null
+    throw error
+  }
+}
+
+/**
+ * Adds a commit with the content of a tree to the checked-out branch. Nothing changes if that would
+ * overwrite a file that Git ignores or that was edited since. Commit hooks do not run, because the
+ * content was already committed once.
+ */
+export async function commitTree(cwd: string, tree: string, message: string): Promise<string> {
+  const commit = (await git(cwd, ['commit-tree', tree, '-p', 'HEAD', '-m', message])).trim()
+  await git(cwd, ['merge', '--ff-only', '--no-overwrite-ignore', commit])
+  return commit
+}
+
 /** Whether `HEAD` has commits that are not reachable from `since`. */
 export async function hasCommitsSince(cwd: string, since: string): Promise<boolean> {
   try {

@@ -19,6 +19,8 @@ import {
 import { ConversationScrollArea } from '../components/conversations/ConversationScrollArea'
 import { SavedAttachmentPreview } from '../components/conversations/ConversationSidePanels'
 import { EarlierAttempt } from '../components/conversations/EarlierAttempt'
+import { GoBackDialog, UnfinishedGoBack } from '../components/conversations/GoBackDialog'
+import { SavedVersionLine } from '../components/conversations/SavedVersionLine'
 import { ConversationStageActions } from '../components/conversations/stages/ConversationStageActions'
 import { PlanningEstimate } from '../components/conversations/stages/PlanningEstimate'
 import { ReviewChecks } from '../components/conversations/stages/ReviewChecks'
@@ -28,6 +30,7 @@ import {
   type ConversationController,
   type ConversationSelection
 } from '../components/conversations/useConversation'
+import { useGoBack, type GoBackControls } from '../components/conversations/useGoBack'
 import { useLiveConversation } from '../components/conversations/useLiveConversation'
 import { useProviderStatuses } from '../components/modelTargets/useProviderStatuses'
 import { useSupportingPanel } from '../components/workbench/supportingPanelContext'
@@ -82,6 +85,7 @@ function EarlierAttemptList({
   conversationId,
   purpose,
   hasWorkItem,
+  goBack,
   onOpenDiff,
   onOpenAttachment
 }: {
@@ -90,6 +94,7 @@ function EarlierAttemptList({
   conversationId: string
   purpose?: Conversation['purpose']
   hasWorkItem: boolean
+  goBack: GoBackControls
   onOpenDiff: (diff: string, file?: string) => void
   onOpenAttachment?: (turnId: string, index: number, name: string) => void
 }): React.JSX.Element | null {
@@ -104,6 +109,7 @@ function EarlierAttemptList({
           conversationId={conversationId}
           purpose={purpose}
           hasWorkItem={hasWorkItem}
+          goBack={goBack}
           onOpenDiff={onOpenDiff}
           onOpenAttachment={onOpenAttachment}
         />
@@ -151,11 +157,13 @@ function ConversationTurns({
   sentAt,
   workItem,
   onSaveFinding,
-  onPermission
+  onPermission,
+  onError
 }: Pick<ConversationViewProps, 'onSaveFinding'> &
   Pick<ConversationController, 'conversation' | 'turns' | 'sentAt'> & {
     workItem: WorkItem | null
     onPermission: ConversationController['respondToPermission']
+    onError: ConversationController['reportError']
   }): React.JSX.Element {
   const conversationId = conversation?.id
   const { openAttachment, openDiff } = useConversationPanelOpeners(conversationId)
@@ -163,6 +171,7 @@ function ConversationTurns({
     () => groupEarlierAttempts(turns, conversation?.earlierAttempts ?? []),
     [turns, conversation?.earlierAttempts]
   )
+  const goBack = useGoBack(conversation, workItem, onError)
   const purpose = workItem ? conversation?.purpose : undefined
   const hasWorkItem = Boolean(workItem && conversation)
   const sharedAttemptProps = {
@@ -170,6 +179,7 @@ function ConversationTurns({
     conversationId: conversationId ?? '',
     purpose,
     hasWorkItem,
+    goBack: goBack.controls,
     onOpenDiff: openDiff,
     onOpenAttachment: conversationId ? openAttachment : undefined
   }
@@ -197,10 +207,24 @@ function ConversationTurns({
               onSaveFinding={onSaveFinding}
             />
           </div>
+          {goBack.controls.versionsByTurn.get(turn.id)?.map((version) => (
+            <SavedVersionLine key={version.number} version={version} controls={goBack.controls} />
+          ))}
           <EarlierAttemptList attempts={byAnchor.get(turn.id) ?? []} {...sharedAttemptProps} />
         </Fragment>
       ))}
       <EarlierAttemptList attempts={unanchored} {...sharedAttemptProps} />
+      {conversation && goBack.unfinished?.restores !== undefined && (
+        <UnfinishedGoBack conversationId={conversation.id} restores={goBack.unfinished.restores} />
+      )}
+      {conversation && goBack.opened && (
+        <GoBackDialog
+          conversation={conversation}
+          {...goBack.opened}
+          onError={onError}
+          onClose={goBack.close}
+        />
+      )}
     </Stack>
   )
 }
@@ -282,6 +306,7 @@ export default function ConversationView({
           workItem={workItem}
           onSaveFinding={onSaveFinding}
           onPermission={controller.respondToPermission}
+          onError={controller.reportError}
         />
         <Text aria-atomic="true" aria-live="polite" className="sr-only" role="status">
           {starting
