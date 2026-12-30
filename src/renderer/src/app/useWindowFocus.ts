@@ -14,46 +14,57 @@ function controlName(element: HTMLElement): string {
   return name.trim().slice(0, 200)
 }
 
-function focusTarget(element: Element | null): FocusTarget | undefined {
-  if (!(element instanceof HTMLElement)) return undefined
-  const region = element.closest<HTMLElement>('[data-window-region]')?.dataset.windowRegion as
-    FocusTarget['region'] | undefined
-  if (!region) return undefined
-  return { region, name: element.matches('[role="tabpanel"]') ? '' : controlName(element) }
-}
+type SessionReader = Pick<WorkbenchTabs, 'getSession'>
 
-function activeEditor({ getSession }: Pick<WorkbenchTabs, 'getSession'>): HTMLElement | null {
+function activeEditor({ getSession }: SessionReader): HTMLElement | null {
   const session = getSession()
   const id = activeTabId(session)
   return document.getElementById(`panel-${id}${session.innerFocusedId === id ? '-inner' : ''}`)
 }
 
-// shortcut: controls with equal names in one region restore to the first, add an index if it matters.
-function findTarget({ region, name }: FocusTarget, editor: HTMLElement | null): HTMLElement | null {
+/** The controls of a region that share a name, in document order. */
+function namedControls(
+  region: FocusTarget['region'],
+  name: string,
+  tabs: SessionReader
+): HTMLElement[] {
   const root =
-    region === 'editor' ? editor : document.querySelector(`[data-window-region="${region}"]`)
-  if (!name) return region === 'editor' ? editor : null
-  const controls = [...(root?.querySelectorAll<HTMLElement>(focusable) ?? [])]
-  return controls.find((element) => controlName(element) === name) ?? null
+    region === 'editor'
+      ? activeEditor(tabs)
+      : document.querySelector(`[data-window-region="${region === 'tabs' ? 'editor' : region}"]`)
+  return [...(root?.querySelectorAll<HTMLElement>(focusable) ?? [])].filter(
+    (element) =>
+      controlName(element) === name && (region !== 'tabs' || !element.closest('[role="tabpanel"]'))
+  )
+}
+
+function focusTarget(element: Element | null, tabs: SessionReader): FocusTarget | undefined {
+  const root = element?.closest<HTMLElement>('[data-window-region]')
+  if (!root || !(element instanceof HTMLElement)) return undefined
+  if (element.matches('[role="tabpanel"]')) return { region: 'editor', name: '', index: 0 }
+  const inStrip = root.dataset.windowRegion === 'editor' && !element.closest('[role="tabpanel"]')
+  const region = inStrip ? 'tabs' : (root.dataset.windowRegion as FocusTarget['region'])
+  const name = controlName(element)
+  return { region, name, index: Math.max(0, namedControls(region, name, tabs).indexOf(element)) }
 }
 
 /** Focuses the active editor, then the saved control once it loads, unless the user acts first. */
-function restoreFocus(target: FocusTarget, tabs: Pick<WorkbenchTabs, 'getSession'>): () => void {
+function restoreFocus({ region, name, index }: FocusTarget, tabs: SessionReader): () => void {
   const stop = (): void => {
     observer.disconnect()
     clearTimeout(limit)
   }
   const attempt = (): void => {
     if (hasUserInput() || document.activeElement?.closest('[role=dialog]')) return stop()
-    const control = findTarget(target, activeEditor(tabs))
-    if (!control) return
-    control.focus({ preventScroll: true })
+    const control = name ? namedControls(region, name, tabs)[index] : activeEditor(tabs)
+    control?.focus({ preventScroll: true })
     // A control in a hidden panel cannot take the focus.
-    if (document.activeElement === control) stop()
+    if (control && document.activeElement === control) return stop()
+    if (document.activeElement === document.body) activeEditor(tabs)?.focus({ preventScroll: true })
   }
-  activeEditor(tabs)?.focus({ preventScroll: true })
   const observer = new MutationObserver(attempt)
-  observer.observe(document.body, { childList: true, subtree: true })
+  // A view that replaces a removed one only loses its `hidden` attribute.
+  observer.observe(document.body, { childList: true, subtree: true, attributeFilter: ['hidden'] })
   const limit = setTimeout(stop, restoreLimitMs)
   attempt()
   return stop
@@ -71,7 +82,7 @@ export function useWindowFocus(
     const record = (event: FocusEvent): void => {
       // Views that focus themselves while loading must not replace the saved target.
       if (!hasUserInput()) return
-      const focus = focusTarget(event.target as Element)
+      const focus = focusTarget(event.target as Element, { getSession })
       if (focus) setWindowState((current) => ({ ...current, focus }))
     }
     document.addEventListener('focusin', record)

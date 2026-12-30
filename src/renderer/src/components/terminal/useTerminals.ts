@@ -12,7 +12,7 @@ import { terminalOptions } from '../../models/terminalOptions'
 import type { TerminateSessionQuestionProps } from './TerminateSessionQuestion'
 import type { TerminalSessionInfo, TerminalScope } from '../../../../shared/terminal'
 import { TerminalInstance } from './TerminalInstance'
-import type { WorkbenchTabs } from '../workbench/useWorkbenchTabs'
+import type { WindowStateAccess } from '../workbench/useWorkbenchTabs'
 import { useSettings } from '../workbench/useSettings'
 import { useTerminalShells, type TerminalShells } from './useTerminalShells'
 
@@ -32,13 +32,11 @@ export interface Terminals extends TerminalShells {
   cycle: (step: number, panes?: boolean) => void
 }
 
-export type SelectedShellAccess = Pick<WorkbenchTabs, 'getWindowState' | 'setWindowState'>
-
 export function useTerminals(
   scope: TerminalScope | undefined,
   open: boolean,
   onClose: () => void,
-  { getWindowState, setWindowState }: SelectedShellAccess
+  { getWindowState, setWindowState }: WindowStateAccess
 ): Terminals {
   const shells = useTerminalShells()
   const sessions = useRef<TerminalSessionInfo[]>([])
@@ -114,13 +112,16 @@ export function useTerminals(
       instance.dispose()
       instances.current.delete(instance)
       const { projectId } = instance.scope
-      if (![...instances.current].some((other) => other.scope.projectId === projectId)) {
+      if (
+        hideEmpty &&
+        ![...instances.current].some((other) => other.scope.projectId === projectId)
+      ) {
         setWindowState((current) => {
           const selectedShells = { ...current.selectedShells }
           delete selectedShells[projectId]
           return { ...current, selectedShells }
         })
-        if (hideEmpty && currentProject.current === projectId) onClose()
+        if (currentProject.current === projectId) onClose()
       }
       setLayout((current) => removePane(current, instance.id))
     },

@@ -13,13 +13,9 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ComponentProps 
 import '@xterm/xterm/css/xterm.css'
 import { TerminateSessionQuestion } from './TerminateSessionQuestion'
 import type { TerminalInstance } from './TerminalInstance'
-import {
-  useTerminals,
-  type SelectedShellAccess,
-  type Terminals,
-  type TerminalGroup
-} from './useTerminals'
+import { useTerminals, type Terminals, type TerminalGroup } from './useTerminals'
 import { IconButton } from '../IconButton'
+import type { WindowStateAccess } from '../workbench/useWorkbenchTabs'
 import { hasUserInput } from '../../utils/userInput'
 import { useTerminalKeyboard, type TerminalPanelProps } from './useTerminalKeyboard'
 import { TerminalCommandsMenu } from './TerminalCommandsMenu'
@@ -391,7 +387,7 @@ function TerminalGroups({
 export function TerminalPanel(
   props: TerminalPanelProps & {
     initialShellMenuOpen?: boolean
-    windowState: SelectedShellAccess
+    windowState: WindowStateAccess
   }
 ): React.JSX.Element {
   const terminals = useTerminals(props.scope, props.open, props.onClose, props.windowState)

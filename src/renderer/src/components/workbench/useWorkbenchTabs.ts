@@ -66,6 +66,11 @@ export interface WorkbenchTabs
   adoptConversation: (id: string, entityId: string, projectId: string | null) => void
 }
 
+export type WindowStateAccess = Pick<
+  WorkbenchTabs,
+  'getWindowState' | 'setWindowState' | 'subscribeValues'
+>
+
 export function useWorkbenchTabs(): WorkbenchTabs {
   const storage = useWorkbenchSession()
   const { session, setSession, getSession } = storage

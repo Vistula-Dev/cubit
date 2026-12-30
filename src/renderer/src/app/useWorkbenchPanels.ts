@@ -1,15 +1,10 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { useWorkbenchCommands } from '../components/workbench/useWorkbenchCommands'
 import { isMac } from '../utils/platform'
-import type { WorkbenchTabs } from '../components/workbench/useWorkbenchTabs'
+import type { WindowStateAccess } from '../components/workbench/useWorkbenchTabs'
 import { defaultPanelSizes, type PanelsState, type PanelState } from '../models/windowState'
 
-export type WindowStateAccess = Pick<
-  WorkbenchTabs,
-  'getWindowState' | 'setWindowState' | 'subscribeValues'
->
-
-export const minimumNavigationWidth = 224
+export const minimumNavigationWidth = defaultPanelSizes.navigation
 export const minimumSupportWidth = 160
 export const minimumTerminalHeight = 120
 

@@ -3,6 +3,7 @@ import { globalTerminalCommand } from '../components/terminal/terminalShortcuts'
 import { useTerminalShells } from '../components/terminal/useTerminalShells'
 import { useWorkbenchCommands } from '../components/workbench/useWorkbenchCommands'
 import { workbenchCommands } from '../components/workbench/WorkbenchCommands'
+import type { WindowStateAccess } from '../components/workbench/useWorkbenchTabs'
 import type { TerminalScope } from '../../../shared/terminal'
 import {
   SupportingPanelContext,
@@ -12,12 +13,7 @@ import {
 import { PanelResizeHandles } from './PanelResizeHandles'
 import { TitleBar } from './TitleBar'
 import { useSupportingTabs } from './useSupportingTabs'
-import {
-  fitPanels,
-  useWorkbenchPanels,
-  type WindowStateAccess,
-  type WorkbenchPanels
-} from './useWorkbenchPanels'
+import { fitPanels, useWorkbenchPanels, type WorkbenchPanels } from './useWorkbenchPanels'
 
 const TerminalPanel = lazy(() =>
   import('../components/terminal/TerminalPanel').then(({ TerminalPanel }) => ({

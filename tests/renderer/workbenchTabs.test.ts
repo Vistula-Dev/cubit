@@ -267,7 +267,7 @@ test('restoration keeps panels, focus and the active group, and repairs missing 
       terminalMaximized: true
     },
     selectedShells: { p: 'pwsh' },
-    focus: { region: 'support', name: 'Changes' }
+    focus: { region: 'support', name: 'Changes', index: 1 }
   }
   const saved = JSON.parse(JSON.stringify(session))
   assert.deepEqual(restoreWorkbench(saved), session)

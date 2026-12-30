@@ -483,9 +483,11 @@ test('each window restores its own panels, active group and focus', async () => 
       .getByRole('region', { name: 'Projects', exact: true })
       .getByRole('button', { name: 'E2E project', exact: true })
   await sidebarRow().click()
+  await expect(sidebarRow()).toBeFocused()
   const changed = await sizes(page)
   expect(changed[0]).not.toBe(original[0])
   expect(await sizes(floating)).toEqual(['0', '304'])
+  await expect(groups.first()).toHaveClass(/ring-1/)
 
   await app!.close()
   await launchApp()
@@ -504,7 +506,7 @@ test('each window restores its own panels, active group and focus', async () => 
   await expect.poll(() => focusedName(floating)).toBe('Floating item')
   // The new terminal must not take the focus from the restored sidebar row.
   await expect(page.locator('[data-terminal-id]')).toBeVisible()
-  await expect.poll(() => focusedName(page)).toBe('E2E project')
+  await expect(sidebarRow()).toBeFocused()
 })
 
 test('a missing focus target falls back to the active editor', async () => {
@@ -521,6 +523,11 @@ test('a missing focus target falls back to the active editor', async () => {
   await app!.close()
   await launchApp()
   await expect(page.getByRole('tabpanel', { name: 'Inbox', exact: true })).toBeFocused()
+
+  await page.getByRole('tab', { name: 'Inbox', exact: true }).click()
+  await app!.close()
+  await launchApp()
+  await expect(page.getByRole('tab', { name: 'Inbox', exact: true })).toBeFocused()
 })
 
 test('workspace restores scroll after work item content becomes tall enough', async () => {

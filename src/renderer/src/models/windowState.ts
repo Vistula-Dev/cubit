@@ -22,9 +22,11 @@ const panelsSchema = z.object({
 export type PanelsState = z.infer<typeof panelsSchema>
 
 const focusTargetSchema = z.object({
-  region: z.enum(['navigation', 'editor', 'support', 'terminal']),
+  region: z.enum(['navigation', 'tabs', 'editor', 'support', 'terminal']),
   /** The accessible name of the focused control, or empty for the region itself. */
-  name: z.string()
+  name: z.string(),
+  /** Its position among the controls of the region with the same name. */
+  index: z.number().int().nonnegative()
 })
 export type FocusTarget = z.infer<typeof focusTargetSchema>
 
