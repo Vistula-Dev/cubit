@@ -43,6 +43,11 @@ installed fonts and the configured fallbacks apply. Interface and code fonts
 default to JetBrains Mono, chat defaults to Inter, and the terminal independently
 defaults to monospace.
 
+**Terminal → Ask before pasting several lines** (`terminal.askBeforeMultilinePaste`) is on by default.
+When a shell would run pasted lines immediately, review the text and choose **Paste**,
+**Paste as one line** (replace line breaks with spaces), or **Cancel**. **Do not ask again**
+turns off the same preference. Shells using bracketed paste handle review themselves.
+
 ## Recommended models
 
 Cubit can fill the per-step model settings (planning, implementation, review, Git and

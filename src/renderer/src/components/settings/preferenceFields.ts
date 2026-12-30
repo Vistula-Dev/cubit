@@ -164,6 +164,11 @@ export const preferenceFields: PreferenceField[] = [
     description: 'Terminal text size in pixels.'
   },
   {
+    key: 'terminal.askBeforeMultilinePaste',
+    label: 'Ask before pasting several lines',
+    description: 'Show a preview when the shell would run pasted lines immediately.'
+  },
+  {
     key: 'terminal.cursorBlink',
     label: 'Terminal cursor blinking',
     description: 'Blink the cursor in open terminals.'

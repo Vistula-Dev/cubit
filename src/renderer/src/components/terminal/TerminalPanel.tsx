@@ -9,8 +9,18 @@ import {
   TerminalWindowIcon,
   XIcon
 } from '@phosphor-icons/react'
-import { useEffect, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react'
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentProps
+} from 'react'
 import '@xterm/xterm/css/xterm.css'
+import { PasteQuestion } from './PasteQuestion'
+import type { PasteRequest } from './terminalPaste'
+import { useSettings } from '../workbench/useSettings'
 import { TerminateSessionQuestion } from './TerminateSessionQuestion'
 import type { TerminalInstance } from './TerminalInstance'
 import { useTerminals, type Terminals, type TerminalGroup } from './useTerminals'
@@ -40,6 +50,30 @@ function TerminalAction(
   )
 }
 
+function useTerminalHost(instance: TerminalInstance) {
+  const [paste, setPaste] = useState<PasteRequest>()
+  const ask = useSettings().reply.settings['terminal.askBeforeMultilinePaste']
+  const review = useEffectEvent((request: PasteRequest) => {
+    if (ask) setPaste(request)
+    else request.accept(false)
+  })
+  const host = useRef<HTMLDivElement>(null)
+  const [linkHint, setLinkHint] = useState<string | null>(null)
+  useEffect(() => {
+    if (host.current) instance.mount(host.current, setLinkHint, (request) => review(request))
+    return () => instance.unmount()
+  }, [instance])
+  return {
+    host,
+    linkHint,
+    paste,
+    closePaste: () => {
+      setPaste(undefined)
+      instance.terminal.focus()
+    }
+  }
+}
+
 function TerminalPane({
   instance,
   active,
@@ -51,12 +85,7 @@ function TerminalPane({
   visible: boolean
   onFocus: () => void
 }): React.JSX.Element {
-  const host = useRef<HTMLDivElement>(null)
-  const [linkHint, setLinkHint] = useState<string | null>(null)
-  useEffect(() => {
-    if (host.current) instance.mount(host.current, setLinkHint)
-    return () => instance.unmount()
-  }, [instance])
+  const { host, linkHint, paste, closePaste } = useTerminalHost(instance)
   useEffect(() => {
     instance.setVisible(visible)
     if (visible) {
@@ -64,20 +93,23 @@ function TerminalPane({
     }
   }, [instance, active, visible])
   return (
-    <Tooltip.Floating
-      label={linkHint}
-      disabled={!visible || !linkHint}
-      multiline
-      className="max-w-md break-all !bg-background-secondary !text-foreground"
-    >
-      <div
-        aria-label={`${instance.shell.name} terminal`}
-        data-terminal-id={instance.id}
-        className="min-h-0 min-w-0 flex-1 overflow-hidden p-2"
-        onFocusCapture={onFocus}
-        ref={host}
-      />
-    </Tooltip.Floating>
+    <>
+      {paste && <PasteQuestion paste={paste} shell={instance.shell.name} onClose={closePaste} />}
+      <Tooltip.Floating
+        label={linkHint}
+        disabled={!visible || !linkHint}
+        multiline
+        className="max-w-md break-all !bg-background-secondary !text-foreground"
+      >
+        <div
+          aria-label={`${instance.shell.name} terminal`}
+          data-terminal-id={instance.id}
+          className="min-h-0 min-w-0 flex-1 overflow-hidden p-2"
+          onFocusCapture={onFocus}
+          ref={host}
+        />
+      </Tooltip.Floating>
+    </>
   )
 }
 
