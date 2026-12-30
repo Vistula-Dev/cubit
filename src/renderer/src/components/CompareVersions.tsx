@@ -1,6 +1,17 @@
-import { Button, Group, Radio, Stack, Text, Textarea, TextInput } from '@mantine/core'
-import { useState } from 'react'
+import {
+  Button,
+  ColorSwatch,
+  Divider,
+  Group,
+  Radio,
+  Stack,
+  Text,
+  Textarea,
+  TextInput
+} from '@mantine/core'
+import { Fragment, useState } from 'react'
 import type { JsonValue } from '../../../shared/drafts'
+import { sameValue } from '../../../shared/sameValue'
 import { AssistantMarkdown } from './AssistantMarkdown'
 import { DialogFrame } from './ConfirmationModal'
 import { buttonClass, inputClasses, secondaryClass } from './controlClasses'
@@ -12,6 +23,8 @@ export interface ComparedFieldDefinition {
   label: string
   /** How the text is written. Only text can be combined. */
   text?: 'line' | 'plain' | 'rich'
+  /** The value is a color, which is shown as a swatch. */
+  color?: boolean
   /** Shows a value that is not text. */
   format?: (value: JsonValue) => string
 }
@@ -20,6 +33,11 @@ export interface ComparedField extends ComparedFieldDefinition {
   key: string
   mine: JsonValue
   other: JsonValue
+}
+
+/** A drafted field that nobody else changed. */
+export interface IncludedField extends ComparedFieldDefinition {
+  value: JsonValue
 }
 
 export type FieldValues = Record<string, JsonValue>
@@ -33,8 +51,8 @@ interface CompareVersionsProps {
   confirmLabel: string
   /** The caller passes the latest other version while the dialog is open. */
   fields: ComparedField[]
-  /** Labels of other edited fields that go along without a question. */
-  alsoIncluded?: string[]
+  /** Other edited fields, which are saved along without a question. */
+  included?: IncludedField[]
   /** Gets the chosen values and the other version they were compared with. */
   onConfirm: (values: FieldValues, compared: FieldValues) => Promise<string | null>
   onCancel: () => void
@@ -56,7 +74,7 @@ function chosenValue(field: ComparedField, { choice, combined }: FieldAnswer): J
   return choice === 'combine' ? combined : field[choice]
 }
 
-function readable({ format }: ComparedField, value: JsonValue): string {
+function readable({ format }: ComparedFieldDefinition, value: JsonValue): string {
   return format ? format(value) : String(value)
 }
 
@@ -85,27 +103,125 @@ function CombinedInput({
   )
 }
 
-function FieldResult({
+function FieldValue({
   field,
   value
 }: {
-  field: ComparedField
+  field: ComparedFieldDefinition
   value: JsonValue
 }): React.JSX.Element {
   const text = readable(field, value)
+  if (field.color) return <ColorSwatch color={text} aria-label={text} size={24} />
+  return field.text === 'rich' && text ? (
+    <AssistantMarkdown content={text} />
+  ) : (
+    <Text className="whitespace-pre-wrap [overflow-wrap:anywhere]">{text || 'Empty'}</Text>
+  )
+}
+
+function FieldResult({
+  field,
+  heading,
+  value
+}: {
+  field: ComparedFieldDefinition
+  heading: string
+  value: JsonValue
+}): React.JSX.Element {
   return (
     <section aria-label={`Resulting ${field.label.toLowerCase()}`} className="min-w-0">
       <Text size="sm" className="!text-foreground-secondary">
-        Result
+        {heading}
       </Text>
       <div className="max-h-60 overflow-auto rounded-md bg-background-secondary p-2">
-        {field.text === 'rich' && text ? (
-          <AssistantMarkdown content={text} />
-        ) : (
-          <Text className="whitespace-pre-wrap [overflow-wrap:anywhere]">{text || 'Empty'}</Text>
-        )}
+        <FieldValue field={field} value={value} />
       </div>
     </section>
+  )
+}
+
+function ColorComparison({
+  field,
+  otherName
+}: {
+  field: ComparedField
+  otherName: string
+}): React.JSX.Element {
+  return (
+    <section aria-label={field.label} className="min-w-0">
+      <Text fw={600}>{field.label}</Text>
+      <div className="grid grid-cols-2 gap-4">
+        {[
+          { label: otherName, value: field.other },
+          { label: 'Your draft', value: field.mine }
+        ].map(({ label, value }) => (
+          <div key={label}>
+            <Text size="sm" className="!text-foreground-secondary">
+              {label}
+            </Text>
+            <FieldValue field={field} value={value} />
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+function FieldVersions({
+  field,
+  otherName
+}: {
+  field: ComparedField
+  otherName: string
+}): React.JSX.Element {
+  if (field.color) return <ColorComparison field={field} otherName={otherName} />
+  return (
+    <TextComparison
+      label={field.label}
+      labels={[otherName, 'Your draft']}
+      text={{
+        saved: readable(field, field.other),
+        edited: readable(field, field.mine),
+        html: field.text === 'rich'
+      }}
+    />
+  )
+}
+
+function ChoiceOptions({
+  field,
+  choice,
+  disabled,
+  onChoose
+}: {
+  field: ComparedField
+  choice: FieldAnswer['choice'] | undefined
+  disabled: boolean
+  onChoose: (choice: FieldAnswer['choice']) => void
+}): React.JSX.Element {
+  const options = [
+    { value: 'mine', label: 'Keep mine' },
+    { value: 'other', label: 'Use the other version' },
+    ...(field.text ? [{ value: 'combine', label: 'Combine' }] : [])
+  ]
+  return (
+    <Radio.Group
+      aria-label={`${field.label} version`}
+      value={choice ?? null}
+      onChange={(value) => onChoose(value as FieldAnswer['choice'])}
+    >
+      <Group gap="md">
+        {options.map((option) => (
+          <Radio
+            key={option.value}
+            {...option}
+            disabled={disabled}
+            color="var(--color-foreground)"
+            iconColor="var(--color-background)"
+          />
+        ))}
+      </Group>
+    </Radio.Group>
   )
 }
 
@@ -122,44 +238,15 @@ function FieldChoice({
   disabled: boolean
   onAnswer: (answer: FieldAnswer) => void
 }): React.JSX.Element {
-  const options = [
-    { value: 'mine', label: 'Keep mine' },
-    { value: 'other', label: 'Use the other version' },
-    ...(field.text ? [{ value: 'combine', label: 'Combine' }] : [])
-  ]
   return (
     <Stack gap="xs" className="@container min-w-0">
-      <TextComparison
-        label={field.label}
-        labels={[otherName, 'Your draft']}
-        text={{
-          saved: readable(field, field.other),
-          edited: readable(field, field.mine),
-          html: field.text === 'rich'
-        }}
+      <FieldVersions field={field} otherName={otherName} />
+      <ChoiceOptions
+        field={field}
+        choice={answer?.choice}
+        disabled={disabled}
+        onChoose={(choice) => onAnswer({ choice, combined: answer?.combined || bothTexts(field) })}
       />
-      <Radio.Group
-        aria-label={`${field.label} version`}
-        value={answer?.choice ?? null}
-        onChange={(choice) =>
-          onAnswer({
-            choice: choice as FieldAnswer['choice'],
-            combined: answer?.combined || bothTexts(field)
-          })
-        }
-      >
-        <Group gap="md">
-          {options.map((option) => (
-            <Radio
-              key={option.value}
-              {...option}
-              disabled={disabled}
-              color="var(--color-foreground)"
-              iconColor="var(--color-background)"
-            />
-          ))}
-        </Group>
-      </Radio.Group>
       {answer?.choice === 'combine' && (
         <CombinedInput
           field={field}
@@ -167,8 +254,44 @@ function FieldChoice({
           onChange={(combined) => onAnswer({ ...answer, combined })}
         />
       )}
-      {answer && <FieldResult field={field} value={chosenValue(field, answer)} />}
+      {answer && <FieldResult field={field} heading="Result" value={chosenValue(field, answer)} />}
     </Stack>
+  )
+}
+
+function IncludedFields({ fields }: { fields: IncludedField[] }): React.JSX.Element | null {
+  if (!fields.length) return null
+  return (
+    <>
+      <Divider className="!border-foreground-secondary/20" />
+      <Text fw={600}>Also in your draft</Text>
+      {fields.map((field) => (
+        <FieldResult key={field.label} field={field} heading={field.label} value={field.value} />
+      ))}
+    </>
+  )
+}
+
+function ComparisonActions({
+  confirmLabel,
+  answered,
+  working,
+  onConfirm,
+  onCancel
+}: Pick<CompareVersionsProps, 'confirmLabel' | 'onCancel'> & {
+  answered: boolean
+  working: boolean
+  onConfirm: () => void
+}): React.JSX.Element {
+  return (
+    <Group justify="flex-end">
+      <Button className={secondaryClass} disabled={working} onClick={onCancel}>
+        Cancel
+      </Button>
+      <Button className={buttonClass} disabled={!answered} loading={working} onClick={onConfirm}>
+        {confirmLabel}
+      </Button>
+    </Group>
   )
 }
 
@@ -181,9 +304,7 @@ function useNewerVersion(fields: ComparedField[]): boolean {
   const [shown, setShown] = useState<FieldValues>({})
   const added = fields.filter(({ key }) => !(key in shown))
   if (added.length) setShown({ ...shown, ...valuesOf(added, ({ other }) => other) })
-  return fields.some(
-    ({ key, other }) => key in shown && JSON.stringify(shown[key]) !== JSON.stringify(other)
-  )
+  return fields.some(({ key, other }) => key in shown && !sameValue(shown[key], other))
 }
 
 function useConfirmation({
@@ -229,7 +350,7 @@ export function CompareVersions({
   otherName,
   confirmLabel,
   fields,
-  alsoIncluded = [],
+  included = [],
   onConfirm,
   onCancel
 }: CompareVersionsProps): React.JSX.Element {
@@ -251,32 +372,26 @@ export function CompareVersions({
           </Text>
         )}
         {fields.map((field) => (
-          <FieldChoice
-            key={field.key}
-            field={field}
-            otherName={otherName}
-            answer={answers[field.key]}
-            disabled={working}
-            onAnswer={(next) => answer(field.key, next)}
-          />
+          <Fragment key={field.key}>
+            <Divider className="!border-foreground-secondary/20" />
+            <FieldChoice
+              field={field}
+              otherName={otherName}
+              answer={answers[field.key]}
+              disabled={working}
+              onAnswer={(next) => answer(field.key, next)}
+            />
+          </Fragment>
         ))}
-        {alsoIncluded.length > 0 && (
-          <Text size="sm">Also included from your draft: {alsoIncluded.join(', ')}.</Text>
-        )}
+        <IncludedFields fields={included} />
         {error && <Text role="alert">{error}</Text>}
-        <Group justify="flex-end">
-          <Button className={secondaryClass} disabled={working} onClick={onCancel}>
-            Cancel
-          </Button>
-          <Button
-            className={buttonClass}
-            disabled={!answered}
-            loading={working}
-            onClick={() => void confirm()}
-          >
-            {confirmLabel}
-          </Button>
-        </Group>
+        <ComparisonActions
+          confirmLabel={confirmLabel}
+          answered={answered}
+          working={working}
+          onConfirm={() => void confirm()}
+          onCancel={onCancel}
+        />
       </Stack>
     </DialogFrame>
   )

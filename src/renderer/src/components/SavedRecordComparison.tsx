@@ -1,6 +1,5 @@
 import type { JsonValue } from '../../../shared/drafts'
-import { CompareVersions, type ComparedFieldDefinition } from './CompareVersions'
-import type { DraftChange } from './workbench/tabContext'
+import { CompareVersions, type ComparedFieldDefinition, type FieldValues } from './CompareVersions'
 import type { VersionComparison } from './useVersionComparison'
 
 /** Compares the draft of a Work Item or Project with what Cubit has saved in the meantime. */
@@ -9,15 +8,15 @@ export function SavedRecordComparison({
   name,
   saved,
   definitions,
-  changes
+  drafted
 }: {
   comparison: VersionComparison
   name: string
   /** The latest saved value of a field. */
   saved: (field: string) => JsonValue
   definitions: Record<string, ComparedFieldDefinition>
-  /** Everything the draft changes, for naming the fields that are saved along. */
-  changes: DraftChange[]
+  /** Every value the draft changes, including those that nobody else changed. */
+  drafted: FieldValues
 }): React.JSX.Element | null {
   const { mine, confirm, cancel } = comparison
   if (!mine) return null
@@ -27,14 +26,16 @@ export function SavedRecordComparison({
     mine: value,
     other: saved(key)
   }))
-  const compared = new Set(fields.map(({ label }) => label))
+  const included = Object.entries(drafted)
+    .filter(([key]) => !(key in mine))
+    .map(([key, value]) => ({ ...definitions[key], value }))
   return (
     <CompareVersions
       name={name}
       otherName="Saved in Cubit"
       confirmLabel="Save"
       fields={fields}
-      alsoIncluded={changes.map(({ label }) => label).filter((label) => !compared.has(label))}
+      included={included}
       onConfirm={confirm}
       onCancel={cancel}
     />

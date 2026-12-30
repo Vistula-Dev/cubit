@@ -19,7 +19,7 @@ import { useEntity } from '../components/workbench/useEntityStore'
 import { useSettings } from '../components/workbench/useSettings'
 import { SavedRecordComparison } from '../components/SavedRecordComparison'
 import {
-  projectChanges,
+  changedFields,
   projectDraft,
   projectFieldDefinitions,
   useProjectEditor,
@@ -183,7 +183,9 @@ function ProjectComparison({
       name={saved.name}
       saved={(field) => values[field as keyof ProjectDraft]}
       definitions={projectFieldDefinitions}
-      changes={projectChanges(values, editor.draft)}
+      drafted={Object.fromEntries(
+        changedFields(values, editor.draft).map((field) => [field, editor.draft[field]])
+      )}
     />
   )
 }

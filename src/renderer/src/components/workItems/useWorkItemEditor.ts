@@ -38,7 +38,7 @@ function draftedFields(workItem: WorkItem): (keyof WorkItemDraft)[] {
 }
 
 /** The drafted values that differ from the saved Work Item, as a save stores them. */
-function unsavedChanges(draft: SharedDraft, workItem: WorkItem): Partial<WorkItemDraft> {
+export function unsavedChanges(draft: SharedDraft, workItem: WorkItem): Partial<WorkItemDraft> {
   return Object.fromEntries(
     draftedFields(workItem).flatMap((field) => {
       const value = draft.read(field)
@@ -66,16 +66,18 @@ export function describeWorkItemDraft(draft: SharedDraft, workItem: WorkItem): D
     type: 'Work Item',
     project: projectStore.get(current.projectId)?.name,
     changes: [
-      ...(name === undefined ? [] : [{ label: 'Title' }]),
+      ...(name === undefined ? [] : [{ label: workItemFieldDefinitions.name.label }]),
       ...(description === undefined
         ? []
         : [
             {
-              label: 'Description',
+              label: workItemFieldDefinitions.description.label,
               text: { saved: current.description, edited: description, html: true }
             }
           ]),
-      ...(changes.assistanceMode === undefined ? [] : [{ label: 'Assistance mode' }])
+      ...(changes.assistanceMode === undefined
+        ? []
+        : [{ label: workItemFieldDefinitions.assistanceMode.label }])
     ]
   }
 }
@@ -103,16 +105,16 @@ export function useWorkItemEditor(workItem: WorkItem, onEdit: EditWorkItem): Wor
       const current = workItemStore.get(workItem.id) ?? workItem
       const changes = { ...unsavedChanges(draft, current), ...resolution?.values }
       if (changes.name?.trim() === '') return 'Work item name is required'
-      const read = (value: (field: string) => JsonValue | undefined): FieldValues =>
+      const collect = (read: (field: string) => JsonValue | undefined): FieldValues =>
         Object.fromEntries(
           draftedFields(current).flatMap((field) => {
-            const found = value(field)
-            return found === undefined ? [] : [[field, found]]
+            const value = read(field)
+            return value === undefined ? [] : [[field, value]]
           })
         )
-      const submitted = { ...read((field) => draft.read(field)), ...resolution?.mine }
+      const submitted = { ...collect((field) => draft.read(field)), ...resolution?.mine }
       if (Object.keys(changes).length) {
-        const base = { ...read((field) => draft.base(field)), ...resolution?.base }
+        const base = { ...collect((field) => draft.base(field)), ...resolution?.base }
         const reply = await onEdit(changes, base)
         if (!reply.ok) {
           if (reply.conflict)

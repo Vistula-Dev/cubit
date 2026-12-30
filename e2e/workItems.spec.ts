@@ -322,6 +322,27 @@ test('a Project draft combines with other fields and is compared for the same fi
   await dialog.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(dialog).toHaveCount(0)
   await expect(name).toHaveValue('Their name')
+
+  // Text typed while the refused save was on its way is compared too, not dropped.
+  await saveElsewhere('project', { name: 'Newest name' })
+  await name.fill('First try')
+  await saveElsewhere('project', { name: 'Newer than the draft' })
+  await name.evaluate((input) => {
+    const type = (text: string): void => {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!.call(input, text)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    input.focus()
+    input.blur()
+    input.focus()
+    type('Second try')
+    input.blur()
+  })
+  await expect(dialog).toContainText('Second try')
+  await dialog.getByRole('radio', { name: 'Keep mine', exact: true }).check()
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect.poll(async () => (await savedText('project')).name).toBe('Second try')
   await name.fill('Final name')
   await description.focus()
   await expect.poll(async () => (await savedText('project')).name).toBe('Final name')

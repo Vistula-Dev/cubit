@@ -8,6 +8,7 @@ import {
   type LiveDraftReply,
   type LiveDraftRequest
 } from '../../shared/liveDrafts.ts'
+import { sameValue } from '../../shared/sameValue.ts'
 import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import type { DraftStore } from './DraftStore.ts'
 
@@ -22,10 +23,6 @@ interface OpenDraft {
   settled: Map<string, { revision: number; value: JsonValue }>
   storedAt: string | null
   written: Promise<void>
-}
-
-function sameValue(a: JsonValue, b: JsonValue): boolean {
-  return JSON.stringify(a) === JSON.stringify(b)
 }
 
 function snapshot({ document, revision, fields }: OpenDraft): LiveDraft {

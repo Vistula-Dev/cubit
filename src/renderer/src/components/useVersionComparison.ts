@@ -40,7 +40,8 @@ export function useVersionComparison(
     setMine(null)
   }, [])
   useEffect(() => () => waiting.current?.resolve(notSaved), [])
-  const compare = (refused: FieldValues): void => setMine((current) => ({ ...refused, ...current }))
+  // Text typed after the first refusal is refused again, and the newest text is compared.
+  const compare = (refused: FieldValues): void => setMine((current) => ({ ...current, ...refused }))
   return {
     mine,
     save: async () => {

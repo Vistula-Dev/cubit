@@ -9,6 +9,7 @@ import {
 } from '../useVersionComparison'
 import { projectStore } from '../workbench/entityStores'
 import { useTabGuard, useTabDraft, type DraftChange } from '../workbench/tabContext'
+import { sameValue } from '../../../../shared/sameValue'
 import type { Project, ProjectChanges, ProjectReply } from '../../../../shared/projects'
 
 // Drafts may be incomplete, so this is looser than the saved Project.
@@ -47,7 +48,7 @@ export interface ProjectEditor {
 
 export const projectFieldDefinitions: Record<ProjectField, ComparedFieldDefinition> = {
   name: { label: 'Name', text: 'line' },
-  color: { label: 'Color' },
+  color: { label: 'Color', color: true },
   description: { label: 'Description', text: 'rich' },
   commitInstructions: { label: 'Commit message instructions', text: 'plain' },
   branchInstructions: { label: 'Branch name instructions', text: 'plain' },
@@ -77,10 +78,10 @@ function sameField(
   b: Partial<ProjectDraft>,
   field: ProjectField
 ): boolean {
-  return JSON.stringify(a[field]) === JSON.stringify(b[field])
+  return sameValue(a[field], b[field])
 }
 
-function changedFields(
+export function changedFields(
   saved: Partial<ProjectDraft>,
   edited: Partial<ProjectDraft>
 ): ProjectField[] {
@@ -100,7 +101,7 @@ export function projectDraft(project: Project): ProjectDraft {
   }
 }
 
-export function projectChanges(saved: ProjectDraft, edited: ProjectDraft): DraftChange[] {
+function projectChanges(saved: ProjectDraft, edited: ProjectDraft): DraftChange[] {
   const changed = new Set(changedFields(saved, edited))
   return (Object.keys(projectFieldDefinitions) as ProjectField[])
     .filter((field) => changed.has(field))
@@ -182,7 +183,9 @@ export function useProjectEditor(project: Project, onEdit: EditProject): Project
     })
   }
   const write = async (resolution?: Resolution): Promise<WriteResult> => {
-    const { changes: submitted, base } = current.current
+    const { changes: drafted, base } = current.current
+    // A later edit is not part of what the user decided, so it stays a draft.
+    const submitted = { ...drafted, ...resolution?.mine }
     const saved = projectDraft(projectStore.get(project.id) ?? project)
     const edited = normalize(submitted)
     const changes: Partial<ProjectDraft> = {

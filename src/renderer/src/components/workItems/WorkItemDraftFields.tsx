@@ -12,6 +12,7 @@ import { useTabGuard } from '../workbench/tabContext'
 import { useSharedDraft } from '../workbench/useSharedDraft'
 import {
   describeWorkItemDraft,
+  unsavedChanges,
   useWorkItemUnsaved,
   workItemFieldDefinitions,
   type WorkItemDraft,
@@ -101,7 +102,7 @@ export function WorkItemComparison({ workItem, editor }: DraftFieldProps): React
       name={saved.name}
       saved={(field) => saved[field as keyof WorkItemDraft]}
       definitions={workItemFieldDefinitions}
-      changes={editor.comparison.mine ? describeWorkItemDraft(editor.draft, saved).changes : []}
+      drafted={editor.comparison.mine ? unsavedChanges(editor.draft, saved) : {}}
     />
   )
 }

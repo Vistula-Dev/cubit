@@ -3,7 +3,7 @@ import { UserFacingError } from '../UserFacingError.ts'
 import { randomUUID } from 'node:crypto'
 import { isConversationTurnActive } from '../../shared/conversations.ts'
 import { isPlanningEstimatePending } from '../../shared/workItems/planning.ts'
-import type { ProjectRequest, WorkItemChanges, WorkItemData } from '../../shared/projects.ts'
+import type { ProjectRequest, WorkItemData } from '../../shared/projects.ts'
 import {
   getWorkItemLifecycle,
   type WorkItemLifecycle
@@ -160,7 +160,11 @@ function editWorkItem(
       throw new UserFacingError('Edit shared content through the external task controls.')
   }
   const { assistanceMode } = command
-  assertUnchanged<WorkItemChanges>(item, { name, description, assistanceMode }, command.base)
+  assertUnchanged(
+    { name: item.name, description: item.description, assistanceMode: item.assistanceMode },
+    { name, description, assistanceMode },
+    command.base
+  )
   return replaceItem(state, {
     ...item,
     name,
