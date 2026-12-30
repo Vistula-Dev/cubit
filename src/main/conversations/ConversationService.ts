@@ -1,7 +1,9 @@
 import type { ActiveWork } from '../../shared/activeWork.ts'
 import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
 import {
+  archiveBlockedReason,
   conversationRequestSchema,
+  conversationWorkingMessage,
   isConversationTurnActive,
   type ConversationPermission,
   queueHoldMessages,
@@ -78,6 +80,8 @@ const failureMessages: Partial<Record<Action, string>> = {
   retrySummary: 'Retry summary could not be loaded.',
   rename: 'Conversation could not be renamed.',
   delete: 'Conversation could not be deleted.',
+  archive: 'Conversation could not be archived.',
+  restore: 'Conversation could not be restored.',
   respondToPermission: 'Permission response could not be sent.',
   selectPermission: 'Permission level could not be updated.',
   stop: 'Conversation could not be stopped.',
@@ -526,12 +530,24 @@ export class ConversationService {
   private async changeSession(
     session: RuntimeConversation,
     request: RequestFor<
-      'rename' | 'respondToPermission' | 'selectPermission' | 'selectTarget' | 'stop'
+      | 'archive'
+      | 'restore'
+      | 'rename'
+      | 'respondToPermission'
+      | 'selectPermission'
+      | 'selectTarget'
+      | 'stop'
     >
   ): Promise<OpenConversationReply> {
     switch (request.action) {
       case 'rename':
         await session.rename(request.title)
+        break
+      case 'archive':
+        await this.archive(session)
+        break
+      case 'restore':
+        await session.setArchived(false)
         break
       case 'respondToPermission':
         await session.respondToPermission(request.activityId, request.decision)
@@ -799,6 +815,16 @@ export class ConversationService {
       throw new UserFacingError('Model Target cannot change during an active Run.')
     this.context.models.require(target)
     await session.selectTarget(target)
+  }
+
+  private async archive(session: RuntimeConversation): Promise<void> {
+    if (await this.context.directories.ideaFor(session.id))
+      throw new UserFacingError('Archive the Idea instead. Its Conversations follow it.')
+    const blocked =
+      archiveBlockedReason(session.summary()) ??
+      (this.isBusy(session) ? conversationWorkingMessage : null)
+    if (blocked) throw new UserFacingError(blocked)
+    await session.setArchived(true)
   }
 
   private async delete(session: RuntimeConversation): Promise<ConversationReply<'delete'>> {

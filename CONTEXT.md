@@ -11,7 +11,8 @@ _Avoid_: Board, arbitrary directory, non-Git workspace
 
 **Conversation**:
 A durable, Project-scoped exchange between a human and an Agent Runtime that may bind to one Work
-Item and its Runs.
+Item and its Runs. An archived Conversation leaves the list but keeps everything else, and its next
+Turn restores it.
 _Avoid_: Chat thread, Run, Agent Session
 
 **Conversation Turn**:

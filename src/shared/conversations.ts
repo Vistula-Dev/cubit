@@ -276,7 +276,9 @@ export const conversationRecordSchema = z
     workItemId: id.nullable().default(null),
     purpose: z.enum(['general', 'planning', 'implementation', 'review']).default('general'),
     permission: conversationPermissionSchema.optional(),
-    queuedMessages: z.array(queuedMessageRecordSchema).max(queuedMessagesMax).default([])
+    queuedMessages: z.array(queuedMessageRecordSchema).max(queuedMessagesMax).default([]),
+    /** Set while the Conversation is archived. The next Turn removes it. */
+    archivedAt: timestamp.optional()
   })
   .strict()
 export type ConversationRecord = z.infer<typeof conversationRecordSchema>
@@ -305,10 +307,13 @@ export const conversationSummarySchema = conversationRecordSchema
     updatedAt: true,
     target: true,
     workItemId: true,
-    purpose: true
+    purpose: true,
+    archivedAt: true
   })
   .extend({ latestMessageId: id.nullable(), pendingPermission: z.boolean() })
 export type ConversationSummary = z.infer<typeof conversationSummarySchema>
+
+export const conversationWorkingMessage = 'An agent is working in this Conversation.'
 
 export function summarizeConversation(record: ConversationRecord): ConversationSummary {
   const {
@@ -323,6 +328,7 @@ export function summarizeConversation(record: ConversationRecord): ConversationS
     target,
     workItemId,
     purpose,
+    archivedAt,
     turns
   } = record
   return {
@@ -337,6 +343,7 @@ export function summarizeConversation(record: ConversationRecord): ConversationS
     target,
     workItemId,
     purpose,
+    archivedAt,
     latestMessageId: turns.findLast((turn) => turn.messages.length)?.messages.at(-1)?.id ?? null,
     pendingPermission: turns.some((turn) =>
       turn.activities.some(
@@ -344,6 +351,15 @@ export function summarizeConversation(record: ConversationRecord): ConversationS
       )
     )
   }
+}
+
+/** Why a Conversation cannot be archived now, or null if it can. */
+export function archiveBlockedReason({
+  status,
+  pendingPermission
+}: Pick<ConversationSummary, 'status' | 'pendingPermission'>): string | null {
+  if (pendingPermission) return 'A request in this Conversation waits for your answer.'
+  return status === 'active' || status === 'starting' ? conversationWorkingMessage : null
 }
 
 export const conversationRequestSchema = z.union([
@@ -401,6 +417,8 @@ export const conversationRequestSchema = z.union([
     })
     .strict(),
   z.object({ action: z.literal('delete'), conversationId: id }).strict(),
+  z.object({ action: z.literal('archive'), conversationId: id }).strict(),
+  z.object({ action: z.literal('restore'), conversationId: id }).strict(),
   z
     .object({
       action: z.literal('readAttachment'),
@@ -612,6 +630,8 @@ const conversationReplies = {
     restartMethod: openConversation,
     send: openConversation,
     rename: openConversation,
+    archive: openConversation,
+    restore: openConversation,
     respondToPermission: openConversation,
     selectPermission: openConversation,
     selectTarget: openConversation,

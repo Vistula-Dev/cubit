@@ -595,6 +595,13 @@ export class RuntimeConversation {
     await this.changed()
   }
 
+  /** Archives or restores the Conversation. It is no activity, so the order of the list stays. */
+  async setArchived(archived: boolean): Promise<void> {
+    if (archived) this.record.archivedAt ??= new Date().toISOString()
+    else delete this.record.archivedAt
+    await this.changed()
+  }
+
   /** Queues a message. One written for a Turn that ended early waits like the rest of its queue. */
   async enqueueMessage(message: QueuedMessage, missedTurn = false): Promise<void> {
     if (this.record.queuedMessages.length >= queuedMessagesMax)
@@ -826,6 +833,7 @@ export class RuntimeConversation {
       this.record.title = conversationTitleFromPrompt(request.prompt)
     this.record.selectedTurnId = turn.record.id
     this.record.status = 'starting'
+    delete this.record.archivedAt
     this.record.error = null
     this.record.provider.turnId = null
     if (request.rememberPermission) this.record.permission = request.permission
