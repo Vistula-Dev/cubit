@@ -1,4 +1,13 @@
-import { Button, Group, Modal, Radio, Stack, Text } from '@mantine/core'
+import { Button, Group, Modal, Radio, Stack, Text, Tooltip, VisuallyHidden } from '@mantine/core'
+import {
+  AppWindowIcon,
+  CloudArrowUpIcon,
+  FloppyDiskIcon,
+  NotePencilIcon,
+  QuestionIcon,
+  TrashIcon,
+  type Icon
+} from '@phosphor-icons/react'
 import { memo, useCallback, useState } from 'react'
 import type { WorkbenchTab } from '../../models/workbenchTabs'
 import { buttonClass, secondaryClass } from '../controlClasses'
@@ -78,6 +87,7 @@ const DraftRow = memo(function DraftRow({
       description={draftDetails(draft)}
       value={choice}
       onChange={(value) => onChoose(draft.key, value as DraftChoice)}
+      className="rounded bg-background-secondary p-3"
       classNames={{
         label: '!text-foreground [overflow-wrap:anywhere]',
         description: '!text-foreground-secondary [overflow-wrap:anywhere]'
@@ -100,6 +110,30 @@ const DraftRow = memo(function DraftRow({
   )
 })
 
+interface ChoiceCount {
+  count: number
+  /** Completes the count, such as "to save". */
+  meaning: string
+  icon: Icon
+}
+
+function ChoiceCountItem({ count, meaning, icon: CountIcon }: ChoiceCount): React.JSX.Element {
+  return (
+    <Tooltip
+      label={meaning[0].toUpperCase() + meaning.slice(1)}
+      events={{ hover: true, focus: true, touch: true }}
+    >
+      <Group gap={4} wrap="nowrap" tabIndex={0}>
+        <CountIcon aria-hidden size={18} />
+        <Text component="span" size="sm">
+          {count}
+          <VisuallyHidden> {meaning}</VisuallyHidden>
+        </Text>
+      </Group>
+    </Tooltip>
+  )
+}
+
 function ChoiceSummary({
   drafts,
   choices
@@ -108,17 +142,26 @@ function ChoiceSummary({
   choices: DraftChoices
 }): React.JSX.Element {
   const counts = countChoices(drafts, choices)
+  const items: ChoiceCount[] = [
+    { count: counts.save, meaning: 'to save', icon: FloppyDiskIcon },
+    {
+      count: counts.keep,
+      meaning: `to keep as ${counts.keep === 1 ? 'draft' : 'drafts'}`,
+      icon: NotePencilIcon
+    },
+    { count: counts.discard, meaning: 'to discard', icon: TrashIcon },
+    { count: counts.upload, meaning: 'to upload', icon: CloudArrowUpIcon },
+    ...(counts.open ? [{ count: counts.open, meaning: 'to keep open', icon: AppWindowIcon }] : []),
+    ...(counts.undecided
+      ? [{ count: counts.undecided, meaning: 'undecided', icon: QuestionIcon }]
+      : [])
+  ]
   return (
-    <Text size="sm" role="status">
-      {[
-        `${counts.save} to save`,
-        `${counts.keep} to keep as ${counts.keep === 1 ? 'draft' : 'drafts'}`,
-        `${counts.discard} to discard`,
-        `${counts.upload} to upload`,
-        ...(counts.open ? [`${counts.open} to keep open`] : []),
-        ...(counts.undecided ? [`${counts.undecided} undecided`] : [])
-      ].join(' · ')}
-    </Text>
+    <Group gap="lg" role="status">
+      {items.map((item) => (
+        <ChoiceCountItem key={item.icon.displayName} {...item} />
+      ))}
+    </Group>
   )
 }
 
@@ -178,13 +221,13 @@ function DraftGroups({
   nameOf: (draft: CloseDraft) => string
 }): React.JSX.Element {
   return (
-    <Stack className="max-h-[50vh] overflow-y-auto">
+    <Stack className="max-h-[50vh] overflow-y-auto pr-2">
       {groupCloseDrafts(form.drafts).map(({ type, drafts }) => (
         <section key={type} aria-label={groupTitles[type]}>
           <Text fw={600} mb="xs">
             {groupTitles[type]}
           </Text>
-          <Stack gap="md">
+          <Stack gap="xs">
             {drafts.map((draft) => (
               <DraftRow
                 key={draft.key}

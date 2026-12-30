@@ -550,9 +550,13 @@ test('closing six tabs asks about each draft and uploads or sends nothing', asyn
   await expect(submit).toBeDisabled()
   await expect(draft('Sign out').getByRole('radio', { name: 'Save', exact: true })).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Save all locally', exact: true }).click()
-  await expect(dialog.getByRole('status')).toHaveText(
-    '1 to save · 4 to keep as drafts · 0 to discard · 0 to upload'
-  )
+  const counts = dialog.getByRole('status').locator(':scope > *')
+  await expect(counts).toHaveText([
+    '1 to save',
+    '4 to keep as drafts',
+    '0 to discard',
+    '0 to upload'
+  ])
   await expect(
     draft('Imported task').getByRole('radio', { name: 'Upload to ClickUp', exact: true })
   ).not.toBeChecked()
@@ -568,9 +572,13 @@ test('closing six tabs asks about each draft and uploads or sends nothing', asyn
   await choose('Imported task', 'Keep draft')
   await choose('E2E project', 'Keep draft')
   await choose('Passkeys', 'Keep open')
-  await expect(dialog.getByRole('status')).toHaveText(
-    '1 to save · 2 to keep as drafts · 1 to discard · 0 to upload · 1 to keep open'
-  )
+  await expect(counts).toHaveText([
+    '1 to save',
+    '2 to keep as drafts',
+    '1 to discard',
+    '0 to upload',
+    '1 to keep open'
+  ])
   await submit.click()
   await expect(dialog).toHaveCount(0)
   await expect(tabs.getByRole('tab')).toHaveText(['E2E project', 'Passkeys'])

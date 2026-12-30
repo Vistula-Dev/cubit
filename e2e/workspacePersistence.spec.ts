@@ -114,7 +114,12 @@ test('a message and a specification kept from a closed floating window open in t
   const dialog = floating.getByRole('dialog', { name: 'Unsaved changes', exact: true })
   await expect(dialog).toContainText('1 tab closing. 2 drafts need a decision.')
   await dialog.getByRole('button', { name: 'Save all locally', exact: true }).click()
-  await expect(dialog.getByRole('status')).toContainText('0 to save · 2 to keep as drafts')
+  await expect(dialog.getByRole('status').locator(':scope > *')).toHaveText([
+    '0 to save',
+    '2 to keep as drafts',
+    '0 to discard',
+    '0 to upload'
+  ])
   await dialog.getByRole('button', { name: 'Close window', exact: true }).click()
   await expect.poll(() => app!.windows().length).toBe(1)
   await page
