@@ -271,6 +271,8 @@ test('native shortcut and middle-click use event text and respect live bracketed
   expect(instance.terminal.paste).toHaveBeenCalledTimes(1)
   ask.mock.calls[0][0].accept(true)
   expect(instance.terminal.paste).toHaveBeenLastCalledWith('one two three')
+  paste('one\r\n')
+  expect(instance.terminal.paste).toHaveBeenLastCalledWith('one\r\n')
   Object.assign(instance.terminal.modes, { bracketedPasteMode: true })
   paste('a\nb')
   expect(instance.terminal.paste).toHaveBeenLastCalledWith('a\nb')
