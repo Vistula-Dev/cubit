@@ -59,8 +59,8 @@ export function UpdatePermission({
           <Text fw={600}>Update ClickUp right after each stage change in {project.name}?</Text>
           <MappedStages lists={lists} />
           <Text size="sm" className="!text-foreground-secondary">
-            Everyone with access to a task sees its new status. Until you allow this, and for
-            changes that already wait, updates are sent with the next refresh.
+            Everyone with access to a task sees its new status. Changes that already wait are sent
+            with the next refresh.
           </Text>
         </>
       )}
