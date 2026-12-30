@@ -220,11 +220,13 @@ function isNewProjectOpen(dialog: ProjectDialog): boolean {
 function ProjectDialogs({
   dialog,
   setDialog,
-  projects
+  projects,
+  tabs
 }: {
   dialog: ProjectDialog
   setDialog: (dialog: ProjectDialog) => void
   projects: Workbench['projects']
+  tabs: Workbench['tabs']
 }): React.JSX.Element {
   const close = (): void => setDialog(null)
   const openImport = (): void => setDialog('import')
@@ -236,7 +238,11 @@ function ProjectDialogs({
         onClose={close}
         draft={draft}
         onImport={openImport}
-        onCreateProject={projects.createProject}
+        onCreateProject={(request) =>
+          projects.createProject(request, (entityId) => {
+            if (request.newRepositoryName) tabs.open({ kind: 'project', entityId }, true)
+          })
+        }
       />
       {dialog === 'import' && (
         <ImportProjectsModal
@@ -296,7 +302,7 @@ export default function App(): React.JSX.Element {
           </ContextSourceProvider>
         </OpenPlaceProvider>
       </ConversationNavigationContext.Provider>
-      <ProjectDialogs dialog={dialog} setDialog={setDialog} projects={projects} />
+      <ProjectDialogs dialog={dialog} setDialog={setDialog} projects={projects} tabs={tabs} />
       <UnsavedTabModal tabs={tabs} />
       <WorkbenchNotices workbench={workbench} />
       <GitHubProjectSync projectIds={openProjectIds(workbench)} />

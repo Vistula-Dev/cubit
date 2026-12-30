@@ -17,6 +17,8 @@ export interface ConversationDependencies {
   persistence: PersistenceService
   executionDirectory: (projectId: string) => Promise<string>
   workItemDirectory: (workItemId: string) => Promise<string>
+  /** Like `workItemDirectory`, but whatever the worktree has checked out. */
+  locateWorkItemDirectory: (workItemId: string) => Promise<string>
   prepareWorkItemDirectory: (
     workItemId: string,
     target?: ConversationModelTarget

@@ -269,6 +269,7 @@ export class ClaudeCodeProcess extends RuntimeAdapter {
       threadId: thread.id,
       turnId: randomUUID(),
       sandbox,
+      readableFiles: params.readableFiles,
       content: turnContent(params.input),
       structuredOutput: Boolean(params.outputSchema),
       emit: (message) => {

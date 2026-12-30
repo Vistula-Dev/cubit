@@ -13,6 +13,7 @@ import { WorkItemContentFields } from '../components/workItems/WorkItemContentFi
 import { Button, Group, Stack, Text, UnstyledButton } from '@mantine/core'
 import { DeleteConfirmationControl } from '../components/DeleteConfirmationControl'
 import {
+  WorkItemComparison,
   WorkItemDraftAssistance,
   WorkItemDraftDescription,
   WorkItemDraftName,
@@ -28,7 +29,7 @@ import type { WorkItem } from '../models/WorkItem'
 import { lazy, Suspense, useState } from 'react'
 import {
   useWorkItemEditor,
-  type WorkItemDraft,
+  type EditWorkItem,
   type WorkItemEditor
 } from '../components/workItems/useWorkItemEditor'
 
@@ -48,7 +49,7 @@ interface WorkItemViewProps {
   ideaName?: string
   onClose: (permanent?: boolean) => void
   onDelete: () => void
-  onEdit: (changes: Partial<WorkItemDraft>) => Promise<string | null>
+  onEdit: EditWorkItem
   onOpenConversation: (conversationId: string) => void
   conversationIds: WorkItemConversationIds
   projectName: string
@@ -300,6 +301,7 @@ export default function WorkItemView(props: WorkItemViewProps): React.JSX.Elemen
   const editor = useWorkItemEditor(props.workItem, props.onEdit)
   return (
     <main className="work-item-layout mx-auto w-full max-w-7xl p-4">
+      <WorkItemComparison workItem={props.workItem} editor={editor} />
       <div className="work-item-sections">
         {props.workItem.archivedAt ? (
           <ArchivedDetails {...props} />

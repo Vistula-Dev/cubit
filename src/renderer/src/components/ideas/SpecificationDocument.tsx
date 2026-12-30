@@ -8,7 +8,7 @@ import {
 } from '../../../../shared/ideas/specificationIds'
 import { AssistantMarkdown } from '../AssistantMarkdown'
 import { SourceLinks } from './IdeaSources'
-import { sourceKey } from './ideaForms'
+import { ideaSourceKey } from '../../../../shared/ideas/ideaEvidence'
 
 interface SpecificationDocumentProps {
   content?: SpecificationContent
@@ -96,7 +96,7 @@ export function SpecificationDocument(props: SpecificationDocumentProps): React.
           ...requirement.acceptanceCriteria.flatMap((criterion) => criterion.sources)
         ]),
         ...props.decisions.flatMap((decision) => decision.sources)
-      ].map((source) => [sourceKey(source), source])
+      ].map((source) => [ideaSourceKey(source), source])
     ).values()
   ]
   return (

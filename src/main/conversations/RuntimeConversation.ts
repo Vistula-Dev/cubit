@@ -1,6 +1,10 @@
 import { matchSearchContent, type SearchFragment } from '../../shared/search.ts'
 import { renderContextChips } from '../../shared/contextChips.ts'
-import { summarizeConversation, type ConversationSummary } from '../../shared/conversations.ts'
+import {
+  steeredMessages,
+  summarizeConversation,
+  type ConversationSummary
+} from '../../shared/conversations.ts'
 import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
 import type { ActiveWork, ActiveWorkActivity } from '../../shared/activeWork.ts'
 import type { ProviderId } from '../../shared/providers.ts'
@@ -9,9 +13,7 @@ import { UserFacingError, reportUnexpectedError, userMessage } from '../UserFaci
 import { executionInputContext } from '../../shared/ideas/executionInput.ts'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { getAttachmentPolicy, attachmentsIssue } from '../../shared/attachmentPolicy.ts'
 import {
   conversationTitleFromPrompt,
@@ -38,10 +40,12 @@ import type {
   AgentRuntimeProcess,
   RuntimeApprovalPolicy,
   RuntimeInput,
-  StartedTurn
+  StartedTurn,
+  SteerOutcome
 } from '../providers/AgentRuntimeProcess.ts'
 import { compactionUpdatedSchema, type ThreadContext } from '../providers/threadContext.ts'
 import type { RuntimeConnection } from '../providers/RuntimeConnection.ts'
+import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import { isInsideWorkspace } from '../repository/isInsideWorkspace.ts'
 import { headCommit } from '../repository/git.ts'
 import { ActiveTurn, type PreparedAttachments, type PreparedTurnDispatch } from './ActiveTurn.ts'
@@ -75,7 +79,7 @@ import {
   type ApprovalRequest
 } from './describeActivityItem.ts'
 import { SessionCompactionCoordinator } from './SessionCompactionCoordinator.ts'
-import type { TurnRequest } from './TurnRequest.ts'
+import type { SteerRequest, TurnRequest } from './TurnRequest.ts'
 import { cubitMethodInstructions, requestedSkills } from '../../shared/skillMethods.ts'
 
 type Change = 'activity' | 'checkpoint' | 'both'
@@ -145,6 +149,8 @@ export interface RuntimeConversationOptions {
   compactionWaitTimeoutMs?: number
   /** Maximum bounded recovery retries after a clean pre-execution context overflow. */
   maxRecoveryAttempts?: number
+  /** Where attached files are saved. A Conversation without it cannot receive any. */
+  attachmentStore?: Pick<PersistenceService, 'saveAttachments' | 'attachmentPaths'>
 }
 
 interface BackgroundCompactionWatcher {
@@ -177,6 +183,7 @@ export class RuntimeConversation {
   private readonly emitStream: (event: ConversationStreamEvent) => void
   private readonly coordinator: SessionCompactionCoordinator
   private readonly maxRecoveryAttempts: number
+  private readonly attachmentStore: RuntimeConversationOptions['attachmentStore']
   /** The latest Turn that this session started. It stays readable after it finishes. */
   private turn?: ActiveTurn
   private process?: AgentRuntimeProcess
@@ -229,6 +236,7 @@ export class RuntimeConversation {
     this.emitStream = emitStream
     this.coordinator = new SessionCompactionCoordinator(options.compactionWaitTimeoutMs)
     this.maxRecoveryAttempts = options.maxRecoveryAttempts ?? 1
+    this.attachmentStore = options.attachmentStore
   }
 
   get active(): boolean {
@@ -304,6 +312,15 @@ export class RuntimeConversation {
     if (!diff && turn.status === 'completed') return
     turn.diff = diff
     this.record.updatedAt = new Date().toISOString()
+    await this.changed()
+  }
+
+  /** Records whether the repository changed while an Idea Turn read it. */
+  async setChangedDuringResearch(turnId: string, changedDuringResearch: boolean): Promise<void> {
+    const turn = this.record.turns.find(({ id }) => id === turnId)
+    if (!turn?.researchBaseline) return
+    turn.researchBaseline = { ...turn.researchBaseline, changedDuringResearch }
+    // The discussion stays the same, so its time does too: a new one would refuse drafts made from it.
     await this.changed()
   }
 
@@ -504,11 +521,16 @@ export class RuntimeConversation {
       const expectedTarget = target ? { ...target } : null
 
       try {
-        const attachments = await this.prepareAttachments(turn, request)
+        const attachments = await this.prepareAttachments(request, turn.record.id)
         await this.changed()
         const thread = await this.openThread(turn, request, expectedTarget, startup.signal)
         await revalidate(request)
         this.checkActive(turn, startup.signal)
+        if (
+          request.requiresAutomaticCompaction &&
+          thread.context.compaction.automatic !== 'supported'
+        )
+          throw new UserFacingError('The provider session cannot compact its context by itself.')
         await this.startTurn(turn, request, thread, expectedTarget, attachments, startup.signal)
       } catch (error) {
         turn.ready.resolve()
@@ -526,6 +548,46 @@ export class RuntimeConversation {
     }
   }
 
+  /** Where the latest Turn of this process works. */
+  get turnDirectory(): string | undefined {
+    return this.turn?.directory
+  }
+
+  /** Adds a message to the running Turn. Unless it is accepted, nothing of it is kept. */
+  async steer(request: SteerRequest): Promise<SteerOutcome> {
+    const { turn } = this
+    if (!turn || turn.record.id !== request.turnId) return 'turnEnded'
+    await turn.ready.promise
+    // A recovery can compact the session, and messages must arrive in the order they were sent.
+    for (let busy = turn.recovery ?? turn.steering; busy; busy = turn.recovery ?? turn.steering)
+      await busy
+    const delivery = this.deliverSteer(turn, request).finally(() => (turn.steering = undefined))
+    turn.steering = delivery.then(
+      () => undefined,
+      () => undefined
+    )
+    return await delivery
+  }
+
+  private async deliverSteer(turn: ActiveTurn, request: SteerRequest): Promise<SteerOutcome> {
+    const ended = (): boolean =>
+      this.turn !== turn || !this.active || !!turn.finishing || !!turn.stop
+    const { process } = this
+    const { threadId, turnId } = this.record.provider
+    if (ended() || !process?.running || !threadId || !turnId) return 'turnEnded'
+    const attachments = await this.prepareAttachments(request, request.id)
+    if (ended()) return 'turnEnded'
+    const outcome = await process.steerTurn({
+      threadId,
+      turnId,
+      input: messageInput(request.skills ?? [], withContext(request), attachments)
+    })
+    if (outcome !== 'accepted') return outcome
+    turn.addSteeredMessage(request)
+    this.saveProgress()
+    return outcome
+  }
+
   async rename(title: string): Promise<void> {
     this.record.title = title
     this.record.titleIsCustom = true
@@ -533,10 +595,15 @@ export class RuntimeConversation {
     await this.changed()
   }
 
-  async enqueueMessage(message: QueuedMessage): Promise<void> {
+  /** Queues a message. One written for a Turn that ended early waits like the rest of its queue. */
+  async enqueueMessage(message: QueuedMessage, missedTurn = false): Promise<void> {
     if (this.record.queuedMessages.length >= queuedMessagesMax)
       throw new UserFacingError(`At most ${queuedMessagesMax} messages can be queued.`)
-    this.record.queuedMessages.push(cloneQueuedMessage(message))
+    const hold = missedTurn ? turnEndHold(this.record.turns.at(-1)) : null
+    this.record.queuedMessages.push({
+      ...cloneQueuedMessage(message),
+      ...(hold ? { holdReason: hold, holdDetail: queueHoldMessages[hold] } : {})
+    })
     this.record.updatedAt = new Date().toISOString()
     await this.changed()
   }
@@ -610,6 +677,13 @@ export class RuntimeConversation {
       holdReason: hold ? hold.reason : message.holdReason,
       holdDetail: hold ? hold.detail : message.holdDetail
     })
+    this.record.updatedAt = new Date().toISOString()
+    await this.changed()
+  }
+
+  async selectPermission(permission: ConversationPermission): Promise<void> {
+    if (this.record.permission === permission) return
+    this.record.permission = permission
     this.record.updatedAt = new Date().toISOString()
     await this.changed()
   }
@@ -754,6 +828,7 @@ export class RuntimeConversation {
     this.record.status = 'starting'
     this.record.error = null
     this.record.provider.turnId = null
+    if (request.rememberPermission) this.record.permission = request.permission
     if (request.newAttempt || (run && this.record.turns.at(-2)?.runId !== run.id)) {
       turn.record.startsContext = true
       this.record.provider = { threadId: null, turnId: null }
@@ -767,14 +842,14 @@ export class RuntimeConversation {
     return turn
   }
 
-  /** Checks and saves attachments. Images are sent inline and other files by their path. */
+  /** Checks and saves attachments, and finds the files of all Turns for the agent. */
   private async prepareAttachments(
-    turn: ActiveTurn,
-    { attachments, attachmentPolicy = getAttachmentPolicy(), saveAttachments }: TurnRequest
+    {
+      attachments = [],
+      attachmentPolicy = getAttachmentPolicy()
+    }: Pick<TurnRequest, 'attachments' | 'attachmentPolicy'>,
+    ownerId: string
   ): Promise<PreparedAttachments> {
-    const inputs: RuntimeInput[] = []
-    const paths: string[] = []
-    if (!attachments?.length) return { inputs, paths }
     const issue = attachmentsIssue(
       attachments.map(({ name, mimeType, data }) => ({
         name,
@@ -784,18 +859,28 @@ export class RuntimeConversation {
       attachmentPolicy
     )
     if (issue) throw new UserFacingError(issue)
-    await saveAttachments?.(turn.record.id, attachments)
-    turn.attachmentDirectory = await mkdtemp(join(tmpdir(), 'cubit-attachment-'))
-    for (const [index, { name, mimeType, data }] of attachments.entries()) {
-      if (mimeType.startsWith('image/')) {
-        inputs.push({ type: 'image', url: `data:${mimeType};base64,${data}` })
-        continue
-      }
-      const path = join(turn.attachmentDirectory, `${index}-${basename(name)}`)
-      await writeFile(path, Buffer.from(data, 'base64'))
-      paths.push(path)
+    if (attachments.length) {
+      if (!this.attachmentStore)
+        throw new UserFacingError('This Conversation cannot receive files.')
+      await this.attachmentStore.saveAttachments(this.id, ownerId, attachments)
     }
-    return { inputs, paths }
+    const saved = new Map<string, Array<string | undefined>>()
+    for (const record of this.record.turns)
+      for (const { id, attachmentNames } of [record, ...steeredMessages(record)])
+        if (this.attachmentStore && attachmentNames?.length)
+          saved.set(id, await this.attachmentStore.attachmentPaths(this.id, id))
+    if (attachments.length)
+      saved.set(ownerId, await this.attachmentStore!.attachmentPaths(this.id, ownerId))
+    const inputs: RuntimeInput[] = []
+    const paths: string[] = []
+    for (const [index, { mimeType, data }] of attachments.entries()) {
+      const path = saved.get(ownerId)?.[index]
+      if (!path) throw new UserFacingError('An attached file could not be saved.')
+      paths.push(path)
+      if (mimeType.startsWith('image/'))
+        inputs.push({ type: 'image', url: `data:${mimeType};base64,${data}` })
+    }
+    return { inputs, paths, saved }
   }
 
   /** The earlier Turns that the current session may know. */
@@ -939,15 +1024,8 @@ export class RuntimeConversation {
     attachments: PreparedAttachments
   ): Promise<PreparedTurnDispatch> {
     const { connection, threadId, existing, context } = opened
-    const quotedContext = renderContextChips(request.context ?? [])
-    const current =
-      request.prompt +
-      (quotedContext ? `\n\n${quotedContext}` : '') +
-      executionInputContext(turn.record.executionInput)
+    const current = withContext(request) + executionInputContext(turn.record.executionInput)
     const skills = request.method ? requestedSkills(request.method) : (request.skills ?? [])
-    const listing = attachments.paths.length
-      ? `\n\nAttached files:\n${attachments.paths.join('\n')}`
-      : ''
     const estimate = (pendingInput: string, isExisting: boolean): ContextBudgetEstimate =>
       estimatePendingBudget({
         pendingInput,
@@ -958,7 +1036,7 @@ export class RuntimeConversation {
         ),
         skills,
         attachments: request.attachments ?? [],
-        attachmentPathListing: listing
+        attachmentPathListing: fileListing(attachments)
       })
     const { replayHistory } = this.record.provider
     let prompt = current
@@ -974,6 +1052,8 @@ export class RuntimeConversation {
       prompt = handoffPrompt({
         conversationId: this.id,
         turns: this.retainedTurns(),
+        stage: await request.stageRecord?.(),
+        attachmentPaths: attachments.saved,
         request: current,
         freeTokens:
           effectiveTokens === null
@@ -990,14 +1070,10 @@ export class RuntimeConversation {
       await writeContextFile(
         this.id,
         replayHistory === undefined ? [] : this.retainedTurns(),
+        attachments.saved,
         request.evidence
       )
     }
-    const input: RuntimeInput[] = [
-      ...skills.map(({ name, path }) => ({ type: 'skill' as const, name, path })),
-      { type: 'text', text: `${prompt}${listing}` },
-      ...attachments.inputs
-    ]
     const budget = (isExisting: boolean): ContextBudgetEstimate => estimate(prompt, isExisting)
     return {
       request,
@@ -1006,7 +1082,7 @@ export class RuntimeConversation {
       existing,
       target,
       epoch: opened.epoch,
-      input,
+      input: messageInput(skills, prompt, attachments),
       attachments,
       ...(handoff ? { handoff } : {}),
       skills,
@@ -1116,6 +1192,9 @@ export class RuntimeConversation {
         approvalPolicy: approvalPolicy(state.request.permission),
         sandbox: state.request.permission === 'restricted' ? 'read-only' : 'workspace-write',
         input: state.input,
+        readableFiles: [...state.attachments.saved.values()]
+          .flat()
+          .filter((path) => path !== undefined),
         ...(state.connection.model ? { model: state.connection.model } : {}),
         ...(state.connection.effort ? { effort: state.connection.effort } : {})
       },
@@ -1614,6 +1693,7 @@ export class RuntimeConversation {
   ): Promise<void> {
     try {
       await turn.ready.promise
+      await turn.steering
       this.flushStream()
       this.closePendingActivity(turn, reported)
       const previousProcess = this.process
@@ -1644,17 +1724,8 @@ export class RuntimeConversation {
       }
       this.record.status = status
       this.record.error = error
-      if (status === 'interrupted') {
-        const restarted = turn.stop?.endedBy === 'quit' || turn.stop?.endedBy === 'restart'
-        this.applyQueueHold(
-          restarted ? 'restarted' : 'stopped',
-          restarted ? queueHoldMessages.restarted : queueHoldMessages.stopped
-        )
-      } else if (status === 'failed') {
-        this.applyQueueHold('failed', queueHoldMessages.failed)
-      }
-      if (turn.attachmentDirectory)
-        await rm(turn.attachmentDirectory, { recursive: true, force: true })
+      const hold = turnEndHold(turn.record)
+      if (hold) this.applyQueueHold(hold, queueHoldMessages[hold])
       if (turn.hasContextFile) await removeContextFile(this.id).catch(reportUnexpectedError)
       if (
         this.record.provider.replayHistory === true &&
@@ -1858,6 +1929,37 @@ const sameModelTarget = (
     a.providerId === b.providerId &&
     a.modelId === b.modelId &&
     (a.effort ?? null) === (b.effort ?? null))
+
+/** Why queued messages wait after a Turn, or null if the next one may start. */
+function turnEndHold(
+  turn?: ConversationTurnRecord
+): Extract<QueuedMessageHoldReason, keyof typeof queueHoldMessages> | null {
+  if (turn?.status === 'failed') return 'failed'
+  if (turn?.status !== 'interrupted') return null
+  return turn.endedBy === 'quit' || turn.endedBy === 'restart' ? 'restarted' : 'stopped'
+}
+
+/** The text of a message, followed by the context that it quotes. */
+function withContext({ prompt, context }: Pick<TurnRequest, 'prompt' | 'context'>): string {
+  const quoted = renderContextChips(context ?? [])
+  return quoted ? `${prompt}\n\n${quoted}` : prompt
+}
+
+function fileListing({ paths }: PreparedAttachments): string {
+  return paths.length ? `\n\nAttached files:\n${paths.join('\n')}` : ''
+}
+
+function messageInput(
+  skills: readonly { name: string; path: string }[],
+  text: string,
+  attachments: PreparedAttachments
+): RuntimeInput[] {
+  return [
+    ...skills.map(({ name, path }) => ({ type: 'skill' as const, name, path })),
+    { type: 'text', text: `${text}${fileListing(attachments)}` },
+    ...attachments.inputs
+  ]
+}
 
 function turnFailure(error: StartedTurn['error']): string {
   return error?.message || 'Agent Runtime Turn failed.'

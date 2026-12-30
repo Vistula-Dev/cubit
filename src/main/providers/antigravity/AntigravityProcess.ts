@@ -24,6 +24,7 @@ import { AcpClient, type AcpIncomingMessage } from '../acp/AcpClient.ts'
 import { AcpContextScope } from '../acp/AcpContextScope.ts'
 import { acpSelectedModel, acpThreadContext } from '../acp/acpContext.ts'
 import { acpPermissionOutcome } from '../acp/acpPermissionOutcome.ts'
+import { areAllowedFiles } from '../../repository/isInsideWorkspace.ts'
 import { buildAcpPrompt, extractJsonText } from '../acp/acpPrompt.ts'
 import { AcpRequestError } from '../acp/AcpRequestError.ts'
 import {
@@ -68,6 +69,7 @@ const promptTimeoutMs = 30 * 60 * 1000
 interface ActiveTurn {
   id: string
   sandbox: RuntimeSandbox
+  readableFiles: readonly string[]
   structuredOutput: boolean
   interruptRequested: boolean
   messageItemId: string
@@ -414,6 +416,7 @@ export class AntigravityProcess extends RuntimeAdapter {
     const turn: ActiveTurn = {
       id: turnId,
       sandbox: params.sandbox ?? thread.sandbox,
+      readableFiles: params.readableFiles ?? [],
       structuredOutput: Boolean(params.outputSchema),
       interruptRequested: false,
       messageItemId: `${turnId}:message`,
@@ -660,8 +663,14 @@ export class AntigravityProcess extends RuntimeAdapter {
       thread.cwd,
       turn.tools.get(request.toolCall.toolCallId)
     )
+    const forbidden =
+      outsideWorkspace.length > 0 &&
+      !(
+        (kind === 'read' || kind === 'search') &&
+        areAllowedFiles(thread.cwd, outsideWorkspace, turn.readableFiles)
+      )
     const writesReadOnly = turn.sandbox === 'read-only' && !isReadOnly && kind !== 'execute'
-    if (outsideWorkspace || writesReadOnly) {
+    if (forbidden || writesReadOnly) {
       turn.declinedTools.add(request.toolCall.toolCallId)
       this.client?.respondResult(rpcId, acpPermissionOutcome(request.options, false))
       return

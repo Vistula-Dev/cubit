@@ -1,16 +1,22 @@
 import { ImportButton } from './ImportProjectsModal'
-import { Button, Modal, Stack, Text } from '@mantine/core'
+import { Button, Group, Modal, Stack, Text } from '@mantine/core'
 import { useState, type SubmitEvent } from 'react'
 import { RepositoryCreationFields, type RepositoryCreationDraft } from './RepositoryCreationFields'
 import { ProjectFormFields } from './ProjectFormFields'
 import { getProjectColorSwatches } from './getProjectColorSwatches'
-import type { CreateProjectRequest } from '../../../../shared/projects'
-import { buttonClass } from '../controlClasses'
+import type { CreateProjectRequest, RepositoryRecovery } from '../../../../shared/projects'
+import { buttonClass, secondaryClass } from '../controlClasses'
+
+export interface ProjectCreationFailure {
+  error: string
+  /** How to go on with the folder that is already there. */
+  recovery?: RepositoryRecovery
+}
 
 export type CreateProject = (
   request: CreateProjectRequest,
   onCreated?: (projectId: string) => void
-) => Promise<string | null>
+) => Promise<ProjectCreationFailure | null>
 
 export interface ProjectCreationDraft {
   name: string
@@ -47,21 +53,51 @@ interface ProjectCreationFieldsProps {
   repository?: RepositoryCreationDraft
   color: string
   description: string
-  error: string | null
+  failure: ProjectCreationFailure | null
   name: string
   onColorChange: (color: string) => void
   onDescriptionChange: (description: string) => void
   onNameChange: (name: string) => void
+  onRecover: (form: HTMLFormElement, recovery: RepositoryRecovery) => void
+}
+
+const recoveryLabels: Record<RepositoryRecovery, string> = {
+  use: 'Use this repository',
+  initialize: 'Create the repository here'
+}
+
+function CreationFailure({
+  error,
+  recovery,
+  onRecover
+}: ProjectCreationFailure & Pick<ProjectCreationFieldsProps, 'onRecover'>): React.JSX.Element {
+  return (
+    <Group gap="xs">
+      <Text role="alert">{error}</Text>
+      {recovery && (
+        <Button
+          className={secondaryClass}
+          onClick={({ currentTarget: { form } }) => {
+            if (form?.reportValidity()) onRecover(form, recovery)
+          }}
+          type="button"
+        >
+          {recoveryLabels[recovery]}
+        </Button>
+      )}
+    </Group>
+  )
 }
 
 function ProjectCreationFields({
   color,
   description,
-  error,
+  failure,
   name,
   onColorChange,
   onDescriptionChange,
   onNameChange,
+  onRecover,
   repository,
   onRepositoryChange
 }: ProjectCreationFieldsProps): React.JSX.Element {
@@ -80,14 +116,14 @@ function ProjectCreationFields({
         draft={repository}
         onDraftChange={onRepositoryChange}
       />
-      {error && <Text role="alert">{error}</Text>}
+      {failure && <CreationFailure {...failure} onRecover={onRecover} />}
     </>
   )
 }
 
 interface ProjectCreationForm extends ProjectCreationFieldsProps {
   creating: boolean
-  onSubmit: (event: SubmitEvent<HTMLFormElement>) => Promise<void>
+  onSubmit: (event: SubmitEvent<HTMLFormElement>) => void
 }
 
 function useProjectCreation({
@@ -100,25 +136,27 @@ function useProjectCreation({
   const [description, setDescription] = useState(draft?.description ?? '')
   const projectColorSwatches = getProjectColorSwatches()
   const [color, setColor] = useState(draft?.color ?? projectColorSwatches[0])
-  const [error, setError] = useState<string | null>(null)
+  const [failure, setFailure] = useState<ProjectCreationFailure | null>(null)
   const [creating, setCreating] = useState(false)
 
-  const createProject = async (event: SubmitEvent<HTMLFormElement>): Promise<void> => {
-    event.preventDefault()
-    const data = new FormData(event.currentTarget)
+  const createProject = async (
+    form: HTMLFormElement,
+    recovery?: RepositoryRecovery
+  ): Promise<void> => {
+    const data = new FormData(form)
     const newRepositoryName = data.get('newRepositoryName')
     setCreating(true)
-    setError(null)
+    setFailure(null)
     return await (async () => {
-      const failure = await onCreateProject({
+      const failed = await onCreateProject({
         action: 'create',
         name,
         description,
         color,
         repositoryLocation: String(data.get('repositoryLocation') ?? ''),
-        ...(typeof newRepositoryName === 'string' ? { newRepositoryName } : {})
+        ...(typeof newRepositoryName === 'string' ? { newRepositoryName, recovery } : {})
       })
-      if (failure) setError(failure)
+      if (failed) setFailure(failed)
       else onCreated()
     })().finally(() => {
       setCreating(false)
@@ -128,12 +166,17 @@ function useProjectCreation({
     name,
     description,
     color,
-    error,
+    failure,
     creating,
     repository: draft?.repository,
-    onRepositoryChange: (repository) => onDraftChange?.({ repository }),
+    // A recovery belongs to the folder that was refused, which these fields name.
+    onRepositoryChange: (repository) => {
+      setFailure(null)
+      onDraftChange?.({ repository })
+    },
     onNameChange: (value) => {
       setName(value)
+      setFailure(null)
       onDraftChange?.({ name: value })
     },
     onDescriptionChange: (value) => {
@@ -144,7 +187,11 @@ function useProjectCreation({
       setColor(value)
       onDraftChange?.({ color: value })
     },
-    onSubmit: createProject
+    onRecover: (form, recovery) => void createProject(form, recovery),
+    onSubmit: (event) => {
+      event.preventDefault()
+      void createProject(event.currentTarget)
+    }
   }
 }
 

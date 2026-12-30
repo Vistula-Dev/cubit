@@ -10,7 +10,7 @@ import { getWorkItemLifecycle } from '../../../src/shared/workItems/workItemLife
 import { setTimeout as delay } from 'node:timers/promises'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, writeFile, symlink } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -33,6 +33,7 @@ import {
   createWorkItemTimelineEntry,
   type WorkItemTimelineEntryInput
 } from '../../../src/shared/workItems/workItemTimeline.ts'
+import { completeCurrentTurn, createFakeRuntime } from '../../support/fakeRuntime.ts'
 import { startFakeCodex } from '../../support/startFakeCodex.ts'
 import { waitFor } from '../../support/waitFor.ts'
 
@@ -793,6 +794,85 @@ describe('public Conversation contract', () => {
     }
   })
 
+  test('steers the running Turn with text, a skill and a file, without another Turn', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-steer-'))
+    const projectId = crypto.randomUUID()
+    await mkdir(join(repository, 'review'))
+    await writeFile(join(repository, 'review/SKILL.md'), '# Review')
+    const { child, events, service } = await createFixture(repository, projectId)
+    try {
+      const first = await service.request({ action: 'send', projectId, prompt: 'HOLD' })
+      if (!first.ok) throw new Error(first.error)
+      const conversationId = first.conversation.id
+      const data = Buffer.from('UTC+2').toString('base64')
+      const steered = await service.request({
+        action: 'send',
+        conversationId,
+        prompt: '$review Use local time',
+        steer: true,
+        attachments: [{ name: 'zone.txt', mimeType: 'text/plain', data }]
+      })
+      if (!steered.ok) throw new Error(steered.error)
+      expect(steered.conversation.queuedMessages).toEqual([])
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+
+      const { turns } = events.at(-1)!.conversation
+      expect(turns).toHaveLength(1)
+      expect(turns[0].prompt).toBe('HOLD')
+      expect(turns[0].assistantText).toContain('"type":"skill","name":"review"')
+      expect(turns[0].assistantText).toMatch(/Attached files:.*zone\.txt/)
+      const message = turns[0].messages.findLast(({ role }) => role === 'user')!
+      expect(message).toMatchObject({
+        content: '$review Use local time',
+        attachmentNames: ['zone.txt']
+      })
+      expect(
+        await service.request({
+          action: 'readAttachment',
+          conversationId,
+          turnId: message.id,
+          index: 0
+        })
+      ).toEqual({ ok: true, attachment: { name: 'zone.txt', mimeType: 'text/plain', data } })
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+    }
+  })
+
+  test.each([
+    ['refuse', 'codex'],
+    ['too late', undefined]
+  ])('sends a message once as the next Turn after "%s"', async (prompt, steerRefusedBy) => {
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-steer-refused-'))
+    const projectId = crypto.randomUUID()
+    const { child, events, service } = await createFixture(repository, projectId)
+    try {
+      const first = await service.request({ action: 'send', projectId, prompt: 'HOLD' })
+      if (!first.ok) throw new Error(first.error)
+      const conversationId = first.conversation.id
+      const reply = await service.request({ action: 'send', conversationId, prompt, steer: true })
+      expect(reply.ok).toBe(true)
+      await waitFor(
+        () =>
+          events.at(-1)?.conversation.turns.length === 2 &&
+          events.at(-1)?.conversation.status === 'completed'
+      )
+      const { turns, queuedMessages } = events.at(-1)!.conversation
+      expect(turns.map((turn) => turn.messages.map(({ content }) => content))).toEqual([
+        ['HOLD', 'Hello '],
+        [prompt, 'Hello world']
+      ])
+      expect(queuedMessages).toEqual([])
+      const queued = events.flatMap(({ conversation }) => conversation.queuedMessages)
+      expect(queued.length).toBeGreaterThan(0)
+      expect(queued[0].steerRefusedBy).toBe(steerRefusedBy)
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+    }
+  })
+
   test('streams different Conversations concurrently and interrupts both on Agent Runtime loss', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-concurrent-'))
     const projectId = crypto.randomUUID()
@@ -1286,6 +1366,90 @@ test('long command titles cannot poison conversation state, stopping or shutdown
   } finally {
     await child.stop()
     await rm(repository, { recursive: true, force: true })
+  }
+})
+
+test('the agent can read attached files in later Turns until the Conversation is deleted', async () => {
+  const repository = await mkdtemp(join(tmpdir(), 'cubit-lasting-files-'))
+  const userData = await mkdtemp(join(tmpdir(), 'cubit-lasting-files-state-'))
+  const projectId = crypto.randomUUID()
+  const persistence = new PersistenceService(userData)
+  await saveProject(persistence, projectId, repository)
+  const runtime = createFakeRuntime({
+    openThread: ({ threadId }) => {
+      if (threadId === 'thread-1') throw new Error('Thread not found')
+      return { id: threadId ?? (runtime.openCalls.length === 1 ? 'thread-1' : 'thread-2') }
+    }
+  })
+  const start = async (): Promise<ConversationService> => {
+    const service = createConversationService({
+      executionDirectory: async () => repository,
+      connect: async () => ({ process: runtime.process }),
+      persistence
+    })
+    expect((await service.load()).ok).toBe(true)
+    return service
+  }
+  const send = async (
+    service: ConversationService,
+    message: object
+  ): Promise<{ id: string; turnId: string }> => {
+    const reply = await service.request({ action: 'send', permission: 'restricted', ...message })
+    if (!reply.ok || !reply.conversation) throw new Error('Conversation did not start.')
+    return { id: reply.conversation.id, turnId: reply.conversation.turns.at(-1)!.id }
+  }
+  const textOf = (call: number): string =>
+    runtime.startCalls[call].input.flatMap((part) => (part.type === 'text' ? part.text : [])).join()
+  try {
+    const service = await start()
+    const { id: conversationId, turnId } = await send(service, {
+      projectId,
+      prompt: 'Find the first error',
+      attachments: [
+        { name: 'startup.log', mimeType: 'text/plain', data: btoa('first error') },
+        { name: 'screen.png', mimeType: 'image/png', data: 'YQ==' }
+      ]
+    })
+    const [log, image] = [...runtime.startCalls[0].readableFiles!]
+    expect(log).toBe(join(userData, 'attachments', conversationId, turnId, '0-startup.log'))
+    expect(textOf(0)).toBe(`Find the first error\n\nAttached files:\n${log}\n${image}`)
+    expect(runtime.startCalls[0].input[1]).toEqual({
+      type: 'image',
+      url: 'data:image/png;base64,YQ=='
+    })
+    completeCurrentTurn(runtime, 'thread-1', 'turn-1')
+    await waitFor(async () => {
+      const read = await service.request({ action: 'read', conversationId })
+      return read.ok && read.conversation?.status === 'completed'
+    })
+    await service.flush()
+
+    const restarted = await start()
+    await send(restarted, { conversationId, prompt: 'What is on line 200?' })
+    expect(runtime.startCalls[1].readableFiles).toEqual([log, image])
+    expect(await readFile(log, 'utf8')).toBe('first error')
+    expect(textOf(1)).toContain(
+      JSON.stringify([
+        { name: 'startup.log', path: log },
+        { name: 'screen.png', path: image }
+      ])
+    )
+    expect(
+      await restarted.request({ action: 'readAttachment', conversationId, turnId, index: 0 })
+    ).toMatchObject({ ok: true, attachment: { name: 'startup.log', data: btoa('first error') } })
+    completeCurrentTurn(runtime, 'thread-2', 'turn-2')
+    await waitFor(async () => {
+      const read = await restarted.request({ action: 'read', conversationId })
+      return read.ok && read.conversation?.status === 'completed'
+    })
+
+    await send(restarted, { projectId, prompt: 'Another Conversation' })
+    expect(runtime.startCalls[2].readableFiles).toEqual([])
+    expect((await restarted.request({ action: 'delete', conversationId })).ok).toBe(true)
+    expect(existsSync(join(userData, 'attachments', conversationId))).toBe(false)
+  } finally {
+    await rm(repository, { recursive: true, force: true })
+    await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 })
 

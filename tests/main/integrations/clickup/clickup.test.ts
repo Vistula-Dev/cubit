@@ -652,6 +652,7 @@ test('strict boundaries reject external-link injection and arbitrary vendor comm
       name: 'A',
       description: '',
       assistanceMode: true,
+      base: {},
       externalTask: {}
     }).success,
     false

@@ -1,7 +1,9 @@
 import {
   isConversationTurnActive,
   queueHoldMessages,
+  steeredMessages,
   type Conversation,
+  type ConversationMessage,
   type ConversationRecord,
   type ConversationTurn,
   type ConversationTurnRecord
@@ -91,18 +93,14 @@ export function withoutProviderSession(
   }
 }
 
-/** Finds a Turn in either the active Conversation or one of its earlier attempts. */
-export function findConversationTurn<T extends { id: string }>(
-  conversation: { turns: readonly T[]; earlierAttempts?: readonly { turns: readonly T[] }[] },
-  turnId: string
-): T | undefined {
-  const active = conversation.turns.find(({ id }) => id === turnId)
-  if (active) return active
-  for (const attempt of conversation.earlierAttempts ?? []) {
-    const archived = attempt.turns.find(({ id }) => id === turnId)
-    if (archived) return archived
-  }
-  return undefined
+/** The Turn or steered message with this id, in the active Turns or an earlier attempt. */
+export function findAttachmentOwner(
+  { turns, earlierAttempts }: Pick<Conversation, 'turns' | 'earlierAttempts'>,
+  id: string
+): Pick<ConversationMessage, 'attachmentNames' | 'attachmentMimeTypes'> | undefined {
+  return [...turns, ...earlierAttempts.flatMap((attempt) => attempt.turns)]
+    .flatMap((turn) => [turn, ...steeredMessages(turn)])
+    .find((owner) => owner.id === id)
 }
 
 export function replaceRecord(
@@ -121,6 +119,7 @@ function toTurnRecord(turn: ConversationTurn): ConversationTurnRecord {
     citations: turn.citations,
     activities: turn.activities,
     promptOrigin: turn.promptOrigin,
+    ...(turn.permission ? { permission: turn.permission } : {}),
     attachmentNames: turn.attachmentNames,
     attachmentMimeTypes: turn.attachmentMimeTypes,
     runId: turn.runId,
@@ -131,6 +130,7 @@ function toTurnRecord(turn: ConversationTurn): ConversationTurnRecord {
     ...(turn.implementationPlan ? { implementationPlan: turn.implementationPlan } : {}),
     ...(turn.method ? { method: turn.method } : {}),
     ...(turn.executionInput ? { executionInput: turn.executionInput } : {}),
+    ...(turn.researchBaseline !== undefined ? { researchBaseline: turn.researchBaseline } : {}),
     ...(turn.endedBy ? { endedBy: turn.endedBy } : {}),
     ...(turn.diff !== undefined ? { diff: turn.diff } : {}),
     createdAt: turn.createdAt,
