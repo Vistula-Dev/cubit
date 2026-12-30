@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { latestTimelineEntry } from '../../shared/workItems/workItemTimeline.ts'
 import { getAttachmentPolicy, attachmentsIssue } from '../../shared/attachmentPolicy.ts'
 import {
@@ -15,10 +16,12 @@ import { canContinuePlanning } from '../../shared/workItems/planning.ts'
 import { getWorkItemLifecycle } from '../../shared/workItems/workItemLifecycle.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
 import { emptySkillMethod, type SkillMethod } from '../../shared/skillMethods.ts'
+import { observeResearch } from '../ideas/researchBaseline.ts'
 import { ideaConversationContext } from './prompts/ideaConversationPrompt.ts'
 import { continuationTurns } from './continuationRecords.ts'
 import { implementationConversationInstructions } from './prompts/implementationConversationPrompt.ts'
 import { planningConversationInstructions } from './prompts/planningConversationPrompt.ts'
+import type { SteerOutcome } from '../providers/AgentRuntimeProcess.ts'
 import { currentBranch, git } from '../repository/git.ts'
 import { snapshotTree } from '../repository/workspaceChanges.ts'
 import { UserFacingError, reportUnexpectedError } from '../UserFacingError.ts'
@@ -29,6 +32,7 @@ import { enterBranch } from './turnBranch.ts'
 import type { TurnRequest } from './TurnRequest.ts'
 import type { PlanningWorkflow } from './workflows/PlanningWorkflow.ts'
 import type { ReviewWorkflow } from './workflows/ReviewWorkflow.ts'
+import { implementationContinuity, planningContinuity } from './workflows/stageContinuity.ts'
 import type { WorkflowContext } from './workflows/WorkflowContext.ts'
 
 type SendRequest = Extract<ConversationRequest, { action: 'send' }>
@@ -60,7 +64,11 @@ export class ConversationTurns {
 
   async send(
     request: SendRequest,
-    enqueue?: (session: RuntimeConversation, request: SendRequest) => Promise<OpenConversationReply>
+    enqueue?: (
+      session: RuntimeConversation,
+      request: SendRequest,
+      refused?: Exclude<SteerOutcome, 'accepted'>
+    ) => Promise<OpenConversationReply>
   ): Promise<OpenConversationReply> {
     const { sessions } = this.context
     const session =
@@ -76,9 +84,57 @@ export class ConversationTurns {
       session.projection().queuedMessages[0]?.holdReason === null
     if (busy) {
       if (!enqueue) throw new UserFacingError('A Conversation Turn is already active.')
-      return enqueue(session, request)
+      // Without an active Turn only preparation or the queue is busy, which takes no messages.
+      const steer = 'conversationId' in request && request.steer && session.active
+      const outcome = steer ? await this.steer(session, request) : undefined
+      if (outcome === 'accepted') return sessions.reply(session)
+      return enqueue(session, request, outcome)
     }
     return this.dispatchTurn(session, request)
+  }
+
+  /** Offers a message to the running Turn, whose branch, access and method it uses. */
+  private async steer(session: RuntimeConversation, request: SendRequest): Promise<SteerOutcome> {
+    const { methods, dependencies } = this.context
+    const { prompt, context, attachments } = request
+    const turn = session.projection().turns.at(-1)
+    const cwd = session.turnDirectory
+    if (!turn || !cwd) return 'turnEnded'
+    const { attachmentPolicy } = await this.prepareQueued(session, {
+      ...request,
+      permission: undefined,
+      branch: undefined
+    })
+    const readSkills = methods.skillsReader(session, cwd)
+    const skills = await methods.mentioned(prompt, readSkills)
+    // Checks the packages, and that a Stage keeps to the method that its attempt began with.
+    if (skills.length)
+      await methods.prepare(session, {
+        cwd,
+        direct: skills,
+        readSkills,
+        slot: null,
+        pinned: turn.method?.slot ? turn.method : undefined
+      })
+    const id = randomUUID()
+    let outcome: SteerOutcome | undefined
+    try {
+      outcome = await session.steer({
+        id,
+        turnId: turn.id,
+        prompt,
+        skills,
+        context,
+        attachments,
+        attachmentPolicy
+      })
+      return outcome
+    } finally {
+      if (outcome !== 'accepted' && attachments?.length)
+        await dependencies.persistence
+          .deleteTurnAttachments(session.id, id)
+          .catch(reportUnexpectedError)
+    }
   }
 
   /** Validates a message being queued and records its permission, checkout, and branch. */
@@ -146,13 +202,14 @@ export class ConversationTurns {
           'The selected Model Target is unavailable. Retry or choose another target.'
         )
       : undefined
+    const attachmentPolicy = getAttachmentPolicy(available?.capabilities)
     const attachmentProblem = attachmentsIssue(
       (request.attachments ?? []).map(({ name, mimeType, data }) => ({
         name,
         mimeType,
         size: Buffer.byteLength(data, 'base64')
       })),
-      getAttachmentPolicy(available?.capabilities)
+      attachmentPolicy
     )
     if (attachmentProblem) throw new UserFacingError(attachmentProblem)
 
@@ -163,7 +220,10 @@ export class ConversationTurns {
       checkout,
       branch,
       checkoutBranch,
-      confirmUnownedBranch: request.confirmUnownedBranch ?? false
+      confirmUnownedBranch: request.confirmUnownedBranch ?? false,
+      attachmentPolicy,
+      // A Conversation without a target works on Codex.
+      providerId: target?.providerId ?? 'codex'
     }
   }
 
@@ -456,6 +516,10 @@ export class ConversationTurns {
       const contextTokens =
         available?.capabilities?.configuredContextTokens ??
         available?.capabilities?.maxContextTokens
+      const research =
+        subject.kind === 'idea' && subject.idea.projectId
+          ? await observeResearch(subject.idea.projectId, cwd)
+          : null
       const before = readOnly ? null : await snapshotTree(cwd)
       const turn: Parameters<typeof session.send>[0] = {
         prompt: request.prompt,
@@ -468,7 +532,14 @@ export class ConversationTurns {
         ...(run ? { run: { id: run.id, target: run.profile.target } } : {}),
         ...methods.turnOptions(session, method, readSkills),
         executionInput: run ? run.executionInput : item?.executionInput,
-        ...this.discussionContext(subject, conversation, contextTokens),
+        ...(await this.discussionContext(
+          subject,
+          conversation,
+          cwd,
+          request.branch,
+          contextTokens
+        )),
+        ...(subject.kind === 'idea' ? { researchBaseline: research?.baseline ?? null } : {}),
         contextTokens,
         planningIsAbsurd:
           !!item &&
@@ -484,22 +555,45 @@ export class ConversationTurns {
           return session.send(turn)
         })
       else await session.send(turn)
-      diffs.track(session, cwd, before, discard)
+      const turnId = session.projection().turns.at(-1)!.id
+      diffs.track(session, cwd, before, async () => {
+        await discard()
+        const changed = await research?.changed()
+        if (changed !== undefined && sessions.get(session.id) === session)
+          await session.setChangedDuringResearch(turnId, changed)
+      })
     } catch (error) {
       await discard().catch(reportUnexpectedError)
       throw error
     }
   }
 
-  private discussionContext(
+  private async discussionContext(
     subject: TurnSubject,
     conversation: Conversation,
+    cwd: string,
+    requestedBranch: string | undefined,
     contextTokens?: number | null
-  ): Pick<TurnRequest, 'developerInstructions' | 'evidence' | 'validateContext'> {
+  ): Promise<
+    Pick<TurnRequest, 'developerInstructions' | 'evidence' | 'stageRecord' | 'validateContext'>
+  > {
+    const { store } = this.context
     if (subject.kind === 'planning')
-      return { developerInstructions: planningConversationInstructions }
+      return {
+        ...planningContinuity(store, subject.item, conversation),
+        developerInstructions: planningConversationInstructions
+      }
     if (subject.kind === 'run')
-      return { developerInstructions: implementationConversationInstructions }
+      return {
+        ...(await implementationContinuity(
+          store,
+          subject.item,
+          subject.run.id,
+          cwd,
+          requestedBranch
+        )),
+        developerInstructions: implementationConversationInstructions
+      }
     if (subject.kind !== 'idea') return {}
     const { idea } = subject
     const related = idea.conversationIds.flatMap((id) =>

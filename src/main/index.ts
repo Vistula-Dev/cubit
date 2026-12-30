@@ -1,3 +1,4 @@
+import { registerHistoryImport } from './historyImport/registerHistoryImport.ts'
 import { app, BrowserWindow, dialog, nativeTheme, session, type Session } from 'electron'
 import { release } from 'node:os'
 import { join } from 'node:path'
@@ -141,7 +142,6 @@ async function start(): Promise<void> {
     performanceTracker.increment('git.spawn')
     performanceTracker.recordMain('git', `git.${subcommand}`, durationMs)
   })
-  nativeTheme.themeSource = 'dark'
   electronApp.setAppUserModelId('com.cubit.app')
   restrictPermissions(session.defaultSession)
   app.on('browser-window-created', (_, window) => optimizer.watchWindowShortcuts(window))
@@ -187,6 +187,14 @@ async function start(): Promise<void> {
   const drafts = new DraftStore(directory)
   const liveDrafts = createLiveDrafts(drafts, persistence, ipc)
   await settings.load()
+  nativeTheme.themeSource = settings.snapshot().settings['appearance.theme']
+  settings.subscribe(({ settings }) => {
+    if (nativeTheme.themeSource !== settings['appearance.theme'])
+      nativeTheme.themeSource = settings['appearance.theme']
+  })
+  const colorScheme = (): 'light' | 'dark' => (nativeTheme.shouldUseDarkColors ? 'dark' : 'light')
+  ipc.handle('settings:colorScheme', colorScheme)
+  nativeTheme.on('updated', () => ipc.broadcast('settings:colorSchemeChanged', colorScheme()))
   performanceTracker.markStartup('settingsLoaded')
   const activeWork = new ActiveWorkRegistry((work) => ipc.broadcast('active-work:changed', work))
   const runs = new AgentRunSlot(
@@ -208,7 +216,19 @@ async function start(): Promise<void> {
     performanceTracker
   )
   performanceTracker.markStartup('providersRegistered')
-  const services = { ipc, directory, persistence, projects, settings, providers, runs, activeWork }
+  const operations = new OperationReceipts(directory)
+  const services = {
+    ipc,
+    directory,
+    persistence,
+    projects,
+    settings,
+    providers,
+    runs,
+    activeWork,
+    operations
+  }
+  registerHistoryImport(services)
   const integrations = registerIntegrations(services)
   const conversations = await registerConversations(
     services,
@@ -218,7 +238,6 @@ async function start(): Promise<void> {
   attention.addSource(permissionEntries(conversations))
   performanceTracker.markStartup('conversationsRegistered')
   const ideas = registerIdeas(services, conversations)
-  const operations = new OperationReceipts(directory)
   providers.connect({
     conversationActive: () => conversations.hasActiveTurn(),
     codexExited: () => {

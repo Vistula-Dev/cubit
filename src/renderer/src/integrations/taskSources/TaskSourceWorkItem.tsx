@@ -1,6 +1,6 @@
 import { useTaskSource } from './taskSourceContext'
-import { Group, Text, Tooltip } from '@mantine/core'
-import { ArrowClockwiseIcon, ArrowSquareOutIcon, WarningIcon } from '@phosphor-icons/react'
+import { Group, Text } from '@mantine/core'
+import { ArrowClockwiseIcon, ArrowSquareOutIcon } from '@phosphor-icons/react'
 import { TaskDraftBar } from './TaskDraftBar'
 import { useTaskOptions } from './useTaskOptions'
 import { useRef, type ComponentType, type ReactNode } from 'react'
@@ -33,27 +33,6 @@ interface TaskParts {
   /** What Cubit reports to the task about its delivery. */
   Delivery?: ComponentType<TaskPartProps>
 }
-function ContentChangedWarning(): React.JSX.Element {
-  const { label } = useTaskSource()
-  return (
-    <Tooltip
-      multiline
-      w={320}
-      label={`${label} content changed. Discard your draft to load current content before uploading.`}
-      classNames={{ tooltip: '!bg-background-secondary !text-foreground' }}
-    >
-      <span
-        role="img"
-        aria-label={`${label} content changed`}
-        tabIndex={0}
-        className="inline-flex text-kanban-planning"
-      >
-        <WarningIcon size={18} weight="fill" aria-hidden />
-      </span>
-    </Tooltip>
-  )
-}
-
 function TaskContentControls({
   item,
   editor,
@@ -85,7 +64,7 @@ function TaskContentControls({
         controls={controls}
         disabled={controls.busy || editor.uploading || editor.dirty}
       />
-      {editor.changed && editor.dirty && <ContentChangedWarning />}
+
       <TaskFreshness item={item} controls={controls} />
     </Group>
   )
@@ -136,14 +115,14 @@ function TaskSourceEditorView({
       <TaskContentControls item={item} editor={editor} controls={controls} />
       <TaskNotice item={item} snapshot={snapshot!} run={run} busy={busy} />
       <PendingChanges
-        members={members}
         item={item}
-        controls={controls}
         acceptedDescription={workItem.description}
-        scopeActions={ScopeActions && <ScopeActions {...part} />}
+        actions={ScopeActions && <ScopeActions {...part} />}
       />
       {Delivery && <Delivery {...part} />}
-      {(editor.error || error) && <Text role="alert">{editor.error || error}</Text>}
+      {error && error !== item.task.pendingEdit?.error && error !== editor.error && (
+        <Text role="alert">{error}</Text>
+      )}
     </>
   )
 }

@@ -54,3 +54,18 @@ export const taskOptionsSchema = z.object({
   multipleAssignees: z.boolean()
 })
 export type TaskEditOptions = z.infer<typeof taskOptionsSchema>
+
+export const taskFieldLabels = {
+  name: 'Title',
+  description: 'Description',
+  status: 'Business status',
+  priority: 'Priority',
+  dueDate: 'Due date',
+  assigneeIds: 'Assignees',
+  labels: 'Labels'
+} as const
+export const taskUploadFieldSchema = z.object({
+  field: z.enum(Object.keys(taskFieldLabels) as (keyof typeof taskFieldLabels)[]),
+  result: z.enum(['alreadyUpdated', 'uploaded'])
+})
+export type TaskUploadField = z.infer<typeof taskUploadFieldSchema>

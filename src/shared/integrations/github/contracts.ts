@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { replySchemaFor, type ActionReply, type ReplyContract } from '../../actionReply.ts'
+import { operationReceiptSchema } from '../../operationReceipt.ts'
 
 const name = z
   .string()
@@ -139,6 +140,19 @@ export const githubBranchPublicationStatusSchema = z
     error: z.string().optional()
   })
   .strict()
+export const githubPushStepSchema = z.enum(['checking', 'pushing', 'confirming'])
+/** The running or last push of a Work Item branch. */
+export const githubPushSchema = z
+  .object({
+    projectId: z.uuid(),
+    workItemId: z.uuid(),
+    /** Null when no push is running. */
+    step: githubPushStepSchema.nullable(),
+    /** What is saved about it, or null until a first push is saved. */
+    receipt: operationReceiptSchema.nullable()
+  })
+  .strict()
+const githubPushesRequestSchema = z.object({ action: z.literal('pushes') }).strict()
 const githubBranchRequestSchema = z
   .object({ action: z.literal('branchStatus'), projectId: z.uuid(), workItemId: z.uuid() })
   .strict()
@@ -183,6 +197,7 @@ export const githubPullRequestRequestSchema = z.discriminatedUnion('action', [
       approval: githubApprovalSchema
     })
     .strict(),
+  z.object({ action: z.literal('retryPush'), projectId: z.uuid(), workItemId: z.uuid() }).strict(),
   z
     .object({
       action: z.literal('createPullRequest'),
@@ -224,6 +239,7 @@ export const githubPullRequestRequestSchema = z.discriminatedUnion('action', [
 ])
 export const githubRequestSchema = z.discriminatedUnion('action', [
   githubBranchRequestSchema,
+  githubPushesRequestSchema,
   ...githubPullRequestRequestSchema.options
 ])
 const pullRequestReply = { pullRequest: githubPullRequestSchema }
@@ -269,6 +285,7 @@ const githubReplies = {
       requirements: githubPullRequestRequirementsSchema.optional()
     },
     branchStatus: { publication: githubBranchPublicationStatusSchema },
+    pushes: { pushes: z.array(githubPushSchema) },
     pullRequests: { pullRequests: z.array(githubPullRequestOptionSchema) },
     preview: { preview: githubPreviewSchema },
     // The message says why auto-merge, which the Project asks for, is not enabled.
@@ -290,6 +307,8 @@ export type GitHubPullRequestOption = z.infer<typeof githubPullRequestOptionSche
 export type GitHubApproval = z.infer<typeof githubApprovalSchema>
 export type GitHubPreview = z.infer<typeof githubPreviewSchema>
 export type GitHubBranchPublicationStatus = z.infer<typeof githubBranchPublicationStatusSchema>
+export type GitHubPushStep = z.infer<typeof githubPushStepSchema>
+export type GitHubPush = z.infer<typeof githubPushSchema>
 export type GitHubPullRequestRequest = z.infer<typeof githubPullRequestRequestSchema>
 export type GitHubRequest = z.infer<typeof githubRequestSchema>
 export type GitHubReply<Action extends GitHubRequest['action'] = GitHubRequest['action']> =
@@ -305,6 +324,8 @@ export interface GitHubAPI {
   ) => Promise<GitHubReply<Request['action']>>
   /** Reports that a connection, branch or pull request may have changed, in any window. */
   onChanged: (listener: () => void) => () => void
+  /** Receives every push after each step and result, in any window. */
+  onPushesChanged: (listener: (pushes: GitHubPush[]) => void) => () => void
 }
 
 export type GitHubCommitFile = z.infer<typeof githubCommitFileSchema>

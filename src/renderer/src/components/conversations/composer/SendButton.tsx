@@ -1,6 +1,13 @@
 import { ActionIcon, Tooltip } from '@mantine/core'
 import { PaperPlaneTiltIcon, StopIcon } from '@phosphor-icons/react'
 import { useEffect, useState, useSyncExternalStore } from 'react'
+import { isMac } from '../../../utils/platform'
+import type { Preferences } from '../../../../../shared/settings'
+import { oppositeSendShortcut } from '../../richTextEditor/editorEvents'
+import {
+  currentKeybindingPlatform,
+  formatKeybinding
+} from '../../workbench/keybindings/keybindings'
 import { useCommandShortcut } from '../../workbench/useWorkbenchCommands'
 import { BUTTON_SWAP_GUARD_MS, type DraftPresence } from './sendButtonGuard'
 
@@ -8,19 +15,32 @@ function sendButtonLabels(
   showStop: boolean,
   active: boolean,
   sending: boolean,
+  whileActive: Preferences['conversation.whileActive'],
   stopKey: string | undefined
 ): { ariaLabel: string; tooltip: string } {
   const stopSuffix = stopKey ? ` (${stopKey})` : ''
   if (showStop) return { ariaLabel: 'Stop', tooltip: `Stop${stopSuffix}` }
-  if (active) return { ariaLabel: 'Send', tooltip: `Send to queue · Stop${stopSuffix}` }
+  if (active) {
+    const [send, opposite] =
+      whileActive === 'steer' ? ['Steer the agent', 'Queue'] : ['Send to queue', 'Steer the agent']
+    const oppositeKey = formatKeybinding(
+      isMac ? oppositeSendShortcut.replace('Ctrl', 'Cmd') : oppositeSendShortcut,
+      currentKeybindingPlatform()
+    )
+    return {
+      ariaLabel: 'Send',
+      tooltip: `${send} · ${opposite} (${oppositeKey}) · Stop${stopSuffix}`
+    }
+  }
   return sending
     ? { ariaLabel: 'Sending', tooltip: 'Sending' }
     : { ariaLabel: 'Send', tooltip: 'Send' }
 }
 
-/** Sends or queues the message, or stops the Turn that is running when the composer is empty. */
+/** Sends, steers or queues the message, or stops the Turn that is running when the composer is empty. */
 export function SendButton({
   active,
+  whileActive,
   draftPresence,
   hasFiles,
   sending,
@@ -29,6 +49,7 @@ export function SendButton({
   onStop
 }: {
   active: boolean
+  whileActive: Preferences['conversation.whileActive']
   draftPresence: DraftPresence
   hasFiles: boolean
   sending: boolean
@@ -49,7 +70,7 @@ export function SendButton({
   }, [guard, showStop])
 
   const stopKey = useCommandShortcut('run.stop')
-  const { ariaLabel, tooltip } = sendButtonLabels(showStop, active, sending, stopKey)
+  const { ariaLabel, tooltip } = sendButtonLabels(showStop, active, sending, whileActive, stopKey)
 
   return (
     <Tooltip label={tooltip}>

@@ -199,7 +199,8 @@ export function readDomWhenContext(
   const terminalFocus = !!element?.closest('[data-terminal-panel]')
   const textInputFocus = !terminalFocus && isTextInputElement(element)
   const supportingTabsFocus = !!element?.closest('[data-supporting-tabs]')
-  const editorFocus = !dialogOpen && !terminalFocus && !!element?.closest('[data-workbench-editor]')
+  const editorFocus =
+    !dialogOpen && !terminalFocus && !!element?.closest('[data-window-region="editor"]')
   return {
     editorFocus,
     textInputFocus,

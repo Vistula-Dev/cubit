@@ -27,7 +27,8 @@ import { PersistenceService } from '../../../src/main/persistence/PersistenceSer
 import { ProjectService } from '../../../src/main/projects/ProjectService.ts'
 import {
   conversationRequestSchema,
-  type ConversationEvent
+  type ConversationEvent,
+  type ConversationSummary
 } from '../../../src/shared/conversations.ts'
 import {
   createWorkItemTimelineEntry,
@@ -794,6 +795,85 @@ describe('public Conversation contract', () => {
     }
   })
 
+  test('steers the running Turn with text, a skill and a file, without another Turn', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-steer-'))
+    const projectId = crypto.randomUUID()
+    await mkdir(join(repository, 'review'))
+    await writeFile(join(repository, 'review/SKILL.md'), '# Review')
+    const { child, events, service } = await createFixture(repository, projectId)
+    try {
+      const first = await service.request({ action: 'send', projectId, prompt: 'HOLD' })
+      if (!first.ok) throw new Error(first.error)
+      const conversationId = first.conversation.id
+      const data = Buffer.from('UTC+2').toString('base64')
+      const steered = await service.request({
+        action: 'send',
+        conversationId,
+        prompt: '$review Use local time',
+        steer: true,
+        attachments: [{ name: 'zone.txt', mimeType: 'text/plain', data }]
+      })
+      if (!steered.ok) throw new Error(steered.error)
+      expect(steered.conversation.queuedMessages).toEqual([])
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+
+      const { turns } = events.at(-1)!.conversation
+      expect(turns).toHaveLength(1)
+      expect(turns[0].prompt).toBe('HOLD')
+      expect(turns[0].assistantText).toContain('"type":"skill","name":"review"')
+      expect(turns[0].assistantText).toMatch(/Attached files:.*zone\.txt/)
+      const message = turns[0].messages.findLast(({ role }) => role === 'user')!
+      expect(message).toMatchObject({
+        content: '$review Use local time',
+        attachmentNames: ['zone.txt']
+      })
+      expect(
+        await service.request({
+          action: 'readAttachment',
+          conversationId,
+          turnId: message.id,
+          index: 0
+        })
+      ).toEqual({ ok: true, attachment: { name: 'zone.txt', mimeType: 'text/plain', data } })
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+    }
+  })
+
+  test.each([
+    ['refuse', 'codex'],
+    ['too late', undefined]
+  ])('sends a message once as the next Turn after "%s"', async (prompt, steerRefusedBy) => {
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-steer-refused-'))
+    const projectId = crypto.randomUUID()
+    const { child, events, service } = await createFixture(repository, projectId)
+    try {
+      const first = await service.request({ action: 'send', projectId, prompt: 'HOLD' })
+      if (!first.ok) throw new Error(first.error)
+      const conversationId = first.conversation.id
+      const reply = await service.request({ action: 'send', conversationId, prompt, steer: true })
+      expect(reply.ok).toBe(true)
+      await waitFor(
+        () =>
+          events.at(-1)?.conversation.turns.length === 2 &&
+          events.at(-1)?.conversation.status === 'completed'
+      )
+      const { turns, queuedMessages } = events.at(-1)!.conversation
+      expect(turns.map((turn) => turn.messages.map(({ content }) => content))).toEqual([
+        ['HOLD', 'Hello '],
+        [prompt, 'Hello world']
+      ])
+      expect(queuedMessages).toEqual([])
+      const queued = events.flatMap(({ conversation }) => conversation.queuedMessages)
+      expect(queued.length).toBeGreaterThan(0)
+      expect(queued[0].steerRefusedBy).toBe(steerRefusedBy)
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+    }
+  })
+
   test('streams different Conversations concurrently and interrupts both on Agent Runtime loss', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-concurrent-'))
     const projectId = crypto.randomUUID()
@@ -1131,6 +1211,153 @@ describe('public Conversation contract', () => {
       await child.stop()
       await rm(repository, { recursive: true, force: true })
       await rm(userData, { recursive: true, force: true })
+    }
+  })
+
+  test('archives and restores without changing the last activity, and a new Turn restores', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-archive-repository-'))
+    const userData = await mkdtemp(join(tmpdir(), 'cubit-archive-state-'))
+    const projectId = crypto.randomUUID()
+    const persistence = new PersistenceService(userData)
+    await saveProject(persistence, projectId, repository)
+    const { child, events } = await createFixture(repository, projectId)
+    const createService = (): ConversationService =>
+      createConversationService({
+        executionDirectory: async () => repository,
+        connect: async () => ({ process: child }),
+        emit: (event) => events.push(event),
+        persistence
+      })
+    const service = createService()
+    try {
+      const sent = await service.request({ action: 'send', projectId, prompt: 'immediate' })
+      if (!sent.ok) throw new Error(sent.error)
+      const conversationId = sent.conversation.id
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+      await service.settled(conversationId)
+      const summary = async (from = service): Promise<ConversationSummary> => {
+        const listed = await from.request({ action: 'list', projectId })
+        if (!listed.ok) throw new Error(listed.error)
+        return listed.conversations[0]
+      }
+      const before = await summary()
+      expect(before.archivedAt).toBeUndefined()
+
+      expect((await service.request({ action: 'archive', conversationId })).ok).toBe(true)
+      const archived = await summary()
+      expect(archived).toEqual({ ...before, archivedAt: expect.any(String) })
+      expect(events.at(-1)?.conversation.archivedAt).toBe(archived.archivedAt)
+
+      const restarted = createService()
+      expect((await restarted.load()).ok).toBe(true)
+      expect(await summary(restarted)).toEqual(archived)
+      expect(
+        await restarted.request({ action: 'search', query: 'immediate', fuzzy: false })
+      ).toMatchObject({ ok: true, matches: [{ id: conversationId }] })
+
+      expect((await service.request({ action: 'restore', conversationId })).ok).toBe(true)
+      expect(await summary()).toEqual(before)
+
+      await service.request({ action: 'archive', conversationId })
+      expect(
+        await service.request({
+          action: 'send',
+          conversationId,
+          prompt: 'immediate',
+          branch: 'missing-branch'
+        })
+      ).toMatchObject({ ok: false })
+      expect((await summary()).archivedAt).toEqual(expect.any(String))
+
+      const active = service.request({ action: 'send', conversationId, prompt: 'stop' })
+      await waitFor(() => events.at(-1)?.conversation.turns.at(-1)?.assistantText === 'Partial')
+      expect((await summary()).archivedAt).toBeUndefined()
+      expect(await service.request({ action: 'archive', conversationId })).toEqual({
+        ok: false,
+        error: 'An agent is working in this Conversation.'
+      })
+      await service.request({ action: 'stop', conversationId })
+      await active
+      expect((await service.request({ action: 'archive', conversationId })).ok).toBe(true)
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+      await rm(userData, { recursive: true, force: true })
+    }
+  })
+
+  test('refuses to archive a Conversation that waits for permission or belongs to an Idea', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-archive-refusal-'))
+    const git = (...args: string[]): Promise<unknown> =>
+      executeFile('git', args, { cwd: repository })
+    await git('init')
+    await git('config', 'user.email', 'test@example.com')
+    await git('config', 'user.name', 'Test')
+    await git('commit', '--allow-empty', '-m', 'Initial commit')
+    const projectId = crypto.randomUUID()
+    const persistence = temporaryPersistence()
+    await saveProject(persistence, projectId, repository)
+    const { child, events } = await createFixture(repository, projectId, {
+      ...process.env,
+      GOVERNED_WORKSPACE: repository
+    })
+    const service = createConversationService({
+      executionDirectory: async () => repository,
+      connect: async () => ({ process: child }),
+      emit: (event) => events.push(event),
+      persistence
+    })
+    try {
+      const sending = service.request({
+        action: 'send',
+        projectId,
+        prompt: 'SUPERVISED ask',
+        permission: 'alwaysAsk'
+      })
+      await waitFor(
+        () => events.at(-1)?.conversation.turns.at(-1)?.activities.at(-1)?.status === 'pending'
+      )
+      const { id: conversationId } = events.at(-1)!.conversation
+      expect(await service.request({ action: 'archive', conversationId })).toEqual({
+        ok: false,
+        error: 'A request in this Conversation waits for your answer.'
+      })
+      await service.request({ action: 'stop', conversationId })
+      await sending
+
+      const discussion = service.newDiscussion('Idea discussion')
+      const saved = await persistence.update((state) => ({
+        ok: true,
+        value: {
+          ...state,
+          conversations: [...state.conversations, discussion],
+          ideas: [
+            {
+              id: crypto.randomUUID(),
+              title: 'Idea',
+              objective: 'Discuss',
+              projectId: null,
+              archived: false,
+              conversationIds: [discussion.id],
+              findings: [],
+              questions: [],
+              revisions: [],
+              createdAt: discussion.createdAt,
+              updatedAt: discussion.updatedAt
+            }
+          ]
+        }
+      }))
+      expect(saved.ok).toBe(true)
+      await service.open(discussion)
+      expect(await service.request({ action: 'archive', conversationId: discussion.id })).toEqual({
+        ok: false,
+        error: 'Archive the Idea instead. Its Conversations follow it.'
+      })
+    } finally {
+      await service.flush()
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
     }
   })
 

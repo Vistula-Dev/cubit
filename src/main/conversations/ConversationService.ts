@@ -1,7 +1,9 @@
 import type { ActiveWork } from '../../shared/activeWork.ts'
 import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
 import {
+  archiveBlockedReason,
   conversationRequestSchema,
+  conversationWorkingMessage,
   isConversationTurnActive,
   type ConversationPermission,
   queueHoldMessages,
@@ -23,7 +25,7 @@ import type { ConversationDependencies } from './ConversationDependencies.ts'
 import { ConversationDirectories } from './ConversationDirectories.ts'
 import { ConversationMethods } from './ConversationMethods.ts'
 import {
-  findConversationTurn,
+  findAttachmentOwner,
   isPlanningConversation,
   recoverRecord,
   withoutProviderSession
@@ -78,6 +80,8 @@ const failureMessages: Partial<Record<Action, string>> = {
   retrySummary: 'Retry summary could not be loaded.',
   rename: 'Conversation could not be renamed.',
   delete: 'Conversation could not be deleted.',
+  archive: 'Conversation could not be archived.',
+  restore: 'Conversation could not be restored.',
   respondToPermission: 'Permission response could not be sent.',
   selectPermission: 'Permission level could not be updated.',
   stop: 'Conversation could not be stopped.',
@@ -478,6 +482,8 @@ export class ConversationService {
         return this.implementation.changes(request.conversationId)
       case 'implementationStatus':
         return this.implementation.status(request.conversationId)
+      case 'returnToWorkItemBranch':
+        return this.implementation.returnToBranch(request.conversationId)
       case 'saveVersion':
         return {
           ok: true,
@@ -504,8 +510,8 @@ export class ConversationService {
       case 'restartMethod':
         return this.restartMethod(request.conversationId, request.expectedTurnId)
       case 'send':
-        return this.turns.send(request, (session, sendRequest) =>
-          this.queue.enqueue(session, sendRequest)
+        return this.turns.send(request, (session, sendRequest, refused) =>
+          this.queue.enqueue(session, sendRequest, refused)
         )
       case 'removeQueuedMessage':
         return this.queue.remove(sessions.require(request.conversationId), request.messageId)
@@ -524,12 +530,24 @@ export class ConversationService {
   private async changeSession(
     session: RuntimeConversation,
     request: RequestFor<
-      'rename' | 'respondToPermission' | 'selectPermission' | 'selectTarget' | 'stop'
+      | 'archive'
+      | 'restore'
+      | 'rename'
+      | 'respondToPermission'
+      | 'selectPermission'
+      | 'selectTarget'
+      | 'stop'
     >
   ): Promise<OpenConversationReply> {
     switch (request.action) {
       case 'rename':
         await session.rename(request.title)
+        break
+      case 'archive':
+        await this.archive(session)
+        break
+      case 'restore':
+        await session.setArchived(false)
         break
       case 'respondToPermission':
         await session.respondToPermission(request.activityId, request.decision)
@@ -715,13 +733,13 @@ export class ConversationService {
   }: RequestFor<'readAttachment'>): Promise<ConversationReply<'readAttachment'>> {
     const { sessions, dependencies } = this.context
     const conversation = sessions.get(conversationId)?.projection()
-    const turn = conversation ? findConversationTurn(conversation, turnId) : undefined
-    const name = turn?.attachmentNames[index]
+    const owner = conversation && findAttachmentOwner(conversation, turnId)
+    const name = owner?.attachmentNames?.[index]
     if (!name) throw new UserFacingError('Attachment is unavailable.')
     const data = await dependencies.persistence.readAttachment(conversationId, turnId, index)
     return {
       ok: true,
-      attachment: { name, mimeType: turn.attachmentMimeTypes[index] ?? '', data }
+      attachment: { name, mimeType: owner?.attachmentMimeTypes?.[index] ?? '', data }
     }
   }
 
@@ -797,6 +815,16 @@ export class ConversationService {
       throw new UserFacingError('Model Target cannot change during an active Run.')
     this.context.models.require(target)
     await session.selectTarget(target)
+  }
+
+  private async archive(session: RuntimeConversation): Promise<void> {
+    if (await this.context.directories.ideaFor(session.id))
+      throw new UserFacingError('Archive the Idea instead. Its Conversations follow it.')
+    const blocked =
+      archiveBlockedReason(session.summary()) ??
+      (this.isBusy(session) ? conversationWorkingMessage : null)
+    if (blocked) throw new UserFacingError(blocked)
+    await session.setArchived(true)
   }
 
   private async delete(session: RuntimeConversation): Promise<ConversationReply<'delete'>> {

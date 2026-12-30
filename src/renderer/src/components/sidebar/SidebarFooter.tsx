@@ -179,7 +179,7 @@ function InboxBellIcon({ count }: { count: number }): React.JSX.Element {
       {count > 0 && (
         <span
           aria-hidden
-          className="pointer-events-none absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[10px] leading-none font-semibold text-foreground"
+          className="pointer-events-none absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[10px] leading-none font-semibold text-on-accent"
         >
           {count}
         </span>

@@ -51,6 +51,12 @@ export class SharedDraft {
     return local ? local.edit?.value : this.current.fields[field]?.value
   }
 
+  /** The saved value the unsaved one started from. */
+  base(field: string): JsonValue | undefined {
+    const local = this.local.get(field)
+    return local ? local.edit?.base : this.current.fields[field]?.base
+  }
+
   error = (): string | null => this.failure
 
   /** Fields whose text was refused because another window changed them first. */
@@ -83,9 +89,7 @@ export class SharedDraft {
     if (Object.is(this.read(field) ?? saved, value)) return
     // The saved value is about to change during a save, so equal text can still be an edit.
     const edit =
-      !this.saving && Object.is(value, saved)
-        ? null
-        : { value, base: this.current.fields[field]?.base ?? saved }
+      !this.saving && Object.is(value, saved) ? null : { value, base: this.base(field) ?? saved }
     const revision = this.local.get(field)?.revision ?? this.current.revision
     this.local.set(field, { edit, revision })
     this.notify()

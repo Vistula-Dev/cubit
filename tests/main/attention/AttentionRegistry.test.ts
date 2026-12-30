@@ -82,6 +82,7 @@ function createFakeProcess(): FakeProcessController {
       },
       openThread: async () => ({ id: `thread-${++threadCounter}` }),
       startTurn: async () => ({ id: `turn-${++turnCounter}`, status: 'inProgress' }),
+      steerTurn: async () => 'unsupported',
       interruptTurn: async (threadId, turnId) => {
         controller.emit({
           method: 'turn/completed',

@@ -9,29 +9,31 @@ function listen<Event>(channel: string, listener: (event: Event) => void): () =>
   return () => ipcRenderer.removeListener(channel, receive)
 }
 
+const invoke = (channel: string) => (request: unknown) => ipcRenderer.invoke(channel, request)
+
 const api: AppApi = {
   activeWork: {
-    request: (request) => ipcRenderer.invoke('active-work:request', request),
+    request: invoke('active-work:request'),
     onChanged: (listener) => listen('active-work:changed', listener)
   },
   appUpdates: {
-    request: (request) => ipcRenderer.invoke('app-updates:request', request),
+    request: invoke('app-updates:request'),
     onState: (listener) => listen('app-updates:state', listener)
   },
   attention: {
-    request: (request) => ipcRenderer.invoke('attention:request', request),
+    request: invoke('attention:request'),
     onChanged: (listener) => listen('attention:changed', listener)
   },
   diagnostics: {
     onChanged: (listener) => listen('diagnostics:changed', listener),
-    request: (request) => ipcRenderer.invoke('diagnostics:request', request)
+    request: invoke('diagnostics:request')
   },
   drafts: {
-    request: (request) => ipcRenderer.invoke('drafts:request', request),
+    request: invoke('drafts:request'),
     onChanged: (listener) => listen('drafts:changed', listener)
   },
   liveDrafts: {
-    request: (request) => ipcRenderer.invoke('live-drafts:request', request),
+    request: invoke('live-drafts:request'),
     onChanged: (listener) => listen('live-drafts:changed', listener)
   },
   editing: {
@@ -39,7 +41,7 @@ const api: AppApi = {
     onContextMenu: (listener) => listen('editing:context-menu', listener)
   },
   ideas: {
-    request: (request) => ipcRenderer.invoke('ideas:request', request),
+    request: invoke('ideas:request'),
     onChanged: (listener) => listen('ideas:changed', listener)
   },
   integrations: {
@@ -53,23 +55,26 @@ const api: AppApi = {
       onChanged: (listener) => listen('integrations:clickup-changed', () => listener())
     },
     github: {
-      request: (request) => ipcRenderer.invoke('integrations:github', request),
-      onChanged: (listener) => listen('integrations:github-changed', () => listener())
+      request: invoke('integrations:github'),
+      onChanged: (listener) => listen('integrations:github-changed', () => listener()),
+      onPushesChanged: (listener) => listen('integrations:github-pushes', listener)
     }
   },
   operations: {
-    request: (request) => ipcRenderer.invoke('operations:request', request),
+    request: invoke('operations:request'),
     onChanged: (listener) => listen('operations:changed', listener)
   },
   settings: {
-    request: (request) => ipcRenderer.invoke('settings:request', request),
+    colorScheme: () => ipcRenderer.invoke('settings:colorScheme'),
+    onColorScheme: (listener) => listen('settings:colorSchemeChanged', listener),
+    request: invoke('settings:request'),
     onChanged: (listener) => listen('settings:changed', listener)
   },
   performance: {
-    request: (request) => ipcRenderer.invoke('performance:request', request)
+    request: invoke('performance:request')
   },
   workspaceTools: {
-    request: (request) => ipcRenderer.invoke('workspace-tools:request', request)
+    request: invoke('workspace-tools:request')
   },
   workspace: {
     transfer: (request) => ipcRenderer.invoke('workspace:transfer', request),
@@ -82,17 +87,24 @@ const api: AppApi = {
     onCloseRequested: (listener) => listen('workspace:close-requested', () => listener()),
     onWindowsChanged: (listener) => listen('workspace:windows-changed', listener)
   },
+  history: {
+    scan: () => ipcRenderer.invoke('history:scan'),
+    cancel: async () => {
+      await ipcRenderer.invoke('history:cancel')
+    },
+    onProgress: (listener) => listen('history:progress', listener)
+  },
   projects: {
-    request: (request) => ipcRenderer.invoke('projects:request', request),
+    request: invoke('projects:request'),
     selectRepository: () => ipcRenderer.invoke('projects:select-repository'),
     onChanged: (listener) => listen('projects:changed', listener)
   },
   providers: {
     onChanged: (listener) => listen('providers:changed', listener),
-    request: (request) => ipcRenderer.invoke('providers:request', request)
+    request: invoke('providers:request')
   },
   conversations: {
-    request: (request) => ipcRenderer.invoke('conversations:request', request),
+    request: invoke('conversations:request'),
     subscribe: (conversationId) => {
       void ipcRenderer.invoke('conversations:subscription', { conversationId, subscribe: true })
       return () => {
@@ -105,7 +117,7 @@ const api: AppApi = {
     onSkills: (listener) => listen('conversations:skills', listener)
   },
   terminal: {
-    request: (request) => ipcRenderer.invoke('terminal:request', request),
+    request: invoke('terminal:request'),
     onSessions: (listener) => listen('terminal:sessions', listener),
     onEvent: (listener) => listen('terminal:event', listener)
   }

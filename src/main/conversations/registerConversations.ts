@@ -25,6 +25,7 @@ export async function registerConversations(
     persistence,
     executionDirectory: (projectId) => projects.executionDirectory(projectId),
     workItemDirectory: (workItemId) => projects.workspaces.directory(workItemId),
+    locateWorkItemDirectory: (workItemId) => projects.workspaces.locate(workItemId),
     prepareWorkItemDirectory: (workItemId, target) =>
       projects.workspaces.prepare(
         workItemId,

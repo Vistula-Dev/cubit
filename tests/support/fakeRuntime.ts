@@ -103,6 +103,7 @@ export function createFakeRuntime(options: FakeRuntimeOptions = {}): FakeRuntime
       if (options.startTurn) return await options.startTurn(request, runtime, signal)
       return { id: `turn-${++turnCounter}`, status: 'inProgress' }
     },
+    steerTurn: async () => 'unsupported',
     interruptTurn: async (threadId, turnId) => {
       interruptCalls.push({ threadId, turnId })
     },

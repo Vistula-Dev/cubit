@@ -166,6 +166,13 @@ async function holdNextWindow(): Promise<void> {
 }
 
 async function releaseWindow(): Promise<void> {
+  await expect
+    .poll(() =>
+      app!.evaluate(
+        () => typeof (globalThis as unknown as { releaseWindow?: unknown }).releaseWindow
+      )
+    )
+    .toBe('function')
   await app!.evaluate(() =>
     (globalThis as unknown as { releaseWindow: () => Promise<void> | undefined }).releaseWindow()
   )
@@ -437,6 +444,102 @@ test('workspace restores tab order, selection, work item drafts, scroll and pane
     .getByRole('tabpanel')
     .filter({ has: page.getByRole('region', { name: 'Work item details', exact: true }) })
   await expect.poll(() => restoredPane.evaluate((element) => element.scrollTop)).toBe(scroll)
+})
+
+test('each window restores its own panels, active group and focus', async () => {
+  await createWorkItem('Floating item')
+  await page.getByRole('tab', { name: 'Floating item', exact: true }).dblclick()
+  await page.getByRole('tab', { name: 'E2E project', exact: true }).dblclick()
+  await page.getByRole('tab', { name: 'Floating item', exact: true }).click({ button: 'right' })
+  const opened = app!.waitForEvent('window')
+  await page.getByRole('menuitem', { name: 'Copy into New Window', exact: true }).click()
+  let floating = await opened
+  const leftHandle = (window: Page): Locator =>
+    window.getByRole('separator', { name: 'Resize left side bar' })
+  const rightHandle = (window: Page): Locator =>
+    window.getByRole('separator', { name: 'Resize right side bar' })
+  const sizes = async (window: Page): Promise<(string | null)[]> =>
+    Promise.all(
+      [leftHandle(window), rightHandle(window)].map((h) => h.getAttribute('aria-valuenow'))
+    )
+
+  await expect(leftHandle(floating)).toHaveAttribute('aria-valuenow', '0')
+  await expect(rightHandle(floating)).toHaveAttribute('aria-valuenow', '0')
+  await expect(floating.getByRole('region', { name: 'Terminal panel' })).toBeHidden()
+  const original = await sizes(page)
+
+  // Widen the tools and leave the sidebar hidden in the floating window only.
+  await floating.getByRole('button', { name: 'Show right side bar (Ctrl+Alt+B)' }).click()
+  await rightHandle(floating).press('ArrowLeft')
+  await expect(rightHandle(floating)).toHaveAttribute('aria-valuenow', '304')
+  await floating.keyboard.press('Control+Backslash')
+  const groups = floating.getByRole('region', { name: 'Editor group', exact: true })
+  await expect(groups).toHaveCount(2)
+  await floating.keyboard.press('Control+Alt+ArrowLeft')
+  await expect(groups.first()).toHaveClass(/ring-1/)
+  const firstPaneId = await groups.first().getAttribute('aria-owns')
+  expect(firstPaneId).toBeTruthy()
+  await floating
+    .locator(`[id="${firstPaneId}"]`)
+    .getByRole('textbox', { name: 'Name', exact: true })
+    .click()
+  expect(await sizes(page)).toEqual(original)
+
+  // Focus a sidebar row in the main window, whose terminal panel stays open.
+  await page.getByRole('tab', { name: 'E2E project', exact: true }).click()
+  await page.keyboard.press('Control+j')
+  await expect(page.locator('[data-terminal-id]')).toBeVisible()
+  await leftHandle(page).press('ArrowRight')
+  const sidebarRow = (): Locator =>
+    page
+      .getByRole('region', { name: 'Projects', exact: true })
+      .getByRole('button', { name: 'E2E project', exact: true })
+  await sidebarRow().click()
+  await expect(sidebarRow()).toBeFocused()
+  const changed = await sizes(page)
+  expect(changed[0]).not.toBe(original[0])
+  expect(await sizes(floating)).toEqual(['0', '304'])
+  await expect(groups.first()).toHaveClass(/ring-1/)
+
+  await app!.close()
+  await launchApp()
+  await expect.poll(() => app!.windows().length).toBe(2)
+  floating = app!.windows().find((window) => window.url().includes('#workspace='))!
+  await expect.poll(() => sizes(page)).toEqual(changed)
+  await expect.poll(() => sizes(floating)).toEqual(['0', '304'])
+  const restoredGroups = floating.getByRole('region', { name: 'Editor group', exact: true })
+  await expect(restoredGroups).toHaveCount(2)
+  await expect(restoredGroups.first()).toHaveClass(/ring-1/)
+  const focusedName = (window: Page): Promise<string | undefined> =>
+    window.evaluate(() => {
+      const input = document.activeElement
+      return input instanceof HTMLInputElement ? input.value : input?.textContent?.trim()
+    })
+  await expect.poll(() => focusedName(floating)).toBe('Floating item')
+  // The new terminal must not take the focus from the restored sidebar row.
+  await expect(page.locator('[data-terminal-id]')).toBeVisible()
+  await expect(sidebarRow()).toBeFocused()
+})
+
+test('a missing focus target falls back to the active editor', async () => {
+  await createWorkItem('Removed item')
+  await openInboxMenu()
+  await page.getByRole('button', { name: 'Expand E2E project', exact: true }).click()
+  await page.getByRole('button', { name: /^Removed item Work item stage/ }).focus()
+  await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const item = state.workItems.find(({ name }) => name === 'Removed item')!
+    await window.api.projects.request({ action: 'deleteWorkItem', workItemId: item.id })
+  })
+  await app!.close()
+  await launchApp()
+  await expect(page.getByRole('tabpanel', { name: 'Inbox', exact: true })).toBeFocused()
+
+  await page.getByRole('tab', { name: 'Inbox', exact: true }).click()
+  await app!.close()
+  await launchApp()
+  await expect(page.getByRole('tab', { name: 'Inbox', exact: true })).toBeFocused()
 })
 
 test('workspace restores scroll after work item content becomes tall enough', async () => {
@@ -719,6 +822,7 @@ test('sidebar counts permissions, failures and unread messages, filters groups a
   await page.getByRole('menuitem', { name: 'Copy into New Window', exact: true }).click()
   const floating = await opened
   await floating.waitForLoadState('domcontentloaded')
+  await floating.getByRole('button', { name: 'Show left side bar (Ctrl+B)' }).click()
 
   const mainConversations = page.getByRole('region', { name: 'Conversations', exact: true })
   const floatingConversations = floating.getByRole('region', { name: 'Conversations', exact: true })

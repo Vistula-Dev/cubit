@@ -27,6 +27,7 @@ interface SearchResult {
   kind: SearchKind
   snippet?: SearchFragment[]
   earlierAttempt?: boolean
+  archived?: boolean
   open: (permanent?: boolean) => void
 }
 interface SearchCandidate extends SearchResult {
@@ -74,6 +75,14 @@ function SearchScopeSelector({
   )
 }
 
+function ResultBadge({ children }: { children: string }): React.JSX.Element {
+  return (
+    <Badge className="shrink-0 !bg-foreground-secondary/20 !text-foreground !normal-case" size="xs">
+      {children}
+    </Badge>
+  )
+}
+
 function SearchResultRow({
   result,
   onOpen
@@ -98,14 +107,8 @@ function SearchResultRow({
       <span className="flex items-center gap-2">
         <Icon aria-label={result.kind} className="shrink-0" size={16} />
         <span className="min-w-0 truncate">{result.name}</span>
-        {result.earlierAttempt && (
-          <Badge
-            className="shrink-0 !bg-foreground-secondary/20 !text-foreground !normal-case"
-            size="xs"
-          >
-            Earlier attempt
-          </Badge>
-        )}
+        {result.archived && <ResultBadge>Archived</ResultBadge>}
+        {result.earlierAttempt && <ResultBadge>Earlier attempt</ResultBadge>}
       </span>
       {result.snippet && (
         <span className="whitespace-pre-wrap break-words pl-6 text-xs text-foreground-secondary">
@@ -153,6 +156,7 @@ function getResults(
       id: item.id,
       name: item.title,
       kind: 'Conversation' as const,
+      archived: Boolean(item.archivedAt),
       contents: [],
       open: (permanent?: boolean) => props.onOpenConversation(item, permanent)
     }))

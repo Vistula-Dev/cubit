@@ -29,7 +29,7 @@ export function DeleteConfirmationControl({
   return (
     <>
       <Button
-        className="self-start !bg-danger !text-foreground hover:!bg-danger"
+        className="self-start !bg-danger !text-on-accent hover:!bg-danger"
         onClick={() => setConfirming(true)}
         type="button"
       >

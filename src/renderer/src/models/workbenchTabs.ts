@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { windowStateSchema, type WindowState } from './windowState.ts'
 
 const tabContentSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('inbox') }),
@@ -32,6 +33,7 @@ export interface WorkbenchSession {
   closedTabs?: WorkbenchTab[]
   maximizedGroupId?: string
   innerFocusedId?: string
+  windowState?: WindowState
 }
 
 export interface WorkbenchGroup {
@@ -339,7 +341,9 @@ const savedSessionSchema = z.object({
     .catch(null),
   activeGroupId: z.string().optional().catch(undefined),
   closedTabs: z.array(z.unknown()).optional().catch(undefined),
-  maximizedGroupId: z.string().optional().catch(undefined)
+  maximizedGroupId: z.string().optional().catch(undefined),
+  innerFocusedId: z.string().optional().catch(undefined),
+  windowState: windowStateSchema.optional().catch(undefined)
 })
 
 function layoutIds(layout: TabLayout): string[] {
@@ -381,5 +385,8 @@ export function restoreWorkbench(value: unknown): WorkbenchSession {
     session.closedTabs = restoreTabs(data.closedTabs.slice(-20), emptyWorkbench.layout)
   if (groups.some(({ id }) => id === data.maximizedGroupId))
     session.maximizedGroupId = data.maximizedGroupId
+  if (tabs.some(({ id, innerView }) => innerView && id === data.innerFocusedId))
+    session.innerFocusedId = data.innerFocusedId
+  if (data.windowState) session.windowState = data.windowState
   return session
 }

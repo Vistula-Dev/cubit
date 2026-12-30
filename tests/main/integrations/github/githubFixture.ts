@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import type { PullRequestSummaries } from '../../../../src/main/integrations/github/pullRequestDescription'
+import { BranchPushes } from '../../../../src/main/integrations/github/BranchPushes'
 import { GitHubClient } from '../../../../src/main/integrations/github/GitHubClient'
 import { GitHubConnection } from '../../../../src/main/integrations/github/GitHubConnection'
 import { GitHubError } from '../../../../src/main/integrations/github/GitHubError'
@@ -19,6 +20,7 @@ import { GitHubStore } from '../../../../src/main/integrations/github/GitHubStor
 import { GitHubWorkspace } from '../../../../src/main/integrations/github/GitHubWorkspace.ts'
 import { PullRequestLinks } from '../../../../src/main/integrations/github/PullRequestLinks'
 import { PullRequestRequirements } from '../../../../src/main/integrations/github/PullRequestRequirements'
+import { OperationReceipts } from '../../../../src/main/operations/OperationReceipts'
 import { PersistenceService } from '../../../../src/main/persistence/PersistenceService'
 import { ProjectService } from '../../../../src/main/projects/ProjectService'
 import { conversationRecordSchema } from '../../../../src/shared/conversations'
@@ -69,10 +71,12 @@ export const githubAccount = {
   avatarUrl: 'https://avatars.githubusercontent.com/u/1'
 }
 
+type ServiceOptions = Omit<PullRequestOptions, 'pushes'>
+
 export interface GitHubTestContext {
   directory: () => string
   summarize: jest.Mock<Promise<PullRequestSummaries>, [unknown]>
-  options: PullRequestOptions
+  options: ServiceOptions
   fixture: (defaultBranch?: string) => Promise<GitHubFixture>
 }
 
@@ -81,6 +85,7 @@ export interface GitHubFixture {
   client: GitHubClient
   store: GitHubStore
   persistence: PersistenceService
+  receipts: OperationReceipts
   projects: ProjectService
   projectId: string
   workItemId: string
@@ -102,30 +107,47 @@ export interface GitHubFixture {
 }
 
 export function createGitHubService(
-  parts: Pick<GitHubFixture, 'store' | 'client' | 'projects' | 'persistence'>,
-  pullRequestOptions: PullRequestOptions,
+  parts: Pick<GitHubFixture, 'store' | 'client' | 'projects' | 'persistence' | 'receipts'>,
+  pullRequestOptions: ServiceOptions,
   changed?: () => void
 ): GitHubService {
-  const { store, client, projects, persistence } = parts
+  const { store, client, projects, persistence, receipts } = parts
   const connection = new GitHubConnection(store, client, projects)
   const links = new PullRequestLinks(store, client, connection, persistence)
   const merging = new GitHubMerging(client, connection, links, pullRequestOptions.removeCredits)
   const requirements = new PullRequestRequirements(client)
+  const pushes: BranchPushes = new BranchPushes(
+    store,
+    client,
+    connection,
+    projects,
+    persistence,
+    receipts,
+    {
+      workspace: pullRequestOptions.workspace,
+      validate: (push) => pullRequests.validateApproval(push, push.approval),
+      changed: () => {},
+      activeWorkChanged: () => {},
+      ended: () => {}
+    }
+  )
+  const pullRequests = new GitHubPullRequests(
+    store,
+    client,
+    connection,
+    links,
+    merging,
+    requirements,
+    projects,
+    { ...pullRequestOptions, pushes }
+  )
   return new GitHubService(
     client,
     connection,
-    new GitHubPullRequests(
-      store,
-      client,
-      connection,
-      links,
-      merging,
-      requirements,
-      projects,
-      pullRequestOptions
-    ),
+    pullRequests,
     merging,
-    changed
+    changed,
+    (id) => persistence.cachedState()?.projects.find((project) => project.id === id)?.name
   )
 }
 
@@ -134,7 +156,7 @@ export function createGitHubTestContext(): GitHubTestContext {
     implementation: 'Implemented the requested feature.',
     review: 'Reviewed compliance and fulfillment.'
   }))
-  const options: PullRequestOptions = {
+  const options: ServiceOptions = {
     workspace: new GitHubWorkspace(),
     runActive: () => false,
     pullRequestTarget: () => 'project-default' as const,
@@ -388,9 +410,20 @@ export function createGitHubTestContext(): GitHubTestContext {
     })
     const workspace = new GitHubWorkspace()
     const push = jest.spyOn(workspace, 'push').mockResolvedValue()
+    // GitHub shows the commit once a push succeeded.
+    jest.spyOn(workspace, 'remoteHead').mockImplementation(async () => {
+      const pushed: Promise<void> | undefined = push.mock.results.at(-1)?.value
+      return pushed
+        ? pushed.then(
+            () => head,
+            () => null
+          )
+        : null
+    })
     const client = new GitHubClient(fetcher)
+    const receipts = new OperationReceipts(join(directory, 'app'))
     const service = createGitHubService(
-      { store, client, projects, persistence },
+      { store, client, projects, persistence, receipts },
       { ...options, workspace }
     )
     const binding = await service.request({
@@ -407,6 +440,7 @@ export function createGitHubTestContext(): GitHubTestContext {
       client,
       store,
       persistence,
+      receipts,
       projects,
       projectId,
       workItemId,
