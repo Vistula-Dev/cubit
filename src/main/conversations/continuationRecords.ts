@@ -1,7 +1,7 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { ConversationTurnRecord } from '../../shared/conversations.ts'
+import { steeredMessages, type ConversationTurnRecord } from '../../shared/conversations.ts'
 import { renderContextChips } from '../../shared/contextChips.ts'
 import type { Idea } from '../../shared/ideas/ideas.ts'
 import { estimateTextTokens } from './CompactionPolicy.ts'
@@ -38,7 +38,8 @@ export function continuationTurns<T extends ConversationTurnRecord>(turns: reado
 export function turnRecords(
   conversationId: string,
   turns: readonly ConversationTurnRecord[],
-  attachmentPaths?: AttachmentPaths
+  attachmentPaths?: AttachmentPaths,
+  skipOpening = false
 ): ContinuationRecord[] {
   const latestPlan = turns.findLast(({ implementationPlan }) => implementationPlan)
   return turns.flatMap((turn, index) => {
@@ -48,12 +49,15 @@ export function turnRecords(
       ...(turn.status === 'completed' ? {} : { status: turn.status, error: turn.error })
     }
     const latest = turn === turns.at(-1)
-    const records = turn.messages.map(
-      ({ id, role, content, context, createdAt }): ContinuationRecord => {
-        const human = role === 'user'
-        // Cubit writes the first message of a Run, which holds its accepted scope and plan.
-        const opening = human && isOpening(turn, index)
-        return {
+    const steered = steeredMessages(turn)
+    const records = turn.messages.flatMap((message): ContinuationRecord[] => {
+      const { id, role, content, context, createdAt } = message
+      const human = role === 'user'
+      const owner = steered.includes(message) ? message : turn
+      const opening = human && isOpening(turn, index) && !steered.includes(message)
+      if (opening && skipOpening) return []
+      return [
+        {
           rank: opening
             ? recordRank.required
             : latest
@@ -66,15 +70,15 @@ export function turnRecords(
             message: id,
             role,
             createdAt,
-            ...(human && turn.attachmentNames.length
-              ? { attachments: attachmentsOf(turn, attachmentPaths) }
+            ...(human && owner.attachmentNames?.length
+              ? { attachments: attachmentsOf(owner, attachmentPaths) }
               : {}),
             content,
             ...(context?.length ? { quotedContext: renderContextChips(context) } : {})
           })
         }
-      }
-    )
+      ]
+    })
     if (turn.implementationPlan)
       records.push({
         rank: turn === latestPlan ? recordRank.required : recordRank.agent,
@@ -100,7 +104,7 @@ export function turnRecords(
 }
 
 function attachmentsOf(
-  { id, attachmentNames }: ConversationTurnRecord,
+  { id, attachmentNames = [] }: { id: string; attachmentNames?: string[] },
   paths?: AttachmentPaths
 ): Array<{ name: string; path?: string }> {
   return attachmentNames.map((name, index) => ({ name, path: paths?.get(id)?.[index] }))
@@ -149,11 +153,7 @@ export function handoffPrompt({
   freeTokens: number | null
   revision: string | null
 }): string {
-  const records = turnRecords(
-    conversationId,
-    stage ? withoutOpening(turns) : turns,
-    attachmentPaths
-  )
+  const records = turnRecords(conversationId, turns, attachmentPaths, !!stage)
   const render = ({ lines, omitted }: ReturnType<typeof selectRecords>): string =>
     [
       'This is a new session for an existing Conversation. Continue it, preserving existing work.',
@@ -184,14 +184,6 @@ function isOpening({ promptOrigin }: ConversationTurnRecord, index: number): boo
   return index === 0 && promptOrigin === 'injected'
 }
 
-function withoutOpening(turns: readonly ConversationTurnRecord[]): ConversationTurnRecord[] {
-  return turns.map((turn, index) =>
-    isOpening(turn, index)
-      ? { ...turn, messages: turn.messages.filter(({ role }) => role !== 'user') }
-      : turn
-  )
-}
-
 export function omissionNotice(conversationId: string, omitted: number): string {
   if (!omitted) return ''
   return `${omitted} older or larger records did not fit and are left out. All records are in ${JSON.stringify(contextFile(conversationId))} while a Turn runs. Read what is relevant there before you rely on an earlier decision that is not shown here. If you cannot read it, say so and ask instead of guessing.`
@@ -218,6 +210,15 @@ export async function writeContextFile(
       {
         turns: turns.map((turn) => ({
           ...withoutLargeDiff(turn),
+          messages: turn.messages.map((message) =>
+            steeredMessages(turn).includes(message)
+              ? {
+                  ...message,
+                  attachmentNames: undefined,
+                  attachments: attachmentsOf(message, attachmentPaths)
+                }
+              : message
+          ),
           attachmentNames: undefined,
           attachments: attachmentsOf(turn, attachmentPaths)
         })),

@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import type { ConversationPermission } from '../../../../../shared/conversations'
+import type { Preferences } from '../../../../../shared/settings'
 import { convertComposerHtml } from '../../../utils/convertHtmlToMarkdown'
 import { useTabGuard } from '../../workbench/tabContext'
 import type { ReportError, SendMessage } from '../useConversation'
@@ -11,7 +12,8 @@ export interface MessageSending {
   sending: boolean
   /** The branch the user must agree to before the message is sent. */
   confirming: string | null
-  send: () => Promise<void>
+  /** `opposite` steers instead of queueing, or the other way round, for this message only. */
+  send: (opposite?: boolean) => Promise<void>
   confirm: () => Promise<void>
   cancel: () => void
   attach: (files: Iterable<File>) => void
@@ -20,7 +22,8 @@ export interface MessageSending {
 /** Sends the message being written, or says why it could not be sent. */
 export function useMessageSending({
   unavailable,
-  attachUnavailable = unavailable,
+  active,
+  whileActive,
   draft,
   files,
   git,
@@ -30,8 +33,9 @@ export function useMessageSending({
 }: {
   /** The Conversation does not accept a message now. */
   unavailable: boolean
-  /** Adding new files is currently locked. */
-  attachUnavailable?: boolean
+  /** A Turn is running, so that the message steers it or waits for its end. */
+  active: boolean
+  whileActive: Preferences['conversation.whileActive']
   draft: MessageDraft
   files: MessageAttachments
   git: MessageBranch | null
@@ -55,18 +59,21 @@ export function useMessageSending({
     discard: () => {}
   })
 
-  const submit = async (confirmedBranch: string | null): Promise<void> => {
+  const submit = async (confirmedBranch: string | null, steer: boolean): Promise<void> => {
     if (unavailable || files.pending || inFlight.current) return
     inFlight.current = true
     setSending(true)
     return await (async () => {
       const { markdown: prompt, context } = await convertComposerHtml(draft.getHtml())
       if (!prompt.trim() && !files.ready.length && !context.length) return
-      if (unowned && unowned !== confirmedBranch) return setConfirming(unowned)
+      // A steered message stays on the branch of the running Turn.
+      if (unowned && unowned !== confirmedBranch && !(active && steer))
+        return setConfirming(unowned)
       const attachments = files.ready
       const restore = draft.take()
       draft.focus()
       const failure = await onSend(prompt.trim() || 'Please inspect the attached files.', {
+        steer,
         permission,
         branch: git?.branch ?? undefined,
         confirmUnownedBranch: !!unowned,
@@ -85,7 +92,7 @@ export function useMessageSending({
       })
   }
   const attach = (added: Iterable<File>): void => {
-    if (attachUnavailable || inFlight.current) return
+    if (unavailable || inFlight.current) return
     try {
       files.queue.add(Array.from(added), files.policy)
       onError(null)
@@ -96,10 +103,10 @@ export function useMessageSending({
   return {
     sending,
     confirming,
-    send: () => submit(null),
+    send: (opposite = false) => submit(null, (whileActive === 'steer') !== opposite),
     confirm: () => {
       setConfirming(null)
-      return submit(confirming)
+      return submit(confirming, false)
     },
     cancel: () => setConfirming(null),
     attach

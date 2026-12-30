@@ -52,6 +52,8 @@ export const preferenceSchema = z
     'ideas.specificationTarget': conversationModelTargetSchema.nullable().default(null),
     'ideas.breakdownTarget': conversationModelTargetSchema.nullable().default(null),
     'conversation.defaultProvider': z.enum(providerIds).default('codex'),
+    /** What a message does that is sent during a Turn. */
+    'conversation.whileActive': z.enum(['steer', 'queue']).default('steer'),
     /** The providers and plans whose recommended models were last applied or dismissed. */
     'models.recommendationKey': z.string().max(250).nullable().default(null)
   })

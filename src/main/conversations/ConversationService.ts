@@ -23,7 +23,7 @@ import type { ConversationDependencies } from './ConversationDependencies.ts'
 import { ConversationDirectories } from './ConversationDirectories.ts'
 import { ConversationMethods } from './ConversationMethods.ts'
 import {
-  findConversationTurn,
+  findAttachmentOwner,
   isPlanningConversation,
   recoverRecord,
   withoutProviderSession
@@ -506,8 +506,8 @@ export class ConversationService {
       case 'restartMethod':
         return this.restartMethod(request.conversationId, request.expectedTurnId)
       case 'send':
-        return this.turns.send(request, (session, sendRequest) =>
-          this.queue.enqueue(session, sendRequest)
+        return this.turns.send(request, (session, sendRequest, refused) =>
+          this.queue.enqueue(session, sendRequest, refused)
         )
       case 'removeQueuedMessage':
         return this.queue.remove(sessions.require(request.conversationId), request.messageId)
@@ -717,13 +717,13 @@ export class ConversationService {
   }: RequestFor<'readAttachment'>): Promise<ConversationReply<'readAttachment'>> {
     const { sessions, dependencies } = this.context
     const conversation = sessions.get(conversationId)?.projection()
-    const turn = conversation ? findConversationTurn(conversation, turnId) : undefined
-    const name = turn?.attachmentNames[index]
+    const owner = conversation && findAttachmentOwner(conversation, turnId)
+    const name = owner?.attachmentNames?.[index]
     if (!name) throw new UserFacingError('Attachment is unavailable.')
     const data = await dependencies.persistence.readAttachment(conversationId, turnId, index)
     return {
       ok: true,
-      attachment: { name, mimeType: turn.attachmentMimeTypes[index] ?? '', data }
+      attachment: { name, mimeType: owner?.attachmentMimeTypes?.[index] ?? '', data }
     }
   }
 

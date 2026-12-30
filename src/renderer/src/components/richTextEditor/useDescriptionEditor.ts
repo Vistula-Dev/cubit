@@ -34,7 +34,8 @@ export interface DescriptionEditorOptions {
   onDocumentChange?: (editor: Editor) => void
   label?: string
   placeholder?: string
-  onSendShortcut?: () => void
+  /** `opposite` asks for the other way to send than the default one. */
+  onSendShortcut?: (opposite: boolean) => void
   parseMarkdownPaste?: boolean
   skillContext?: SkillContext
 }

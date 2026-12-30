@@ -794,6 +794,85 @@ describe('public Conversation contract', () => {
     }
   })
 
+  test('steers the running Turn with text, a skill and a file, without another Turn', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-steer-'))
+    const projectId = crypto.randomUUID()
+    await mkdir(join(repository, 'review'))
+    await writeFile(join(repository, 'review/SKILL.md'), '# Review')
+    const { child, events, service } = await createFixture(repository, projectId)
+    try {
+      const first = await service.request({ action: 'send', projectId, prompt: 'HOLD' })
+      if (!first.ok) throw new Error(first.error)
+      const conversationId = first.conversation.id
+      const data = Buffer.from('UTC+2').toString('base64')
+      const steered = await service.request({
+        action: 'send',
+        conversationId,
+        prompt: '$review Use local time',
+        steer: true,
+        attachments: [{ name: 'zone.txt', mimeType: 'text/plain', data }]
+      })
+      if (!steered.ok) throw new Error(steered.error)
+      expect(steered.conversation.queuedMessages).toEqual([])
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+
+      const { turns } = events.at(-1)!.conversation
+      expect(turns).toHaveLength(1)
+      expect(turns[0].prompt).toBe('HOLD')
+      expect(turns[0].assistantText).toContain('"type":"skill","name":"review"')
+      expect(turns[0].assistantText).toMatch(/Attached files:.*zone\.txt/)
+      const message = turns[0].messages.findLast(({ role }) => role === 'user')!
+      expect(message).toMatchObject({
+        content: '$review Use local time',
+        attachmentNames: ['zone.txt']
+      })
+      expect(
+        await service.request({
+          action: 'readAttachment',
+          conversationId,
+          turnId: message.id,
+          index: 0
+        })
+      ).toEqual({ ok: true, attachment: { name: 'zone.txt', mimeType: 'text/plain', data } })
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+    }
+  })
+
+  test.each([
+    ['refuse', 'codex'],
+    ['too late', undefined]
+  ])('sends a message once as the next Turn after "%s"', async (prompt, steerRefusedBy) => {
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-steer-refused-'))
+    const projectId = crypto.randomUUID()
+    const { child, events, service } = await createFixture(repository, projectId)
+    try {
+      const first = await service.request({ action: 'send', projectId, prompt: 'HOLD' })
+      if (!first.ok) throw new Error(first.error)
+      const conversationId = first.conversation.id
+      const reply = await service.request({ action: 'send', conversationId, prompt, steer: true })
+      expect(reply.ok).toBe(true)
+      await waitFor(
+        () =>
+          events.at(-1)?.conversation.turns.length === 2 &&
+          events.at(-1)?.conversation.status === 'completed'
+      )
+      const { turns, queuedMessages } = events.at(-1)!.conversation
+      expect(turns.map((turn) => turn.messages.map(({ content }) => content))).toEqual([
+        ['HOLD', 'Hello '],
+        [prompt, 'Hello world']
+      ])
+      expect(queuedMessages).toEqual([])
+      const queued = events.flatMap(({ conversation }) => conversation.queuedMessages)
+      expect(queued.length).toBeGreaterThan(0)
+      expect(queued[0].steerRefusedBy).toBe(steerRefusedBy)
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+    }
+  })
+
   test('streams different Conversations concurrently and interrupts both on Agent Runtime loss', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-concurrent-'))
     const projectId = crypto.randomUUID()

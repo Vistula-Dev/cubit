@@ -29,6 +29,11 @@ within this application instance. It defaults to 4 and accepts integers from 1 t
 does not interrupt active Runs; new Runs are rejected until capacity is available. Project and Idea
 Conversations do not count toward the limit.
 
+`conversation.whileActive` decides what a message does that is sent while the agent works. `steer`,
+the default, adds it to the running Turn, and `queue` sends it after the Turn ends. Ctrl+Shift+Enter
+(Cmd+Shift+Enter on macOS) does the opposite for one message. A provider that cannot take messages
+during a Turn always queues them.
+
 Provider configuration contains `enabled`, `executable`, `home`, `model`,
 and `effort`. The home directory applies to Codex, Claude Code, and
 Antigravity. Choose default models and efforts from each provider's
