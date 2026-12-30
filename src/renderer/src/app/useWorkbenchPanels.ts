@@ -1,10 +1,10 @@
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { useWorkbenchCommands } from '../components/workbench/useWorkbenchCommands'
 import { isMac } from '../utils/platform'
-import { savedFlag, savedNumber } from '../utils/savedValues'
-import { useSavedState } from '../utils/useSavedState'
+import type { WindowStateAccess } from '../components/workbench/useWorkbenchTabs'
+import { defaultPanelSizes, type PanelsState, type PanelState } from '../models/windowState'
 
-export const minimumNavigationWidth = 224
+export const minimumNavigationWidth = defaultPanelSizes.navigation
 export const minimumSupportWidth = 160
 export const minimumTerminalHeight = 120
 
@@ -61,14 +61,22 @@ export interface WorkbenchPanels {
 }
 
 function useSavedPanel(
-  openKey: string,
-  sizeKey: string,
-  initial: { open: boolean; size: number }
+  name: keyof typeof defaultPanelSizes,
+  panels: PanelsState,
+  setPanels: (update: (current: PanelsState) => PanelsState) => void
 ): WorkbenchPanel {
-  const [open, setOpen] = useSavedState(openKey, savedFlag, initial.open)
-  const [size, setSize] = useSavedState(sizeKey, savedNumber, initial.size)
-  const toggle = useCallback(() => setOpen((current) => !current), [setOpen])
-  return { defaultSize: initial.size, open, setOpen, toggle, size, setSize }
+  const change = useCallback(
+    (update: (panel: PanelState) => Partial<PanelState>) =>
+      setPanels((current) => ({
+        ...current,
+        [name]: { ...current[name], ...update(current[name]) }
+      })),
+    [name, setPanels]
+  )
+  const setOpen = useCallback((open: boolean) => change(() => ({ open })), [change])
+  const setSize = useCallback((size: number) => change(() => ({ size })), [change])
+  const toggle = useCallback(() => change(({ open }) => ({ open: !open })), [change])
+  return { ...panels[name], defaultSize: defaultPanelSizes[name], setOpen, setSize, toggle }
 }
 
 function useSideBarShortcuts(toggleNavigation: () => void, toggleSupport: () => void): void {
@@ -85,26 +93,29 @@ function useSideBarShortcuts(toggleNavigation: () => void, toggleSupport: () => 
   }, [toggleNavigation, toggleSupport])
 }
 
-/** The saved state of the panels around the editor, with the commands and shortcuts that toggle them. */
-export function useWorkbenchPanels(terminalAvailable: boolean): WorkbenchPanels {
-  const navigation = useSavedPanel('workspace-navigationOpen', 'workspace-navigationWidth', {
-    open: true,
-    size: minimumNavigationWidth
-  })
-  const support = useSavedPanel('workspace-supportOpen', 'workspace-supportWidth', {
-    open: true,
-    size: 288
-  })
-  const savedTerminal = useSavedPanel('workspace-terminalOpen', 'workspace-terminalHeight', {
-    open: false,
-    size: 192
-  })
-  const [maximized, setMaximized] = useSavedState('workspace-terminalMaximized', savedFlag, false)
+/** The panels around the editor as this window saved them, with the commands that toggle them. */
+export function useWorkbenchPanels(
+  terminalAvailable: boolean,
+  { getWindowState, setWindowState, subscribeValues }: WindowStateAccess
+): WorkbenchPanels {
+  const panels = useSyncExternalStore(subscribeValues, () => getWindowState().panels)
+  const setPanels = useCallback(
+    (update: (current: PanelsState) => PanelsState) =>
+      setWindowState((current) => ({ ...current, panels: update(current.panels) })),
+    [setWindowState]
+  )
+  const setMaximized = useCallback(
+    (terminalMaximized: boolean) => setPanels((current) => ({ ...current, terminalMaximized })),
+    [setPanels]
+  )
+  const navigation = useSavedPanel('navigation', panels, setPanels)
+  const support = useSavedPanel('support', panels, setPanels)
+  const savedTerminal = useSavedPanel('terminal', panels, setPanels)
   const terminal = {
     ...savedTerminal,
     available: terminalAvailable,
     open: savedTerminal.open && terminalAvailable,
-    maximized,
+    maximized: panels.terminalMaximized,
     setMaximized
   }
   useWorkbenchCommands([

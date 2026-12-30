@@ -140,3 +140,23 @@ test('queued drafts defer HTML serialization until flushed and cancel when clear
   assert.equal(reads, 1)
   assert.equal(store.getDraft('tab', false), '')
 })
+
+test('panel changes are saved without redrawing editors and survive restoration', () => {
+  const store = new WorkbenchSessionStore()
+  let renders = 0
+  const writes: boolean[] = []
+  store.subscribe(() => renders++)
+  store.onChange((structural) => writes.push(structural))
+  store.setWindowState((state) => ({
+    ...state,
+    panels: { ...state.panels, navigation: { open: false, size: 300 } }
+  }))
+  assert.equal(renders, 0)
+  assert.deepEqual(writes, [false])
+  store.restore({
+    ...emptyWorkbench,
+    windowState: { ...store.getWindowState(), selectedShells: { p: 'pwsh' } }
+  })
+  assert.deepEqual(store.getWindowState().panels.navigation, { open: false, size: 300 })
+  assert.deepEqual(store.getSession().windowState?.selectedShells, { p: 'pwsh' })
+})
