@@ -8,7 +8,7 @@ import banner from '../../../../../resources/banner.png'
 import { useSavedState } from '../../utils/useSavedState'
 import { useSettings } from '../workbench/useSettings'
 import { SearchModal } from './SearchModal'
-import { openSearch, registerSearchOpener, type SearchModeId } from './search/searchModes'
+import { registerSearchOpener, type SearchModeId } from './search/searchModes'
 import { SidebarConversations, type SidebarConversationsProps } from './SidebarConversations'
 import { SidebarFooter, type SidebarFooterProps } from './SidebarFooter'
 import { SidebarIdeas, type SidebarIdeasProps } from './SidebarIdeas'
@@ -104,7 +104,7 @@ function useSidebarSearch(): {
     setSearchState((current) => ({ mode, opened: true, openCount: current.openCount + 1 }))
   }, [])
   useEffect(() => registerSearchOpener(openInMode), [openInMode])
-  const open = useCallback(() => openSearch('records'), [])
+  const open = useCallback(() => openInMode('records'), [openInMode])
   useSearchShortcut(open)
   const close = useCallback((restoreFocus = true) => {
     openedRef.current = false

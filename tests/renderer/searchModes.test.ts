@@ -10,10 +10,12 @@ import {
 } from '../../src/renderer/src/components/sidebar/search/recordSearchMode.ts'
 import {
   openSearch,
-  registerSearchOpener,
+  registerSearchOpener
+} from '../../src/renderer/src/components/sidebar/search/searchModes.ts'
+import {
   resolveSelectedKey,
   stepSelectedKey
-} from '../../src/renderer/src/components/sidebar/search/searchModes.ts'
+} from '../../src/renderer/src/components/sidebar/search/searchSelection.ts'
 
 const project = (id: string, name: string, description = ''): Project => ({
   id,
@@ -22,6 +24,7 @@ const project = (id: string, name: string, description = ''): Project => ({
   color: '#ffffff',
   repositoryLocation: '/tmp/repo',
   commitInstructions: '',
+  branchInstructions: '',
   checks: []
 })
 
@@ -104,7 +107,7 @@ test('buildRecordSearchResults matches names and conversation titles immediately
     onOpenConversation: noop
   })
   assert.deepEqual(
-    immediate.results.map(({ kind, id }) => [kind, id]),
+    immediate.results.map(({ iconKind, id }) => [iconKind, id]),
     [
       ['Project', 'p1'],
       ['Work Item', 'w1'],
@@ -132,17 +135,17 @@ test('buildRecordSearchResults matches names and conversation titles immediately
     onOpenConversation: noop
   })
   assert.deepEqual(
-    withMessages.results.map(({ kind, id, snippet, earlierAttempt }) => [
-      kind,
+    withMessages.results.map(({ iconKind, id, snippet, badge }) => [
+      iconKind,
       id,
       Boolean(snippet),
-      Boolean(earlierAttempt)
+      badge ?? null
     ]),
     [
-      ['Project', 'p1', true, false],
-      ['Work Item', 'w1', false, false],
-      ['Conversation', 'c1', false, false],
-      ['Conversation', 'c2', true, true]
+      ['Project', 'p1', true, null],
+      ['Work Item', 'w1', false, null],
+      ['Conversation', 'c1', false, null],
+      ['Conversation', 'c2', true, 'Earlier attempt']
     ]
   )
 })
@@ -203,7 +206,7 @@ test('empty query shows recent Projects, Work Items, Ideas and Conversations new
   const all = buildRecordSearchResults({ ...base, scope: 'All' })
   assert.equal(all.sectionLabel, 'Recent')
   assert.deepEqual(
-    all.results.map(({ kind, id }) => [kind, id]),
+    all.results.map(({ iconKind, id }) => [iconKind, id]),
     [
       ['Idea', 'i1'],
       ['Conversation', 'c1'],
@@ -216,7 +219,7 @@ test('empty query shows recent Projects, Work Items, Ideas and Conversations new
 
   const workItemsOnly = buildRecordSearchResults({ ...base, scope: 'Work Item' })
   assert.deepEqual(
-    workItemsOnly.results.map(({ kind, id }) => [kind, id]),
+    workItemsOnly.results.map(({ iconKind, id }) => [iconKind, id]),
     [['Work Item', 'w1']]
   )
 })

@@ -1,4 +1,4 @@
-import { Group, Modal, TextInput } from '@mantine/core'
+import { Group, Kbd, Modal, TextInput } from '@mantine/core'
 import {
   ChatCircleTextIcon,
   FoldersIcon,
@@ -8,23 +8,20 @@ import {
   SquaresFourIcon
 } from '@phosphor-icons/react'
 import { useEffect, useId, useRef, useState } from 'react'
-import type { ConversationSummary } from '../../../../shared/conversations'
-import type { Idea } from '../../../../shared/ideas/ideas'
-import type { Project } from '../../../../shared/projects'
-import type { WorkItem } from '../../models/WorkItem'
 import { IconButton } from '../IconButton'
 import { useSettings } from '../workbench/useSettings'
-import { recordSearchMode, useRecordSearchMode } from './search/recordSearchMode'
-import {
-  resolveSelectedKey,
-  searchOptionId,
-  stepSelectedKey,
-  type SearchKeyHint,
-  type SearchModeId,
-  type SearchModeMetadata,
-  type SearchResultItem,
-  type SearchScope
+import { recordSearchMode } from './search/recordSearchMode'
+import type {
+  SearchKeyHint,
+  SearchModeDefinition,
+  SearchModeId,
+  SearchModeInput,
+  SearchModeOutput,
+  SearchRecordSource,
+  SearchResultItem,
+  SearchScope
 } from './search/searchModes'
+import { resolveSelectedKey, searchOptionId, stepSelectedKey } from './search/searchSelection'
 import { SearchResultList } from './search/SearchResultList'
 import { useRecentItems } from './search/useRecentItems'
 
@@ -35,19 +32,15 @@ const scopeIcons = {
   Conversation: ChatCircleTextIcon
 }
 
-export interface SearchModalProps {
+const searchModeDefinitions: Record<SearchModeId, SearchModeDefinition> = {
+  records: recordSearchMode
+}
+
+export interface SearchModalProps extends SearchRecordSource {
   mode: SearchModeId
   openCount: number
-  conversations: ConversationSummary[]
-  ideas: Idea[]
-  projects: Project[]
-  workItems: WorkItem[]
   opened: boolean
   onClose: (restoreFocus?: boolean) => void
-  onOpenConversation: (item: ConversationSummary, permanent?: boolean) => void
-  onOpenIdea: (item: Idea, permanent?: boolean) => void
-  onOpenProject: (item: Project, permanent?: boolean) => void
-  onOpenWorkItem: (item: WorkItem, permanent?: boolean) => void
 }
 
 function SearchScopeSelector({
@@ -77,7 +70,7 @@ function SearchScopeSelector({
 
 interface SearchControlsProps {
   inputRef: React.RefObject<HTMLInputElement | null>
-  metadata: SearchModeMetadata
+  mode: SearchModeDefinition
   listboxId: string
   activeOptionId?: string
   query: string
@@ -91,7 +84,7 @@ interface SearchControlsProps {
 
 function SearchControls({
   inputRef,
-  metadata,
+  mode,
   listboxId,
   activeOptionId,
   query,
@@ -106,7 +99,7 @@ function SearchControls({
     <Group gap="xs" wrap="nowrap">
       <TextInput
         ref={inputRef}
-        aria-label={metadata.inputLabel}
+        aria-label={mode.inputLabel}
         aria-controls={activeOptionId ? listboxId : undefined}
         aria-activedescendant={activeOptionId}
         className="min-w-0 flex-1"
@@ -115,10 +108,10 @@ function SearchControls({
         leftSection={<MagnifyingGlassIcon aria-hidden size={16} />}
         onChange={(event) => onQueryChange(event.currentTarget.value)}
         onKeyDown={onKeyDown}
-        placeholder={metadata.placeholder}
+        placeholder={mode.placeholder}
         value={query}
       />
-      {metadata.showFuzzyToggle && (
+      {mode.showFuzzyToggle && (
         <IconButton
           label="Fuzzy search"
           icon={<SparkleIcon aria-hidden size={18} />}
@@ -126,7 +119,7 @@ function SearchControls({
           onClick={() => onFuzzyChange(!fuzzy)}
         />
       )}
-      {metadata.showScopeSelector && <SearchScopeSelector scope={scope} onChange={onScopeChange} />}
+      {mode.showScopeSelector && <SearchScopeSelector scope={scope} onChange={onScopeChange} />}
     </Group>
   )
 }
@@ -141,14 +134,54 @@ function SearchFooter({ hint }: { hint: readonly SearchKeyHint[] }): React.JSX.E
     >
       {hint.map(({ keys, label }) => (
         <span key={keys} className="inline-flex items-center gap-1.5">
-          <kbd className="rounded-sm border border-foreground-secondary/30 bg-background-secondary px-1.5 py-0.5 font-sans text-[11px] text-foreground">
+          <Kbd
+            size="xs"
+            className="!border-foreground-secondary/30 !bg-background-secondary !text-foreground"
+          >
             {keys}
-          </kbd>
+          </Kbd>
           <span>{label}</span>
         </span>
       ))}
     </Group>
   )
+}
+
+function useSearchModeOutput(mode: SearchModeId, input: SearchModeInput): SearchModeOutput {
+  switch (mode) {
+    case 'records':
+      return searchModeDefinitions.records.useResults(input)
+  }
+}
+
+function useStableSelection(
+  results: SearchResultItem[],
+  onOpenResult: (result: SearchResultItem, permanent: boolean) => void
+): {
+  activeKey: string | null
+  setSelectedKey: (key: string | null) => void
+  onQueryKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => void
+  onMoveFocus: (delta: -1 | 1) => void
+} {
+  const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  const activeKey = resolveSelectedKey(results, selectedKey)
+  if (selectedKey !== activeKey) setSelectedKey(activeKey)
+  const activeResult = activeKey ? results.find((result) => result.key === activeKey) : undefined
+  const onQueryKeyDown = (event: React.KeyboardEvent<HTMLInputElement>): void => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      setSelectedKey(stepSelectedKey(results, activeKey, event.key === 'ArrowDown' ? 1 : -1))
+    } else if (event.key === 'Enter' && activeResult) {
+      event.preventDefault()
+      if (!event.repeat) onOpenResult(activeResult, true)
+    }
+  }
+  const onMoveFocus = (delta: -1 | 1): void => {
+    const next = stepSelectedKey(results, activeKey, delta)
+    setSelectedKey(next)
+    if (next) document.getElementById(searchOptionId(next))?.focus()
+  }
+  return { activeKey, setSelectedKey, onQueryKeyDown, onMoveFocus }
 }
 
 interface SearchDialogBodyProps extends SearchModalProps {
@@ -158,58 +191,31 @@ interface SearchDialogBodyProps extends SearchModalProps {
 }
 
 function SearchDialogBody(props: SearchDialogBodyProps): React.JSX.Element {
-  const metadata = recordSearchMode
+  const mode = searchModeDefinitions[props.mode]
   const listboxId = useId()
   const inputRef = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState('')
   const [queryVersion, setQueryVersion] = useState(0)
   const [scope, setScope] = useState<SearchScope>('All')
-  const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const recentItems = useRecentItems()
-  const output = useRecordSearchMode({
-    opened: props.opened,
+  const output = useSearchModeOutput(props.mode, {
+    ...props,
     query,
-    requestVersion: props.openCount * 100_000 + queryVersion,
+    requestVersion: queryVersion,
     scope,
-    fuzzy: props.fuzzy,
-    projects: props.projects,
-    workItems: props.workItems,
-    ideas: props.ideas,
-    conversations: props.conversations,
-    recentItems,
-    onOpenProject: props.onOpenProject,
-    onOpenWorkItem: props.onOpenWorkItem,
-    onOpenIdea: props.onOpenIdea,
-    onOpenConversation: props.onOpenConversation
+    recentItems
   })
-  const activeKey = resolveSelectedKey(output.results, selectedKey)
-  const activeResult = activeKey
-    ? output.results.find((result) => result.key === activeKey)
-    : undefined
+  const selection = useStableSelection(output.results, props.onOpenResult)
   useEffect(() => {
     if (props.opened) inputRef.current?.focus()
   }, [props.opened, props.openCount])
-  const handleQueryKeyDown = (event: React.KeyboardEvent<HTMLInputElement>): void => {
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault()
-      setSelectedKey(stepSelectedKey(output.results, activeKey, event.key === 'ArrowDown' ? 1 : -1))
-    } else if (event.key === 'Enter' && activeResult) {
-      event.preventDefault()
-      if (!event.repeat) props.onOpenResult(activeResult, true)
-    }
-  }
-  const handleMoveFocus = (delta: -1 | 1): void => {
-    const next = stepSelectedKey(output.results, activeKey, delta)
-    setSelectedKey(next)
-    if (next) document.getElementById(searchOptionId(next))?.focus()
-  }
   return (
     <>
       <SearchControls
         inputRef={inputRef}
-        metadata={metadata}
+        mode={mode}
         listboxId={listboxId}
-        activeOptionId={activeKey ? searchOptionId(activeKey) : undefined}
+        activeOptionId={selection.activeKey ? searchOptionId(selection.activeKey) : undefined}
         fuzzy={props.fuzzy}
         onFuzzyChange={props.onFuzzyChange}
         query={query}
@@ -217,15 +223,15 @@ function SearchDialogBody(props: SearchDialogBodyProps): React.JSX.Element {
         onQueryChange={(next) => {
           setQuery(next)
           setQueryVersion((version) => version + 1)
-          if (!next.trim()) setSelectedKey(null)
+          if (!next.trim()) selection.setSelectedKey(null)
         }}
         onScopeChange={setScope}
-        onKeyDown={handleQueryKeyDown}
+        onKeyDown={selection.onQueryKeyDown}
       />
       <SearchResultList
         listboxId={listboxId}
         results={output.results}
-        selectedKey={activeKey}
+        selectedKey={selection.activeKey}
         sectionLabel={output.sectionLabel}
         truncated={output.truncated}
         pending={output.pending}
@@ -233,11 +239,11 @@ function SearchDialogBody(props: SearchDialogBodyProps): React.JSX.Element {
         error={output.error}
         empty={output.empty}
         emptyText={output.emptyText}
-        onSelect={setSelectedKey}
+        onSelect={selection.setSelectedKey}
         onOpen={props.onOpenResult}
-        onMoveFocus={handleMoveFocus}
+        onMoveFocus={selection.onMoveFocus}
       />
-      <SearchFooter hint={metadata.hint} />
+      <SearchFooter hint={mode.hint} />
     </>
   )
 }

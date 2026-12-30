@@ -33,7 +33,12 @@ export function useConversationMatches(
 ): ConversationSearchState {
   const [completed, setCompleted] = useState<CompletedConversationSearch | null>(null)
   const active = enabled && Boolean(query.trim())
-  const requestKey = `${requestVersion}:${fuzzy}:${query}`
+  const [activation, setActivation] = useState({ active, epoch: 0 })
+  const epoch = activation.active === active ? activation.epoch : activation.epoch + Number(active)
+  if (activation.active !== active) {
+    setActivation({ active, epoch })
+  }
+  const requestKey = `${epoch}:${requestVersion}:${fuzzy}:${query}`
   useEffect(() => {
     if (!active) return
     let current = true

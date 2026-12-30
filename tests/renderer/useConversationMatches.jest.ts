@@ -185,7 +185,21 @@ test('reports failures from both error replies and rejected promises without sta
   expect(rejectedReply.error).toBe('Could not search conversations.')
   expect(rejectedReply.matches.size).toBe(0)
 
-  // Disabling clears the error
+  // Disabling clears the error, and re-enabling with the same query starts pending fresh
   const disabled = renderHook('rejected', false, false, 2)
   expect(disabled).toEqual({ matches: new Map(), pending: false, error: null })
+
+  const reenabled = renderHook('rejected', false, true, 2)
+  expect(reenabled).toEqual({ matches: new Map(), pending: true, error: null })
+  jest.advanceTimersByTime(100)
+  expect(requests).toHaveLength(3)
+  requests[2].resolve({
+    ok: true,
+    matches: [{ id: 'c4', snippet: [{ text: 'rejected', highlighted: true }] }]
+  })
+  await flush()
+  const recovered = renderHook('rejected', false, true, 2)
+  expect(recovered.pending).toBe(false)
+  expect(recovered.error).toBeNull()
+  expect([...recovered.matches.keys()]).toEqual(['c4'])
 })

@@ -2,7 +2,9 @@ import { useSyncExternalStore } from 'react'
 import { z } from 'zod'
 import type { TabContent } from '../../../models/workbenchTabs.ts'
 
-export type RecentItemKind = 'Project' | 'Work Item' | 'Idea' | 'Conversation'
+export const recentItemKinds = ['Project', 'Work Item', 'Idea', 'Conversation'] as const
+export const recentItemKindSchema = z.enum(recentItemKinds)
+export type RecentItemKind = z.infer<typeof recentItemKindSchema>
 
 export interface RecentItemEntry {
   kind: RecentItemKind
@@ -12,7 +14,7 @@ export interface RecentItemEntry {
 const recentItemsKey = 'search-recent-items'
 const recentItemsLimit = 50
 const recentItemSchema = z.object({
-  kind: z.enum(['Project', 'Work Item', 'Idea', 'Conversation']),
+  kind: recentItemKindSchema,
   id: z.string().min(1)
 })
 

@@ -8,9 +8,10 @@ import {
 } from '@phosphor-icons/react'
 import { useEffect, useRef } from 'react'
 import type { SearchFragment } from '../../../../../shared/search'
-import { searchOptionId, type SearchRecordKind, type SearchResultItem } from './searchModes'
+import type { SearchResultIconKind, SearchResultItem } from './searchModes'
+import { searchOptionId } from './searchSelection'
 
-const resultIcons: Record<SearchRecordKind, typeof FoldersIcon> = {
+const resultIcons: Record<SearchResultIconKind, typeof FoldersIcon> = {
   Project: FoldersIcon,
   'Work Item': ListChecksIcon,
   Idea: LightbulbIcon,
@@ -33,6 +34,24 @@ function SearchResultSnippet({ snippet }: { snippet: SearchFragment[] }): React.
   )
 }
 
+function SearchResultLabel({ result }: { result: SearchResultItem }): React.JSX.Element {
+  const Icon = resultIcons[result.iconKind]
+  return (
+    <span className="flex items-center gap-2">
+      <Icon aria-label={result.iconLabel} className="shrink-0" size={16} />
+      <span className="min-w-0 truncate">{result.name}</span>
+      {result.badge && (
+        <Badge
+          className="shrink-0 !bg-foreground-secondary/20 !text-foreground !normal-case"
+          size="xs"
+        >
+          {result.badge}
+        </Badge>
+      )}
+    </span>
+  )
+}
+
 interface SearchResultRowProps {
   result: SearchResultItem
   selected: boolean
@@ -48,7 +67,6 @@ function SearchResultRow({
   onOpen,
   onMoveFocus
 }: SearchResultRowProps): React.JSX.Element {
-  const Icon = resultIcons[result.kind]
   const buttonRef = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (selected) buttonRef.current?.scrollIntoView({ block: 'nearest' })
@@ -83,18 +101,7 @@ function SearchResultRow({
         }
       }}
     >
-      <span className="flex items-center gap-2">
-        <Icon aria-label={result.kind} className="shrink-0" size={16} />
-        <span className="min-w-0 truncate">{result.name}</span>
-        {result.earlierAttempt && (
-          <Badge
-            className="shrink-0 !bg-foreground-secondary/20 !text-foreground !normal-case"
-            size="xs"
-          >
-            Earlier attempt
-          </Badge>
-        )}
-      </span>
+      <SearchResultLabel result={result} />
       {result.snippet && <SearchResultSnippet snippet={result.snippet} />}
     </button>
   )
