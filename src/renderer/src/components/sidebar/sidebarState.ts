@@ -72,6 +72,7 @@ export function countConversationStates(
     unread: 0
   }
   for (const conversation of conversations) {
+    if (conversation.archivedAt) continue
     const state = getConversationState(conversation, seen[conversation.id])
     if (state.waitingForPermission) counts.waitingForPermission++
     if (state.failed) counts.failed++

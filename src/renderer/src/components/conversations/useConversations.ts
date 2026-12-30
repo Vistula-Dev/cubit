@@ -29,7 +29,6 @@ export function useConversations({ loaded: ready, projects }: ProjectsState): Co
   const [loaded, setLoaded] = useState(false)
   const [listError, setListError] = useState<string | null>(null)
   const { error, run } = useConversationAction()
-  const [archiveError, setArchiveError] = useState<string | null>(null)
   const perform = useUndo()
   const projectIds = JSON.stringify(projects.map(({ id }) => id).sort())
   const revision = useRef(0)
@@ -86,34 +85,33 @@ export function useConversations({ loaded: ready, projects }: ProjectsState): Co
     if (await run({ action: 'delete', conversationId: conversation.id }))
       conversationStore.update((current) => current.filter(({ id }) => id !== conversation.id))
   }
-  const requestArchive = async (
-    action: 'archive' | 'restore',
-    conversationId: string
-  ): Promise<string | null> => {
-    const reply = await window.api.conversations
-      .request({ action, conversationId })
-      .catch(() => ({ ok: false, error: unavailableMessage }) as const)
-    if (reply.ok) remember(reply.conversation)
-    return replyError(reply)
+  const archive = async ({ id: conversationId }: ConversationSummary): Promise<void> => {
+    await perform({
+      message: 'Conversation archived',
+      run: async () => {
+        const reply = await run({ action: 'archive', conversationId })
+        if (reply) remember(reply.conversation)
+        // `error` already shows why it failed.
+        return reply ? null : 'Conversation could not be archived.'
+      },
+      // The notice shows this failure, so `error` must not repeat it.
+      undo: async () => {
+        const reply = await window.api.conversations
+          .request({ action: 'restore', conversationId })
+          .catch(() => ({ ok: false, error: unavailableMessage }) as const)
+        if (reply.ok) remember(reply.conversation)
+        return replyError(reply)
+      }
+    })
   }
-  const archive = async ({ id }: ConversationSummary): Promise<void> => {
-    setArchiveError(null)
-    setArchiveError(
-      await perform({
-        message: 'Conversation archived',
-        run: () => requestArchive('archive', id),
-        undo: () => requestArchive('restore', id)
-      })
-    )
-  }
-  const restore = async ({ id }: ConversationSummary): Promise<void> => {
-    setArchiveError(null)
-    setArchiveError(await requestArchive('restore', id))
+  const restore = async ({ id: conversationId }: ConversationSummary): Promise<void> => {
+    const reply = await run({ action: 'restore', conversationId })
+    if (reply) remember(reply.conversation)
   }
   return {
     conversations,
     loaded,
-    error: listError ?? archiveError ?? error,
+    error: listError ?? error,
     remember,
     rename,
     remove,

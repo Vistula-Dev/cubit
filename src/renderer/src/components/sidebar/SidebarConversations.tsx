@@ -10,8 +10,13 @@ import {
   GearSixIcon
 } from '@phosphor-icons/react'
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { archiveBlockedReason, type ConversationSummary } from '../../../../shared/conversations'
+import {
+  archiveBlockedReason,
+  conversationWorkingMessage,
+  type ConversationSummary
+} from '../../../../shared/conversations'
 import type { Project } from '../../../../shared/projects'
+import { useActiveWork } from '../activeWork/useActiveWork'
 import { useSettings } from '../workbench/useSettings'
 import { ConversationStateIcon, SidebarConversationFilter } from './SidebarConversationFilter'
 import { NavigationRow } from './SidebarNavigationRow'
@@ -168,13 +173,16 @@ function ArchiveMenuItem({
   onArchive,
   onRestore
 }: Pick<ConversationMenuProps, 'conversation' | 'onArchive' | 'onRestore'>): React.JSX.Element {
+  // An estimate or a check works before or after a Turn, so the status does not show it.
+  const working = useActiveWork().some(({ conversationId }) => conversationId === conversation.id)
   if (conversation.archivedAt)
     return (
       <Menu.Item className="sidebar-button" onClick={() => onRestore(conversation)}>
         Restore
       </Menu.Item>
     )
-  const blocked = archiveBlockedReason(conversation)
+  const blocked =
+    archiveBlockedReason(conversation) ?? (working ? conversationWorkingMessage : null)
   return (
     <Menu.Item
       className="sidebar-button"

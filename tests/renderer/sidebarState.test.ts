@@ -188,4 +188,5 @@ test('archived conversations appear only under Archived', () => {
   assert.deepEqual(shown('failed'), [listed.id])
   assert.deepEqual(shown('unread'), [listed.id])
   assert.deepEqual(shown('archived'), [archived.id])
+  assert.equal(countConversationStates([listed, archived], {}).failed, 1)
 })
