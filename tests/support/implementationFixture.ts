@@ -180,14 +180,15 @@ export class ImplementationFixture {
     next: ProjectCheck[],
     commitInstructions = 'Project format: feat:'
   ): Promise<void> {
+    const state = await this.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const project = state.projects.find(({ id }) => id === this.projectId)
     const reply = await this.projects.request({
       action: 'edit',
       projectId: this.projectId,
-      name: 'Project',
-      description: '',
-      color: 'theme',
       checks: next,
-      commitInstructions
+      commitInstructions,
+      base: { checks: project?.checks, commitInstructions: project?.commitInstructions }
     })
     if (!reply.ok) throw new Error(reply.error)
   }
