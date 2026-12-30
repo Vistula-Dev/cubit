@@ -509,6 +509,11 @@ export class RuntimeConversation {
         const thread = await this.openThread(turn, request, expectedTarget, startup.signal)
         await revalidate(request)
         this.checkActive(turn, startup.signal)
+        if (
+          request.requiresAutomaticCompaction &&
+          thread.context.compaction.automatic !== 'supported'
+        )
+          throw new UserFacingError('The provider session cannot compact its context by itself.')
         await this.startTurn(turn, request, thread, expectedTarget, attachments, startup.signal)
       } catch (error) {
         turn.ready.resolve()
@@ -610,6 +615,13 @@ export class RuntimeConversation {
       holdReason: hold ? hold.reason : message.holdReason,
       holdDetail: hold ? hold.detail : message.holdDetail
     })
+    this.record.updatedAt = new Date().toISOString()
+    await this.changed()
+  }
+
+  async selectPermission(permission: ConversationPermission): Promise<void> {
+    if (this.record.permission === permission) return
+    this.record.permission = permission
     this.record.updatedAt = new Date().toISOString()
     await this.changed()
   }
@@ -754,6 +766,7 @@ export class RuntimeConversation {
     this.record.status = 'starting'
     this.record.error = null
     this.record.provider.turnId = null
+    if (request.rememberPermission) this.record.permission = request.permission
     if (request.newAttempt || (run && this.record.turns.at(-2)?.runId !== run.id)) {
       turn.record.startsContext = true
       this.record.provider = { threadId: null, turnId: null }

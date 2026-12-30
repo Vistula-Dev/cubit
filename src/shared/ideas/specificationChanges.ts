@@ -1,5 +1,6 @@
 import { specificationContentSchema, type Idea, type SpecificationRevision } from './ideas.ts'
 import { specificationDraftIsBlank, type SpecificationDraft } from './specificationDraft.ts'
+import { specificationChangeList } from './specificationChangeList.ts'
 import { specificationReadiness } from './specificationReadiness.ts'
 
 export function specificationTextChanged(
@@ -11,10 +12,11 @@ export function specificationTextChanged(
     ...content,
     decisionIds: revision.content.decisionIds
   })
+  if (!parsed.success) return true
+  const saved = specificationContentSchema.parse(revision.content)
   return (
-    !parsed.success ||
-    JSON.stringify(parsed.data) !==
-      JSON.stringify(specificationContentSchema.parse(revision.content))
+    specificationChangeList({ ...revision, content: saved }, { ...revision, content: parsed.data })
+      .length > 0
   )
 }
 
