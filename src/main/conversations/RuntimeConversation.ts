@@ -509,6 +509,11 @@ export class RuntimeConversation {
         const thread = await this.openThread(turn, request, expectedTarget, startup.signal)
         await revalidate(request)
         this.checkActive(turn, startup.signal)
+        if (
+          request.requiresAutomaticCompaction &&
+          thread.context.compaction.automatic !== 'supported'
+        )
+          throw new UserFacingError('The provider session cannot compact its context by itself.')
         await this.startTurn(turn, request, thread, expectedTarget, attachments, startup.signal)
       } catch (error) {
         turn.ready.resolve()
