@@ -7,6 +7,8 @@ import {
   type Conversation,
   type ConversationSummary
 } from '../../../../shared/conversations'
+import { unavailableMessage } from '../../utils/useTrackedRequest'
+import { useUndo } from '../undo/useUndo'
 import type { ProjectsState } from '../projects/useProjects'
 import { useConversationAction } from './useConversationAction'
 
@@ -17,6 +19,8 @@ export interface ConversationsState {
   remember: (conversation: Conversation) => void
   rename: (conversation: ConversationSummary, title: string) => Promise<void>
   remove: (conversation: ConversationSummary) => Promise<void>
+  archive: (conversation: ConversationSummary) => Promise<void>
+  restore: (conversation: ConversationSummary) => Promise<void>
 }
 
 /** Lists Conversations again when the set of Projects changes, without losing newer events. */
@@ -25,6 +29,8 @@ export function useConversations({ loaded: ready, projects }: ProjectsState): Co
   const [loaded, setLoaded] = useState(false)
   const [listError, setListError] = useState<string | null>(null)
   const { error, run } = useConversationAction()
+  const [archiveError, setArchiveError] = useState<string | null>(null)
+  const perform = useUndo()
   const projectIds = JSON.stringify(projects.map(({ id }) => id).sort())
   const revision = useRef(0)
   const receive = useCallback((conversation: ConversationSummary): void => {
@@ -80,5 +86,38 @@ export function useConversations({ loaded: ready, projects }: ProjectsState): Co
     if (await run({ action: 'delete', conversationId: conversation.id }))
       conversationStore.update((current) => current.filter(({ id }) => id !== conversation.id))
   }
-  return { conversations, loaded, error: listError ?? error, remember, rename, remove }
+  const requestArchive = async (
+    action: 'archive' | 'restore',
+    conversationId: string
+  ): Promise<string | null> => {
+    const reply = await window.api.conversations
+      .request({ action, conversationId })
+      .catch(() => ({ ok: false, error: unavailableMessage }) as const)
+    if (reply.ok) remember(reply.conversation)
+    return replyError(reply)
+  }
+  const archive = async ({ id }: ConversationSummary): Promise<void> => {
+    setArchiveError(null)
+    setArchiveError(
+      await perform({
+        message: 'Conversation archived',
+        run: () => requestArchive('archive', id),
+        undo: () => requestArchive('restore', id)
+      })
+    )
+  }
+  const restore = async ({ id }: ConversationSummary): Promise<void> => {
+    setArchiveError(null)
+    setArchiveError(await requestArchive('restore', id))
+  }
+  return {
+    conversations,
+    loaded,
+    error: listError ?? archiveError ?? error,
+    remember,
+    rename,
+    remove,
+    archive,
+    restore
+  }
 }

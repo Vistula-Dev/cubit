@@ -174,3 +174,18 @@ test('filtering matches multi-state conversations and preserves newest-first ord
   )
   assert.deepEqual(filterConversations([tiedB], 'failed', seen), [])
 })
+
+test('archived conversations appear only under Archived', () => {
+  const listed = summary({ status: 'failed' })
+  const archived = summary({
+    id: '00000000-0000-4000-8000-000000000002',
+    status: 'failed',
+    archivedAt: '2026-01-02T10:00:00.000Z'
+  })
+  const shown = (filter: Parameters<typeof filterConversations>[1]): string[] =>
+    filterConversations([listed, archived], filter, {}).map(({ id }) => id)
+  assert.deepEqual(shown(null), [listed.id])
+  assert.deepEqual(shown('failed'), [listed.id])
+  assert.deepEqual(shown('unread'), [listed.id])
+  assert.deepEqual(shown('archived'), [archived.id])
+})

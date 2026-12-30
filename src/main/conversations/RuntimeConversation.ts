@@ -533,6 +533,13 @@ export class RuntimeConversation {
     await this.changed()
   }
 
+  /** Archives or restores the Conversation. It is no activity, so the order of the list stays. */
+  async setArchived(archived: boolean): Promise<void> {
+    if (archived) this.record.archivedAt ??= new Date().toISOString()
+    else delete this.record.archivedAt
+    await this.changed()
+  }
+
   async enqueueMessage(message: QueuedMessage): Promise<void> {
     if (this.record.queuedMessages.length >= queuedMessagesMax)
       throw new UserFacingError(`At most ${queuedMessagesMax} messages can be queued.`)
@@ -752,6 +759,7 @@ export class RuntimeConversation {
       this.record.title = conversationTitleFromPrompt(request.prompt)
     this.record.selectedTurnId = turn.record.id
     this.record.status = 'starting'
+    delete this.record.archivedAt
     this.record.error = null
     this.record.provider.turnId = null
     if (request.newAttempt || (run && this.record.turns.at(-2)?.runId !== run.id)) {
