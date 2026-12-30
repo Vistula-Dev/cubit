@@ -32,7 +32,7 @@ import type {
   TurnFailureKind
 } from './CompactionPolicy.ts'
 import type { AttachmentPaths } from './continuationRecords.ts'
-import type { TurnRequest } from './TurnRequest.ts'
+import type { SteerRequest, TurnRequest } from './TurnRequest.ts'
 import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
 import type { RuntimeConnection } from '../providers/RuntimeConnection.ts'
 import type { RuntimeInput } from '../providers/AgentRuntimeProcess.ts'
@@ -101,6 +101,8 @@ export class ActiveTurn {
   /** Set once the Turn has to end early. An error means that it failed. */
   stop?: { endedBy?: TurnEnd; error?: unknown }
   finishing?: Promise<void>
+  /** A message being delivered must finish before the Turn finishes. */
+  steering?: Promise<void>
   hasContextFile = false
   outputLimitExceeded = false
   compactionAttempts = 0
@@ -173,6 +175,22 @@ export class ActiveTurn {
         .reverse()
         .find((itemId) => this.messagePhases.get(itemId) !== 'commentary')
     return id ? (this.assistantItems.get(id) ?? '') : ''
+  }
+
+  /** Adds a message that the runtime accepted while the Turn was running. */
+  addSteeredMessage({ id, prompt, context, attachments = [] }: SteerRequest): void {
+    // Starting the Turn over, as after an overflow, would send only its first message again.
+    this.executed = true
+    this.record.messages.push({
+      ...newMessage('user', prompt, undefined, context),
+      id,
+      ...(attachments.length
+        ? {
+            attachmentNames: attachments.map(({ name }) => name),
+            attachmentMimeTypes: attachments.map(({ mimeType }) => mimeType)
+          }
+        : {})
+    })
   }
 
   /** Notes which part of the answer a message is. */

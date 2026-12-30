@@ -16,7 +16,8 @@ Turn restores it.
 _Avoid_: Chat thread, Run, Agent Session
 
 **Conversation Turn**:
-One user request and the resulting Agent Runtime activity within a Conversation.
+One user request and the resulting Agent Runtime activity within a Conversation. Messages that steer
+it while it runs belong to it, use its branch and permission, and start no other Turn or Run.
 _Avoid_: Run, Agent Session, message
 
 **Conversation Promotion**:

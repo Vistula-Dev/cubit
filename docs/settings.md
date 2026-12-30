@@ -29,6 +29,11 @@ within this application instance. It defaults to 4 and accepts integers from 1 t
 does not interrupt active Runs; new Runs are rejected until capacity is available. Project and Idea
 Conversations do not count toward the limit.
 
+`conversation.whileActive` decides what a message does that is sent while the agent works. `steer`,
+the default, adds it to the running Turn, and `queue` sends it after the Turn ends. Ctrl+Shift+Enter
+(Cmd+Shift+Enter on macOS) does the opposite for one message. A provider that cannot take messages
+during a Turn always queues them.
+
 Provider configuration contains `enabled`, `executable`, `home`, `model`,
 and `effort`. The home directory applies to Codex, Claude Code, and
 Antigravity. Choose default models and efforts from each provider's
@@ -42,6 +47,11 @@ manual entry remain available. Google Fonts require network access; otherwise
 installed fonts and the configured fallbacks apply. Interface and code fonts
 default to JetBrains Mono, chat defaults to Inter, and the terminal independently
 defaults to monospace.
+
+**Terminal → Ask before pasting several lines** (`terminal.askBeforeMultilinePaste`) is on by default.
+When a shell would run pasted lines immediately, review the text and choose **Paste**,
+**Paste as one line** (replace line breaks with spaces), or **Cancel**. **Do not ask again**
+turns off the same preference. Shells using bracketed paste handle review themselves.
 
 ## Recommended models
 

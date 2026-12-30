@@ -57,4 +57,15 @@ export interface TurnRequest {
   attachmentPolicy?: AttachmentPolicy
 }
 
+/** A message for a Turn that is already running, which keeps its own branch, access and method. */
+export interface SteerRequest extends Pick<
+  TurnRequest,
+  'prompt' | 'skills' | 'context' | 'attachments' | 'attachmentPolicy'
+> {
+  /** The id of the message, under which its attachments are saved. */
+  id: string
+  /** The Turn that the message was written for. */
+  turnId: string
+}
+
 type SkillInput = ConversationSkill & { path: string }

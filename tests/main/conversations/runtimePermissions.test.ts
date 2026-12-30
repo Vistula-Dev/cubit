@@ -54,6 +54,7 @@ async function answer(
     },
     openThread: async () => ({ id: 'thread' }),
     startTurn: async () => ({ id: 'turn', status: 'inProgress' }),
+    steerTurn: async () => 'unsupported',
     interruptTurn: async () => {},
     closeThread: async () => {},
     readContext: async () => {
@@ -138,6 +139,7 @@ async function createHarness(
     },
     openThread: async () => ({ id: 'thread' }),
     startTurn: async () => ({ id: 'turn', status: 'inProgress' }),
+    steerTurn: async () => 'unsupported',
     interruptTurn: async () => {},
     closeThread: async () => {},
     readContext: async () => {
@@ -669,6 +671,7 @@ lines.on('line', (line) => {
         })
         return { id: 'claude-turn', status: 'inProgress' }
       },
+      steerTurn: async () => 'unsupported',
       interruptTurn: async () => claudeTurn?.interrupt(),
       closeThread: async () => {},
       readContext: async () => {
@@ -856,6 +859,7 @@ test('active Turn records its permission and stays unaffected when Conversation 
     },
     openThread: async () => ({ id: 'thread' }),
     startTurn: async () => ({ id: 'turn', status: 'inProgress' }),
+    steerTurn: async () => 'unsupported',
     interruptTurn: async () => {},
     closeThread: async () => {},
     readContext: async () => {

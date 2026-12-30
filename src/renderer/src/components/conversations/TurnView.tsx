@@ -1,18 +1,15 @@
-import { IconButton } from '../IconButton'
-import { ActionIcon, Anchor, Button, Group, Loader, Stack, Text } from '@mantine/core'
-import { BookmarkSimpleIcon, CopyIcon, PaperclipIcon } from '@phosphor-icons/react'
+import { Button, Group, Loader, Stack, Text } from '@mantine/core'
 import { memo, useEffect, useRef, useState, type RefObject } from 'react'
 import {
   isConversationTurnActive,
+  steeredMessages,
   type Conversation,
   type ConversationTurn,
   type PermissionDecision
 } from '../../../../shared/conversations'
-import type { ContextChip as ContextChipData } from '../../../../shared/contextChips'
 import { getPlanningMessage } from '../../../../shared/workItems/planning'
 import { getReviewMessage } from '../../../../shared/workItems/review'
 import { splitGitDiffSections, summarizeGitDiff } from '../../utils/diffExpansion'
-import { formatMessageTimestamp } from '../../utils/formatMessageTimestamp'
 import { useStreamingText } from '../../utils/useStreamingText'
 import { AssistantMarkdown } from '../AssistantMarkdown'
 import { StreamingMarkdown } from '../StreamingMarkdown'
@@ -21,86 +18,12 @@ import { DiffCounts } from '../DiffCounts'
 import { ChangedDuringResearch } from '../ideas/ResearchBaseline'
 import { usePlaceRequest } from '../navigation/placeContext'
 import { usePlaceTarget } from '../navigation/usePlaceTarget'
-import {
-  ContextChipIcon,
-  ContextChipModal,
-  ContextChipSourceLink
-} from '../richTextEditor/ContextChip'
-import { hasContextSourceLink } from './contextSourceNavigation'
 import { ConversationActivityTimeline, type ActivityOwner } from './ConversationActivityTimeline'
 import { ConversationMethod } from './ConversationMethod'
+import { MessageActions } from './MessageActions'
+import { SteeredMessage } from './SteeredMessage'
 import { TurnEnding, TurnEndingLabel } from './TurnEnding'
-
-function SentContextChip({ chip }: { chip: ContextChipData }): React.JSX.Element {
-  const [opened, setOpened] = useState(false)
-  const navigable = hasContextSourceLink(chip)
-  return (
-    <span
-      data-sent-context-chip={chip.id}
-      className="inline-flex max-w-full items-center gap-1 rounded border border-foreground-secondary/30 bg-background-secondary px-2 py-0.5 text-xs text-foreground"
-    >
-      <button
-        type="button"
-        title={chip.source.title}
-        className="inline-flex min-w-0 cursor-pointer items-center gap-1 bg-transparent p-0 text-xs text-foreground hover:underline"
-        onClick={() => setOpened(true)}
-      >
-        <ContextChipIcon kind={chip.kind} />
-        <span className="truncate">{chip.label}</span>
-      </button>
-      {navigable && <ContextChipSourceLink chip={chip} compact />}
-      <ContextChipModal chip={chip} opened={opened} onClose={() => setOpened(false)} />
-    </span>
-  )
-}
-
-function TurnPrompt({ turn }: { turn: ConversationTurn }): React.JSX.Element {
-  if (turn.promptOrigin === 'user')
-    return <AssistantMarkdown className="chat-content" content={turn.prompt} />
-  return (
-    <details>
-      <summary className="cursor-pointer text-sm text-foreground-secondary">
-        Show injected prompt
-      </summary>
-      <AssistantMarkdown className="chat-content" content={turn.prompt} />
-    </details>
-  )
-}
-
-function MessageActions({
-  content,
-  time,
-  label,
-  align = 'flex-start',
-  onSaveFinding
-}: {
-  content: string
-  time: string
-  label: 'user' | 'agent'
-  align?: 'flex-start' | 'flex-end'
-  onSaveFinding?: () => void
-}): React.JSX.Element {
-  return (
-    <Group
-      className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
-      justify={align}
-      mt="xs"
-    >
-      <Text size="xs">{formatMessageTimestamp(time)}</Text>
-      <ActionIcon
-        aria-label={`Copy ${label} message as Markdown`}
-        className="!text-foreground"
-        onClick={() => void navigator.clipboard.writeText(content)}
-        variant="subtle"
-      >
-        <CopyIcon />
-      </ActionIcon>
-      {onSaveFinding && (
-        <IconButton label="Save finding" icon={<BookmarkSimpleIcon />} onClick={onSaveFinding} />
-      )}
-    </Group>
-  )
-}
+import { UserMessage } from './UserMessage'
 
 function TurnDiff({
   diff,
@@ -456,49 +379,23 @@ export const TurnView = memo(function TurnView({
   const prompt = useMessageTarget(conversationId, turn, 'user', !readOnly)
   const response = useMessageTarget(conversationId, turn, 'assistant', !readOnly)
   const userMessage = turn.messages.find(({ role }) => role === 'user')
-  const contextChips = userMessage?.context ?? []
   const startedAt = (turn.status === 'starting' && sentAt) || turn.createdAt
   return (
     <Stack gap="md">
-      <div className="group ml-auto max-w-[85%]">
-        <div ref={prompt} className="rounded-xl surface-secondary px-4 py-3 text-left">
-          <TurnPrompt turn={turn} />
-        </div>
-        {contextChips.length > 0 && (
-          <Group gap="xs" justify="flex-end" mt="xs">
-            {contextChips.map((chip) => (
-              <SentContextChip key={chip.id} chip={chip} />
-            ))}
-          </Group>
-        )}
-        {turn.attachmentNames.length > 0 && (
-          <Group gap="xs" justify="flex-end" mt="xs">
-            {turn.attachmentNames.map((name, index) => (
-              <Anchor
-                key={`${index}-${name}`}
-                className="!max-w-full !text-foreground-secondary hover:!text-foreground"
-                component="button"
-                disabled={!onOpenAttachment}
-                onClick={() => onOpenAttachment?.(turn.id, index, name)}
-                size="xs"
-              >
-                <span className="inline-flex items-center gap-1 break-all text-left">
-                  <PaperclipIcon className="shrink-0" size={14} />
-                  {name}
-                </span>
-              </Anchor>
-            ))}
-          </Group>
-        )}
-        {turn.promptOrigin === 'user' && (
-          <MessageActions
-            align="flex-end"
-            content={turn.prompt}
-            label="user"
-            time={turn.createdAt}
-          />
-        )}
-      </div>
+      <UserMessage
+        bubble={prompt}
+        content={turn.prompt}
+        context={userMessage?.context}
+        attachmentNames={turn.attachmentNames}
+        time={turn.createdAt}
+        injected={turn.promptOrigin === 'injected'}
+        onOpenAttachment={
+          onOpenAttachment && ((index, name) => onOpenAttachment(turn.id, index, name))
+        }
+      />
+      {steeredMessages(turn).map((message) => (
+        <SteeredMessage key={message.id} message={message} onOpenAttachment={onOpenAttachment} />
+      ))}
       <div className="group rounded-sm" ref={response}>
         <ConversationMethod method={turn.method} />
         <TurnActivity
