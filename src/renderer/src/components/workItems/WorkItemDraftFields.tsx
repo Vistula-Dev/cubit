@@ -7,7 +7,7 @@ import { saveOnBlur } from '../workbench/autosave'
 import type { SharedDraft } from '../workbench/SharedDraft'
 import { useTabGuard } from '../workbench/tabContext'
 import { useSharedDraft } from '../workbench/useSharedDraft'
-import { describeWorkItemDraft, useWorkItemUnsaved, type WorkItemEditor } from './useWorkItemEditor'
+import { makeWorkItemGuard, useWorkItemUnsaved, type WorkItemEditor } from './useWorkItemEditor'
 import { WorkItemAssistanceToggle } from './WorkItemAssistanceToggle'
 import { WorkItemDescriptionField } from './WorkItemContentFields'
 import { WorkItemNameInput } from './WorkItemNameInput'
@@ -69,12 +69,7 @@ export function WorkItemUnsavedLabel({
   editor
 }: DraftFieldProps): React.JSX.Element | null {
   const dirty = useWorkItemUnsaved(editor.draft, workItem)
-  useTabGuard('work-item-edit', {
-    dirty,
-    describe: () => describeWorkItemDraft(editor.draft, workItem),
-    save: editor.save,
-    discard: editor.discard
-  })
+  useTabGuard('work-item-edit', makeWorkItemGuard(editor, workItem, dirty))
   // One truncated line, so that the label never moves the text below it.
   return dirty ? (
     <Text size="sm" truncate title="Unsaved changes" className="!text-foreground-secondary">

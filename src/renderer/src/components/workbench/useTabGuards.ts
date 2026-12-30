@@ -1,15 +1,38 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { WorkbenchTab } from '../../models/workbenchTabs'
+import {
+  closeEverything,
+  collectCloseDrafts,
+  savesLocally,
+  type CloseDraft,
+  type CloseOutcome,
+  type GuardedTab
+} from './closeDrafts'
 import type { DraftDescription, TabGuard } from './tabContext'
 
 /** Gives a double-click time to open permanently without replacing the dirty preview. */
 const previewDelayMs = 350
 
+/** A close that asks about each draft separately. */
+export interface PendingClose {
+  tabCount: number
+  closesWindow: boolean
+  drafts: CloseDraft[]
+}
+
 export interface PendingTabAction {
   guards: TabGuard[]
-  /** The only draft this affects, when it can be described. */
+  /** The only draft this affects, when it edits a local record. */
   draft?: DraftDescription
-  proceed: () => void
+  close?: PendingClose
+  proceed: (outcome?: CloseOutcome) => void
+}
+
+interface ProtectOptions {
+  preview?: boolean
+  innerOnly?: boolean
+  /** What closes. Several tabs or a window always ask about each draft separately. */
+  closing?: 'tab' | 'tabs' | 'window'
 }
 
 export interface TabGuards {
@@ -23,8 +46,8 @@ export interface TabGuards {
   /** Runs the action now, or after the user decides about unsaved changes in the tabs. */
   protect: (
     tabs: WorkbenchTab[],
-    proceed: () => void,
-    options?: { preview?: boolean; innerOnly?: boolean }
+    proceed: (outcome: CloseOutcome) => void,
+    options?: ProtectOptions
   ) => void
   transferError: (tabs: WorkbenchTab[]) => string | undefined
 }
@@ -50,26 +73,33 @@ export function useTabGuards(): TabGuards {
       if (!entries.size) guards.current.delete(id)
     }
   }, [])
-  const guardsOf = (tabs: WorkbenchTab[], innerOnly = false): TabGuard[] =>
+  const guardsOf = (tabs: WorkbenchTab[], innerOnly = false): GuardedTab[] =>
     tabs.flatMap(({ id }) =>
       [...(guards.current.get(id) ?? [])]
         .filter(([key]) => !innerOnly || key.startsWith('inner:'))
-        .map(([, guard]) => guard)
+        .map(([key, guard]) => ({ tabId: id, key, guard }))
     )
-  const protect: TabGuards['protect'] = (tabs, proceed, { preview, innerOnly } = {}) => {
+  const protect: TabGuards['protect'] = (tabs, action, options = {}) => {
+    const { preview, innerOnly, closing } = options
+    const proceed = (outcome = closeEverything): void => action(outcome)
     if (waiting.current) return
     const ask = (): void => {
-      const dirty = guardsOf(tabs, innerOnly).filter(({ dirty }) => dirty)
+      const dirty = guardsOf(tabs, innerOnly).filter(({ guard }) => guard.dirty)
       waiting.current = dirty.length > 0
-      if (dirty.length)
-        setPending({
-          guards: dirty,
-          draft: dirty.length === 1 ? dirty[0].describe?.() : undefined,
-          proceed
-        })
-      else proceed()
+      if (!dirty.length) return proceed()
+      const guards = dirty.map(({ guard }) => guard)
+      const drafts = closing ? collectCloseDrafts(dirty) : []
+      setPending({
+        guards,
+        draft: guards.length === 1 && savesLocally(guards[0]) ? guards[0].describe() : undefined,
+        close:
+          drafts.length > 1 || (closing && closing !== 'tab')
+            ? { tabCount: tabs.length, closesWindow: closing === 'window', drafts }
+            : undefined,
+        proceed
+      })
     }
-    if (!preview || !guardsOf(tabs, innerOnly).some(({ dirty }) => dirty)) return ask()
+    if (!preview || !guardsOf(tabs, innerOnly).some(({ guard }) => guard.dirty)) return ask()
     waiting.current = true
     previewPrompt.current = setTimeout(() => {
       previewPrompt.current = null
@@ -91,6 +121,7 @@ export function useTabGuards(): TabGuards {
       waiting.current = false
     },
     protect,
-    transferError: (tabs) => guardsOf(tabs).find((guard) => guard.transferError)?.transferError
+    transferError: (tabs) =>
+      guardsOf(tabs).find(({ guard }) => guard.transferError)?.guard.transferError
   }
 }

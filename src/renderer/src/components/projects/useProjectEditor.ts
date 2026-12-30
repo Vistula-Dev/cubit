@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTabGuard, useTabDraft, type DraftChange } from '../workbench/tabContext'
+import { projectStore } from '../workbench/entityStores'
 import type { Project } from '../../../../shared/projects'
 
 // Drafts may be incomplete, so this is looser than the saved Project.
@@ -66,6 +67,37 @@ function sameDraft(a: ProjectDraft, b: ProjectDraft): boolean {
   return !projectChanges(a, b).length
 }
 
+function projectIssue({ name, checks }: ProjectDraft): string | null {
+  if (!name.trim()) return 'Project name is required'
+  if (checks.some((check) => !check.name.trim() || !check.script.trim()))
+    return 'Each check needs a name and a shell script'
+  return null
+}
+
+/** Applies only the fields this draft changed, so that saving keeps what another view saved. */
+function withLatest(id: string, original: ProjectDraft, next: ProjectDraft): ProjectDraft {
+  const latest = projectStore.get(id)
+  if (!latest) return next
+  return {
+    name: next.name === original.name ? latest.name : next.name,
+    description: next.description === original.description ? latest.description : next.description,
+    color: next.color === original.color ? latest.color : next.color,
+    commitInstructions:
+      next.commitInstructions === original.commitInstructions
+        ? latest.commitInstructions
+        : next.commitInstructions,
+    branchInstructions:
+      next.branchInstructions === original.branchInstructions
+        ? latest.branchInstructions
+        : next.branchInstructions,
+    checks: sameChecks(next.checks, original.checks) ? latest.checks : next.checks,
+    standardsFiles:
+      JSON.stringify(next.standardsFiles) === JSON.stringify(original.standardsFiles)
+        ? (latest.standardsFiles ?? [])
+        : next.standardsFiles
+  }
+}
+
 export function useProjectEditor(project: Project, onEdit: EditProject): ProjectEditor {
   const original: ProjectDraft = useMemo(
     () => ({
@@ -92,7 +124,7 @@ export function useProjectEditor(project: Project, onEdit: EditProject): Project
   }
   const save = (): Promise<string | null> => {
     const snapshot = current.current
-    const next = {
+    const trimmed = {
       ...snapshot,
       name: snapshot.name.trim(),
       checks: snapshot.checks.map((check) => ({
@@ -101,20 +133,21 @@ export function useProjectEditor(project: Project, onEdit: EditProject): Project
         script: check.script.trim()
       }))
     }
-    if (!queue.current && sameDraft(next, original)) {
+    if (!queue.current && sameDraft(trimmed, original)) {
       setError(null)
-      if (!sameDraft(snapshot, next)) {
-        current.current = next
-        setDraft(next)
+      if (!sameDraft(snapshot, trimmed)) {
+        current.current = trimmed
+        setDraft(trimmed)
       }
       return Promise.resolve(null)
     }
+    // While a save of this editor runs, `original` is older than what that save stores.
+    const saving = !!queue.current
+    let next = trimmed
     const result: Promise<string | null> = (queue.current ?? Promise.resolve(null))
       .then(async () => {
-        if (!next.name) return 'Project name is required'
-        if (next.checks.some((check) => !check.name.trim() || !check.script.trim()))
-          return 'Each check needs a name and a shell script'
-        return onEdit(next)
+        if (!saving) next = withLatest(project.id, original, trimmed)
+        return projectIssue(next) ?? onEdit(next)
       })
       .then((message) => {
         setError(message)
@@ -139,6 +172,8 @@ export function useProjectEditor(project: Project, onEdit: EditProject): Project
       changes: projectChanges(original, draft)
     }),
     save,
+    saveIssue: () => projectIssue(current.current),
+    keep: () => null,
     discard: () => {
       current.current = original
       setDraft(original)

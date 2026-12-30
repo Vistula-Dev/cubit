@@ -9,6 +9,8 @@ import {
   taskEditSchema,
   taskPriorityNumber
 } from '../../../../shared/integrations/taskSources/metadata'
+import { taskSourceNames } from '../../../../shared/integrations/taskSources/externalTask'
+import { projectStore } from '../../components/workbench/entityStores'
 import { taskDate } from '../../../../shared/integrations/taskSources/date'
 import { taskEditorContent, sameTaskContent } from './taskContent'
 import {
@@ -195,9 +197,16 @@ export function useTaskSourceEditor(
   }
   useTabGuard('task-content', {
     dirty,
-    saveLabel: 'Upload',
-    changeLabels: changes.map((change) => change.label),
+    describe: () => ({
+      id: `task:${item.id}`,
+      name: item.name,
+      type: 'Tracker change',
+      project: projectStore.get(item.projectId)?.name,
+      changes: changes.map(({ label }) => ({ label }))
+    }),
+    uploadTo: taskSourceNames[item.task.vendor].label,
     save: upload,
+    keep: () => null,
     discard
   })
   return {

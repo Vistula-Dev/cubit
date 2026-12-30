@@ -1,7 +1,7 @@
 import { useCallback, useState, useSyncExternalStore } from 'react'
 import type { WorkItem } from '../../models/WorkItem'
 import { projectStore, workItemStore } from '../workbench/entityStores'
-import type { DraftDescription } from '../workbench/tabContext'
+import type { DraftDescription, TabGuard } from '../workbench/tabContext'
 import type { SharedDraft } from '../workbench/SharedDraft'
 import { sharedDraft } from '../workbench/useSharedDraft'
 
@@ -34,8 +34,41 @@ function unsavedChanges(draft: SharedDraft, workItem: WorkItem): Partial<WorkIte
   )
 }
 
+/** Why the shared draft cannot be saved as it is. */
+function workItemSaveIssue(draft: SharedDraft, workItem: WorkItem): string | null {
+  if (draft.refusedFields().length)
+    return 'Use or discard your refused text before saving this Work Item.'
+  // A hidden view can hold an older record than the one other views saved.
+  const current = workItemStore.get(workItem.id) ?? workItem
+  return unsavedChanges(draft, current).name === '' ? 'Work item name is required' : null
+}
+
+export function makeWorkItemGuard(
+  { draft, save, discard }: WorkItemEditor,
+  workItem: WorkItem,
+  dirty: boolean
+): TabGuard {
+  return {
+    dirty,
+    describe: () => describeWorkItemDraft(draft, workItem),
+    save,
+    saveIssue: () => workItemSaveIssue(draft, workItem),
+    // The main process keeps the draft, except for text that it refused.
+    get keep() {
+      if (draft.refusedFields().length) return undefined
+      return async () => {
+        await draft.flush()
+        return draft.refusedFields().length
+          ? 'Use or discard your refused text first.'
+          : draft.error()
+      }
+    },
+    discard
+  }
+}
+
 /** What any view of the Work Item has changed, for asking whether to keep it. */
-export function describeWorkItemDraft(draft: SharedDraft, workItem: WorkItem): DraftDescription {
+function describeWorkItemDraft(draft: SharedDraft, workItem: WorkItem): DraftDescription {
   const current = workItemStore.get(workItem.id) ?? workItem
   const changes = unsavedChanges(draft, current)
   const name = changes.name ?? draft.refusedValue('name')
@@ -44,6 +77,7 @@ export function describeWorkItemDraft(draft: SharedDraft, workItem: WorkItem): D
     id: `work-item:${current.id}`,
     name: current.name,
     type: 'Work Item',
+    shared: true,
     project: projectStore.get(current.projectId)?.name,
     changes: [
       ...(name === undefined ? [] : [{ label: 'Title' }]),
@@ -79,12 +113,11 @@ export function useWorkItemEditor(
   const save = async (): Promise<string | null> => {
     const message = await draft.save(async () => {
       await draft.flush()
-      if (draft.refusedFields().length)
-        return 'Use or discard your refused text before saving this Work Item.'
+      const issue = workItemSaveIssue(draft, workItem)
+      if (issue) return issue
       // A hidden view can hold an older record than the one other views saved.
       const current = workItemStore.get(workItem.id) ?? workItem
       const changes = unsavedChanges(draft, current)
-      if (changes.name === '') return 'Work item name is required'
       const submitted = Object.fromEntries(
         draftedFields(current).flatMap((field) => {
           const value = draft.read(field)

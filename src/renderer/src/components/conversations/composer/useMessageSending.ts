@@ -49,6 +49,13 @@ export function useMessageSending({
   // Closing the tab now would lose the message if it cannot be sent.
   useTabGuard('message-sending', {
     dirty: sending,
+    describe: () => ({
+      id: 'message-sending',
+      name: '',
+      type: 'Message being sent',
+      changes: [],
+      discardNote: 'Closing its tab loses the message if it cannot be sent.'
+    }),
     transferError: sending
       ? 'Wait for the agent to start before opening a floating window.'
       : undefined,

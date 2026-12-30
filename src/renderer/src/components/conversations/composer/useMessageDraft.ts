@@ -27,6 +27,7 @@ export interface MessageDraft {
 }
 
 function makeMessageGuard(
+  latestTransferError: RefObject<string | undefined>,
   transferError: string | undefined,
   hasFiles: boolean,
   editor: RefObject<DescriptionEditorHandle | null>,
@@ -35,6 +36,10 @@ function makeMessageGuard(
 ): TabGuard {
   return {
     transferError,
+    describe: () => ({ id: 'message-draft', name: '', type: 'Unsent message', changes: [] }),
+    // The text and the files are already stored with the tab, unless files are still being saved.
+    keep: () =>
+      latestTransferError.current ? 'Wait for its files to be stored, or remove them.' : null,
     get dirty() {
       return hasText(editor.current?.getHTML() ?? initialHtml) || hasFiles
     },
@@ -58,6 +63,11 @@ export function useMessageDraft({
   const editor = useRef<DescriptionEditorHandle>(null)
   const latestEditor = useRef<Editor | null>(null)
   const pendingDraft = useRef(false)
+  // A close dialog holds its guard while files are still being stored.
+  const latestTransferError = useRef(transferError)
+  useLayoutEffect(() => {
+    latestTransferError.current = transferError
+  }, [transferError])
   const readDraft = useCallback((): string => {
     pendingDraft.current = false
     if (latestEditor.current && !latestEditor.current.isDestroyed)
@@ -99,7 +109,14 @@ export function useMessageDraft({
     () =>
       tab?.registerGuard(
         'message-draft',
-        makeMessageGuard(transferError, pending || !!items.length, editor, initialHtml, queue)
+        makeMessageGuard(
+          latestTransferError,
+          transferError,
+          pending || !!items.length,
+          editor,
+          initialHtml,
+          queue
+        )
       ),
     [tab, transferError, pending, items, initialHtml, queue]
   )

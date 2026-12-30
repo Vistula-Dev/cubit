@@ -38,7 +38,7 @@ function UnsavedTabActions({
       </Button>
       {shown?.guards.every((guard) => guard.save) && (
         <Button className={buttonClass} loading={busy} onClick={onSave}>
-          {shown?.guards.some((guard) => guard.saveLabel === 'Upload') ? 'Upload' : 'Save'}
+          {shown?.guards.some((guard) => guard.uploadTo) ? 'Upload' : 'Save'}
         </Button>
       )}
     </Group>
@@ -85,10 +85,11 @@ function useUnsavedTabSave(tabs: WorkbenchTabs): {
 export function UnsavedTabModal({ tabs }: { tabs: WorkbenchTabs }): React.JSX.Element {
   const { busy, error, save } = useUnsavedTabSave(tabs)
   // Keeps the content in place while the closed dialog fades out.
-  const [shown, setShown] = useState(tabs.pending)
-  if (tabs.pending && tabs.pending !== shown) setShown(tabs.pending)
+  const pending = tabs.pending?.close ? null : tabs.pending
+  const [shown, setShown] = useState(pending)
+  if (pending && pending !== shown) setShown(pending)
   const canSave = shown?.guards.every((guard) => guard.save)
-  const upload = shown?.guards.some((guard) => guard.saveLabel === 'Upload')
+  const upload = shown?.guards.some((guard) => guard.uploadTo)
   const draft = shown?.draft
   return (
     <Modal
@@ -99,7 +100,7 @@ export function UnsavedTabModal({ tabs }: { tabs: WorkbenchTabs }): React.JSX.El
       onClose={() => {
         if (!busy) tabs.resolve()
       }}
-      opened={!!tabs.pending}
+      opened={!!pending}
       size={draft ? 'lg' : undefined}
       title={upload ? 'Unuploaded tracker changes' : 'Unsaved changes'}
       withCloseButton={!busy}
@@ -115,7 +116,11 @@ export function UnsavedTabModal({ tabs }: { tabs: WorkbenchTabs }): React.JSX.El
         {draft && <DraftChanges key={draft.id} draft={draft} />}
         {upload && (
           <Text size="sm">
-            {shown?.guards.flatMap((guard) => guard.changeLabels ?? []).join(', ')}
+            {shown?.guards
+              .flatMap((guard) =>
+                guard.uploadTo ? guard.describe().changes.map(({ label }) => label) : []
+              )
+              .join(', ')}
           </Text>
         )}
         {error && <Text role="alert">{error}</Text>}
