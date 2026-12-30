@@ -47,6 +47,7 @@ import { compactionUpdatedSchema, type ThreadContext } from '../providers/thread
 import type { RuntimeConnection } from '../providers/RuntimeConnection.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import { isInsideWorkspace } from '../repository/isInsideWorkspace.ts'
+import type { TurnClock } from '../workItems/TurnClock.ts'
 import { headCommit } from '../repository/git.ts'
 import { ActiveTurn, type PreparedAttachments, type PreparedTurnDispatch } from './ActiveTurn.ts'
 import {
@@ -249,6 +250,10 @@ export class RuntimeConversation {
 
   get active(): boolean {
     return isConversationTurnActive(this.record.turns.at(-1))
+  }
+
+  get turnClock(): TurnClock | undefined {
+    return this.turn?.clock
   }
 
   get finalAssistantText(): string {
@@ -788,6 +793,7 @@ export class RuntimeConversation {
     else this.process.approve(pending.requestId)
     if (decision === 'allowForRun') this.runPermissions.add(pending.key)
     this.turn?.pendingPermissions.delete(activityId)
+    this.turn?.clock.setPending(this.turn.pendingPermissions.size)
     activity.status = decision === 'deny' ? 'declined' : 'completed'
     activity.permissionDecision = decision
     activity.updatedAt = new Date().toISOString()
@@ -1649,6 +1655,7 @@ export class RuntimeConversation {
       })
     else if (decision === 'decline') this.process?.decline(message.id)
     else this.process?.approve(message.id)
+    turn.clock.setPending(turn.pendingPermissions.size)
     this.saveProgress()
   }
 
@@ -1723,6 +1730,7 @@ export class RuntimeConversation {
   ): Promise<void> {
     try {
       await turn.ready.promise
+      turn.clock.stop()
       await turn.steering
       this.flushStream()
       this.closePendingActivity(turn, reported)
@@ -2038,6 +2046,7 @@ function isAgentOutput(value: unknown): boolean {
 function projectTurn(turn: ConversationTurnRecord): ConversationTurn {
   return {
     ...turn,
+    ...(turn.timing ? { timing: { ...turn.timing } } : {}),
     messages: turn.messages.map((message) => ({
       ...message,
       ...(message.context ? { context: structuredClone(message.context) } : {})

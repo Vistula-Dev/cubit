@@ -1,3 +1,4 @@
+import { ConversationTime } from './TurnTime'
 import { Badge, Button, Divider, Group, Stack, Text } from '@mantine/core'
 import { CpuIcon, FoldersIcon, GitDiffIcon, PaperclipIcon, type Icon } from '@phosphor-icons/react'
 import { lazy, Suspense, useEffect, useState } from 'react'
@@ -83,6 +84,7 @@ function RunContext({ conversation }: { conversation?: Conversation }): React.JS
   const run = conversation?.reviewRun ?? conversation?.implementationRun
   return (
     <>
+      {conversation && <ConversationTime conversation={conversation} />}
       <ContextField label="Run status" value={run?.status ?? 'No Implementation Run'} />
       {run && (
         <ContextField

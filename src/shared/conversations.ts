@@ -1,3 +1,4 @@
+import { turnTimingSchema } from './turnTiming.ts'
 import { conversationModelTargetSchema } from './modelTargets.ts'
 import { replySchemaFor, type ActionReply, type ReplyContract } from './actionReply.ts'
 import { z } from 'zod'
@@ -192,6 +193,7 @@ export const conversationTurnRecordSchema = z
     researchBaseline: researchBaselineSchema.nullable().optional(),
     createdAt: timestamp,
     updatedAt: timestamp,
+    timing: turnTimingSchema.optional(),
     runId: id.nullable().default(null),
     /** Set on a Turn that began a new context. A new session must not learn of earlier Turns. */
     startsContext: z.boolean().optional(),

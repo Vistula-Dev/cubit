@@ -1,3 +1,4 @@
+import { elapsedWork } from '../../shared/turnTiming.ts'
 import {
   isConversationTurnActive,
   queueHoldMessages,
@@ -42,6 +43,14 @@ export function recoverRecord(record: ConversationRecord): ConversationRecord {
             candidate.id === turn.id
               ? {
                   ...candidate,
+                  ...(candidate.timing
+                    ? {
+                        timing: {
+                          elapsedMs: elapsedWork(candidate.timing, Date.parse(candidate.updatedAt)),
+                          runningSince: null
+                        }
+                      }
+                    : {}),
                   status: 'interrupted' as const,
                   endedBy: 'crash' as const,
                   ...(readOnly ? { diff: '' } : {}),
@@ -132,6 +141,7 @@ function toTurnRecord(turn: ConversationTurn): ConversationTurnRecord {
     ...(turn.permission ? { permission: turn.permission } : {}),
     attachmentNames: turn.attachmentNames,
     attachmentMimeTypes: turn.attachmentMimeTypes,
+    ...(turn.timing ? { timing: turn.timing } : {}),
     runId: turn.runId,
     ...(turn.startsContext ? { startsContext: true } : {}),
     ...(turn.excludedFromContinuation ? { excludedFromContinuation: true } : {}),

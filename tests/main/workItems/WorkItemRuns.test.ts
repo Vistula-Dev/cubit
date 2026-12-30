@@ -1,3 +1,4 @@
+import { TurnClock } from '../../../src/main/workItems/TurnClock.ts'
 import { UserFacingError } from '../../../src/main/UserFacingError.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -107,7 +108,7 @@ test('continuing a Run fails it only once its Turn was attempted', async () => {
 
 test('the wall-clock limit stops a Turn that is still running', async (t) => {
   const { runs, run, workItemId, released } = await activeRun()
-  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
   const stop = t.mock.fn<(endedBy?: TurnEnd, error?: unknown) => Promise<void>>(async () => {})
   runs.startDeadline({ active: true, stop }, workItemId, run)
   t.mock.timers.tick(run.profile.executionLimits.wallClockMinutes * 60_000 - 1)
@@ -120,7 +121,7 @@ test('the wall-clock limit stops a Turn that is still running', async (t) => {
 
 test('the wall-clock limit fails a Run that has no active Turn', async (t) => {
   const { runs, run, workItemId, released, announced, item } = await activeRun()
-  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
   runs.startDeadline({ active: false, stop: async () => {} }, workItemId, run)
   t.mock.timers.tick(run.profile.executionLimits.wallClockMinutes * 60_000)
   t.mock.timers.reset()
@@ -135,10 +136,53 @@ test('the wall-clock limit fails a Run that has no active Turn', async (t) => {
 
 test('releasing a Run cancels its wall-clock limit', async (t) => {
   const { runs, run, workItemId } = await activeRun()
-  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
   const stop = t.mock.fn(async () => {})
   runs.startDeadline({ active: true, stop }, workItemId, run)
   runs.release(run.id)
   t.mock.timers.tick(run.profile.executionLimits.wallClockMinutes * 60_000)
   assert.equal(stop.mock.callCount(), 0)
+})
+
+test('waiting preserves the slot and the limit follows elapsed work after a clock jump', async (t) => {
+  const { runs, run, workItemId, released } = await activeRun()
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const clock = new TurnClock()
+  const stop = t.mock.fn(async () => {})
+  runs.startDeadline(
+    {
+      active: true,
+      turnClock: clock,
+      stop
+    },
+    workItemId,
+    run
+  )
+  t.mock.timers.tick(1000)
+  clock.setPending(1)
+  t.mock.timers.tick(7200000)
+  assert.equal(stop.mock.callCount(), 0)
+  assert.deepEqual(released, [])
+  clock.setPending(0)
+  t.mock.timers.setTime(Date.now() + run.profile.executionLimits.wallClockMinutes * 60000)
+  t.mock.timers.tick(1000)
+  assert.equal(stop.mock.callCount(), 1)
+})
+
+test('finishing after a long wait does not expire the Run during its final save', async (t) => {
+  const { runs, run, workItemId, released } = await activeRun()
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const session = { active: false, turnClock: new TurnClock(), stop: async () => {} }
+  runs.startDeadline(session, workItemId, run)
+  session.turnClock = new TurnClock()
+  session.active = true
+  session.turnClock.setPending(1)
+  t.mock.timers.tick(7200000)
+  session.turnClock.setPending(0)
+  session.turnClock.stop()
+  session.active = false
+  t.mock.timers.tick(1000)
+  await new Promise(setImmediate)
+  assert.deepEqual(released, [])
+  runs.release(run.id)
 })
