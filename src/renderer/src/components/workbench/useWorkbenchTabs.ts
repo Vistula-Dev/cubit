@@ -46,6 +46,8 @@ export interface WorkbenchTabs
   getValue: WorkbenchSessionStore['getValue']
   getLatestValue: WorkbenchSessionStore['getLatestValue']
   setValue: WorkbenchSessionStore['setValue']
+  getWindowState: WorkbenchSessionStore['getWindowState']
+  setWindowState: WorkbenchSessionStore['setWindowState']
   queueValue: WorkbenchSessionStore['queueValue']
   subscribeValues: WorkbenchSessionStore['subscribeValues']
   setSession: React.Dispatch<React.SetStateAction<WorkbenchSession>>
@@ -67,6 +69,11 @@ export interface WorkbenchTabs
   promote: (id: string) => void
   adoptConversation: (id: string, entityId: string, projectId: string | null) => void
 }
+
+export type WindowStateAccess = Pick<
+  WorkbenchTabs,
+  'getWindowState' | 'setWindowState' | 'subscribeValues'
+>
 
 export function useWorkbenchTabs(): WorkbenchTabs {
   const storage = useWorkbenchSession()

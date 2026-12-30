@@ -59,7 +59,7 @@ export interface TabGuard {
   saveIssue?: () => string | null
   /** Prepares the draft to outlive its view, or says why it cannot. Absent if it never can. */
   keep?: () => string | null | Promise<string | null>
-  discard: () => void
+  discard: () => void | Promise<string | null>
 }
 
 export interface TabControls {

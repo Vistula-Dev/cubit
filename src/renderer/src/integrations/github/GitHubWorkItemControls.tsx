@@ -10,6 +10,8 @@ import { GitHubCreatePullRequestModal } from './GitHubCreatePullRequestModal'
 import { GitHubPublishModal } from './GitHubPublishModal'
 import { GitHubReviewOverrideModal } from './GitHubReviewOverrideModal'
 import { GitHubMergeControls } from './GitHubMergeControls'
+import { PushProgress } from './PushProgress'
+import { useGitHubPush } from './useGitHubPush'
 import { GitHubPullRequestPicker } from './GitHubPullRequestPicker'
 import { usePublicationReadiness } from './usePublicationReadiness'
 import type { useGitHubBranchPublication } from './useGitHubBranchPublication'
@@ -112,7 +114,7 @@ function PrimaryAction({
     </Button>
   ) : (
     <Button className={buttonClass} disabled={Boolean(blocker)} onClick={onPublish}>
-      {published ? 'Open Pull Request' : 'Publish branch'}
+      {published ? 'Create pull request…' : 'Publish branch'}
     </Button>
   )
 }
@@ -193,6 +195,12 @@ function PublicationFeedback({
   onOverride: () => void
 }): React.JSX.Element {
   const publication = branch.snapshot.publication
+  const push = useGitHubPush(scope.workItemId)
+  // A success is only news while its commit is still the latest, both here and on GitHub.
+  const outdated =
+    !push?.step &&
+    push?.receipt?.state === 'confirmed' &&
+    !(publication?.state === 'published' && publication.remoteCommit === push.receipt.push?.commit)
   const modalProps = {
     ...scope,
     onClose,
@@ -203,6 +211,7 @@ function PublicationFeedback({
   }
   return (
     <>
+      {!outdated && <PushProgress push={push} onChecked={() => void branch.refresh()} />}
       {(branch.snapshot.error || publication?.error) && (
         <Text size="xs" role="alert">
           {branch.snapshot.error || publication?.error}
@@ -296,7 +305,10 @@ function PublicationActions({
 
 export function GitHubPublicationControls(props: PublicationProps): React.JSX.Element {
   const { scope, reply, branch, refresh, children } = props
-  const { blocker, reviewRequired } = usePublicationReadiness({ ...scope, status: reply })
+  const readiness = usePublicationReadiness({ ...scope, status: reply })
+  const push = useGitHubPush(scope.workItemId)
+  const blocker =
+    push?.receipt?.state === 'unknown' && !push.step ? 'Check GitHub first.' : readiness.blocker
   const [mode, setMode] = useState<PublicationMode>(null)
   const publication = branch.snapshot.publication
   const published = publication?.state === 'published' || publication?.state === 'unpushed'
@@ -306,7 +318,7 @@ export function GitHubPublicationControls(props: PublicationProps): React.JSX.El
       <PublicationActions
         {...props}
         blocker={blocker}
-        reviewRequired={reviewRequired}
+        reviewRequired={readiness.reviewRequired}
         onPublish={() => setMode(published && !reply?.pullRequest ? 'pull-request' : 'publish')}
         onOverride={() => setMode('confirm-review-override')}
       />
@@ -315,7 +327,8 @@ export function GitHubPublicationControls(props: PublicationProps): React.JSX.El
         branch={branch}
         refresh={refresh}
         mode={mode}
-        onClose={() => setMode(null)}
+        // A push that ends after its dialog was closed must not close another one.
+        onClose={() => setMode((current) => (current === mode ? null : current))}
         onOverride={() => setMode('unreviewed-pull-request')}
       />
     </>

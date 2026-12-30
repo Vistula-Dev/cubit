@@ -76,6 +76,20 @@ export function alreadySetReason(mappedField: 'status' | 'labels', target: strin
     : `Status is already "${target}".`
 }
 
+export function failedProgressUpdates(
+  timeline: readonly WorkItemTimelineEntry[],
+  service: TaskSourceVendor,
+  taskId: string
+): TaskProgressUpdateEntry[] {
+  return timeline.filter(
+    (entry): entry is TaskProgressUpdateEntry =>
+      entry.type === 'task_progress_updated' &&
+      entry.payload.result === 'failed' &&
+      entry.payload.service === service &&
+      entry.payload.task.id === taskId
+  )
+}
+
 export function findFailedProgressUpdate(
   timeline: readonly WorkItemTimelineEntry[],
   service: TaskSourceVendor,
@@ -83,14 +97,8 @@ export function findFailedProgressUpdate(
   stage: TaskSyncEvent,
   nextValue: string
 ): TaskProgressUpdateEntry | undefined {
-  return timeline.findLast(
-    (entry): entry is TaskProgressUpdateEntry =>
-      entry.type === 'task_progress_updated' &&
-      entry.payload.result === 'failed' &&
-      entry.payload.service === service &&
-      entry.payload.task.id === taskId &&
-      entry.payload.stage === stage &&
-      entry.payload.nextValue === nextValue
+  return failedProgressUpdates(timeline, service, taskId).findLast(
+    ({ payload }) => payload.stage === stage && payload.nextValue === nextValue
   )
 }
 

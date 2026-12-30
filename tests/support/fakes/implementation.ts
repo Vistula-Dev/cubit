@@ -34,6 +34,7 @@ let workspace = ''
 let instructions = ''
 const pendingDrafts = new Map<string, { turn: FakeTurn; timer: NodeJS.Timeout }>()
 let waitingTurn: FakeTurn | null = null
+const pendingApprovals = new Map<string, () => void>()
 
 function requireSandbox(turn: FakeTurn, type: string, message: string): void {
   if (turn.params.sandboxPolicy.type !== type) throw new Error(message)
@@ -149,6 +150,12 @@ serveFakeCodex({
     workspace = params.cwd
     instructions = params.developerInstructions
   },
+  answered(id) {
+    const finish = pendingApprovals.get(String(id))
+    if (!finish) return
+    pendingApprovals.delete(String(id))
+    finish()
+  },
   interruptTurn({ turnId }) {
     if (waitingTurn?.id === turnId) {
       const stopped = waitingTurn
@@ -170,17 +177,39 @@ serveFakeCodex({
       waitingTurn = turn
       return
     }
-    try {
-      const response = reply(turn, text)
-      if (response === null) return
-      turn.delta(response)
-      turn.answer(response, { phase: 'final_answer' })
-      turn.finish(text.startsWith('fail turn') ? 'failed' : 'completed')
-    } catch (error) {
-      turn.answer(error instanceof Error ? error.message : 'Turn failed.', {
-        phase: 'final_answer'
-      })
-      turn.finish('failed')
+    const complete = (): void => {
+      try {
+        const response = reply(turn, text)
+        if (response === null) return
+        turn.delta(response)
+        turn.answer(response, { phase: 'final_answer' })
+        turn.finish(text.startsWith('fail turn') ? 'failed' : 'completed')
+      } catch (error) {
+        turn.answer(error instanceof Error ? error.message : 'Turn failed.', {
+          phase: 'final_answer'
+        })
+        turn.finish('failed')
+      }
     }
+    if (
+      !text.startsWith(promptTasks.commitMessage) &&
+      !text.startsWith(promptTasks.reviewChanges) &&
+      !instructions.includes(reviewConversationInstructions) &&
+      turn.params.approvalPolicy === 'untrusted'
+    ) {
+      const requestId = `approval-${turn.number}`
+      pendingApprovals.set(requestId, complete)
+      setTimeout(
+        () =>
+          turn.ask(requestId, 'item/commandExecution/requestApproval', {
+            itemId: `cmd-${turn.number}`,
+            cwd: workspace,
+            commandActions: []
+          }),
+        20
+      )
+      return
+    }
+    complete()
   }
 })

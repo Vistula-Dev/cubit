@@ -1,18 +1,24 @@
+import type { StageLookup } from './suggestStage.ts'
 import { ExpiringCache } from '../../ExpiringCache.ts'
 import { mapConcurrently } from '../../mapConcurrently.ts'
-import { userMessage } from '../../UserFacingError.ts'
+import { reportUnexpectedError, userMessage } from '../../UserFacingError.ts'
 import type {
   TaskSourceReply,
   TaskSourceRequest,
   TaskSourceSnapshot
 } from '../../../shared/integrations/taskSources/contracts.ts'
-import type { TaskEdit } from '../../../shared/integrations/taskSources/metadata.ts'
+import {
+  taskFieldLabels,
+  type TaskEdit,
+  type TaskUploadField
+} from '../../../shared/integrations/taskSources/metadata.ts'
 import type { PublicationPreview } from '../../../shared/integrations/taskSources/publication.ts'
 import type { WorkItemData } from '../../../shared/projects.ts'
 import {
   taskSourceBindingSchema,
   mappedTaskStatus,
   type ExternalTask,
+  type StageUpdateTiming,
   type TaskSourceBinding,
   type TaskSourceList,
   type TaskSyncEvent
@@ -35,6 +41,7 @@ import { reconcileTask, routed, unavailable } from './reconcileTask.ts'
 import { taskChanges } from './taskChanges.ts'
 import {
   alreadySetReason,
+  failedProgressUpdates,
   findFailedProgressUpdate,
   findUnresolvedComment,
   hasMappedTarget,
@@ -63,6 +70,12 @@ interface RefreshScope {
   workItemId?: string
 }
 
+/** What the running operation has already read, so that an update does not read it again. */
+interface KnownReads {
+  accountVerified?: boolean
+  task?: RemoteTask
+}
+
 export function hasTaskProgress(item: WorkItemData, state: PersistedAppState): boolean {
   return Boolean(
     item.externalTask?.touched ||
@@ -85,6 +98,12 @@ interface StageUpdate {
   target: string | undefined
   newPR: string | null
 }
+/** An editable Work Item with its task and the available statuses, as just read. */
+interface PreparedEdit {
+  item: LinkedItem
+  remote: RemoteTask
+  statuses: string[]
+}
 
 /** Max delay accepted by Node's setTimeout before clamping. */
 const maxTimerDelayMs = 2_147_483_647
@@ -101,6 +120,16 @@ function acceptsTaskWrites(
   )
 }
 
+/** The failed update of an earlier stage, which gives way unless its conflict needs a decision. */
+function supersededUpdate(
+  pending: ExternalTask['pendingEdit'],
+  event: string
+): ReturnType<typeof parseMappingEvent> {
+  return pending?.mappingEvent && pending.mappingEvent !== event && pending.state !== 'conflict'
+    ? parseMappingEvent(pending.mappingEvent)
+    : null
+}
+
 /**
  * Keeps linked Work Items and the tasks of one tracker in step. Changes run one at a time, and
  * remote values never change accepted scope.
@@ -110,6 +139,7 @@ export class TaskSourceService {
   private readonly credentials: TaskSourceCredentials
   private readonly client: TaskSourceClient
   private readonly changed: () => void
+  private readonly stageLookup?: StageLookup
   private readonly pullRequest: (item: WorkItemData) => Promise<string | null>
   private readonly saved: SavedState
   private readonly publication: TaskSourcePublication
@@ -120,31 +150,91 @@ export class TaskSourceService {
   private queue: Promise<unknown> = Promise.resolve()
   private refreshing: Promise<void> | null = null
   private refreshError: string | null = null
-  private nextRefreshAt: string | null = null
   private closed = false
+  private readonly unsubscribe: () => void
   constructor(
     source: TaskSourceDescriptor,
     persistence: PersistenceService,
     credentials: TaskSourceCredentials,
     client: TaskSourceClient,
     changed: () => void,
-    pullRequest: (item: WorkItemData) => Promise<string | null>
+    pullRequest: (item: WorkItemData) => Promise<string | null>,
+    stageLookup?: StageLookup
   ) {
     this.source = source
     this.credentials = credentials
     this.client = client
     this.changed = changed
     this.pullRequest = pullRequest
+    this.stageLookup = stageLookup
     this.saved = new SavedState(persistence)
     this.publication = new TaskSourcePublication(source, this.saved, credentials, client)
     this.restoring = this.restoreScheduledRetries().catch(() => undefined)
     this.queue = this.restoring
+    this.unsubscribe = persistence.onSaved((state, previous) =>
+      this.sendChangedStages(state, previous)
+    )
   }
 
   private linked = (item: WorkItemData): item is LinkedItem => isLinkedTo(item, this.source.vendor)
 
   private binding(state: PersistedAppState, projectId: string): TaskSourceBinding | null {
     return state.projects.find(({ id }) => id === projectId)?.[this.source.bindingKey] ?? null
+  }
+
+  private sendsOnStageChange(binding: TaskSourceBinding): boolean {
+    return !this.source.asksForStageUpdates || binding.stageUpdates === 'stage'
+  }
+
+  /** Whether the user still has to say when the mapped updates that wait in a Project are sent. */
+  private awaitsStageUpdateAnswer(state: PersistedAppState, projectId: string): boolean {
+    const binding = this.binding(state, projectId)
+    return (
+      this.source.asksForStageUpdates &&
+      !!binding &&
+      !binding.stageUpdates &&
+      state.workItems.some((item) => {
+        if (item.projectId !== projectId || !this.linked(item)) return false
+        const { target } = this.stageUpdate(item, binding)
+        return !!target && acceptsTaskWrites(item, binding.accountId)
+      })
+    )
+  }
+
+  /** Queues the mapped updates of linked Work Items whose stage a save changed. */
+  private sendChangedStages(state: PersistedAppState, previous: PersistedAppState): void {
+    if (state.workItems === previous.workItems) return
+    const priorItems = new Map(previous.workItems.map((item) => [item.id, item]))
+    for (const item of state.workItems) {
+      const prior = priorItems.get(item.id)
+      if (!prior || prior === item || item.archivedAt || !this.linked(item) || !this.linked(prior))
+        continue
+      const { id, accountId, listId } = item.externalTask
+      if (
+        prior.projectId !== item.projectId ||
+        prior.externalTask.id !== id ||
+        prior.externalTask.accountId !== accountId ||
+        prior.externalTask.listId !== listId
+      )
+        continue
+      const stage = getWorkItemLifecycle(item.timeline, item.implementationRuns)
+      if (stage === getWorkItemLifecycle(prior.timeline, prior.implementationRuns)) continue
+      const binding = this.binding(state, item.projectId)
+      if (!binding || !mappedTaskStatus(binding, listId, stage)) continue
+      if (this.sendsOnStageChange(binding))
+        // The timeline keeps a failed update, so the stage change itself never fails.
+        void this.exclusive(() => this.sendStageUpdate(item.id)).catch(reportUnexpectedError)
+      else if (!binding.stageUpdates) this.changed()
+    }
+  }
+
+  /** Sends the update for the stage a Work Item has by now, which may be later than the queued one. */
+  private async sendStageUpdate(workItemId: string): Promise<void> {
+    const state = await this.state()
+    const item = state.workItems.find(({ id }) => id === workItemId)
+    const binding = item && this.binding(state, item.projectId)
+    if (!binding || !this.sendsOnStageChange(binding)) return
+    await this.pushStatusUpdates({ workItemId }, state, {}, false)
   }
 
   /** The ids of the Projects that take tasks of an account from any of these Lists, in order. */
@@ -213,7 +303,8 @@ export class TaskSourceService {
       projects: state.projects.map((project) => ({
         id: project.id,
         name: project.name,
-        binding: project[this.source.bindingKey] ?? null
+        binding: project[this.source.bindingKey] ?? null,
+        awaitsStageUpdateAnswer: this.awaitsStageUpdateAnswer(state, project.id)
       })),
       items: state.workItems.filter(this.linked).map((item) => ({
         id: item.id,
@@ -237,7 +328,8 @@ export class TaskSourceService {
           .map((task) => ({ workItemId: item.id, task }))
       ),
       refreshError: this.refreshError,
-      nextRefreshAt: this.nextRefreshAt
+      nextRefreshAt:
+        this.client.retryAt > Date.now() ? new Date(this.client.retryAt).toISOString() : null
     }
   }
   /** Applies one change and answers with the state after it. */
@@ -273,6 +365,20 @@ export class TaskSourceService {
           )
           return { ...(await this.snapshot()), publicationPreviews }
         })
+      case 'suggestStage': {
+        if (!this.stageLookup) throw new TaskSourceError('Stage suggestions are unavailable.')
+        const task = await this.client.task(command.taskId)
+        if (task.id !== command.taskId)
+          throw new TaskSourceError('The tracker returned another task.')
+        await this.publication.destination(command.projectId, task.listId)
+        const suggestion = await this.stageLookup(command.projectId, {
+          vendor: this.source.vendor,
+          id: task.id,
+          url: task.url,
+          status: task.status
+        })
+        return { ...(await this.snapshot()), suggestion }
+      }
       case 'previewLink':
         return this.exclusive(async () => {
           const linkPreview = await this.publication.previewLink(
@@ -297,12 +403,18 @@ export class TaskSourceService {
         return this.apply(() => this.publication.unlink(command.workItemId))
       case 'bind':
         return this.apply(() => this.bind(command))
+      case 'answerStageUpdates':
+        return this.apply(() => this.answerStageUpdates(command.projectId, command.when))
       case 'resolve':
         return this.apply(() => this.resolve(command))
       case 'route':
         return this.apply(() => this.route(command))
       case 'edit':
-        return this.apply(() => this.edit(command))
+        return this.exclusive(async () => {
+          const fields = await this.runEdit(command, true)
+          this.refreshError = null
+          return { ...(await this.snapshot()), fields }
+        })
       case 'retryEdit':
         return this.apply(() => this.retryEdit(command.workItemId))
       case 'discardEdit':
@@ -448,6 +560,20 @@ export class TaskSourceService {
       }
     })
   }
+  private async answerStageUpdates(projectId: string, when: StageUpdateTiming): Promise<void> {
+    await this.change((state) => {
+      const binding = this.binding(state, projectId)
+      if (!binding) throw new TaskSourceError(`Connect this Project to ${this.source.label} first.`)
+      return {
+        ...state,
+        projects: state.projects.map((project) =>
+          project.id === projectId
+            ? { ...project, [this.source.bindingKey]: { ...binding, stageUpdates: when } }
+            : project
+        )
+      }
+    })
+  }
   /** Checks a chosen connection against the tracker and takes over its current List details. */
   private async verifiedBinding(binding: TaskSourceBinding): Promise<TaskSourceBinding> {
     if (binding.vendor !== this.source.vendor)
@@ -544,7 +670,12 @@ export class TaskSourceService {
   async edit(command: TaskEdit, retry = false, mappingEvent?: string): Promise<void> {
     await this.runEdit(command, retry, mappingEvent)
   }
-  private async runEdit(command: TaskEdit, retry = false, mappingEvent?: string): Promise<boolean> {
+  private async runEdit(
+    command: TaskEdit,
+    retry = false,
+    mappingEvent?: string,
+    prepared?: PreparedEdit
+  ): Promise<TaskUploadField[]> {
     await this.updateItem(command.workItemId, (item) => {
       if (
         command.association.taskId !== item.externalTask.id ||
@@ -554,8 +685,13 @@ export class TaskSourceService {
         throw new TaskSourceError(
           `The reviewed ${this.source.label} association changed. Review this edit again.`
         )
-      if (item.externalTask.pendingEdit && !retry)
-        throw new TaskSourceError('Resolve or discard the existing approved edit first.')
+      if (
+        item.externalTask.pendingEdit &&
+        (!retry ||
+          (item.externalTask.pendingEdit.mappingEvent !== mappingEvent &&
+            !(mappingEvent && supersededUpdate(item.externalTask.pendingEdit, mappingEvent))))
+      )
+        throw new TaskSourceError('Another task update is pending.')
       return {
         ...item,
         externalTask: {
@@ -571,7 +707,7 @@ export class TaskSourceService {
       }
     })
     try {
-      const updated = await this.applyEdit(command, mappingEvent)
+      const updated = await this.applyEdit(command, mappingEvent, prepared)
       await this.updateTask(command.workItemId, { pendingEdit: undefined })
       return updated
     } catch (error) {
@@ -591,8 +727,12 @@ export class TaskSourceService {
       throw error
     }
   }
-  private async applyEdit(command: TaskEdit, mappingEvent?: string): Promise<boolean> {
-    const { item, remote, statuses } = await this.prepareEdit(command.workItemId)
+  private async applyEdit(
+    command: TaskEdit,
+    mappingEvent?: string,
+    prepared?: PreparedEdit
+  ): Promise<TaskUploadField[]> {
+    const { item, remote, statuses } = prepared ?? (await this.prepareEdit(command.workItemId))
     if (command.labels !== undefined && this.source.mappedField !== 'labels')
       throw new TaskSourceError('Label editing is unavailable for this tracker.')
     const changes = taskChanges(command)
@@ -602,9 +742,12 @@ export class TaskSourceService {
       await this.checkMappedStage(command, item, mappingEvent)
     if (changesField('status') && !statuses.includes(command.status!))
       throw new TaskSourceError('Refresh Project List settings and choose an available status.')
-    if (changes.some(({ baseline, desired, read }) => ![baseline, desired].includes(read(remote))))
+    const conflicts = changes.filter(
+      ({ baseline, desired, read }) => ![baseline, desired].includes(read(remote))
+    )
+    if (conflicts.length)
       throw new TaskSourceError(
-        `This task changed in ${this.source.label}. Your draft is retained; reload the current content before saving.`,
+        `This task changed in ${this.source.label}. ${conflicts.map(({ field }) => taskFieldLabels[field]).join(', ')} also changed in ${this.source.label}.`,
         'conflict'
       )
     const missing = changes.filter(({ desired, read }) => read(remote) !== desired)
@@ -617,7 +760,10 @@ export class TaskSourceService {
         `${this.source.label} saved different content. Inspect the refreshed task before retrying; your draft was retained.`,
         'conflict'
       )
-    return missing.length > 0
+    return changes.map((change) => ({
+      field: change.field,
+      result: missing.includes(change) ? 'uploaded' : 'alreadyUpdated'
+    }))
   }
 
   /** Refuses a stage update whose mapping changed, and a manual status that a mapping controls. */
@@ -630,7 +776,10 @@ export class TaskSourceService {
     const latest = state.workItems.find(({ id }) => id === item.id)
     if (!latest) throw new TaskSourceError('Linked Work Item was not found.')
     const binding = this.binding(state, item.projectId)
-    const stage = getWorkItemLifecycle(latest.timeline, latest.implementationRuns)
+    // A stage that changes while its update is sent queues the next update, so it is no conflict.
+    const stage =
+      (mappingEvent && parseMappingEvent(mappingEvent)?.stage) ||
+      getWorkItemLifecycle(latest.timeline, latest.implementationRuns)
     const mapped = mappedTaskStatus(binding, item.externalTask.listId, stage)
     const { mappedField } = this.source
     if (!mappingEvent) {
@@ -649,16 +798,24 @@ export class TaskSourceService {
       )
   }
 
-  private async prepareEdit(
-    id: string
-  ): Promise<{ item: LinkedItem; remote: RemoteTask; statuses: string[] }> {
-    const item = await this.requireEditableItem(id)
-    const { list } = await this.publication.destination(item.projectId, item.externalTask.listId)
-    await this.updateTask(item.id, { touched: true })
-    const remote = await this.client.task(item.externalTask.id)
-    await this.reconcile(item.id, remote)
-    await this.requireEditableItem(item.id)
-    return { item, remote, statuses: [...(this.source.statuses ?? list.statuses)] }
+  private async prepareEdit(id: string): Promise<PreparedEdit> {
+    const read = await this.readForEdit(id)
+    await this.reconcile(id, read.remote)
+    return { ...read, item: await this.requireEditableItem(id) }
+  }
+  private async readForEdit(
+    id: string,
+    known: KnownReads = {}
+  ): Promise<Omit<PreparedEdit, 'item'>> {
+    const { projectId, externalTask } = await this.requireEditableItem(id)
+    const { list } = await this.publication.destination(
+      projectId,
+      externalTask.listId,
+      known.accountVerified
+    )
+    await this.updateTask(id, { touched: true })
+    const remote = known.task ?? (await this.client.task(externalTask.id))
+    return { remote, statuses: [...(this.source.statuses ?? list.statuses)] }
   }
   private async requireEditableItem(id: string): Promise<LinkedItem> {
     const state = await this.state()
@@ -719,12 +876,14 @@ export class TaskSourceService {
         const account = (await this.credentials.read()).account
         if (!account) return
         const state = await this.state()
+        const known: KnownReads = {}
         let readFailure: unknown
         try {
           if ((await this.client.account()).id !== account.id)
             throw new TaskSourceError(
               `Connected ${this.source.label} identity changed. Reconnect the original account.`
             )
+          known.accountVerified = true
           if (scope.workItemId) {
             const item = state.workItems.find(({ id }) => id === scope.workItemId)
             if (!item || !this.linked(item) || item.externalTask.accountId !== account.id)
@@ -732,7 +891,8 @@ export class TaskSourceService {
                 `Task is not connected to this ${this.source.label} account.`
               )
             try {
-              await this.reconcile(item.id, await this.client.task(item.externalTask.id))
+              known.task = await this.client.task(item.externalTask.id)
+              await this.reconcile(item.id, known.task)
             } catch (error) {
               if (!this.rateLimitRetryAt(error)) await this.markUnavailable(item.id)
               throw error
@@ -742,15 +902,12 @@ export class TaskSourceService {
           if (!this.rateLimitRetryAt(error)) throw error
           readFailure = error
         }
-        await this.pushStatusUpdates(scope, state)
+        await this.pushStatusUpdates(scope, state, known)
         if (readFailure) throw readFailure
         this.refreshError = null
       } catch (error) {
         this.refreshError = userMessage(error, `${this.source.label} refresh failed.`)
         throw error
-      } finally {
-        this.nextRefreshAt =
-          this.client.retryAt > Date.now() ? new Date(this.client.retryAt).toISOString() : null
       }
     })
     if (!scope.projectId && !scope.workItemId) {
@@ -853,7 +1010,12 @@ export class TaskSourceService {
       : reconciled
   }
   /** Sends mapped stage changes and pull request links of linked Work Items to the tracker. */
-  private async pushStatusUpdates(scope: RefreshScope, baseline: PersistedAppState): Promise<void> {
+  private async pushStatusUpdates(
+    scope: RefreshScope,
+    baseline: PersistedAppState,
+    known: KnownReads,
+    withPullRequests = true
+  ): Promise<void> {
     const account = (await this.credentials.read()).account
     if (!account) return
     const state = await this.state()
@@ -875,9 +1037,11 @@ export class TaskSourceService {
         !acceptsTaskWrites(item, account.id)
       )
         continue
-      const update = await this.pendingUpdate(item, binding, list)
+      const update = await this.pendingUpdate(item, binding, list, withPullRequests)
       if (!update) continue
-      const target = item.externalTask.pendingEdit ? undefined : update.target
+      const { pendingEdit } = item.externalTask
+      const target =
+        pendingEdit && !supersededUpdate(pendingEdit, update.event) ? undefined : update.target
       if (!target && !update.newPR) {
         if (!item.externalTask.pendingEdit) quietEvents.set(item.id, update.event)
         continue
@@ -886,7 +1050,8 @@ export class TaskSourceService {
         await this.pushUpdate(
           item,
           { ...update, target },
-          baseline.workItems.find(({ id }) => id === item.id)?.externalTask
+          baseline.workItems.find(({ id }) => id === item.id)?.externalTask,
+          known
         )
       } catch (error) {
         firstFailure ??= error
@@ -905,25 +1070,41 @@ export class TaskSourceService {
     }
     if (firstFailure) throw firstFailure
   }
+  /** The stage of a Work Item, and the mapped value to set if the tracker does not have it yet. */
+  private stageUpdate(
+    { externalTask, timeline, implementationRuns }: LinkedItem,
+    binding: TaskSourceBinding
+  ): Pick<StageUpdate, 'stage' | 'event' | 'target'> {
+    const stage = getWorkItemLifecycle(timeline, implementationRuns)
+    const mapped = mappedTaskStatus(binding, externalTask.listId, stage)
+    const event = `${stage}:${mapped ?? ''}`
+    // A failed update of another stage may have arrived, so the task is no longer known to match.
+    const current =
+      event === externalTask.lastEvent &&
+      !failedProgressUpdates(timeline, this.source.vendor, externalTask.id).some(
+        ({ payload }) => `${payload.stage}:${payload.nextValue}` !== event
+      )
+    return { stage, event, target: current ? undefined : mapped }
+  }
   /** What the tracker does not know about a Work Item yet, or null if it is up to date. */
   private async pendingUpdate(
     item: LinkedItem,
     binding: TaskSourceBinding,
-    list: TaskSourceList
+    list: TaskSourceList,
+    withPullRequests: boolean
   ): Promise<StageUpdate | null> {
     const { lastEvent, postedPRs } = item.externalTask
-    const stage = getWorkItemLifecycle(item.timeline, item.implementationRuns)
-    const mapped = mappedTaskStatus(binding, list.id, stage)
-    const event = `${stage}:${mapped ?? ''}`
-    const pr = binding.commentFallback ? await this.pullRequest(item) : null
+    const update = this.stageUpdate(item, binding)
+    const pr = withPullRequests && binding.commentFallback ? await this.pullRequest(item) : null
     const newPR = pr && !postedPRs.includes(pr) ? pr : null
-    if (event === lastEvent && !newPR) return null
-    return { list, stage, event, target: event === lastEvent ? undefined : mapped, newPR }
+    if (update.event === lastEvent && !update.target && !newPR) return null
+    return { ...update, list, newPR }
   }
   private async pushUpdate(
     item: LinkedItem,
     update: StageUpdate,
-    confirmed: ExternalTask | undefined
+    confirmed: ExternalTask | undefined,
+    known: KnownReads
   ): Promise<void> {
     let firstFailure: unknown
     if (update.target && update.stage !== 'draft') {
@@ -931,7 +1112,8 @@ export class TaskSourceService {
         await this.pushProgressUpdate(
           item,
           { ...update, stage: update.stage, target: update.target },
-          confirmed
+          confirmed,
+          { known }
         )
       } catch (error) {
         firstFailure ??= error
@@ -984,13 +1166,33 @@ export class TaskSourceService {
   ): Promise<TaskProgressUpdateEntry | null> {
     let saved: TaskProgressUpdateEntry | null = null
     await this.updateItem(workItemId, (item) => {
-      const { timeline, entry } = upsertProgressUpdateEntry(
+      const { timeline: recorded, entry } = upsertProgressUpdateEntry(
         item.timeline,
         this.source.label,
         payload,
         { entryId: options.entryId }
       )
       saved = entry
+      // Once the current stage has arrived, the failures of other stages need no attention.
+      const timeline =
+        options.lastEvent === undefined
+          ? recorded
+          : failedProgressUpdates(recorded, this.source.vendor, item.externalTask.id).reduce(
+              (entries, { id, payload: failed }) =>
+                upsertProgressUpdateEntry(
+                  entries,
+                  this.source.label,
+                  {
+                    ...failed,
+                    result: 'skipped',
+                    reason: 'Work Item stage changed.',
+                    retryAt: null,
+                    autoRetry: 'none'
+                  },
+                  { entryId: id }
+                ).timeline,
+              recorded
+            )
       const clearPending =
         options.clearMatchingPendingEvent !== undefined &&
         item.externalTask.pendingEdit?.mappingEvent === options.clearMatchingPendingEvent
@@ -1050,7 +1252,7 @@ export class TaskSourceService {
     item: LinkedItem,
     update: Omit<StageUpdate, 'stage' | 'target'> & { stage: TaskSyncEvent; target: string },
     confirmed: ExternalTask | undefined,
-    options: { entryId?: string; isAutoRetry?: boolean } = {}
+    options: { entryId?: string; isAutoRetry?: boolean; known?: KnownReads } = {}
   ): Promise<void> {
     const { stage, event, target, list } = update
     const taskId = item.externalTask.id
@@ -1065,10 +1267,18 @@ export class TaskSourceService {
       : previousMappedValue(this.source.mappedField, list, confirmed ?? item.externalTask)
     const taskRef = taskUpdateReference(item)
     try {
-      const remote = await this.client.task(taskId)
-      await this.reconcile(item.id, remote)
+      const read = await this.readForEdit(item.id, options.known)
+      const { remote } = read
+      // The update of a newer stage must still see what changed remotely, so nothing is saved here.
+      let changedStage = false
+      await this.updateItem(item.id, (current) => {
+        changedStage = getWorkItemLifecycle(current.timeline, current.implementationRuns) !== stage
+        return changedStage ? current : reconcileTask(current, remote)
+      })
+      if (changedStage) return
       const latest = await this.requireEditableItem(item.id)
-      if (getWorkItemLifecycle(latest.timeline, latest.implementationRuns) !== stage) return
+      const pending = latest.externalTask.pendingEdit
+      const superseded = supersededUpdate(pending, event)
       if (hasMappedTarget(this.source.mappedField, list, remote, target)) {
         if (existing) this.clearRetryTimer(existing.id)
         await this.recordProgressUpdate(
@@ -1085,16 +1295,30 @@ export class TaskSourceService {
             retryAt: null,
             autoRetry: options.isAutoRetry ? 'attempted' : 'none'
           },
-          { entryId: existing?.id, lastEvent: event, clearMatchingPendingEvent: event }
+          {
+            entryId: existing?.id,
+            lastEvent: event,
+            clearMatchingPendingEvent: superseded ? pending?.mappingEvent : event
+          }
         )
         return
       }
-      const command = this.stageEdit(latest, remote, list, target, confirmed)
-      const pending = latest.externalTask.pendingEdit
-      const updated =
-        pending && pending.mappingEvent !== event
-          ? await this.applyEdit(command, event)
-          : await this.runEdit(command, Boolean(pending), event)
+      // The answer to the earlier update may have been lost although it arrived.
+      const arrived =
+        superseded && hasMappedTarget(this.source.mappedField, list, remote, superseded.target)
+      const command = this.stageEdit(
+        latest,
+        remote,
+        list,
+        target,
+        arrived ? latest.externalTask : confirmed
+      )
+      const prepared = { ...read, item: latest }
+      const fields =
+        pending && pending.mappingEvent !== event && !superseded
+          ? await this.applyEdit(command, event, prepared)
+          : await this.runEdit(command, Boolean(pending), event, prepared)
+      const updated = fields.some((field) => field.result === 'uploaded')
       if (existing) this.clearRetryTimer(existing.id)
       await this.recordProgressUpdate(
         item.id,
@@ -1431,6 +1655,7 @@ export class TaskSourceService {
   }
   async close(): Promise<void> {
     this.closed = true
+    this.unsubscribe()
     for (const timer of this.retryTimers.values()) clearTimeout(timer)
     this.retryTimers.clear()
     await this.queue

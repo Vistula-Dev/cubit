@@ -264,11 +264,12 @@ export class ClaudeCodeProcess extends RuntimeAdapter {
     const turn = new ClaudeCodeTurn({
       executable: this.options.executable,
       args,
-      env: this.options.env,
+      env: { ...this.options.env, CLAUDE_CODE_ENTRYPOINT: 'cubit' },
       cwd: thread.cwd,
       threadId: thread.id,
       turnId: randomUUID(),
       sandbox,
+      readableFiles: params.readableFiles,
       content: turnContent(params.input),
       structuredOutput: Boolean(params.outputSchema),
       emit: (message) => {

@@ -68,11 +68,18 @@ export class TaskSourcePublication {
     )
   }
 
-  /** The connected account and List, with the values the List has now. */
-  async destination(projectId: string, listId: string): Promise<PublicationDestination> {
+  /**
+   * The connected account and List, with the values the List has now. `accountVerified` skips
+   * reading an account that the same operation has already read.
+   */
+  async destination(
+    projectId: string,
+    listId: string,
+    accountVerified = false
+  ): Promise<PublicationDestination> {
     const { source, client } = this
     const account = (await this.credentials.read()).account
-    if (!account || (await client.account()).id !== account.id)
+    if (!account || (!accountVerified && (await client.account()).id !== account.id))
       throw new TaskSourceError(
         `Reconnect the original ${source.label} identity before continuing.`
       )

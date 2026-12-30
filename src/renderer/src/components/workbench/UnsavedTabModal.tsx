@@ -9,11 +9,13 @@ function UnsavedTabActions({
   tabs,
   shown,
   busy,
-  onSave
+  onSave,
+  onDiscard
 }: {
   tabs: WorkbenchTabs
   shown: WorkbenchTabs['pending']
   busy: boolean
+  onDiscard: () => void
   onSave: () => void
 }): React.JSX.Element {
   return (
@@ -28,11 +30,7 @@ function UnsavedTabActions({
       <Button
         className="!bg-background-secondary !text-foreground"
         disabled={busy}
-        onClick={() => {
-          tabs.pending?.guards.forEach((guard) => guard.discard())
-          tabs.pending?.proceed()
-          tabs.resolve()
-        }}
+        onClick={onDiscard}
       >
         {shown?.draft ? 'Discard changes' : 'Discard'}
       </Button>
@@ -45,10 +43,10 @@ function UnsavedTabActions({
   )
 }
 
-function useUnsavedTabSave(tabs: WorkbenchTabs): {
+function useUnsavedTabActions(tabs: WorkbenchTabs): {
   busy: boolean
   error: string | null
-  save: () => Promise<void>
+  finish: (action: 'save' | 'discard') => Promise<void>
 } {
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<{
@@ -57,13 +55,13 @@ function useUnsavedTabSave(tabs: WorkbenchTabs): {
   } | null>(null)
   const pending = tabs.pending
   const error = failure?.pending === pending ? failure?.error : null
-  const save = async (): Promise<void> => {
+  const finish = async (action: 'save' | 'discard'): Promise<void> => {
     if (!pending) return
     setBusy(true)
     setFailure(null)
     return await (async () => {
       for (const guard of pending.guards) {
-        const issue = await guard.save?.()
+        const issue = await guard[action]?.()
         if (issue) {
           setFailure({ pending, error: issue })
           return
@@ -73,17 +71,17 @@ function useUnsavedTabSave(tabs: WorkbenchTabs): {
       tabs.resolve()
     })()
       .catch(() => {
-        setFailure({ pending, error: 'Could not save changes.' })
+        setFailure({ pending, error: 'Could not ' + action + ' changes.' })
       })
       .finally(() => {
         setBusy(false)
       })
   }
-  return { busy, error: error ?? null, save }
+  return { busy, error: error ?? null, finish }
 }
 
 export function UnsavedTabModal({ tabs }: { tabs: WorkbenchTabs }): React.JSX.Element {
-  const { busy, error, save } = useUnsavedTabSave(tabs)
+  const { busy, error, finish } = useUnsavedTabActions(tabs)
   // Keeps the content in place while the closed dialog fades out.
   const pending = tabs.pending?.close ? null : tabs.pending
   const [shown, setShown] = useState(pending)
@@ -124,7 +122,13 @@ export function UnsavedTabModal({ tabs }: { tabs: WorkbenchTabs }): React.JSX.El
           </Text>
         )}
         {error && <Text role="alert">{error}</Text>}
-        <UnsavedTabActions tabs={tabs} shown={shown} busy={busy} onSave={() => void save()} />
+        <UnsavedTabActions
+          tabs={tabs}
+          shown={shown}
+          busy={busy}
+          onDiscard={() => void finish('discard')}
+          onSave={() => void finish('save')}
+        />
       </Stack>
     </Modal>
   )

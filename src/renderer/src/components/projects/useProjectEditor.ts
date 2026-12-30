@@ -1,8 +1,16 @@
 import { z } from 'zod'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useTabGuard, useTabDraft, type DraftChange } from '../workbench/tabContext'
+import type { ComparedFieldDefinition } from '../CompareVersions'
+import {
+  useVersionComparison,
+  type Resolution,
+  type VersionComparison,
+  type WriteResult
+} from '../useVersionComparison'
 import { projectStore } from '../workbench/entityStores'
-import type { Project } from '../../../../shared/projects'
+import { useTabGuard, useTabDraft, type DraftChange } from '../workbench/tabContext'
+import { sameValue } from '../../../../shared/sameValue'
+import type { Project, ProjectChanges, ProjectReply } from '../../../../shared/projects'
 
 // Drafts may be incomplete, so this is looser than the saved Project.
 const projectDraftSchema = z.object({
@@ -15,156 +23,208 @@ const projectDraftSchema = z.object({
   standardsFiles: z.array(z.string())
 })
 export type ProjectDraft = z.infer<typeof projectDraftSchema>
+type ProjectField = keyof ProjectDraft
 
-export type EditProject = (draft: ProjectDraft) => Promise<string | null>
+/** The edited fields, and the saved value from which the editing of each one started. */
+const projectEditsSchema = z.object({
+  changes: projectDraftSchema.partial(),
+  base: projectDraftSchema.partial()
+})
+type ProjectEdits = z.infer<typeof projectEditsSchema>
+const noEdits: ProjectEdits = { changes: {}, base: {} }
+
+export type EditProject = (
+  changes: ProjectChanges,
+  base: ProjectChanges
+) => Promise<ProjectReply<'edit'>>
 
 export interface ProjectEditor {
   draft: ProjectDraft
+  comparison: VersionComparison
   update: (fields: Partial<ProjectDraft>) => void
   error: string | null
   save: () => Promise<string | null>
 }
 
-function sameChecks(a: ProjectDraft['checks'], b: ProjectDraft['checks']): boolean {
-  return (
-    a.length === b.length &&
-    a.every((check, index) => {
-      const other = b[index]
-      return check.id === other.id && check.name === other.name && check.script === other.script
-    })
+export const projectFieldDefinitions: Record<ProjectField, ComparedFieldDefinition> = {
+  name: { label: 'Name', text: 'line' },
+  color: { label: 'Color', color: true },
+  description: { label: 'Description', text: 'rich' },
+  commitInstructions: { label: 'Commit message instructions', text: 'plain' },
+  branchInstructions: { label: 'Branch name instructions', text: 'plain' },
+  standardsFiles: {
+    label: 'Project standards',
+    format: (files) => (files as ProjectDraft['standardsFiles']).join('\n')
+  },
+  checks: {
+    label: 'Automated checks',
+    format: (checks) =>
+      (checks as ProjectDraft['checks']).map(({ name, script }) => `${name}: ${script}`).join('\n')
+  }
+}
+
+function fieldsOf(values: Partial<ProjectDraft>): ProjectField[] {
+  return Object.keys(values) as ProjectField[]
+}
+
+function pick(values: Partial<ProjectDraft>, fields: ProjectField[]): Partial<ProjectDraft> {
+  return Object.fromEntries(
+    fields.flatMap((field) => (values[field] === undefined ? [] : [[field, values[field]]]))
   )
+}
+
+function sameField(
+  a: Partial<ProjectDraft>,
+  b: Partial<ProjectDraft>,
+  field: ProjectField
+): boolean {
+  return sameValue(a[field], b[field])
+}
+
+export function changedFields(
+  saved: Partial<ProjectDraft>,
+  edited: Partial<ProjectDraft>
+): ProjectField[] {
+  return fieldsOf(edited).filter((field) => !sameField(saved, edited, field))
+}
+
+/** The editable fields of a saved Project. */
+export function projectDraft(project: Project): ProjectDraft {
+  return {
+    name: project.name,
+    description: project.description,
+    color: project.color,
+    checks: project.checks,
+    standardsFiles: project.standardsFiles ?? [],
+    branchInstructions: project.branchInstructions,
+    commitInstructions: project.commitInstructions
+  }
 }
 
 function projectChanges(saved: ProjectDraft, edited: ProjectDraft): DraftChange[] {
-  const changes: DraftChange[] = []
-  if (saved.name !== edited.name) changes.push({ label: 'Name' })
-  if (saved.color !== edited.color) changes.push({ label: 'Color' })
-  if (saved.description !== edited.description)
-    changes.push({
-      label: 'Description',
-      text: { saved: saved.description, edited: edited.description, html: true }
+  const changed = new Set(changedFields(saved, edited))
+  return (Object.keys(projectFieldDefinitions) as ProjectField[])
+    .filter((field) => changed.has(field))
+    .map((field) => {
+      const { label, text } = projectFieldDefinitions[field]
+      if (text !== 'plain' && text !== 'rich') return { label }
+      return {
+        label,
+        text: {
+          saved: String(saved[field]),
+          edited: String(edited[field]),
+          html: text === 'rich'
+        }
+      }
     })
-  if (saved.commitInstructions !== edited.commitInstructions)
-    changes.push({
-      label: 'Commit message instructions',
-      text: { saved: saved.commitInstructions, edited: edited.commitInstructions }
-    })
-  if (saved.branchInstructions !== edited.branchInstructions)
-    changes.push({
-      label: 'Branch name instructions',
-      text: { saved: saved.branchInstructions, edited: edited.branchInstructions }
-    })
-  if (
-    saved.standardsFiles.length !== edited.standardsFiles.length ||
-    saved.standardsFiles.some((file, index) => file !== edited.standardsFiles[index])
-  )
-    changes.push({ label: 'Project standards' })
-  if (!sameChecks(saved.checks, edited.checks)) changes.push({ label: 'Automated checks' })
-  return changes
 }
 
-function sameDraft(a: ProjectDraft, b: ProjectDraft): boolean {
-  return !projectChanges(a, b).length
-}
-
-function projectIssue({ name, checks }: ProjectDraft): string | null {
-  if (!name.trim()) return 'Project name is required'
-  if (checks.some((check) => !check.name.trim() || !check.script.trim()))
-    return 'Each check needs a name and a shell script'
-  return null
-}
-
-/** Applies only the fields this draft changed, so that saving keeps what another view saved. */
-function withLatest(id: string, original: ProjectDraft, next: ProjectDraft): ProjectDraft {
-  const latest = projectStore.get(id)
-  if (!latest) return next
+/** The changes as a save stores them. */
+function normalize(changes: Partial<ProjectDraft>): Partial<ProjectDraft> {
+  const { name, checks } = changes
   return {
-    name: next.name === original.name ? latest.name : next.name,
-    description: next.description === original.description ? latest.description : next.description,
-    color: next.color === original.color ? latest.color : next.color,
-    commitInstructions:
-      next.commitInstructions === original.commitInstructions
-        ? latest.commitInstructions
-        : next.commitInstructions,
-    branchInstructions:
-      next.branchInstructions === original.branchInstructions
-        ? latest.branchInstructions
-        : next.branchInstructions,
-    checks: sameChecks(next.checks, original.checks) ? latest.checks : next.checks,
-    standardsFiles:
-      JSON.stringify(next.standardsFiles) === JSON.stringify(original.standardsFiles)
-        ? (latest.standardsFiles ?? [])
-        : next.standardsFiles
-  }
-}
-
-export function useProjectEditor(project: Project, onEdit: EditProject): ProjectEditor {
-  const original: ProjectDraft = useMemo(
-    () => ({
-      name: project.name,
-      description: project.description,
-      color: project.color,
-      checks: project.checks,
-      standardsFiles: project.standardsFiles ?? [],
-      branchInstructions: project.branchInstructions,
-      commitInstructions: project.commitInstructions
-    }),
-    [project]
-  )
-  const [draft, setDraft] = useTabDraft('project-draft', projectDraftSchema, original)
-  const current = useRef(draft)
-  useLayoutEffect(() => {
-    current.current = draft
-  }, [draft])
-  const [error, setError] = useState<string | null>(null)
-  const queue = useRef<Promise<string | null> | null>(null)
-  const update = (fields: Partial<ProjectDraft>): void => {
-    current.current = { ...current.current, ...fields }
-    setDraft(current.current)
-  }
-  const save = (): Promise<string | null> => {
-    const snapshot = current.current
-    const trimmed = {
-      ...snapshot,
-      name: snapshot.name.trim(),
-      checks: snapshot.checks.map((check) => ({
+    ...changes,
+    ...(name !== undefined && { name: name.trim() }),
+    ...(checks && {
+      checks: checks.map((check) => ({
         ...check,
         name: check.name.trim(),
         script: check.script.trim()
       }))
+    })
+  }
+}
+
+function invalidReason({ name, checks }: Partial<ProjectDraft>): string | null {
+  if (name === '') return 'Project name is required'
+  if (checks?.some((check) => !check.name || !check.script))
+    return 'Each check needs a name and a shell script'
+  return null
+}
+
+/** Removes the edits that a save stored. Later edits stay and continue from the stored values. */
+function settle(
+  current: ProjectEdits,
+  submitted: Partial<ProjectDraft>,
+  stored: ProjectDraft
+): ProjectEdits {
+  const kept = fieldsOf(current.changes).filter(
+    (field) => !(field in submitted) || !sameField(current.changes, submitted, field)
+  )
+  const continued = kept.filter((field) => field in submitted)
+  return {
+    changes: pick(current.changes, kept),
+    base: { ...pick(current.base, kept), ...pick(stored, continued) }
+  }
+}
+
+export function useProjectEditor(project: Project, onEdit: EditProject): ProjectEditor {
+  const original = useMemo(() => projectDraft(project), [project])
+  const [edits, setEdits] = useTabDraft('project-draft', projectEditsSchema, noEdits)
+  const draft = useMemo(() => ({ ...original, ...edits.changes }), [original, edits])
+  const current = useRef(edits)
+  useLayoutEffect(() => {
+    current.current = edits
+  }, [edits])
+  const [error, setError] = useState<string | null>(null)
+  const queue = useRef<Promise<WriteResult> | null>(null)
+  const replace = (next: ProjectEdits): void => {
+    current.current = next
+    setEdits(next)
+  }
+  const update = (fields: Partial<ProjectDraft>): void => {
+    const { changes, base } = current.current
+    const edited = { ...changes, ...fields }
+    // The saved values are about to change during a save, so an equal value can still be an edit.
+    const kept = queue.current ? fieldsOf(edited) : changedFields(original, edited)
+    replace({
+      changes: pick(edited, kept),
+      base: pick({ ...pick(original, fieldsOf(fields)), ...base }, kept)
+    })
+  }
+  const write = async (resolution?: Resolution): Promise<WriteResult> => {
+    const { changes: drafted, base } = current.current
+    // A later edit is not part of what the user decided, so it stays a draft.
+    const submitted = { ...drafted, ...resolution?.mine }
+    const saved = projectDraft(projectStore.get(project.id) ?? project)
+    const edited = normalize(submitted)
+    const changes: Partial<ProjectDraft> = {
+      ...pick(edited, changedFields(saved, edited)),
+      ...normalize(resolution?.values ?? {})
     }
-    if (!queue.current && sameDraft(trimmed, original)) {
-      setError(null)
-      if (!sameDraft(snapshot, trimmed)) {
-        current.current = trimmed
-        setDraft(trimmed)
-      }
-      return Promise.resolve(null)
-    }
-    // While a save of this editor runs, `original` is older than what that save stores.
-    const saving = !!queue.current
-    let next = trimmed
-    const result: Promise<string | null> = (queue.current ?? Promise.resolve(null))
-      .then(async () => {
-        if (!saving) next = withLatest(project.id, original, trimmed)
-        return projectIssue(next) ?? onEdit(next)
-      })
-      .then((message) => {
-        setError(message)
-        if (!message && current.current === snapshot) {
-          current.current = next
-          setDraft(next)
+    const invalid = invalidReason(changes)
+    if (invalid) return { error: invalid }
+    if (fieldsOf(changes).length) {
+      const reply = await onEdit(changes, { ...base, ...resolution?.base })
+      if (!reply.ok)
+        return {
+          error: reply.error,
+          refused: reply.conflict && pick(submitted, reply.conflict as ProjectField[])
         }
-        return message
-      })
+    }
+    replace(settle(current.current, submitted, { ...saved, ...changes }))
+    return { error: null }
+  }
+  /** Runs one write at a time, so that a later one compares with what the earlier one stored. */
+  const enqueue = (resolution?: Resolution): Promise<WriteResult> => {
+    const previous = queue.current ?? Promise.resolve()
+    const result = previous
+      .catch(() => null)
+      .then(() => write(resolution))
       .finally(() => {
         if (queue.current === result) queue.current = null
       })
     queue.current = result
     return result
   }
+  const comparison = useVersionComparison(enqueue)
+  const save = async (): Promise<string | null> => {
+    const message = await comparison.save()
+    setError(message)
+    return message
+  }
   useTabGuard('project-edit', {
-    dirty: !sameDraft(draft, original),
+    dirty: changedFields(original, edits.changes).length > 0,
     describe: () => ({
       id: `project:${project.id}`,
       name: project.name,
@@ -172,13 +232,12 @@ export function useProjectEditor(project: Project, onEdit: EditProject): Project
       changes: projectChanges(original, draft)
     }),
     save,
-    saveIssue: () => projectIssue(current.current),
+    saveIssue: () => invalidReason(normalize(current.current.changes)),
     keep: () => null,
     discard: () => {
-      current.current = original
-      setDraft(original)
+      replace(noEdits)
       setError(null)
     }
   })
-  return { draft, update, save, error }
+  return { draft, comparison, update, save, error }
 }

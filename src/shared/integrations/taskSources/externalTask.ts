@@ -22,12 +22,17 @@ export const taskSourceListSchema = z
   })
   .strict()
 export type TaskSourceList = z.infer<typeof taskSourceListSchema>
+/** When mapped updates are sent: right after the stage changes, or only with a refresh. */
+export const stageUpdateTimingSchema = z.enum(['stage', 'refresh'])
+export type StageUpdateTiming = z.infer<typeof stageUpdateTimingSchema>
 export const taskSourceBindingSchema = z
   .object({
     vendor: taskSourceVendorSchema,
     accountId: z.number().int().positive(),
     lists: z.array(taskSourceListSchema).min(1).max(50),
-    commentFallback: z.boolean()
+    commentFallback: z.boolean(),
+    /** The user's answer for this Project, for trackers that ask. Absent until it is given. */
+    stageUpdates: stageUpdateTimingSchema.optional()
   })
   .strict()
 export type TaskSourceBinding = z.infer<typeof taskSourceBindingSchema>

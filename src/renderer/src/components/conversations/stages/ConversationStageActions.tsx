@@ -1,5 +1,5 @@
 import { Group, Text } from '@mantine/core'
-import type { Conversation } from '../../../../../shared/conversations'
+import type { Conversation, ConversationPermission } from '../../../../../shared/conversations'
 import { getPlanningProposal } from '../../../../../shared/workItems/planning'
 import { getWorkItemLifecycle } from '../../../../../shared/workItems/workItemLifecycle'
 import type { WorkItem } from '../../../models/WorkItem'
@@ -95,12 +95,14 @@ function PlanningActions({
 
 /** What the user can do next at the workflow stage of a Conversation. */
 export function ConversationStageActions({
+  permission,
   planningBlocked,
   onRetryPlanning,
   onRestartMethod,
   onOpenIdea,
   ...props
 }: StageActionsProps & {
+  permission: ConversationPermission
   planningBlocked: boolean
   onRetryPlanning: (expectedTurnId?: string | null) => Promise<void>
   onRestartMethod: (expectedTurnId?: string | null) => Promise<void>
@@ -125,6 +127,7 @@ export function ConversationStageActions({
         <ImplementationActions
           modelBlocked={modelBlocked}
           conversation={conversation}
+          permission={permission}
           onError={onError}
           onOpenDiff={(diff) =>
             show({

@@ -9,12 +9,24 @@ import {
   TerminalWindowIcon,
   XIcon
 } from '@phosphor-icons/react'
-import { useEffect, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react'
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentProps
+} from 'react'
 import '@xterm/xterm/css/xterm.css'
+import { PasteQuestion } from './PasteQuestion'
+import type { PasteRequest } from './terminalPaste'
+import { useSettings } from '../workbench/useSettings'
 import { TerminateSessionQuestion } from './TerminateSessionQuestion'
 import type { TerminalInstance } from './TerminalInstance'
 import { useTerminals, type Terminals, type TerminalGroup } from './useTerminals'
 import { IconButton } from '../IconButton'
+import type { WindowStateAccess } from '../workbench/useWorkbenchTabs'
+import { hasUserInput } from '../../utils/userInput'
 import { useTerminalKeyboard, type TerminalPanelProps } from './useTerminalKeyboard'
 import { TerminalCommandsMenu } from './TerminalCommandsMenu'
 import { useTerminalMenuCommands } from './useTerminalMenuCommands'
@@ -40,6 +52,37 @@ function TerminalAction(
   )
 }
 
+interface TerminalHost {
+  host: React.RefObject<HTMLDivElement | null>
+  linkHint: string | null
+  paste?: PasteRequest
+  closePaste: () => void
+}
+
+function useTerminalHost(instance: TerminalInstance): TerminalHost {
+  const [paste, setPaste] = useState<PasteRequest>()
+  const ask = useSettings().reply.settings['terminal.askBeforeMultilinePaste']
+  const review = useEffectEvent((request: PasteRequest) => {
+    if (ask) setPaste(request)
+    else request.accept(false)
+  })
+  const host = useRef<HTMLDivElement>(null)
+  const [linkHint, setLinkHint] = useState<string | null>(null)
+  useEffect(() => {
+    if (host.current) instance.mount(host.current, setLinkHint, (request) => review(request))
+    return () => instance.unmount()
+  }, [instance])
+  return {
+    host,
+    linkHint,
+    paste,
+    closePaste: () => {
+      setPaste(undefined)
+      instance.terminal.focus()
+    }
+  }
+}
+
 function TerminalPane({
   instance,
   active,
@@ -51,33 +94,32 @@ function TerminalPane({
   visible: boolean
   onFocus: () => void
 }): React.JSX.Element {
-  const host = useRef<HTMLDivElement>(null)
-  const [linkHint, setLinkHint] = useState<string | null>(null)
-  useEffect(() => {
-    if (host.current) instance.mount(host.current, setLinkHint)
-    return () => instance.unmount()
-  }, [instance])
+  const { host, linkHint, paste, closePaste } = useTerminalHost(instance)
   useEffect(() => {
     instance.setVisible(visible)
     if (visible) {
-      if (active) instance.terminal.focus()
+      // A terminal that opens with the window leaves the focus where the window restores it.
+      if (active && hasUserInput()) instance.terminal.focus()
     }
   }, [instance, active, visible])
   return (
-    <Tooltip.Floating
-      label={linkHint}
-      disabled={!visible || !linkHint}
-      multiline
-      className="max-w-md break-all !bg-background-secondary !text-foreground"
-    >
-      <div
-        aria-label={`${instance.shell.name} terminal`}
-        data-terminal-id={instance.id}
-        className="min-h-0 min-w-0 flex-1 overflow-hidden p-2"
-        onFocusCapture={onFocus}
-        ref={host}
-      />
-    </Tooltip.Floating>
+    <>
+      {paste && <PasteQuestion paste={paste} shell={instance.shell.name} onClose={closePaste} />}
+      <Tooltip.Floating
+        label={linkHint}
+        disabled={!visible || !linkHint}
+        multiline
+        className="max-w-md break-all !bg-background-secondary !text-foreground"
+      >
+        <div
+          aria-label={`${instance.shell.name} terminal`}
+          data-terminal-id={instance.id}
+          className="min-h-0 min-w-0 flex-1 overflow-hidden p-2"
+          onFocusCapture={onFocus}
+          ref={host}
+        />
+      </Tooltip.Floating>
+    </>
   )
 }
 
@@ -382,9 +424,12 @@ function TerminalGroups({
 }
 
 export function TerminalPanel(
-  props: TerminalPanelProps & { initialShellMenuOpen?: boolean }
+  props: TerminalPanelProps & {
+    initialShellMenuOpen?: boolean
+    windowState: WindowStateAccess
+  }
 ): React.JSX.Element {
-  const terminals = useTerminals(props.scope, props.open, props.onClose)
+  const terminals = useTerminals(props.scope, props.open, props.onClose, props.windowState)
   const root = useRef<HTMLElement>(null)
   const [shellMenuOpen, setShellMenuOpen] = useState(props.initialShellMenuOpen ?? false)
   useTerminalMenuCommands(terminals, {

@@ -27,14 +27,26 @@ function openSelectedContextChip(editor: Editor | null): boolean {
   return true
 }
 
+/** Sends the text in the way that the user did not choose as the default. */
+export const oppositeSendShortcut = 'Ctrl+Shift+Enter'
+
+function isOppositeSend({ shiftKey, ctrlKey, metaKey, altKey }: KeyboardEvent): boolean {
+  return shiftKey && (ctrlKey || metaKey) && !altKey
+}
+
 /** Sends the text on Enter. Answers whether the key was used. */
 export function handleSendKey(
   editor: Editor | null,
   event: KeyboardEvent,
-  send: () => void
+  send: (opposite: boolean) => void
 ): boolean {
-  if (event.key !== 'Enter' || event.ctrlKey || event.altKey || event.metaKey || event.isComposing)
-    return false
+  if (event.key !== 'Enter' || event.isComposing) return false
+  if (isOppositeSend(event)) {
+    event.preventDefault()
+    send(true)
+    return true
+  }
+  if (event.ctrlKey || event.altKey || event.metaKey) return false
   if (event.shiftKey) {
     const handled = !!editor && continueList(editor)
     if (handled) event.preventDefault()
@@ -47,7 +59,7 @@ export function handleSendKey(
     return true
   }
   event.preventDefault()
-  send()
+  send(false)
   return true
 }
 

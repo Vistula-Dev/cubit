@@ -1,16 +1,14 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Conversation } from '../../../../shared/conversations'
 import { exceedsIdeaDiscussionLimit } from '../../../../shared/ideas/ideaDiscussionSize'
-import type {
-  Idea,
-  SpecificationContent,
-  SpecificationRevision
-} from '../../../../shared/ideas/ideas'
+import type { Idea, SpecificationRevision } from '../../../../shared/ideas/ideas'
+import type { SpecificationDraft } from '../../../../shared/ideas/specificationDraft'
 import { useStageTarget, type StageTarget } from './useStageTarget'
 
 export interface SpecificationProposal {
   id: string
-  content: SpecificationContent
+  /** A kept draft may be unfinished. */
+  content: SpecificationDraft
   /** Null for a kept draft, whose discussion is not compared with the current one. */
   discussionKey: string | null
 }

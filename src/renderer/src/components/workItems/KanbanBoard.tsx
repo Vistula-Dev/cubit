@@ -27,6 +27,7 @@ import {
 import { GearSixIcon, CaretLeftIcon } from '@phosphor-icons/react'
 import { ActionIcon, Badge, Card, Group, Stack, Text, UnstyledButton } from '@mantine/core'
 import {
+  columnColors,
   kanbanColumns,
   type KanbanColumn,
   type KanbanColumnId,
@@ -92,7 +93,7 @@ function WorkItemDetails({ actions, workItem }: WorkItemDetailsProps): React.JSX
         {actions}
       </Group>
       <Group gap="xs">
-        <Badge style={{ backgroundColor: badgeColor, color: 'var(--color-foreground)' }}>
+        <Badge style={{ backgroundColor: badgeColor, color: 'var(--color-on-accent)' }}>
           {workItem.lifecycleState}
         </Badge>
         {workItem.assistanceMode && (
@@ -165,8 +166,8 @@ function ColumnLabel({
     <span className="flex items-center gap-2 whitespace-nowrap font-bold">
       {column.name}
       <span
-        className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-foreground px-1 text-xs"
-        style={{ color: column.color }}
+        className="inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-xs"
+        style={{ color: column.color, backgroundColor: columnColors(column).color }}
       >
         {count}
       </span>
@@ -185,19 +186,19 @@ function ColumnHeader({
 }): React.JSX.Element {
   return (
     <Group
-      className="group rounded-t-md !text-foreground"
+      className="group rounded-t-md"
       gap={4}
       justify="space-between"
       px="xs"
       py={6}
       wrap="nowrap"
-      style={{ backgroundColor: column.color }}
+      style={columnColors(column)}
     >
       <ColumnLabel column={column} count={count} />
       <ActionIcon
         aria-label={`Collapse ${column.name} column`}
         aria-expanded={true}
-        className="shrink-0 !bg-transparent !text-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+        className="shrink-0 !bg-transparent !text-inherit opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
         onClick={onToggle}
         size="xs"
         variant="transparent"
@@ -226,8 +227,8 @@ function KanbanColumn({
         <UnstyledButton
           aria-label={`Expand ${column.name} column`}
           aria-expanded={false}
-          className="kanban-expand w-full rounded-md !text-foreground"
-          style={{ backgroundColor: column.color }}
+          className="kanban-expand w-full rounded-md"
+          style={columnColors(column)}
           onClick={onToggle}
         >
           <span className="kanban-collapsed-label">

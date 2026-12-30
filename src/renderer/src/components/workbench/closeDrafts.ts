@@ -144,7 +144,7 @@ export async function applyCloseChoices(
   })
   const run = async (
     { description, key }: CloseDraft,
-    action: TabGuard['keep'],
+    action: TabGuard['keep'] | TabGuard['discard'],
     settles: boolean
   ): Promise<string | null> => {
     try {
@@ -156,11 +156,12 @@ export async function applyCloseChoices(
     if (settles) settled.push(key)
     return null
   }
-  const discard = (drafts: CloseDraft[]): void => {
-    for (const { guard, key } of drafts) {
-      guard.discard()
-      settled.push(key)
+  const discard = async (drafts: CloseDraft[]): Promise<string | null> => {
+    for (const draft of drafts) {
+      const error = await run(draft, draft.guard.discard, true)
+      if (error) return error
     }
+    return null
   }
   for (const draft of chosen('keep')) {
     const error = await run(draft, draft.guard.keep, false)
@@ -175,11 +176,11 @@ export async function applyCloseChoices(
   }
   // A stored view must not hold discarded edits. The other discards wait until nothing can fail.
   const inStoredView = ({ tabIds }: CloseDraft): boolean => tabIds.some((id) => toStore.has(id))
-  discard(chosen('discard').filter(inStoredView))
+  const refused = await discard(chosen('discard').filter(inStoredView))
+  if (refused) return result(refused)
   if (toStore.size) {
     const error = await keepViews([...toStore].map(([tabId, title]) => ({ tabId, title })))
     if (error) return result(error)
   }
-  discard(chosen('discard').filter((draft) => !inStoredView(draft)))
-  return result(null)
+  return result(await discard(chosen('discard').filter((draft) => !inStoredView(draft))))
 }

@@ -1,29 +1,38 @@
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useState, useSyncExternalStore } from 'react'
 import type { Conversation } from '../../../../shared/conversations'
 import {
   specificationContentSchema,
   type Idea,
   type IdeaSource,
-  type SpecificationContent,
   type SpecificationRevision
 } from '../../../../shared/ideas/ideas'
-import { projectStore } from '../workbench/entityStores'
 import {
   specificationHasChanges,
   specificationTextChanged
 } from '../../../../shared/ideas/specificationChanges'
+import {
+  specificationDraftIsBlank,
+  specificationProblems,
+  withIdeaContext,
+  type SpecificationDraft,
+  type SpecificationProblem
+} from '../../../../shared/ideas/specificationDraft'
+import { projectStore } from '../workbench/entityStores'
 import { TabContext, useTabGuard } from '../workbench/tabContext'
-import { discardedRevisionNote, readSpecification, specificationChanges } from './ideaForms'
+import { discardedRevisionNote, specificationChanges } from './ideaForms'
 import {
   keptSpecificationSchema,
   specificationDraftKey,
   type KeptSpecification
 } from './keptIdeaDrafts'
+import { SpecificationDraftStore } from './SpecificationDraftStore'
 import type { IdeaState } from './useIdeas'
 import {
   useSpecificationGeneration,
   type SpecificationGeneration
 } from './useSpecificationGeneration'
+
+export type SpecificationView = 'structured' | 'document'
 
 export interface SpecificationProps {
   active: boolean
@@ -40,20 +49,42 @@ export interface SpecificationDraftProps extends SpecificationProps {
 }
 
 export interface SpecificationDraftControls extends Omit<SpecificationGeneration, 'clear'> {
+  store: SpecificationDraftStore
   revision?: SpecificationRevision
-  content?: SpecificationContent
-  resetKey: number
+  /** What the document shows, as of the last pause in typing. Undefined while nothing is written. */
+  content?: SpecificationDraft
   dirty: boolean
-  editing: boolean
-  markDirty: () => void
-  toggleEdit: () => void
+  view: SpecificationView
+  /** What the last refused save still misses. */
+  problems: SpecificationProblem[]
+  setView: (view: SpecificationView) => void
   reload: () => void
   save: () => Promise<string | null>
 }
 
+interface HeldDraft {
+  key: string
+  store: SpecificationDraftStore
+}
+
+/** The draft of one source. A new revision, generated draft or reload starts a new one. */
+function useDraftStore(
+  key: string,
+  content: SpecificationDraft | undefined
+): SpecificationDraftStore {
+  const [held, setHeld] = useState<HeldDraft>(() => ({
+    key,
+    store: new SpecificationDraftStore(content)
+  }))
+  if (held.key === key) return held.store
+  const next = { key, store: new SpecificationDraftStore(content) }
+  setHeld(next)
+  return next.store
+}
+
 interface KeptSpecificationDraft {
   /** The draft that was kept when this view last closed. */
-  initial: { revision: SpecificationRevision | undefined; content: SpecificationContent } | null
+  initial: { revision: SpecificationRevision | undefined; content: SpecificationDraft } | null
   store: (draft: KeptSpecification) => void
   clear: () => void
 }
@@ -67,14 +98,12 @@ function useKeptSpecification(idea: Idea): KeptSpecificationDraft {
     const revision = idea.revisions.find(({ id }) => id === data.baseRevisionId)
     return data.baseRevisionId && !revision ? null : { revision, content: data.content }
   })
-  return {
-    initial,
-    store: (draft) => tab?.setValue(key, draft),
-    clear: () => tab?.setValue(key, undefined)
-  }
+  const setValue = tab?.setValue
+  const clear = useCallback(() => setValue?.(key, undefined), [setValue, key])
+  return { initial, store: (draft) => setValue?.(key, draft), clear }
 }
 
-/** The specification form: which revision it edits, whether it has changes, and saving them. */
+/** The specification draft: which revision it edits, whether it has changes, and saving them. */
 export function useSpecificationDraft({
   idea,
   state,
@@ -83,24 +112,16 @@ export function useSpecificationDraft({
   active,
   conversationId,
   conversations
-}: SpecificationDraftProps): {
-  form: React.RefObject<HTMLFormElement | null>
-  draft: SpecificationDraftControls
-} {
-  const form = useRef<HTMLFormElement>(null)
-  const changeFrame = useRef(0)
+}: SpecificationDraftProps): SpecificationDraftControls {
   const kept = useKeptSpecification(idea)
   const { initial } = kept
   const [revision, setRevision] = useState(() =>
     initial ? initial.revision : idea.revisions.at(-1)
   )
   const [resetKey, setResetKey] = useState(0)
-  const [editing, setEditing] = useState(false)
-  const [preview, setPreview] = useState<{ key: string; content: SpecificationContent } | null>(
-    null
-  )
-  const [dirty, setDirty] = useState(!!initial)
-  // A generated draft is also dirty, but may be replaced by a newer one.
+  const [view, setView] = useState<SpecificationView>('document')
+  const [refused, setRefused] = useState<SpecificationDraftStore | null>(null)
+  // A generated draft also has changes, but may be replaced by a newer one until it is edited.
   const [edited, setEdited] = useState(!!initial)
   const [initialProposal] = useState(
     () => initial && { id: 'kept', content: initial.content, discussionKey: null }
@@ -115,77 +136,74 @@ export function useSpecificationDraft({
     initial: initialProposal
   })
   const { generated, pending } = generation
-  const unsaved = dirty || pending
-  const key = `${generated?.id ?? revision?.id ?? 'new'}:${resetKey}`
-  const content = preview?.key === key ? preview.content : (generated?.content ?? revision?.content)
+  const store = useDraftStore(
+    `${generated?.id ?? revision?.id ?? 'new'}:${resetKey}`,
+    generated?.content ?? revision?.content
+  )
+  const settled = useSyncExternalStore(store.subscribe, store.getSettled)
+  const typing = useSyncExternalStore(store.subscribe, store.isTyping)
+  const current = withIdeaContext(settled, idea)
+  const textChanged = specificationTextChanged(current, revision)
+  // A restored draft counts as edited, so that generation does not replace it.
+  const restored = !!generated && generated.discussionKey === null
+  const nowEdited = typing || (settled === store.initial ? restored : textChanged)
+  // Generation needs this before the draft is known, so it is state that follows the draft.
+  if (edited !== nowEdited) setEdited(nowEdited)
+  const dirty = nowEdited || (!idea.archived && specificationHasChanges(current, idea, revision))
   useEffect(() => onRevision(revision?.id ?? null), [revision?.id, onRevision])
+  const textDirty = pending || (dirty && (typing || textChanged))
+  useEffect(() => onDirty(textDirty), [textDirty, onDirty])
+  // Edits undone by hand leave nothing to restore.
+  const undone = settled !== store.initial && !dirty
+  const { clear: clearKept } = kept
   useEffect(() => {
-    onDirty(
-      pending ||
-        (dirty &&
-          !!form.current &&
-          specificationTextChanged(readSpecification(form.current, idea), revision))
-    )
-  }, [pending, dirty, idea, revision, onDirty, edited, generated])
-  useEffect(() => () => cancelAnimationFrame(changeFrame.current), [])
-  useEffect(() => {
-    cancelAnimationFrame(changeFrame.current)
-    if (pending || idea.archived || !content || !form.current) return
-    // Wait for child controls (such as RequirementEditor) to commit their hidden fields.
-    changeFrame.current = requestAnimationFrame(() => {
-      if (!form.current) return
-      setDirty(specificationHasChanges(readSpecification(form.current, idea), idea, revision))
-    })
-  }, [content, idea, revision, pending])
+    if (undone) clearKept()
+  }, [undone, clearKept])
+
   const reset = (saved: SpecificationRevision | undefined): void => {
     setRevision(saved)
+    setResetKey((key) => key + 1)
     clear()
-    kept.clear()
-    setDirty(false)
-    setEdited(false)
+    clearKept()
   }
-  const reload = (): void => {
-    setResetKey((current) => current + 1)
-    reset(idea.revisions.at(-1))
-  }
+  const reload = (): void => reset(idea.revisions.at(-1))
   const keep = (): string | null => {
-    if (!form.current) return 'Open the specification first.'
-    kept.store({
-      baseRevisionId: revision?.id ?? null,
-      content: readSpecification(form.current, idea)
-    })
+    store.settle()
+    kept.store({ baseRevisionId: revision?.id ?? null, content: store.getValue() })
     return null
   }
-  const saveIssue = (): string | null =>
-    pending
-      ? 'Wait for the specification draft to finish.'
-      : form.current &&
-          specificationContentSchema.safeParse(readSpecification(form.current, idea)).success
-        ? null
-        : 'Complete the required specification fields.'
+  const saveIssue = (): string | null => {
+    if (pending) return 'Wait for the specification draft to finish.'
+    const content = withIdeaContext(store.getValue(), idea)
+    return specificationContentSchema.safeParse(content).success
+      ? null
+      : 'Complete the required specification fields.'
+  }
   const save = async (): Promise<string | null> => {
     if (pending) return 'Wait for the specification draft to finish.'
-    if (!form.current?.reportValidity()) return 'Complete the required specification fields.'
-    const updated = readSpecification(form.current, idea)
-    if (!specificationHasChanges(updated, idea, revision)) {
-      setDirty(false)
-      setEdited(false)
-      return null
+    store.settle()
+    const updated = withIdeaContext(store.getValue(), idea)
+    if (!specificationHasChanges(updated, idea, revision)) return null
+    const content = specificationContentSchema.safeParse(updated)
+    if (!content.success) {
+      setRefused(store)
+      const missing = specificationProblems(updated).map(({ message }) => message)
+      return `The specification is not complete. ${missing.join('. ')}.`
     }
     const reply = await state.request({
       action: 'saveSpecification',
       ideaId: idea.id,
       baseRevisionId: revision?.id ?? null,
-      content: updated
+      content: content.data
     })
     if (!reply)
       return 'The specification could not be saved. Reload and compare the current revision.'
-    setEditing(false)
+    setView('document')
     reset(reply.revision)
     return null
   }
   useTabGuard(`specification:${idea.id}`, {
-    dirty: unsaved,
+    dirty: dirty || pending,
     transferError: pending
       ? 'Wait for specification generation before opening a floating window.'
       : dirty
@@ -196,10 +214,9 @@ export function useSpecificationDraft({
       name: idea.title,
       type: 'Specification',
       project: projectStore.get(idea.projectId ?? '')?.name,
-      changes:
-        pending || !form.current
-          ? []
-          : specificationChanges(readSpecification(form.current, idea), idea, revision),
+      changes: pending
+        ? []
+        : specificationChanges(withIdeaContext(store.getValue(), idea), idea, revision),
       discardNote: pending
         ? 'A draft is still being generated. Discarding drops it.'
         : discardedRevisionNote('specification revision', idea.revisions.at(-1)?.number)
@@ -209,37 +226,20 @@ export function useSpecificationDraft({
     keep: pending ? undefined : keep,
     discard: reload
   })
+  const shown = dirty || !revision ? current : revision.content
   return {
-    form,
-    draft: {
-      ...generation,
-      revision,
-      content,
-      resetKey,
-      dirty,
-      editing,
-      save,
-      markDirty: () => {
-        setEdited(true)
-        cancelAnimationFrame(changeFrame.current)
-        // Child controls must commit their hidden fields before comparing the form.
-        changeFrame.current = requestAnimationFrame(() => {
-          if (!form.current) return
-          const updated = readSpecification(form.current, idea)
-          const changed = specificationHasChanges(updated, idea, revision)
-          setEdited(specificationTextChanged(updated, revision))
-          setDirty(changed)
-          if (!changed) kept.clear()
-        })
-      },
-      toggleEdit: () => {
-        if (editing && form.current) {
-          if (!form.current.reportValidity()) return
-          setPreview({ key, content: readSpecification(form.current, idea) })
-        }
-        setEditing(!editing)
-      },
-      reload
-    }
+    ...generation,
+    store,
+    revision,
+    content: specificationDraftIsBlank(shown) ? undefined : shown,
+    dirty,
+    view,
+    problems: refused === store ? specificationProblems(current) : [],
+    setView: (next) => {
+      store.settle()
+      setView(next)
+    },
+    save,
+    reload
   }
 }

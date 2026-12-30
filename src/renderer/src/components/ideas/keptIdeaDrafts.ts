@@ -3,11 +3,7 @@ import {
   breakdownContentSchema,
   ticketProposalSchema
 } from '../../../../shared/ideas/ideaDelivery.ts'
-import {
-  ideaCriterionSchema,
-  ideaRequirementSchema
-} from '../../../../shared/ideas/ideaEvidence.ts'
-import { specificationContentSchema } from '../../../../shared/ideas/ideas.ts'
+import { specificationDraftSchema } from '../../../../shared/ideas/specificationDraft.ts'
 
 // A kept draft may be incomplete, so these are looser than the saved records.
 const text = z.string()
@@ -15,16 +11,7 @@ const text = z.string()
 /** The tab value that holds a Specification draft kept when its tab closed. */
 export const keptSpecificationSchema = z.object({
   baseRevisionId: z.string().nullable(),
-  content: specificationContentSchema.extend({
-    problem: text,
-    intendedBehavior: text,
-    requirements: z.array(
-      ideaRequirementSchema.extend({
-        text,
-        acceptanceCriteria: z.array(ideaCriterionSchema.extend({ text }))
-      })
-    )
-  })
+  content: specificationDraftSchema
 })
 export type KeptSpecification = z.infer<typeof keptSpecificationSchema>
 

@@ -1,6 +1,28 @@
+import { StageSuggestion } from './StageSuggestion'
 import { useTaskSource } from './taskSourceContext'
-import { Button, Checkbox, Group, MultiSelect, Select, Stack, Text, TextInput } from '@mantine/core'
-import { useRef, useState, type ComponentType, type RefObject } from 'react'
+import {
+  Badge,
+  Button,
+  Checkbox,
+  Group,
+  MultiSelect,
+  Select,
+  Stack,
+  Text,
+  TextInput,
+  Tooltip
+} from '@mantine/core'
+import {
+  ArrowRightIcon,
+  BookBookmarkIcon,
+  FlagIcon,
+  InfoIcon,
+  ListChecksIcon,
+  RecordIcon,
+  UserIcon,
+  type Icon
+} from '@phosphor-icons/react'
+import { useRef, useState, type ComponentType, type ReactNode, type RefObject } from 'react'
 import type {
   LinkPreview,
   PublicationPreview
@@ -18,14 +40,20 @@ export interface WorkItemLinkProps {
 
 function PreviewText({
   name,
-  description
+  description,
+  metadata,
+  header
 }: {
   name: string
   description: string
+  metadata?: ReactNode
+  header?: ReactNode
 }): React.JSX.Element {
   return (
     <Stack gap="xs" className="border border-foreground-secondary/30 rounded p-3">
+      {header}
       <Text fw={600}>{name}</Text>
+      {metadata}
       <Text
         component="pre"
         size="sm"
@@ -192,19 +220,107 @@ export function PublishForm({
   )
 }
 
-function LinkSummary({ preview }: { preview: LinkPreview }): React.JSX.Element {
+function PreviewMetadataField({
+  icon: Icon,
+  label,
+  children
+}: {
+  icon: Icon
+  label: string
+  children: ReactNode
+}): React.JSX.Element {
+  return (
+    <Group gap={6} wrap="nowrap" className="min-w-0">
+      <Tooltip label={label} classNames={{ tooltip: '!bg-background-secondary !text-foreground' }}>
+        <span
+          role="img"
+          aria-label={label}
+          tabIndex={0}
+          className="inline-flex shrink-0 text-foreground-secondary"
+        >
+          <Icon size={18} aria-hidden />
+        </span>
+      </Tooltip>
+      <Text size="sm">{children}</Text>
+    </Group>
+  )
+}
+
+function PreviewMetadata({ preview }: { preview: LinkPreview }): React.JSX.Element {
+  const { statusLabel } = useTaskSource()
+  return (
+    <Stack gap="xs">
+      <Group gap="md">
+        <PreviewMetadataField icon={ListChecksIcon} label={statusLabel}>
+          {preview.status}
+        </PreviewMetadataField>
+        {!preview.labels && (
+          <PreviewMetadataField icon={FlagIcon} label="Priority">
+            {preview.priority ?? 'none'}
+          </PreviewMetadataField>
+        )}
+        <PreviewMetadataField icon={UserIcon} label="Assigned">
+          {preview.assignees.map((user) => user.name).join(', ') || 'nobody'}
+        </PreviewMetadataField>
+      </Group>
+      {!!preview.labels?.length && (
+        <Group gap="xs" aria-label="Labels">
+          {preview.labels.map((label) => (
+            <Badge key={label} className="!bg-background-secondary !text-foreground !normal-case">
+              {label}
+            </Badge>
+          ))}
+        </Group>
+      )}
+    </Stack>
+  )
+}
+
+function LinkSummary({
+  preview,
+  account
+}: {
+  preview: LinkPreview
+  account: TaskSourceSnapshot['account']
+}): React.JSX.Element {
+  const { vendor } = useTaskSource()
+  if (vendor === 'github') {
+    const accountName = account?.id === preview.accountId ? account.name : 'Account unavailable'
+    const issueNumber = preview.taskId.split('_')[1]
+    return (
+      <>
+        <Group gap="xs" aria-label="Import source">
+          <PreviewMetadataField icon={UserIcon} label="GitHub account">
+            {accountName}
+          </PreviewMetadataField>
+          <ArrowRightIcon size={16} aria-hidden className="text-foreground-secondary" />
+          <PreviewMetadataField icon={BookBookmarkIcon} label="Repository">
+            {preview.listName}
+          </PreviewMetadataField>
+        </Group>
+        <PreviewText
+          name={preview.name}
+          description={preview.description}
+          header={
+            <PreviewMetadataField icon={RecordIcon} label="GitHub Issue">
+              #{issueNumber}
+            </PreviewMetadataField>
+          }
+          metadata={<PreviewMetadata preview={preview} />}
+        />
+      </>
+    )
+  }
   return (
     <>
       <Text size="sm">
         Account {preview.accountId} → {preview.listName} ({preview.listId}) · Task {preview.taskId}
       </Text>
-      <PreviewText name={preview.name} description={preview.description} />
-      <Text size="sm">
-        External status: {preview.status};{' '}
-        {!preview.labels && `priority: ${preview.priority ?? 'none'}; `}assignees:{' '}
-        {preview.assignees.map((user) => user.name).join(', ') || 'nobody'}.
-        {preview.labels && ` Labels: ${preview.labels.join(', ') || 'none'}.`}
-      </Text>
+      <PreviewText
+        name={preview.name}
+        description={preview.description}
+        metadata={<PreviewMetadata preview={preview} />}
+      />
     </>
   )
 }
@@ -222,7 +338,14 @@ export function LinkReview({
   const [approved, setApproved] = useState(false)
   return (
     <Stack gap="xs" aria-label={`${label} linking preview`}>
-      <LinkSummary preview={preview} />
+      <LinkSummary preview={preview} account={controls.snapshot?.account ?? null} />
+      {!preview.workItemId && (
+        <StageSuggestion
+          key={JSON.stringify([label, preview.projectId, preview.taskId])}
+          projectId={preview.projectId}
+          taskId={preview.taskId}
+        />
+      )}
       <Checkbox
         classNames={{
           input: 'checked:!bg-foreground checked:!border-foreground',
@@ -233,11 +356,14 @@ export function LinkReview({
         checked={approved}
         onChange={(event) => setApproved(event.currentTarget.checked)}
       />
-      <Text size="sm">
-        {preview.workItemId
-          ? 'The existing local accepted description will be preserved.'
-          : 'The reviewed description becomes the new draft Work Item’s initial scope. No agent will start.'}
-      </Text>
+      <Group gap="xs" wrap="nowrap" align="start" className="text-foreground-secondary">
+        <InfoIcon size={16} aria-hidden className="shrink-0 mt-0.5" />
+        <Text size="xs" className="!text-foreground-secondary">
+          {preview.workItemId
+            ? 'The existing local accepted description will be preserved.'
+            : 'The reviewed description becomes the new draft Work Item’s initial scope. No agent will start.'}
+        </Text>
+      </Group>
       <Group>
         <Button
           className={buttonClass}
