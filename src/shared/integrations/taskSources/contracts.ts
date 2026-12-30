@@ -1,3 +1,4 @@
+import { stageSuggestionSchema } from './stageSuggestion.ts'
 import { z } from 'zod'
 import type { ActionReply, ReplyContract } from '../../actionReply.ts'
 import {
@@ -40,6 +41,9 @@ export const taskSourceRequestSchema = z.discriminatedUnion('action', [
       taskId: taskIdSchema,
       workItemId: z.uuid().optional()
     })
+    .strict(),
+  z
+    .object({ action: z.literal('suggestStage'), projectId: z.uuid(), taskId: taskIdSchema })
     .strict(),
   z.object({ action: z.literal('link'), preview: linkPreviewSchema }).strict(),
   z.object({ action: z.literal('unlink'), ...item }).strict(),
@@ -105,6 +109,7 @@ export const taskSourceReplies = {
     lists: { lists: z.array(taskSourceListSchema) },
     taskOptions: { taskOptions: taskOptionsSchema },
     previewPublish: { publicationPreviews: z.array(publicationPreviewSchema) },
+    suggestStage: { suggestion: stageSuggestionSchema },
     previewLink: { linkPreview: linkPreviewSchema }
   }
 } satisfies ReplyContract

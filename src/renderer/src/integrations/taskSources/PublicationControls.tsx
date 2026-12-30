@@ -1,3 +1,4 @@
+import { StageSuggestion } from './StageSuggestion'
 import { useTaskSource } from './taskSourceContext'
 import { Button, Checkbox, Group, MultiSelect, Select, Stack, Text, TextInput } from '@mantine/core'
 import { useRef, useState, type ComponentType, type RefObject } from 'react'
@@ -223,6 +224,13 @@ export function LinkReview({
   return (
     <Stack gap="xs" aria-label={`${label} linking preview`}>
       <LinkSummary preview={preview} />
+      {!preview.workItemId && (
+        <StageSuggestion
+          key={JSON.stringify([label, preview.projectId, preview.taskId])}
+          projectId={preview.projectId}
+          taskId={preview.taskId}
+        />
+      )}
       <Checkbox
         classNames={{
           input: 'checked:!bg-foreground checked:!border-foreground',

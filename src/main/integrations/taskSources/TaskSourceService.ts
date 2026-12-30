@@ -1,3 +1,4 @@
+import type { StageLookup } from './suggestStage.ts'
 import { ExpiringCache } from '../../ExpiringCache.ts'
 import { mapConcurrently } from '../../mapConcurrently.ts'
 import { userMessage } from '../../UserFacingError.ts'
@@ -110,6 +111,7 @@ export class TaskSourceService {
   private readonly credentials: TaskSourceCredentials
   private readonly client: TaskSourceClient
   private readonly changed: () => void
+  private readonly stageLookup?: StageLookup
   private readonly pullRequest: (item: WorkItemData) => Promise<string | null>
   private readonly saved: SavedState
   private readonly publication: TaskSourcePublication
@@ -128,13 +130,15 @@ export class TaskSourceService {
     credentials: TaskSourceCredentials,
     client: TaskSourceClient,
     changed: () => void,
-    pullRequest: (item: WorkItemData) => Promise<string | null>
+    pullRequest: (item: WorkItemData) => Promise<string | null>,
+    stageLookup?: StageLookup
   ) {
     this.source = source
     this.credentials = credentials
     this.client = client
     this.changed = changed
     this.pullRequest = pullRequest
+    this.stageLookup = stageLookup
     this.saved = new SavedState(persistence)
     this.publication = new TaskSourcePublication(source, this.saved, credentials, client)
     this.restoring = this.restoreScheduledRetries().catch(() => undefined)
@@ -273,6 +277,20 @@ export class TaskSourceService {
           )
           return { ...(await this.snapshot()), publicationPreviews }
         })
+      case 'suggestStage': {
+        if (!this.stageLookup) throw new TaskSourceError('Stage suggestions are unavailable.')
+        const task = await this.client.task(command.taskId)
+        if (task.id !== command.taskId)
+          throw new TaskSourceError('The tracker returned another task.')
+        await this.publication.destination(command.projectId, task.listId)
+        const suggestion = await this.stageLookup(command.projectId, {
+          vendor: this.source.vendor,
+          id: task.id,
+          url: task.url,
+          status: task.status
+        })
+        return { ...(await this.snapshot()), suggestion }
+      }
       case 'previewLink':
         return this.exclusive(async () => {
           const linkPreview = await this.publication.previewLink(
