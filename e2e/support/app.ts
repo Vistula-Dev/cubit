@@ -39,6 +39,8 @@ export async function launchApp(): Promise<void> {
     args: [
       ...(executablePath ? [] : [join(process.cwd(), 'out/main/index.js')]),
       '--disable-gpu',
+      // On Wayland without a GPU, Electron never reports the window as ready, so it stays hidden.
+      ...(process.platform === 'linux' ? ['--ozone-platform=x11'] : []),
       `--user-data-dir=${userData}`
     ],
     env: launchEnvironment()
