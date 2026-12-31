@@ -1,4 +1,5 @@
 import type { PreferenceKey } from '../../../../shared/settings'
+import { isMac } from '../../utils/platform'
 
 export interface PreferenceField {
   key: PreferenceKey
@@ -8,6 +9,8 @@ export interface PreferenceField {
   options?: { value: string; label: string }[]
   section?: string
 }
+const modifiedEnter = isMac ? 'Cmd+Enter' : 'Ctrl+Enter'
+
 export const preferenceFields: PreferenceField[] = [
   {
     key: 'agents.maxConcurrentRuns',
@@ -202,6 +205,16 @@ export const preferenceFields: PreferenceField[] = [
     options: [
       { value: 'steer', label: 'Steer' },
       { value: 'queue', label: 'Queue' }
+    ]
+  },
+  {
+    key: 'conversation.sendWith',
+    label: 'Send messages with',
+    description: `When ${modifiedEnter} sends, Enter adds a line.`,
+    options: [
+      { value: 'enter', label: 'Enter' },
+      { value: 'multiline-ctrl-enter', label: `${modifiedEnter} for multiline messages` },
+      { value: 'ctrl-enter', label: `${modifiedEnter} always` }
     ]
   }
 ]

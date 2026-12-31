@@ -1218,7 +1218,9 @@ test('a message steers the running Turn, and is queued with the reason if the pr
   await expect(page.getByText('Retained response')).toBeVisible()
   await message.fill('Use local time')
   await page.getByRole('button', { name: 'Send', exact: true }).hover()
-  await expect(page.getByRole('tooltip', { name: 'Steer the agent · Queue (' })).toBeVisible()
+  await expect(
+    page.getByRole('tooltip', { name: 'Steer the agent (Enter) · Queue (' })
+  ).toBeVisible()
   await message.press('Enter')
   await expect(sentMessage('Use local time')).toHaveCount(1)
   await expect(page.getByText('Sent while the agent worked')).toBeVisible()

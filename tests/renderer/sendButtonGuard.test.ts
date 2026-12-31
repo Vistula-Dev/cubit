@@ -1,28 +1,29 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { DraftPresence } from '../../src/renderer/src/components/conversations/composer/sendButtonGuard.ts'
+import { DraftShapeStore } from '../../src/renderer/src/components/conversations/composer/sendButtonGuard.ts'
 
-test('DraftPresence notifies subscribers only when empty state flips', () => {
-  const presence = new DraftPresence(false)
+test('DraftShapeStore notifies subscribers only when the shape changes', () => {
+  const store = new DraftShapeStore({ hasText: false, severalLines: false })
   let notifications = 0
-  const unsubscribe = presence.subscribe(() => notifications++)
+  const unsubscribe = store.subscribe(() => notifications++)
 
-  assert.equal(presence.getSnapshot(), false)
-  presence.set(false)
+  store.set({ hasText: false, severalLines: false })
   assert.equal(notifications, 0)
 
-  presence.set(true)
-  assert.equal(presence.getSnapshot(), true)
+  store.set({ hasText: true, severalLines: false })
+  assert.deepEqual(store.getSnapshot(), { hasText: true, severalLines: false })
   assert.equal(notifications, 1)
 
-  presence.set(true)
+  const before = store.getSnapshot()
+  store.set({ hasText: true, severalLines: false })
+  assert.equal(store.getSnapshot(), before)
   assert.equal(notifications, 1)
 
-  presence.set(false)
-  assert.equal(presence.getSnapshot(), false)
+  store.set({ hasText: true, severalLines: true })
+  assert.deepEqual(store.getSnapshot(), { hasText: true, severalLines: true })
   assert.equal(notifications, 2)
 
   unsubscribe()
-  presence.set(true)
+  store.set({ hasText: false, severalLines: false })
   assert.equal(notifications, 2)
 })

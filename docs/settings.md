@@ -34,6 +34,12 @@ the default, adds it to the running Turn, and `queue` sends it after the Turn en
 (Cmd+Shift+Enter on macOS) does the opposite for one message. A provider that cannot take messages
 during a Turn always queues them.
 
+`conversation.sendWith` decides which key sends a message. With `enter`, the default, Enter always
+sends. With `multiline-ctrl-enter`, Enter sends a message of one line, and only Ctrl+Enter sends a
+longer one. With `ctrl-enter`, only Ctrl+Enter sends. Where Enter does not send, it adds a line or
+continues a list or code block. On macOS, Cmd takes the place of Ctrl. Long text that wraps still
+counts as one line.
+
 Provider configuration contains `enabled`, `executable`, `home`, `model`,
 and `effort`. The home directory applies to Codex, Claude Code, and
 Antigravity. Choose default models and efforts from each provider's
