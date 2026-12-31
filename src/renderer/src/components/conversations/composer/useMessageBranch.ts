@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { z } from 'zod'
 import type { ConversationGitContext } from '../../../../../shared/conversations'
 import { useTabValue } from '../../workbench/tabContext'
@@ -10,6 +10,8 @@ export interface MessageBranch {
   /** The branch the message will run on. */
   branch: string | null
   select: (branch: string | null) => void
+  /** Reads Git again. */
+  reload: () => void
   /** The selected branch when Cubit does not own it and the message may change files there. */
   unowned: string | null
 }
@@ -28,21 +30,39 @@ export function useMessageBranch({
 }): MessageBranch {
   const [context, setContext] = useState<ConversationGitContext | null>(null)
   const [selected, select] = useTabValue('message-branch', savedBranchSchema, null)
+  const read = useCallback(async (): Promise<ConversationGitContext | null> => {
+    if (!projectId) return null
+    const reply = await window.api.conversations.request({
+      action: 'gitContext',
+      projectId,
+      workItemId
+    })
+    return reply.ok ? reply.gitContext : null
+  }, [projectId, workItemId])
   useEffect(() => {
-    if (!projectId || active) return
+    if (active) return
     let cancelled = false
-    void window.api.conversations
-      .request({ action: 'gitContext', projectId, workItemId })
-      .then((reply) => {
-        if (cancelled || !reply.ok) return
-        setContext(reply.gitContext)
-        select(null)
-      })
+    void read().then((latest) => {
+      if (cancelled || !latest) return
+      setContext(latest)
+      select(null)
+    })
     return () => {
       cancelled = true
     }
-  }, [active, projectId, workItemId, select])
+  }, [active, read, select])
+  const reload = (): void => {
+    void read().then((latest) => {
+      if (latest) setContext(latest)
+    })
+  }
   const branch = (selected ?? (writable ? context?.primaryBranch : context?.currentBranch)) || null
   const known = context?.branches.find(({ name }) => name === branch)
-  return { context, branch, select, unowned: writable && known && !known.owned ? known.name : null }
+  return {
+    context,
+    branch,
+    select,
+    reload,
+    unowned: writable && known && !known.owned ? known.name : null
+  }
 }

@@ -1,22 +1,37 @@
 import { expect } from '@playwright/test'
 import { app, page, test } from './support/app'
+import { createRepository } from './support/repository'
 import { createAndOpenProject, createWorkItem, openInboxMenu } from './support/steps'
 
 const inboxShortcutKey = process.platform === 'darwin' ? 'Meta+Shift+Y' : 'Control+Shift+Y'
 const inboxShortcutLabel = process.platform === 'darwin' ? '⇧⌘Y' : 'Ctrl+Shift+Y'
 
-async function startPermissionConversation(projectId: string): Promise<string> {
-  return page.evaluate(async (id) => {
-    const reply = await window.api.conversations.request({
-      action: 'send',
-      projectId: id,
-      newConversationId: crypto.randomUUID(),
-      prompt: 'PERMISSION_STREAM',
-      permission: 'alwaysAsk'
-    })
-    if (!reply.ok) throw new Error(reply.error)
-    return reply.conversation.id
-  }, projectId)
+/** Only one Conversation at a time may write in a checkout, so each one gets its own Project. */
+async function startPermissionConversation(number: number): Promise<void> {
+  const name = `E2E project ${number}`
+  const repositoryLocation = await createRepository({}, `repository-${number}`)
+  await page.evaluate(
+    async (project) => {
+      const created = await window.api.projects.request({
+        action: 'create',
+        description: '',
+        color: 'var(--color-project-1)',
+        ...project
+      })
+      if (!created.ok) throw new Error(created.error)
+      const state = await window.api.projects.request({ action: 'state' })
+      if (!state.ok) throw new Error(state.error)
+      const reply = await window.api.conversations.request({
+        action: 'send',
+        projectId: state.projects.find(({ name }) => name === project.name)!.id,
+        newConversationId: crypto.randomUUID(),
+        prompt: 'PERMISSION_STREAM',
+        permission: 'alwaysAsk'
+      })
+      if (!reply.ok) throw new Error(reply.error)
+    },
+    { name, repositoryLocation }
+  )
 }
 
 test('bell opens empty popover with shortcut tooltip, opens full Inbox via shortcut or menu, and keeps Account accessible', async () => {
@@ -175,8 +190,8 @@ test('badge counts live permission requests, ignores unread messages, updates ev
   await floating.waitForLoadState('domcontentloaded')
   await floating.getByRole('button', { name: 'Show left side bar (Ctrl+B)' }).click()
 
-  await startPermissionConversation(projectId)
-  await startPermissionConversation(projectId)
+  await startPermissionConversation(1)
+  await startPermissionConversation(2)
 
   const bellTwo = page.getByRole('button', { name: 'Inbox, 2 open', exact: true })
   const floatingBellTwo = floating.getByRole('button', { name: 'Inbox, 2 open', exact: true })
@@ -221,7 +236,7 @@ test('badge counts live permission requests, ignores unread messages, updates ev
   await expect(page.getByRole('tab', { name: 'Inbox', exact: true })).toBeVisible()
 
   // More than five entries shows five rows and how many are left out.
-  for (let index = 0; index < 5; index++) await startPermissionConversation(projectId)
+  for (let number = 3; number <= 7; number++) await startPermissionConversation(number)
   const bellSix = page.getByRole('button', { name: 'Inbox, 6 open', exact: true })
   await expect(bellSix).toHaveText('6', { timeout: 15_000 })
   await bellSix.click()

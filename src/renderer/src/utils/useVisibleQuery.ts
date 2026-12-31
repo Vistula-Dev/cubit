@@ -2,12 +2,16 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { watchQuery } from './watchQuery'
 import { sameSnapshot } from './snapshotStore'
 
-/** One request at a time, including across visibility and query changes. */
+/**
+ * One request at a time, including across visibility and query changes. Returns null until the
+ * result for the current key. A new revision reads again but keeps the last result until then.
+ */
 export function useVisibleQuery<T>(
   key: string,
   read: () => Promise<T>,
   enabled: boolean,
-  intervalMs?: number
+  intervalMs?: number,
+  revision?: string | number
 ): T | null {
   const [result, setResult] = useState<{ key: string; value: T } | null>(null)
   const pending = useRef<Promise<T> | null>(null)
@@ -23,6 +27,6 @@ export function useVisibleQuery<T>(
       (value) => receive(value),
       intervalMs
     )
-  }, [key, intervalMs, enabled])
+  }, [key, intervalMs, enabled, revision])
   return result?.key === key ? result.value : null
 }

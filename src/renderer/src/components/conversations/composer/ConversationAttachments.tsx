@@ -3,6 +3,7 @@ import { ArrowClockwiseIcon, FileIcon, XIcon } from '@phosphor-icons/react'
 import { useEffect, useRef } from 'react'
 import type { ConversationAttachment } from '../../../../../shared/conversations'
 import type { AttachmentQueue, QueuedAttachment } from './AttachmentQueue'
+import { formatFileSize } from '../../../utils/formatFileSize'
 import { attachmentIssue, type AttachmentPolicy } from '../../../../../shared/attachmentPolicy'
 
 function FileThumbnail({ file }: { file: File }): React.JSX.Element {
@@ -70,12 +71,7 @@ function AttachmentDetails({
           (item.file.name.includes('.')
             ? item.file.name.split('.').at(-1)?.toUpperCase()
             : 'File')}{' '}
-        ·{' '}
-        {item.file.size < 1024
-          ? `${item.file.size} B`
-          : item.file.size < 1024 * 1024
-            ? `${(item.file.size / 1024).toFixed(1)} KB`
-            : `${(item.file.size / (1024 * 1024)).toFixed(1)} MB`}
+        · {formatFileSize(item.file.size)}
       </Text>
       <AttachmentStatus item={item} issue={issue} />
     </Stack>

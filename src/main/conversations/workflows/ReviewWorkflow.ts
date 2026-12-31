@@ -46,6 +46,7 @@ import { generateReviewChanges } from './generateReviewChanges.ts'
 import { mergeLocalReview } from './mergeLocalReview.ts'
 import { projectDelivery } from '../../projects/projectDelivery.ts'
 import type { RuntimeConversation } from '../RuntimeConversation.ts'
+import { startOnBranch } from '../turnBranch.ts'
 import { commitWorkspace } from './commitWorkspace.ts'
 import { withoutLargeDiff } from '../continuationRecords.ts'
 import { workspaceProgress } from './stageContinuity.ts'
@@ -147,7 +148,7 @@ export class ReviewWorkflow {
     request: SendRequest,
     remember: boolean
   ): Promise<OpenConversationReply> {
-    const { sessions, store, models, runs } = this.context
+    const { sessions, store, models, runs, checkouts, directories } = this.context
     const conversation = await sessions.describe(session.projection())
     const { reviewRun: run, workItemId } = conversation
     if (!workItemId || !run || conversation.turns.at(-1)?.runId !== run.id)
@@ -160,8 +161,26 @@ export class ReviewWorkflow {
     if (request.branch && request.branch !== item.workspace?.branch)
       throw new UserFacingError('Review must stay on the Work Item branch.')
     models.require(run.profile.target)
-    await runs.continue(session, workItemId, run, () =>
-      this.send(session, run, request, permission, remember && Boolean(request.permission))
+    const { checkoutBranch } = request
+    const cwd = await directories.forWorkItemMessage(workItemId, checkoutBranch)
+    await checkouts.use(cwd, session, 'write', (use) =>
+      startOnBranch(
+        store,
+        {
+          cwd,
+          branch: checkoutBranch === undefined ? undefined : item.workspace?.branch,
+          seenBranch: checkoutBranch,
+          confirmed: false,
+          item,
+          workItemBranchOnly: true
+        },
+        use,
+        async () => {},
+        () =>
+          runs.continue(session, workItemId, run, () =>
+            this.send(session, run, request, permission, remember && Boolean(request.permission))
+          )
+      )
     )
     return sessions.reply(session)
   }
@@ -397,22 +416,25 @@ export class ReviewWorkflow {
     run: Run,
     signal: AbortSignal
   ): Promise<void> {
-    const { sessions, store, runs, dependencies } = this.context
+    const { sessions, store, runs, checkouts, dependencies } = this.context
     try {
       await sessions.announce(session)
       const { checks } = await store.project(session.projectId)
       const cwd = await dependencies.workItemDirectory(workItemId)
-      await trackWorkItemOperation(workItemId, () =>
-        this.runChecks(workItemId, run.id, checks, cwd, signal)
-      )
-      if (signal.aborted) throw new UserFacingError('Review interrupted during automated checks.')
-      await this.record(workItemId, {
-        type: 'review_started',
-        agentRunId: run.id,
-        description: 'Review started.'
+      // The checks also have to see the files that the Review reads.
+      await checkouts.use(cwd, session, 'write', async () => {
+        await trackWorkItemOperation(workItemId, () =>
+          this.runChecks(workItemId, run.id, checks, cwd, signal)
+        )
+        if (signal.aborted) throw new UserFacingError('Review interrupted during automated checks.')
+        await this.record(workItemId, {
+          type: 'review_started',
+          agentRunId: run.id,
+          description: 'Review started.'
+        })
+        runs.startDeadline(session, workItemId, run)
+        await this.send(session, run)
       })
-      runs.startDeadline(session, workItemId, run)
-      await this.send(session, run)
     } catch (error) {
       await runs.abandon(workItemId, run.id, error)
       await sessions.announce(session)

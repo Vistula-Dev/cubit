@@ -7,7 +7,7 @@ import { handleSendKey } from '../../src/renderer/src/components/richTextEditor/
 function press(keys: Partial<KeyboardEvent>): { used: boolean; sent: boolean[] } {
   const sent: boolean[] = []
   const event = { key: 'Enter', preventDefault: () => {}, ...keys } as KeyboardEvent
-  const used = handleSendKey(null, event, (opposite) => sent.push(opposite))
+  const used = handleSendKey(null, event, 'enter', (opposite) => sent.push(opposite))
   return { used, sent }
 }
 

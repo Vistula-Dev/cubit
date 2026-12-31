@@ -925,7 +925,7 @@ test('an open request expires when Cubit quits or ends unexpectedly', async () =
     messages().getByText('Interrupted because Cubit ended unexpectedly', { exact: true })
   ).toBeVisible()
   await expect(allow()).toHaveCount(0)
-  await messages().getByRole('button', { name: 'Open changes', exact: true }).click()
+  await messages().getByRole('button', { name: 'Open Changes', exact: true }).click()
   await expect(page.getByRole('tab', { name: 'Changes', exact: true })).toHaveAttribute(
     'aria-selected',
     'true'
@@ -981,15 +981,18 @@ test('an unavailable provider shows one error until a Turn starts', async () => 
     .getByRole('region', { name: 'Projects', exact: true })
     .getByRole('button', { name: 'E2E project', exact: true })
     .click()
-  const { statuses } = await page.evaluate(() => window.api.providers.request({ action: 'state' }))
-  await app!.evaluate(({ ipcMain }, statuses) => {
+  const { statuses, defaultTarget } = await page.evaluate(() =>
+    window.api.providers.request({ action: 'state' })
+  )
+  const state = { statuses, defaultTarget }
+  await app!.evaluate(({ ipcMain }, state) => {
     ipcMain.removeHandler('providers:request')
     ipcMain.handle('providers:request', (_event, request: { action: string }) =>
       request.action === 'refresh'
-        ? { ok: false, error: 'Provider unavailable.', statuses }
-        : { ok: true, statuses }
+        ? { ok: false, error: 'Provider unavailable.', ...state }
+        : { ok: true, ...state }
     )
-  }, statuses)
+  }, state)
   await restoreProjectConversation(page)
   await expect(composerAlert()).toHaveText('Provider unavailable.')
   await expect(conversationAlerts()).toHaveCount(1)
@@ -1247,7 +1250,9 @@ test('a message steers the running Turn, and is queued with the reason if the pr
   await expect(page.getByText('Retained response')).toBeVisible()
   await message.fill('Use local time')
   await page.getByRole('button', { name: 'Send', exact: true }).hover()
-  await expect(page.getByRole('tooltip', { name: 'Steer the agent · Queue (' })).toBeVisible()
+  await expect(
+    page.getByRole('tooltip', { name: 'Steer the agent (Enter) · Queue (' })
+  ).toBeVisible()
   await message.press('Enter')
   await expect(sentMessage('Use local time')).toHaveCount(1)
   await expect(page.getByText('Sent while the agent worked')).toBeVisible()

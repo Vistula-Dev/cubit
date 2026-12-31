@@ -162,6 +162,8 @@ const sendOptions = {
   permission: conversationPermissionSchema.optional(),
   branch: z.string().min(1).max(4096).optional(),
   confirmUnownedBranch: z.boolean().optional(),
+  /** The branch that the sender saw checked out, empty for none. A Turn that writes asks if it changed. */
+  checkoutBranch: z.string().max(4096).optional(),
   attachments: z.array(conversationAttachmentSchema).max(attachmentMaxFiles).optional(),
   context: z.array(contextChipSchema).max(contextChipMaxCount).optional()
 }
@@ -618,10 +620,58 @@ export const goBackPreviewSchema = z
   .strict()
 export type GoBackPreview = z.infer<typeof goBackPreviewSchema>
 
+/** Why a message was not sent, although nothing is wrong with it. Nothing has changed. */
+export const sendRefusalSchema = z.discriminatedUnion('kind', [
+  z
+    .object({
+      kind: z.literal('confirmBranch'),
+      /** Whether the checkout left the branch that the sender saw, or only `branch` is not owned. */
+      moved: z.boolean(),
+      /** Empty without a branch. */
+      currentBranch: z.string(),
+      /** The branch to switch to, if the message named one. */
+      branch: z.string().nullable(),
+      /** Whether the message can also run on what is checked out now. */
+      canContinue: z.boolean()
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('checkoutBusy'),
+      conversation: z.object({ id, title: z.string() }).strict()
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('localChanges'),
+      branch: z.string(),
+      /** The files that Git named. */
+      files: z.array(z.string())
+    })
+    .strict()
+])
+export type SendRefusal = z.infer<typeof sendRefusalSchema>
+
+/** What the user reads when a message is refused. */
+export function describeSendRefusal(refusal: SendRefusal): string {
+  switch (refusal.kind) {
+    case 'confirmBranch':
+      if (!refusal.moved)
+        return `Switch to unowned branch ${refusal.branch}? This may carry working tree changes into that branch.`
+      return refusal.currentBranch
+        ? `The checkout is now on ${refusal.currentBranch}.`
+        : 'The checkout is no longer on a branch.'
+    case 'checkoutBusy':
+      return `${refusal.conversation.title} is working here.`
+    case 'localChanges':
+      return `Switching to ${refusal.branch} would overwrite your local changes. Commit or move them first.`
+  }
+}
+
 const openConversation = { conversation: conversationSchema }
 const conversationReplies = {
   success: {},
-  failure: {},
+  failure: { refusal: sendRefusalSchema.optional() },
   actions: {
     list: { conversations: z.array(conversationSummarySchema) },
     search: {

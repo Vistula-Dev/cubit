@@ -266,6 +266,9 @@ _Avoid_: Silent cancellation, MVP background service
 Implementation and Review Conversations may edit and test only in their Work Item Workspace. Idea and
 Planning Turns are read-only. A Project Conversation without a Work Item works in the Project checkout
 with the Conversation Permission chosen for each Turn.
+Only one Conversation at a time may run a writing Turn in a checkout, and nobody switches its branch
+while a Turn uses it. When the checkout was switched outside Cubit, the user chooses the branch before
+the Turn starts. Cubit never stashes or discards local changes to switch a branch.
 Agents never create commits; the application commits Saved Versions, on human Implementation
 acceptance, and when preparing Review changes for publication or local completion. It also makes the
 first commit of a Project's repository in the primary checkout when the user asks for it on the board.

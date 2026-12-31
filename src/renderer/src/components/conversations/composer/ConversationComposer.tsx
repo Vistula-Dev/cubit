@@ -7,9 +7,10 @@ import { Divider, Group, Stack, Text } from '@mantine/core'
 import { UploadSimpleIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
 import type { ConversationAttachment, QueuedMessage } from '../../../../../shared/conversations'
+import type { Preferences } from '../../../../../shared/settings'
 import type { Editor } from '@tiptap/react'
-import { ConfirmationModal } from '../../ConfirmationModal'
 import { ModelTargetSelect } from '../../modelTargets/ModelTargetSelect'
+import { hasSeveralLines } from '../../richTextEditor/editorEvents'
 import { RichTextEditor } from '../../richTextEditor/RichTextEditor'
 import { isEditorBlank } from '../../richTextEditor/useDescriptionEditor'
 import { useSettings } from '../../workbench/useSettings'
@@ -20,7 +21,8 @@ import { ConversationAttachments } from './ConversationAttachments'
 import { PermissionSelect, ReadOnlyLabel } from './PermissionSelect'
 import { QueuedMessages } from './QueuedMessages'
 import { SendButton } from './SendButton'
-import { DraftPresence } from './sendButtonGuard'
+import { SendRefusal } from './SendRefusal'
+import { DraftShapeStore } from './sendButtonGuard'
 import type { ConversationAccess } from './useConversationPermission'
 import { useFileDrop } from './useFileDrop'
 import { useMessageAttachments, type MessageAttachments } from './useMessageAttachments'
@@ -42,6 +44,7 @@ interface ComposerProps {
   projectId?: string
   workItemId: string | null
   target: ConversationModelTarget | null
+  targetIsDefault: boolean
   targets: AvailableModelTarget[]
   onTarget: (target: ConversationModelTarget) => Promise<void>
   /** Why the last action in the Conversation failed. */
@@ -81,6 +84,8 @@ function MessageInput({
   projectId,
   conversationId,
   target,
+  sendWith,
+  onReady,
   onChange,
   onSend,
   onPreviewAttachment
@@ -91,6 +96,8 @@ function MessageInput({
   draft: MessageDraft
   files: MessageAttachments
   locked: boolean
+  sendWith: Preferences['conversation.sendWith']
+  onReady: (editor: Editor) => void
   onChange: (editor: Editor) => void
   onSend: (opposite: boolean) => void
 }): React.JSX.Element {
@@ -104,7 +111,9 @@ function MessageInput({
         hideLabel
         hideToolbar
         label="Message"
+        onReady={onReady}
         onDocumentChange={onChange}
+        sendWith={sendWith}
         onSendShortcut={onSend}
         parseMarkdownPaste
         skillContext={
@@ -136,11 +145,12 @@ function MessageOptions({
   active,
   disabled,
   target,
+  targetIsDefault,
   targets,
   onTarget
 }: Pick<
   ComposerProps,
-  'access' | 'stage' | 'active' | 'disabled' | 'target' | 'targets' | 'onTarget'
+  'access' | 'stage' | 'active' | 'disabled' | 'target' | 'targetIsDefault' | 'targets' | 'onTarget'
 >): React.JSX.Element {
   return (
     <Group gap="xs">
@@ -148,6 +158,8 @@ function MessageOptions({
         active={active}
         disabled={disabled || stage === 'review'}
         id="conversation-model-target"
+        isDefault={targetIsDefault}
+        showHarness
         showLabels={false}
         onSelect={(next) => void onTarget(next)}
         selected={target}
@@ -191,11 +203,16 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
     )?.capabilities
   )
   const draft = useMessageDraft(files)
-  const [draftPresence] = useState(() => new DraftPresence(!draft.isEmpty()))
+  const [draftShape] = useState(
+    () => new DraftShapeStore({ hasText: !draft.isEmpty(), severalLines: false })
+  )
+  const updateDraftShape = (editor: Editor): void =>
+    draftShape.set({ hasText: !isEditorBlank(editor), severalLines: hasSeveralLines(editor) })
   const writable = !access.readOnly && access.permission !== 'restricted'
   const git = useMessageBranch({ projectId, workItemId, active, writable })
   const sendUnavailable = disabled || blocked || (active && !conversationId)
-  const whileActive = useSettings().reply.settings['conversation.whileActive']
+  const { 'conversation.whileActive': whileActive, 'conversation.sendWith': sendWith } =
+    useSettings().reply.settings
   const message = useMessageSending({
     unavailable: sendUnavailable,
     active,
@@ -244,9 +261,11 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
             draft={draft}
             files={files}
             locked={sendLocked}
+            sendWith={sendWith}
+            onReady={updateDraftShape}
             onChange={(editor) => {
               draft.save(editor)
-              draftPresence.set(!isEditorBlank(editor))
+              updateDraftShape(editor)
             }}
             onSend={(opposite) => void message.send(opposite)}
           />
@@ -262,7 +281,8 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
             <SendButton
               active={active}
               whileActive={whileActive}
-              draftPresence={draftPresence}
+              sendWith={sendWith}
+              draftShape={draftShape}
               hasFiles={files.ready.length > 0}
               sending={message.sending}
               disabled={sendLocked || files.pending}
@@ -278,15 +298,7 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
           {props.error}
         </Text>
       )}
-      {message.confirming && (
-        <ConfirmationModal
-          title="Switch branch"
-          text={`Switch to unowned branch ${message.confirming}? This may carry working tree changes into that branch.`}
-          confirmLabel="Switch and send"
-          onConfirm={() => void message.confirm()}
-          onCancel={message.cancel}
-        />
-      )}
+      {message.refusal && <SendRefusal refusal={message.refusal} {...message.answers} />}
     </Stack>
   )
 }

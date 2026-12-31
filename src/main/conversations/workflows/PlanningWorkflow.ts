@@ -27,6 +27,7 @@ import { newWorkItem, nextOrdering } from '../../workItems/workItemCommands.ts'
 import { canRestartMethod } from '../ConversationMethods.ts'
 import { isPlanningConversation, replaceRecord, toRecord } from '../conversationRecords.ts'
 import type { RuntimeConversation } from '../RuntimeConversation.ts'
+import type { TurnRequest } from '../TurnRequest.ts'
 import { SkillMethodError } from '../skills/SkillMethodError.ts'
 import { planningContinuity } from './stageContinuity.ts'
 import type { WorkflowContext } from './WorkflowContext.ts'
@@ -188,7 +189,8 @@ export class PlanningWorkflow {
     conversationId: string,
     expectedTurnId?: string | null
   ): Promise<OpenConversationReply> {
-    const { sessions, store, directories, models, methods, diffs, dependencies } = this.context
+    const { sessions, store, directories, models, methods, diffs, checkouts, dependencies } =
+      this.context
     return sessions.change(conversationId, 'Planning is changing. Retry this action.', async () => {
       const session = sessions.get(conversationId)
       if (!session || session.active || this.isStarting(conversationId))
@@ -227,7 +229,7 @@ export class PlanningWorkflow {
         slot: 'planning',
         pinned
       })
-      await session.send({
+      const turn: TurnRequest = {
         prompt: planningRetryPrompt,
         cwd,
         connect: dependencies.connect,
@@ -242,7 +244,8 @@ export class PlanningWorkflow {
           available.capabilities?.maxContextTokens,
         planningIsAbsurd:
           latestTimelineEntry(item.timeline, 'planning_started')?.payload.difficulty === 'absurd'
-      })
+      }
+      await checkouts.use(cwd, session, 'read', () => session.send(turn))
       return sessions.reply(session)
     })
   }
@@ -378,7 +381,7 @@ export class PlanningWorkflow {
     runId: string,
     signal: AbortSignal
   ): Promise<void> {
-    const { store, directories, models, methods, runs, dependencies } = this.context
+    const { store, directories, models, methods, runs, checkouts, dependencies } = this.context
     const capabilities = models.find(request.planningTarget)?.capabilities
     const item = await store.item(request.workItemId)
     const cwd = await directories.forConversation(session.projection())
@@ -407,7 +410,7 @@ export class PlanningWorkflow {
       description: 'Difficulty estimate ready; planning conversation started.',
       payload: estimate
     })
-    await session.send({
+    const turn: TurnRequest = {
       prompt: buildPlanningConversationPrompt({
         name: item.name,
         description: item.description,
@@ -426,7 +429,8 @@ export class PlanningWorkflow {
       planningIsAbsurd: estimate.difficulty === 'absurd',
       developerInstructions: planningConversationInstructions,
       contextTokens: capabilities?.configuredContextTokens ?? capabilities?.maxContextTokens
-    })
+    }
+    await checkouts.use(cwd, session, 'read', () => session.send(turn))
   }
 
   /** A changed method makes a new execution input, so that earlier plans no longer match it. */

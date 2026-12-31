@@ -330,6 +330,7 @@ function ConversationComposerSection({
         projectId={project?.id}
         workItemId={conversation?.workItemId ?? null}
         target={target}
+        targetIsDefault={controller.targetIsDefault}
         targets={targets}
         onTarget={controller.selectTarget}
         error={controller.error ?? providerError}
