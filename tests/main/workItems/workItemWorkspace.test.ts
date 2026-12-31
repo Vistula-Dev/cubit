@@ -180,17 +180,19 @@ test('browsing a Workspace verifies it once until its record changes or some tim
       const text = await tools.request({ ...context, action: 'read', path: 'example.txt' })
       assert.ok(text.ok)
       assert.ok((await tools.request({ ...context, action: 'files', path: '' })).ok)
-      assert.ok((await tools.request({ ...context, action: 'diff', scope: 'unstaged' })).ok)
+      assert.ok(
+        (await tools.request({ ...context, action: 'changes', scope: 'unstaged', retry: false })).ok
+      )
     })
-  const onlyDiff = ['-c core.quotePath=false diff --no-ext-diff --no-textconv --']
+  // Reading the changes takes one command, and any other would verify the location again.
 
   assert.equal((await browse()).length, 2)
-  assert.deepEqual(await browse(), onlyDiff)
+  assert.equal((await browse()).length, 1)
 
   // The new Workspace takes the place of the Project repository at once.
   const workspace = await projects.workspaces.prepare(workItemId)
   assert.equal((await projects.supportingDirectory(projectId, workItemId)).path, workspace)
-  assert.deepEqual(await browse(), onlyDiff)
+  assert.equal((await browse()).length, 1)
 
   await persistence.update((state) => ({
     ok: true,
@@ -203,7 +205,7 @@ test('browsing a Workspace verifies it once until its record changes or some tim
     }
   }))
   assert.ok((await browse()).length > 1)
-  assert.deepEqual(await browse(), onlyDiff)
+  assert.equal((await browse()).length, 1)
 
   // Agents never rely on an earlier check, and a changed checkout is noticed after a while.
   await repository.git('-C', workspace, 'checkout', '--orphan', 'unrelated')
