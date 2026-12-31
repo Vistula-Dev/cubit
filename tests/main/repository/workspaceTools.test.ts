@@ -214,7 +214,10 @@ test('a diff above 10 MB leaves the other files readable', async (t) => {
   await repository.git('add', '.')
   assert.deepEqual(await repository.fileDiff('large.txt', 'staged'), hidden)
   await repository.commit('large')
-  await repository.git('rm', '-q', 'large.txt')
+  // The larger version explains why the diff is not shown.
+  await repository.write('large.txt', 'short\n')
+  assert.deepEqual(await repository.fileDiff('large.txt'), hidden)
+  await repository.git('rm', '-qf', 'large.txt')
   assert.deepEqual(await repository.fileDiff('large.txt', 'staged'), hidden)
 })
 
@@ -269,6 +272,42 @@ test('a merge conflict is listed as one file in either scope', async (t) => {
   assert.equal(await repository.text('removed.txt'), '')
 })
 
+test('a deleted file that became a folder shows only its own diff', async (t) => {
+  const repository = await changesFixture(t)
+  await repository.write('name', 'file\n')
+  await repository.commit('base')
+  await unlink(join(repository.cwd, 'name'))
+  await mkdir(join(repository.cwd, 'name'))
+  await repository.write('name/inside.txt', 'inside\n')
+  await repository.git('add', '-A')
+  const text = await repository.text('name', 'staged')
+  assert.match(text, /^-file$/m)
+  assert.doesNotMatch(text, /inside/)
+})
+
+test('a submodule is listed despite personal settings and its ID follows its commits', async (t) => {
+  const library = await temporaryRepository(t)
+  await library.commit('base')
+  const repository = await changesFixture(t)
+  await repository.git('-c', 'protocol.file.allow=always', 'submodule', 'add', library.cwd, 'sub')
+  await repository.commit('add submodule')
+  await repository.git('config', 'diff.ignoreSubmodules', 'all')
+  const commitInside = async (): Promise<string> => {
+    const author = ['-c', 'user.name=Test', '-c', 'user.email=test@example.com']
+    await repository.git('-C', 'sub', ...author, 'commit', '--allow-empty', '-m', 'inside')
+    const reply = await repository.changes()
+    assert.ok(reply.ok)
+    assert.deepEqual(
+      reply.files.map(({ path }) => path),
+      ['sub']
+    )
+    return reply.files[0].id
+  }
+  const first = await commitInside()
+  assert.notEqual(await commitInside(), first)
+  assert.match(await repository.text('sub'), /^\+Subproject commit/m)
+})
+
 test('checking never writes the index, also when only the time of a file changed', async (t) => {
   const repository = await changesFixture(t)
   await repository.write('text.txt', 'text\n')
@@ -276,6 +315,7 @@ test('checking never writes the index, also when only the time of a file changed
   await repository.write('edited.txt', 'before\n')
   await repository.commit('base')
   await repository.write('edited.txt', 'after\n')
+  const checked = await repository.changes()
   const later = new Date(Date.now() + 60_000)
   for (const file of ['text.txt', 'binary.bin'])
     await utimes(join(repository.cwd, file), later, later)
@@ -284,6 +324,9 @@ test('checking never writes the index, also when only the time of a file changed
     return [ino, mtimeMs]
   }
   const before = await index()
+  const touched = await repository.changes()
+  assert.ok(checked.ok && touched.ok)
+  assert.equal(touched.id, checked.id)
   assert.deepEqual(await repository.summary(), { 'edited.txt': ['modified', 1, 1] })
   await repository.text('edited.txt')
   await repository.summary('staged')
@@ -326,6 +369,7 @@ test('a lasting failure is explained but reported once until a retry or a succes
   assert.ok(!failed.ok)
   assert.match(failed.error, /index file smaller than expected/)
   assert.deepEqual(await repository.changes(), failed)
+  assert.equal((await repository.changes('staged')).ok, false)
   assert.equal(reports.length, 1)
   assert.deepEqual(await repository.changes('unstaged', true), failed)
   assert.deepEqual(await repository.changes(), failed)
@@ -333,6 +377,7 @@ test('a lasting failure is explained but reported once until a retry or a succes
 
   await rename(`${index}.kept`, index)
   assert.ok((await repository.changes()).ok)
+  assert.ok((await repository.changes('staged')).ok)
   await breakGit()
   assert.deepEqual(await repository.changes(), failed)
   assert.equal(reports.length, 3)

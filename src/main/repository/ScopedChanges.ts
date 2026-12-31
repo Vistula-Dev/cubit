@@ -11,29 +11,34 @@ import { mapConcurrently } from '../mapConcurrently.ts'
 import { UserFacingError } from '../UserFacingError.ts'
 import { git } from './git.ts'
 
-export const gitTimeoutMs = 15_000
+const gitTimeoutMs = 15_000
 const listLimits = { timeout: gitTimeoutMs, maxBuffer: 50_000_000 }
 /** A longer diff of one file is not shown. */
 const contentLimits = { timeout: gitTimeoutMs, maxBuffer: 2_000_000 }
 const statConcurrency = 16
+/** A commit cannot include new files inside a submodule. */
+const submoduleArgument = '--ignore-submodules=untracked'
 
 /** Personal settings cannot change the output, and Git never takes a lock that an agent may need. */
 const diffCommand = [
   '--no-optional-locks',
-  '--literal-pathspecs',
   // `git diff` ignores `--no-optional-locks` when it finds a file whose time is out of date.
   ...['-c', 'diff.autoRefreshIndex=false'],
   ...['-c', 'diff.suppressBlankEmpty=false'],
   ...['-c', 'core.quotePath=false'],
   'diff',
   ...['--no-ext-diff', '--no-textconv', '--no-color', '--no-relative', '--submodule=short'],
+  submoduleArgument,
   ...['--src-prefix=a/', '--dst-prefix=b/', '--find-renames', '-O/dev/null']
 ]
 
-export interface ChangesSubject {
+export interface ChangesLocation {
   root: string
-  scope: DiffScope
   baseCommit: string | undefined
+}
+
+interface ChangesSubject extends ChangesLocation {
+  scope: DiffScope
 }
 
 interface ListedChanges {
@@ -47,8 +52,9 @@ interface RawChange {
   path: string
   previousPath: string | null
   status: string
-  /** The object with the content, or null when only the worktree has it. */
-  object: string | null
+  /** The objects with the content before and after the change, as far as Git has them. */
+  objects: string[]
+  submodule: boolean
 }
 
 type LineCounts = Pick<WorkspaceFileChange, 'added' | 'removed'>
@@ -80,7 +86,7 @@ function parseRawChanges(output: string): RawChange[] {
   const changes = new Map<string, RawChange>()
   for (let index = 0; index + 1 < fields.length; index += 2) {
     const record = fields[index]
-    const [, , oldObject, newObject, score] = record.split(' ')
+    const [oldMode, newMode, oldObject, newObject, score] = record.slice(1).split(' ')
     const status = score[0]
     const previousPath = status === 'R' ? fields[++index] : null
     const path = fields[index + 1]
@@ -89,16 +95,22 @@ function parseRawChanges(output: string): RawChange[] {
       known.records.push(record)
       continue
     }
-    const object = status === 'D' ? oldObject : newObject
     changes.set(path, {
       records: [record],
       path,
       previousPath,
       status,
-      object: /^0+$/.test(object) ? null : object
+      objects: [oldObject, newObject].filter((object) => !/^0+$/.test(object)),
+      submodule: [oldMode, newMode].includes('160000')
     })
   }
   return [...changes.values()]
+}
+
+/** Matches exactly one file. A deleted file can have become a folder, which its path alone matches. */
+function filePathspecs(path: string): string[] {
+  const escaped = path.replace(/[[*?]/g, '[$&]')
+  return [`:(literal)${path}`, `:(exclude,glob)${escaped}/**`]
 }
 
 /** Reads `git diff --numstat -z`, which counts no lines for a binary file. */
@@ -130,6 +142,16 @@ function timedOut(error: unknown): boolean {
   )
 }
 
+/** A read that may take too long without hiding the list. */
+async function nullIfTimedOut<Result>(read: Promise<Result>): Promise<Result | null> {
+  try {
+    return await read
+  } catch (error) {
+    if (timedOut(error)) return null
+    throw error
+  }
+}
+
 /** Why Git failed, for a person who can check the repository. */
 export function gitFailureCause(error: unknown): string {
   if (timedOut(error)) return `Git did not finish within ${gitTimeoutMs / 1000} seconds.`
@@ -148,7 +170,8 @@ export class ScopedChanges {
   /** The last list of each scope, which stays valid while its cheap description is the same. */
   private readonly listed = new Map<string, { fingerprint: string; files: WorkspaceFileChange[] }>()
 
-  async list(subject: ChangesSubject): Promise<ListedChanges> {
+  /** Describes the files again if `fresh`, also when nothing seems to have changed. */
+  async list(subject: ChangesSubject, fresh: boolean): Promise<ListedChanges> {
     const { root, scope } = subject
     const changes = parseRawChanges(await this.diff(subject, ['--raw', '--no-abbrev', '-z']))
     const ids = await mapConcurrently(changes, statConcurrency, async (change) =>
@@ -156,18 +179,17 @@ export class ScopedChanges {
         change.records,
         change.path,
         change.previousPath,
-        // Git names no object for content that only the worktree has.
-        change.object ?? (await this.worktreeState(join(root, change.path)))
+        await this.worktreeState(subject, change)
       ])
     )
     const fingerprint = sha256(ids)
     const key = JSON.stringify([root, scope])
-    let files = this.listed.get(key)
-    if (files?.fingerprint !== fingerprint) {
-      files = { fingerprint, files: await this.describe(subject, changes, ids) }
-      this.listed.set(key, files)
+    let entry = this.listed.get(key)
+    if (fresh || entry?.fingerprint !== fingerprint) {
+      entry = { fingerprint, files: await this.describe(subject, changes, ids) }
+      this.listed.set(key, entry)
     }
-    return { id: fingerprint, files: files.files }
+    return { id: sha256(entry.files.map(({ id }) => id)), files: entry.files }
   }
 
   async fileContent(
@@ -175,7 +197,7 @@ export class ScopedChanges {
     path: string,
     previousPath: string | null
   ): Promise<WorkspaceFileContent> {
-    const paths = ['--', ...(previousPath ? [previousPath] : []), path]
+    const paths = ['--', ...[path, ...(previousPath ? [previousPath] : [])].flatMap(filePathspecs)]
     // A file in a merge conflict is compared with the version of the checked-out branch.
     const side = subject.scope === 'unstaged' ? ['--ours'] : []
     try {
@@ -185,11 +207,20 @@ export class ScopedChanges {
       if (errorCode(error) !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw error
     }
     const raw = parseRawChanges(await this.diff(subject, ['--raw', '--no-abbrev', '-z', ...paths]))
-    const object = raw.find((change) => change.path === path)?.object
-    const sizeBytes = object
-      ? Number(await git(subject.root, ['cat-file', '-s', object], listLimits))
-      : (await lstat(join(subject.root, path))).size
-    return { shown: false, sizeBytes }
+    const objects = raw.find((change) => change.path === path)?.objects ?? []
+    const sizes = await Promise.all([
+      ...objects.map(async (object) =>
+        Number(await git(subject.root, ['cat-file', '-s', object], listLimits))
+      ),
+      subject.scope === 'unstaged'
+        ? lstat(join(subject.root, path)).then(
+            ({ size }) => size,
+            () => 0
+          )
+        : 0
+    ])
+    // The larger version is the reason why the diff is too long.
+    return { shown: false, sizeBytes: Math.max(...sizes) }
   }
 
   private diff(subject: ChangesSubject, args: string[], limits = listLimits): Promise<string> {
@@ -197,9 +228,16 @@ export class ScopedChanges {
     return git(subject.root, [...diffCommand, ...scopeArguments(subject), ...args], limits)
   }
 
-  private async worktreeState(path: string): Promise<string[] | null> {
+  /** Tells versions of a file in the worktree apart, for which Git names no object. */
+  private async worktreeState(
+    subject: ChangesSubject,
+    { path, submodule }: RawChange
+  ): Promise<unknown> {
+    if (subject.scope !== 'unstaged') return null
+    // The folder of a submodule stays the same when a commit is made inside.
+    if (submodule) return this.diff(subject, ['--', ...filePathspecs(path)])
     try {
-      const { size, mtimeNs, ctimeNs } = await lstat(path, { bigint: true })
+      const { size, mtimeNs, ctimeNs } = await lstat(join(subject.root, path), { bigint: true })
       return [size, mtimeNs, ctimeNs].map(String)
     } catch {
       return null
@@ -213,8 +251,8 @@ export class ScopedChanges {
   ): Promise<WorkspaceFileChange[]> {
     if (!changes.length) return []
     const [counts, edited] = await Promise.all([
-      this.lineCounts(subject),
-      subject.scope === 'unstaged' ? this.editedFiles(subject.root) : null
+      nullIfTimedOut(this.diff(subject, ['--numstat', '-z']).then(parseLineCounts)),
+      subject.scope === 'unstaged' ? nullIfTimedOut(this.editedFiles(subject.root)) : null
     ])
     return changes.flatMap(({ path, previousPath, status }, index) => {
       if (edited && !edited.has(path)) return []
@@ -230,16 +268,6 @@ export class ScopedChanges {
     })
   }
 
-  /** Null if counting takes too long, which must not hide the list. */
-  private async lineCounts(subject: ChangesSubject): Promise<Map<string, LineCounts> | null> {
-    try {
-      return parseLineCounts(await this.diff(subject, ['--numstat', '-z']))
-    } catch (error) {
-      if (timedOut(error)) return null
-      throw error
-    }
-  }
-
   /**
    * The files whose content differs from the index. Without a refreshed index, `git diff` also lists
    * files that were only touched.
@@ -249,7 +277,7 @@ export class ScopedChanges {
       root,
       [
         ...['--no-optional-locks', 'status', '--porcelain=v1', '-z'],
-        ...['--no-renames', '--untracked-files=no']
+        ...['--no-renames', '--untracked-files=no', submoduleArgument]
       ],
       listLimits
     )

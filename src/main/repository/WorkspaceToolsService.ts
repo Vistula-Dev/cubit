@@ -3,9 +3,10 @@ import { reportUnexpectedError, UserFacingError } from '../UserFacingError.ts'
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { isInsideWorkspace } from './isInsideWorkspace.ts'
-import { gitFailureCause, ScopedChanges } from './ScopedChanges.ts'
+import { gitFailureCause, ScopedChanges, type ChangesLocation } from './ScopedChanges.ts'
 import {
   workspaceToolRequestSchema,
+  type DiffScope,
   type WorkspaceFile,
   type WorkspaceToolReply,
   type WorkspaceToolRequest
@@ -35,8 +36,8 @@ export class WorkspaceToolsService {
     workItemId: string | null
   ) => Promise<WorkspaceLocation>
   private readonly scopedChanges = new ScopedChanges()
-  /** The checks that keep failing and are already reported. */
-  private readonly failing = new Set<string>()
+  /** The scopes that keep failing in each Workspace, whose first failure is already reported. */
+  private readonly failing = new Map<string, Set<DiffScope>>()
 
   constructor(
     locate: (projectId: string, workItemId: string | null) => Promise<WorkspaceLocation>
@@ -79,7 +80,7 @@ export class WorkspaceToolsService {
   private async location({
     projectId,
     workItemId
-  }: WorkspaceToolRequest): Promise<{ root: string; baseCommit: string | undefined }> {
+  }: WorkspaceToolRequest): Promise<ChangesLocation> {
     const { path, baseCommit } = await this.locate(projectId, workItemId)
     return { root: await realpath(path), baseCommit }
   }
@@ -87,16 +88,22 @@ export class WorkspaceToolsService {
   /** The interface repeats this check, so a failure that lasts is reported only once. */
   private async changes(request: RequestOf<'changes'>): Promise<WorkspaceToolReply<'changes'>> {
     const { projectId, workItemId, scope } = request
-    const key = JSON.stringify([projectId, workItemId, scope])
+    const key = JSON.stringify([projectId, workItemId])
     if (request.retry) this.failing.delete(key)
     try {
       const subject = { ...(await this.location(request)), scope }
-      const listed = await this.scopedChanges.list(subject)
-      this.failing.delete(key)
+      const listed = await this.scopedChanges.list(subject, request.retry)
+      const failing = this.failing.get(key)
+      failing?.delete(scope)
+      if (!failing?.size) this.failing.delete(key)
       return { ok: true, ...listed, readAt: new Date().toISOString() }
     } catch (error) {
-      if (!this.failing.has(key)) reportUnexpectedError(error)
-      this.failing.add(key)
+      const failing = this.failing.get(key)
+      if (failing) failing.add(scope)
+      else {
+        this.failing.set(key, new Set([scope]))
+        reportUnexpectedError(error)
+      }
       throw explained('Changes could not be checked.', error)
     }
   }

@@ -21,8 +21,9 @@ export function useWorkspaceChanges(
   const [retries, setRetries] = useState(0)
   const [retrying, setRetrying] = useState(false)
   const answeredRetries = useRef(0)
-  // The time of each check stays out of the state, which would otherwise change with every check.
-  const last = useRef<{ key: string; files: WorkspaceFileChange[]; readAt: string } | null>(null)
+  // The last list of each scope. The time of a check stays out of the state, which would otherwise
+  // change with every check.
+  const last = useRef(new Map<string, { files: WorkspaceFileChange[]; readAt: string }>())
 
   const read = async (): Promise<ChangesCheck> => {
     const retry = answeredRetries.current !== retries
@@ -30,10 +31,10 @@ export function useWorkspaceChanges(
     const reply = await requestWorkspace({ ...scope, action: 'changes', scope: diffScope, retry })
     if (retry) setRetrying(false)
     if (reply.ok) {
-      last.current = { key, files: reply.files, readAt: reply.readAt }
+      last.current.set(key, { files: reply.files, readAt: reply.readAt })
       return { files: reply.files, failure: null }
     }
-    const kept = last.current?.key === key ? last.current : null
+    const kept = last.current.get(key)
     return {
       files: kept?.files ?? null,
       failure: { error: reply.error, filesReadAt: kept?.readAt ?? null }

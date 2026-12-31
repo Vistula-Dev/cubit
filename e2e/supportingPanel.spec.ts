@@ -63,6 +63,14 @@ test('a failed check keeps the changed files and is reported once', async () => 
 
   await writeFiles(repository, { 'one.txt': '1\n', 'two.txt': '2\n' })
   git(repository, 'add', 'two.txt')
+  const show = async (scope: string): Promise<void> => {
+    await right.getByRole('combobox', { name: 'Diff scope' }).click()
+    await page.getByRole('option', { name: scope, exact: true }).click()
+  }
+  const two = right.getByRole('group', { name: 'Git diff for two.txt' })
+  await show('Staged')
+  await expect(two).toBeVisible()
+  await show('Unstaged')
   const one = right.getByRole('group', { name: 'Git diff for one.txt' })
   await expect(one).toContainText('+1')
   await one.getByText('one.txt').click()
@@ -85,7 +93,12 @@ test('a failed check keeps the changed files and is reported once', async () => 
       const { reports } = await window.api.diagnostics.request({ action: 'state' })
       return reports.map((report) => report.occurrences)
     })
+  await show('Staged')
+  await expect(failure).toContainText('Last checked at')
+  await expect(two).toBeVisible()
   expect(await occurrences()).toEqual([1])
+  await show('Unstaged')
+  await expect(one).toBeVisible()
 
   await rename(`${index}.kept`, index)
   await failure
@@ -94,12 +107,12 @@ test('a failed check keeps the changed files and is reported once', async () => 
     // The next automatic check can come first.
     .catch(() => {})
   await expect(failure).toHaveCount(0)
-  await expect(removed).toBeVisible()
+  await expect(one).toBeVisible()
 
   await writeFiles(repository, { 'one.txt': 'one\n' })
   await expect(right.getByText('No unstaged changes.')).toBeVisible()
   await right.getByRole('button', { name: 'Staged has 1 file.', exact: true }).click()
-  await expect(right.getByRole('group', { name: 'Git diff for two.txt' })).toBeVisible()
+  await expect(two).toBeVisible()
 })
 
 test('right sidebar tabs can be reordered without changing the active panel', async () => {
