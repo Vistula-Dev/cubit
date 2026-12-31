@@ -33,7 +33,7 @@ import {
   type PullRequestSummaries,
   type PullRequestSummaryInput
 } from './pullRequestDescription.ts'
-import type { ItemRequest, PullRequestLinks, WorkItemContext } from './PullRequestLinks.ts'
+import type { ItemRequest, PullRequestLinks } from './PullRequestLinks.ts'
 import type { PullRequestRequirements } from './PullRequestRequirements.ts'
 
 export interface PullRequestOptions {
@@ -153,27 +153,37 @@ export class GitHubPullRequests {
           'Set up pull requests below, or in Project settings, to choose this Project’s repository and target branch.'
       }
     }
-    let linked: WorkItemContext['linked']
+    const previous = connection.workItems[request.workItemId]
+    const cached = previous?.projectId === request.projectId ? previous.cached : null
     try {
       const context = await this.links.context(request)
       const { item, binding, state } = context
-      linked = context.linked
+      const linked = context.linked
+      if (cached && previous.repositoryId !== binding.repositoryId)
+        throw new GitHubError(
+          'The GitHub repository changed. Check the connection in Project settings.'
+        )
       if (!item.workspace) return { ok: true, connected: true, branch: null, pullRequest: null }
       const { branch } = item.workspace
       const number = linked?.number ?? (await this.links.find(binding, branch))?.number
       if (!number) return { ok: true, connected: true, branch, pullRequest: null }
       const pr = await this.links.read(binding, branch, number)
-      const pullRequest = await this.links.save(request, binding, pr)
-      if (pullRequest.state !== 'open') return { ok: true, connected: true, branch, pullRequest }
+      if (pr.state !== 'open')
+        return {
+          ok: true,
+          connected: true,
+          branch,
+          pullRequest: await this.links.save(request, binding, pr)
+        }
       const [mergeOptions, requirements] = await Promise.all([
         this.connection.mergeOptions(binding),
-        this.requirements.read(binding, pullRequest.number)
+        this.requirements.read(binding, pr.number)
       ])
       return {
         ok: true,
         connected: true,
         branch,
-        pullRequest,
+        pullRequest: await this.links.save(request, binding, pr),
         merge: {
           ...mergeOptions,
           defaultMethod: binding.mergeMethod,
@@ -185,7 +195,7 @@ export class GitHubPullRequests {
       return {
         ok: false,
         error: userMessage(error, 'Could not synchronize pull request.'),
-        pullRequest: linked?.cached ?? null
+        pullRequest: cached ?? null
       }
     }
   }

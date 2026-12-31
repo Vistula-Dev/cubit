@@ -1,3 +1,4 @@
+import { GitHubClient } from '../../../../src/main/integrations/github/GitHubClient'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { GitHubError } from '../../../../src/main/integrations/github/GitHubError'
@@ -258,3 +259,37 @@ test('review override cannot bypass an unpublished branch or unaccepted local ed
   expect(f.push).not.toHaveBeenCalled()
   expect(f.postCount()).toBe(0)
 })
+
+test.each(['offline', 'signed-out', 'another account', 'changed repository'] as const)(
+  'a restart while %s preserves the last successful observation',
+  async (reason) => {
+    const f = await fixture()
+    f.setPr(f.remotePr())
+    const request = {
+      action: 'syncWorkItem',
+      projectId: f.projectId,
+      workItemId: f.workItemId
+    } as const
+    const first = await f.service.request(request)
+    if (!first.ok || !first.pullRequest) throw new Error('Expected a linked pull request')
+    const client = new GitHubClient(async (args) => {
+      if (reason === 'offline' || reason === 'signed-out') throw new GitHubError(reason, reason)
+      if (args[5] === '/user')
+        return JSON.stringify({
+          id: reason === 'another account' ? 99 : 1,
+          login: 'alex',
+          avatar_url: 'https://avatars.githubusercontent.com/u/1'
+        })
+      return JSON.stringify({ ...f.remotePr(), base: { ref: 'main', repo: { id: 99 } } })
+    })
+    const restarted = createService({ ...f, client }, options)
+    expect(await restarted.request(request)).toMatchObject({
+      ok: false,
+      pullRequest: first.pullRequest
+    })
+    expect(await f.service.request(request)).toMatchObject({
+      ok: true,
+      pullRequest: { number: 42 }
+    })
+  }
+)

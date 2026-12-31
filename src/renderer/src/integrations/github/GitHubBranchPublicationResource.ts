@@ -80,6 +80,12 @@ export class GitHubBranchPublicationResource {
       publication: reply.ok
         ? reply.publication
         : {
+            ahead: null,
+            behind: null,
+            acceptedCommit: null,
+            latestVersion: null,
+            changedFiles: null,
+            ...this.snapshot.publication,
             state: 'unknown',
             branch: this.snapshot.publication?.branch ?? null,
             localCommit: this.snapshot.publication?.localCommit ?? null,

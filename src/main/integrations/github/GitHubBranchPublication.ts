@@ -1,3 +1,4 @@
+import { getCurrentWorkItemTimeline } from '../../../shared/workItems/workItemTimeline.ts'
 import { reportUnexpectedError, userMessage } from '../../UserFacingError.ts'
 import type {
   GitHubBinding,
@@ -9,7 +10,8 @@ import type { PersistenceService } from '../../persistence/PersistenceService.ts
 import { SavedState } from '../../persistence/SavedState.ts'
 import type { ProjectService } from '../../projects/ProjectService.ts'
 import type { BranchPushes } from './BranchPushes.ts'
-import type { GitHubClient } from './GitHubClient.ts'
+import { z } from 'zod'
+import { repositoryPath, type GitHubClient } from './GitHubClient.ts'
 import type { GitHubConnection } from './GitHubConnection.ts'
 import { GitHubError } from './GitHubError.ts'
 import type { GitHubStore } from './GitHubStore.ts'
@@ -21,7 +23,7 @@ interface LocalBranch {
   workspace: WorkItemWorkspace
   cwd: string
   headCommit: string
-  clean: boolean
+  changedFiles: number
 }
 interface RemoteBranch {
   binding: GitHubBinding
@@ -106,7 +108,7 @@ export class GitHubBranchPublication {
       workspace: item.workspace,
       cwd,
       headCommit: inspected.headCommit,
-      clean: inspected.clean
+      changedFiles: inspected.changedFiles
     }
   }
 
@@ -120,6 +122,11 @@ export class GitHubBranchPublication {
       state: 'unknown',
       branch: null,
       localCommit: null,
+      ahead: null,
+      behind: null,
+      acceptedCommit: null,
+      latestVersion: null,
+      changedFiles: null,
       remoteCommit: null
     }
     try {
@@ -132,6 +139,19 @@ export class GitHubBranchPublication {
         }
       publication.branch = local.workspace.branch
       publication.localCommit = local.headCommit
+      publication.changedFiles = local.changedFiles
+      const timeline = getCurrentWorkItemTimeline(local.item.timeline)
+      const accepted = timeline.findLast(
+        (entry) => entry.type === 'implementation_accepted' || entry.type === 'review_prepared'
+      )
+      publication.acceptedCommit = accepted?.payload?.commit ?? null
+      const version = timeline.findLast((entry) => entry.type === 'version_saved')
+      if (version)
+        publication.latestVersion = {
+          number: version.payload.number,
+          commit: version.payload.commit,
+          accepted: !!accepted && timeline.indexOf(accepted) > timeline.indexOf(version)
+        }
       if (this.pushes.isRunning(request.workItemId))
         return {
           ...publication,
@@ -154,14 +174,23 @@ export class GitHubBranchPublication {
               state: 'unpublished',
               message: 'This branch exists locally and has not been published.'
             }
-      await this.observe(request, local.cwd, remote.target, publication.branch)
-      return publication.remoteCommit === local.headCommit && local.clean
-        ? { ...publication, state: 'published', message: 'The branch is published and up to date.' }
-        : {
-            ...publication,
-            state: 'unpushed',
-            message: 'The branch is published. Local changes still need acceptance and pushing.'
-          }
+      const head = publication.remoteCommit
+      const compare = (commit: string): Promise<{ ahead: number; behind: number }> =>
+        this.compare(local, remote.binding, commit, head)
+      const counts = await compare(local.headCommit)
+      await this.pushes.observed(
+        request.workItemId,
+        publication.branch,
+        async (commit) => (commit === local.headCommit ? counts : await compare(commit)).ahead === 0
+      )
+      const state = counts.behind
+        ? counts.ahead
+          ? 'diverged'
+          : 'behind'
+        : counts.ahead
+          ? 'unpushed'
+          : 'published'
+      return { ...publication, ...counts, state }
     } catch (error) {
       return {
         ...publication,
@@ -171,17 +200,38 @@ export class GitHubBranchPublication {
     }
   }
 
-  private observe(
-    { workItemId }: ItemRequest,
-    cwd: string,
-    target: string,
-    branch: string
-  ): Promise<void> {
-    return this.pushes.observed(
-      workItemId,
-      branch,
-      async (commit) => (await this.workspace.remoteBranch(cwd, target, branch, commit)).hasCommit
+  private async compare(
+    local: LocalBranch,
+    binding: GitHubBinding,
+    commit: string,
+    head: string
+  ): Promise<{ ahead: number; behind: number }> {
+    const known = await this.workspace.compareLocal(local.cwd, commit, head)
+    if (known) return known
+
+    // GitHub may not know our tip either. Compare from the branch's starting
+    // commit and subtract commits present on both sides, including merges.
+    const base = local.workspace.baseCommit
+    const ours = new Set(
+      (await this.workspace.git(local.cwd, ['rev-list', base + '..' + commit]))
+        .split('\n')
+        .filter(Boolean)
     )
+    const path = repositoryPath(binding) + '/compare/' + base + '...' + head
+    let shared = 0
+    for (let page = 1; ; page++) {
+      const result = await this.client.api(
+        path + '?per_page=100&page=' + page,
+        z.object({
+          ahead_by: z.number().int().nonnegative(),
+          behind_by: z.number().int().nonnegative(),
+          commits: z.array(z.object({ sha: z.string() }))
+        })
+      )
+      for (const { sha } of result.commits) if (ours.has(sha)) shared++
+      if (!ours.size || page * 100 >= result.ahead_by)
+        return { ahead: ours.size + result.behind_by - shared, behind: result.ahead_by - shared }
+    }
   }
 
   /** Whether the last push surely did not reach GitHub. Its receipt says why. */

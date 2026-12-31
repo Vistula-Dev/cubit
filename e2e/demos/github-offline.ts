@@ -58,7 +58,7 @@ async function reachReview(): Promise<void> {
   })
 }
 
-/** Show a Review of a GitHub delivery Project whose repository lookup failed once. */
+/** Show the most recent pull request while GitHub is unavailable. */
 export async function openDemo(): Promise<void> {
   const repository = await createRepository()
   const bare = connectGitHubRemote(repository, 'octocat/repo', ['main'])
@@ -81,7 +81,7 @@ export async function openDemo(): Promise<void> {
   })
   await createWorkItem('Add an example', repository)
   await reachReview()
-  await page.evaluate(async () => {
+  const workspace = await page.evaluate(async () => {
     const state = await window.api.projects.request({ action: 'state' })
     if (!state.ok) throw new Error(state.error)
     const bound = await window.api.integrations.github.request({
@@ -94,16 +94,32 @@ export async function openDemo(): Promise<void> {
       pushTimeoutMinutes: 2
     })
     if (!bound.ok) throw new Error(bound.error)
+    return state.workItems[0].workspace!
   })
-  // GitHub answers "Not Found" while the repository has another name.
+  await changeFakeGitHub((state) =>
+    state.pullRequests.push({
+      node_id: 'PR_node42',
+      number: 42,
+      title: 'Add an example',
+      body: 'Include an example in the documentation.',
+      html_url: 'https://github.com/octocat/repo/pull/42',
+      state: 'open',
+      draft: false,
+      merged_at: null,
+      head: { ref: workspace.branch, sha: workspace.baseCommit, repo: { id: 5 } },
+      base: { ref: 'main', repo: { id: 5 } }
+    })
+  )
+  await page.getByRole('tab', { name: 'Add an example', exact: true }).first().click()
+  const summary = page.getByRole('main').getByRole('region', { name: 'Work Item GitHub' })
+  await summary.scrollIntoViewIfNeeded()
+  const refresh = summary.getByRole('button', { name: 'Refresh PR status' })
+  await refresh.click()
+  await expect(summary).toContainText('#42 - Add an example', { timeout: 15000 })
+  await summary.getByRole('button', { name: 'Open details' }).click()
   await changeFakeGitHub((state) => (state.repository.name = 'unreachable'))
-  await page.getByRole('button', { name: 'Choose delivery', exact: true }).click()
-  await page
-    .getByRole('radiogroup', { name: 'Delivery' })
-    .getByRole('radio', { name: /GitHub pull request/ })
-    .check()
-  await page.getByRole('tab', { name: 'Add an example - Review', exact: true }).click()
-  await expect(page.getByText('Could not check GitHub', { exact: false })).toBeVisible()
-  // The connection is back, so Try again succeeds.
+  await refresh.click()
+  await expect(summary).toContainText('Showing the state from')
+  await expect(summary).toContainText('#42 - Add an example')
   await changeFakeGitHub((state) => (state.repository.name = 'repo'))
 }

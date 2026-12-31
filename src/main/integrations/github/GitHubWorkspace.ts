@@ -134,13 +134,36 @@ export class GitHubWorkspace {
     }
   }
 
+  async compareLocal(
+    cwd: string,
+    local: string,
+    remote: string
+  ): Promise<{ ahead: number; behind: number } | null> {
+    if (local === remote) return { ahead: 0, behind: 0 }
+    const known = await git(cwd, ['cat-file', '-e', remote + '^{commit}'], {
+      env: { ...process.env, GIT_NO_LAZY_FETCH: '1' }
+    }).then(
+      () => true,
+      () => false
+    )
+    if (!known) return null
+    const counts = await this.git(cwd, [
+      'rev-list',
+      '--left-right',
+      '--count',
+      local + '...' + remote
+    ])
+    const [ahead, behind] = counts.split(/\s+/).map(Number)
+    return { ahead, behind }
+  }
+
   async inspectBranch(
     cwd: string,
     baseCommit: string
   ): Promise<{
     branch: string
     headCommit: string
-    clean: boolean
+    changedFiles: number
   }> {
     const branch = await this.git(cwd, ['symbolic-ref', '--short', 'HEAD'])
     const headCommit = await this.git(cwd, ['rev-parse', 'HEAD'])
@@ -148,7 +171,16 @@ export class GitHubWorkspace {
     return {
       branch,
       headCommit,
-      clean: !(await this.git(cwd, ['status', '--porcelain=v1', '--untracked-files=all']))
+      changedFiles: (
+        await this.git(cwd, [
+          '--no-optional-locks',
+          'status',
+          '--porcelain=v1',
+          '--untracked-files=all'
+        ])
+      )
+        .split('\n')
+        .filter(Boolean).length
     }
   }
 
@@ -188,7 +220,7 @@ export class GitHubWorkspace {
         const statistics = commit.slice(hash.length + title.length + 2).replace(/^\n/, '')
         return { hash, title, files: parseGitNumstat(statistics) }
       })
-    return { ...inspected, commits }
+    return { ...inspected, clean: inspected.changedFiles === 0, commits }
   }
 
   async push(cwd: string, approval: GitHubApproval): Promise<void> {

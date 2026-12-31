@@ -118,19 +118,21 @@ async function fixture(): Promise<BranchPublicationFixture> {
   let accountId = 1
   const client = new GitHubClient(async (args) =>
     JSON.stringify(
-      args[5] === '/user'
-        ? {
-            id: accountId,
-            login: 'octocat',
-            avatar_url: 'https://avatars.githubusercontent.com/u/1'
-          }
-        : {
-            id: 5,
-            name: 'repo',
-            owner: { login: 'octocat' },
-            default_branch: 'main',
-            permissions: { push: true }
-          }
+      args[5].includes('/compare/')
+        ? { ahead_by: 1, behind_by: 0, commits: [{ sha: args[5].split('...')[1].split('?')[0] }] }
+        : args[5] === '/user'
+          ? {
+              id: accountId,
+              login: 'octocat',
+              avatar_url: 'https://avatars.githubusercontent.com/u/1'
+            }
+          : {
+              id: 5,
+              name: 'repo',
+              owner: { login: 'octocat' },
+              default_branch: 'main',
+              permissions: { push: true }
+            }
     )
   )
   const workspace = new GitHubWorkspace()
@@ -207,18 +209,31 @@ test('initial publication sends only the starting commit, preserves implementati
   await writeFile(join(f.cwd, 'dirty.txt'), 'still working')
   expect(await f.publish()).toMatchObject({
     ok: true,
-    publication: { state: 'unpushed', localCommit: implementation, remoteCommit: f.base }
+    publication: {
+      state: 'unpushed',
+      ahead: 1,
+      behind: 0,
+      changedFiles: 1,
+      localCommit: implementation,
+      remoteCommit: f.base
+    }
   })
   expect(await git(f.remote, 'rev-parse', `refs/heads/${f.branch}`)).toBe(f.base)
   expect(await readFile(join(f.cwd, 'dirty.txt'), 'utf8')).toBe('still working')
-  await rm(join(f.cwd, 'dirty.txt'))
   await f.workspace.push(f.cwd, {
     binding: f.binding,
     branch: f.branch,
     headCommit: implementation
   })
   expect(await f.status()).toMatchObject({
-    publication: { state: 'published', localCommit: implementation, remoteCommit: implementation }
+    publication: {
+      state: 'published',
+      ahead: 0,
+      behind: 0,
+      changedFiles: 1,
+      localCommit: implementation,
+      remoteCommit: implementation
+    }
   })
 })
 
@@ -257,7 +272,7 @@ test('create-only lease prevents replacing a branch created by another writer, i
   await git(f.cwd, 'reset', '--hard', f.base)
   expect(await f.publish()).toMatchObject({
     ok: true,
-    publication: { state: 'unpushed', localCommit: f.base, remoteCommit: other }
+    publication: { state: 'behind', ahead: 0, behind: 1, localCommit: f.base, remoteCommit: other }
   })
   expect(create).not.toHaveBeenCalled()
   expect(await git(f.remote, 'rev-parse', `refs/heads/${f.branch}`)).toBe(other)
@@ -385,4 +400,43 @@ test('push target validation pins one matching GitHub push URL and rejects chang
     'git@github.com:octocat/other.git'
   )
   await expect(workspace.pushTarget(f.cwd, f.binding)).rejects.toThrow('push remote changed')
+})
+
+test('compares a commit known only on GitHub without fetching it or updating refs', async () => {
+  const f = await fixture()
+  await git(f.cwd, 'push', f.remote, 'HEAD:refs/heads/' + f.branch)
+  const newer = await git(
+    f.remote,
+    '-c',
+    'user.name=Other',
+    '-c',
+    'user.email=other@example.com',
+    'commit-tree',
+    f.base + '^{tree}',
+    '-p',
+    f.base,
+    '-m',
+    'Remote only'
+  )
+  await git(f.remote, 'update-ref', 'refs/heads/' + f.branch, newer)
+  const refs = await git(f.cwd, 'show-ref')
+  expect(await f.status()).toMatchObject({ publication: { state: 'behind', ahead: 0, behind: 1 } })
+  expect(await git(f.cwd, 'show-ref')).toBe(refs)
+  await git(
+    f.cwd,
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.com',
+    'commit',
+    '--allow-empty',
+    '-m',
+    'Local only'
+  )
+  const localRefs = await git(f.cwd, 'show-ref')
+  expect(await f.status()).toMatchObject({
+    publication: { state: 'diverged', ahead: 1, behind: 1 }
+  })
+  await expect(git(f.cwd, 'cat-file', '-e', newer)).rejects.toThrow()
+  expect(await git(f.cwd, 'show-ref')).toBe(localRefs)
 })

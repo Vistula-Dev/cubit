@@ -9,6 +9,11 @@ const publication: GitHubBranchPublicationStatus = {
   state: 'unpublished',
   branch: 'cubit/task',
   localCommit: 'a'.repeat(40),
+  ahead: null,
+  behind: null,
+  acceptedCommit: null,
+  latestVersion: null,
+  changedFiles: null,
   remoteCommit: null
 }
 
