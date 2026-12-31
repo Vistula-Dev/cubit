@@ -6,6 +6,31 @@ import type { Project } from '../src/shared/projects'
 import { app, page, test, userData, closeApp, launchApp } from './support/app'
 import { createAndOpenProject, openProjectCreation, openProjectSection } from './support/steps'
 
+test('Project delivery is chosen explicitly and saved', async () => {
+  await createAndOpenProject(process.cwd())
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  const delivery = page.getByRole('radiogroup', { name: 'Delivery' })
+  await expect(delivery).toContainText('Choose delivery')
+  await delivery.getByRole('radio', { name: /Merge locally/ }).check()
+  await expect
+    .poll(async () =>
+      page.evaluate(async () => {
+        const state = await window.api.projects.request({ action: 'state' })
+        return state.ok ? state.projects[0].delivery : null
+      })
+    )
+    .toBe('local')
+  await delivery.getByRole('radio', { name: /GitHub pull request/ }).check()
+  await expect
+    .poll(async () =>
+      page.evaluate(async () => {
+        const state = await window.api.projects.request({ action: 'state' })
+        return state.ok ? state.projects[0].delivery : null
+      })
+    )
+    .toBe('github')
+})
+
 test('project creator initializes an opt-in repository using the saved parent location and editable kebab name', async () => {
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true })

@@ -6,6 +6,44 @@ import { createGitHubService as createService, createGitHubTestContext } from '.
 
 const { fixture, options } = createGitHubTestContext()
 
+test('a merged pull request does not complete local delivery, but does after switching to GitHub', async () => {
+  const f = await fixture()
+  const request = {
+    action: 'syncWorkItem',
+    projectId: f.projectId,
+    workItemId: f.workItemId
+  } as const
+  expect(
+    (
+      await f.projects.request({
+        action: 'edit',
+        projectId: f.projectId,
+        delivery: 'local',
+        base: { delivery: 'github' }
+      })
+    ).ok
+  ).toBe(true)
+  f.setPr({ ...f.remotePr(), state: 'closed', merged_at: new Date().toISOString() })
+  expect((await f.service.request(request)).ok).toBe(true)
+  let state = await f.persistence.load()
+  if (!state.ok) throw new Error('Missing state')
+  expect(getWorkItemLifecycle(state.value.workItems[0].timeline)).toBe('review')
+  expect(
+    (
+      await f.projects.request({
+        action: 'edit',
+        projectId: f.projectId,
+        delivery: 'github',
+        base: { delivery: 'local' }
+      })
+    ).ok
+  ).toBe(true)
+  expect((await f.service.request(request)).ok).toBe(true)
+  state = await f.persistence.load()
+  if (!state.ok) throw new Error('Missing state')
+  expect(getWorkItemLifecycle(state.value.workItems[0].timeline)).toBe('completed')
+})
+
 test('PR observations record draft, review, closure and merge once across refreshes and restarts', async () => {
   const f = await fixture()
   const context = { projectId: f.projectId, workItemId: f.workItemId }

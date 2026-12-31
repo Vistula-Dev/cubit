@@ -29,7 +29,7 @@ import {
 } from '../prompts/reviewConversationPrompt.ts'
 import { CheckRunner } from '../../checks/CheckRunner.ts'
 import { discoverProjectStandards, resolveStandardFile } from '../../projects/projectStandards.ts'
-import { currentBranch, gitHubRemotes, headCommit } from '../../repository/git.ts'
+import { currentBranch, headCommit } from '../../repository/git.ts'
 import {
   hasUncommittedChanges,
   repositoryChanges,
@@ -44,6 +44,7 @@ import {
 } from '../../workItems/WorkItemRuns.ts'
 import { generateReviewChanges } from './generateReviewChanges.ts'
 import { mergeLocalReview } from './mergeLocalReview.ts'
+import { projectDelivery } from '../../projects/projectDelivery.ts'
 import type { RuntimeConversation } from '../RuntimeConversation.ts'
 import { commitWorkspace } from './commitWorkspace.ts'
 import { withoutLargeDiff } from '../continuationRecords.ts'
@@ -284,19 +285,36 @@ export class ReviewWorkflow {
       conversationId,
       'Finish the Review report before continuing.'
     )
+    const delivery = projectDelivery(await this.context.store.project(review.item.projectId))
+    if (!delivery)
+      throw new UserFacingError('Choose delivery in Project settings before continuing.')
     const cwd = await dependencies.workItemDirectory(review.item.id)
-    if (outcome === 'merge' && (await gitHubRemotes(cwd)).length)
+    if ((outcome === 'merge') !== (delivery === 'local'))
       throw new UserFacingError(
-        'This Project has a valid GitHub remote. Open the pull request details instead.'
+        'The Project delivery setting changed. Return to Review and try again.'
       )
+    if (outcome === 'pullRequest') {
+      if (!dependencies.verifyPullRequestConnection)
+        throw new UserFacingError('Connect this Project to GitHub in Project settings.')
+      await dependencies.verifyPullRequestConnection(review.item.projectId)
+    }
     await this.exclusively([conversationId], review.run.id, async (signal) => {
+      const assertDelivery = async (): Promise<void> => {
+        if (projectDelivery(await this.context.store.project(review.item.projectId)) !== delivery)
+          throw new UserFacingError(
+            'The Project delivery setting changed. Return to Review and try again.'
+          )
+      }
+      await assertDelivery()
       const commit = await this.commitAndVerify(review, cwd, signal)
+      await assertDelivery()
       const changes = await repositoryChanges(cwd, review.workspace.baseCommit)
       if (outcome === 'merge')
         await mergeLocalReview(
           await dependencies.executionDirectory(review.item.projectId),
           review.workspace.sourceBranch,
-          commit
+          commit,
+          assertDelivery
         )
       const acceptedAt = new Date().toISOString()
       const output = review.conversation.turns.at(-1)!.assistantText

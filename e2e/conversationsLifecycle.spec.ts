@@ -364,18 +364,38 @@ test('an accepted plan is implemented, reviewed with its checks and corrected in
     )
   }
   await expect(page.getByRole('button', { name: 'Automated checks', exact: false })).toBeVisible()
-  await expect(
-    page.getByRole('button', { name: 'Accept and merge locally', exact: true })
-  ).toBeEnabled()
+  await page.getByRole('button', { name: 'Choose delivery', exact: true }).click()
+  await page
+    .getByRole('radiogroup', { name: 'Delivery' })
+    .getByRole('radio', { name: /Merge locally/ })
+    .check()
+  await page.getByRole('tab', { name: 'Planning sidebar - Review', exact: true }).click()
+  await expect(page.getByRole('button', { name: /^Merge into .+…$/ })).toBeEnabled()
+  await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const result = await window.api.projects.request({
+      action: 'edit',
+      projectId: state.projects[0].id,
+      delivery: 'github',
+      base: { delivery: 'local' }
+    })
+    if (!result.ok) throw new Error(result.error)
+  })
+  await page.getByRole('button', { name: 'Set up pull requests', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Project GitHub connection' })).toBeVisible()
+  await page
+    .getByRole('radiogroup', { name: 'Delivery' })
+    .getByRole('radio', { name: /Merge locally/ })
+    .check()
+  await page.getByRole('tab', { name: 'Planning sidebar - Review', exact: true }).click()
   await expect(page.getByRole('combobox', { name: 'Model Target', exact: true })).toBeDisabled()
   await page
     .getByRole('textbox', { name: 'Message', exact: true })
     .fill('Continue the review conversation')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await reviewFinished(2)
-  await expect(
-    page.getByRole('button', { name: 'Accept and merge locally', exact: true })
-  ).toBeEnabled()
+  await expect(page.getByRole('button', { name: /^Merge into .+…$/ })).toBeEnabled()
   const checksWidget = page.getByRole('button', { name: 'Automated checks', exact: false })
   await expect(checksWidget).toContainText('1 successful')
   await expect(checksWidget).toContainText('1 failed')

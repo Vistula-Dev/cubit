@@ -103,6 +103,7 @@ export class ImplementationFixture {
   readonly activities: string[] = []
   executionBlocked = false
   pullRequestConflict = false
+  verifyPullRequestConnection?: () => Promise<void>
   publicationChanges = 0
   beforeSave?: BeforeSave
   /** Replaces the fake Codex for later Turns. */
@@ -379,6 +380,11 @@ export class ImplementationFixture {
         if (this.executionBlocked) throw new UserFacingError('Task source blocks execution.')
       },
       hasPullRequestConflict: async () => this.pullRequestConflict,
+      verifyPullRequestConnection: async () => {
+        if (!this.verifyPullRequestConnection)
+          throw new UserFacingError('Connect this Project to GitHub in Project settings.')
+        await this.verifyPullRequestConnection()
+      },
       beforeSave: (files) => this.beforeSave?.(files) ?? null
     })
   }

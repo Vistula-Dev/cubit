@@ -1,17 +1,19 @@
 import { Stack } from '@mantine/core'
 import { CaretDownIcon } from '@phosphor-icons/react'
-import { useState, type ReactNode } from 'react'
+import { useState, type ReactNode, type RefObject } from 'react'
 
 interface CollapsibleCardProps {
   title: string
   children: ReactNode
   defaultOpen?: boolean
+  summaryRef?: RefObject<HTMLElement | null>
 }
 
 export function CollapsibleCard({
   title,
   children,
-  defaultOpen = false
+  defaultOpen = false,
+  summaryRef
 }: CollapsibleCardProps): React.JSX.Element {
   const [mounted, setMounted] = useState(defaultOpen)
   return (
@@ -26,7 +28,10 @@ export function CollapsibleCard({
           if (event.currentTarget.open) setMounted(true)
         }}
       >
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-semibold [&::-webkit-details-marker]:hidden">
+        <summary
+          ref={summaryRef}
+          className="flex cursor-pointer list-none items-center justify-between gap-2 font-semibold [&::-webkit-details-marker]:hidden"
+        >
           {title}
           <CaretDownIcon
             aria-hidden

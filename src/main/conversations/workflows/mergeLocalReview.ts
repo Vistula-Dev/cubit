@@ -1,17 +1,15 @@
 import { errorCode } from '../../errorCode.ts'
-import { currentBranch, git, gitHubRemotes, headCommit } from '../../repository/git.ts'
+import { currentBranch, git, headCommit } from '../../repository/git.ts'
 import { hasUncommittedChanges } from '../../repository/workspaceChanges.ts'
 import { UserFacingError } from '../../UserFacingError.ts'
 
 async function verifyLocalCheckout(
   repository: string,
   sourceBranch: string,
-  expectedHead?: string
+  expectedHead?: string,
+  assertDelivery?: () => Promise<void>
 ): Promise<string> {
-  if ((await gitHubRemotes(repository)).length)
-    throw new UserFacingError(
-      'This Project has a valid GitHub remote. Open the pull request details instead.'
-    )
+  await assertDelivery?.()
   const branch = await currentBranch(repository)
   const changed = await hasUncommittedChanges(repository)
   const head = await headCommit(repository)
@@ -36,13 +34,14 @@ async function verifyLocalCheckout(
 export async function mergeLocalReview(
   repository: string,
   sourceBranch: string | undefined,
-  commit: string
+  commit: string,
+  assertDelivery: () => Promise<void>
 ): Promise<void> {
   if (!sourceBranch)
     throw new UserFacingError(
       'The Work Item has no recorded source branch. Merge its changes manually.'
     )
-  const head = await verifyLocalCheckout(repository, sourceBranch)
+  const head = await verifyLocalCheckout(repository, sourceBranch, undefined, assertDelivery)
   try {
     await git(repository, ['merge-tree', '--write-tree', head, commit])
   } catch (error) {
@@ -56,7 +55,7 @@ export async function mergeLocalReview(
       { cause: error }
     )
   }
-  await verifyLocalCheckout(repository, sourceBranch, head)
+  await verifyLocalCheckout(repository, sourceBranch, head, assertDelivery)
   try {
     await git(repository, ['merge', '--no-edit', '--', commit])
   } catch (error) {

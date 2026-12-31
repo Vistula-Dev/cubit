@@ -20,6 +20,7 @@ export const projectSchema = z
     description: z.string().max(100_000),
     color: z.string().min(1).max(200),
     repositoryLocation: z.string().min(1).max(4096),
+    delivery: z.enum(['local', 'github']).optional(),
     commitInstructions: z.string().max(100_000).default(''),
     branchInstructions: z.string().max(100_000).default(''),
     checks: z.array(projectCheckSchema).max(100).default([]),

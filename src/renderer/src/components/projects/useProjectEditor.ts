@@ -17,6 +17,7 @@ const projectDraftSchema = z.object({
   name: z.string(),
   description: z.string(),
   color: z.string(),
+  delivery: z.enum(['local', 'github']).optional(),
   commitInstructions: z.string(),
   branchInstructions: z.string(),
   checks: z.array(z.object({ id: z.string(), name: z.string(), script: z.string() })),
@@ -49,6 +50,15 @@ export interface ProjectEditor {
 export const projectFieldDefinitions: Record<ProjectField, ComparedFieldDefinition> = {
   name: { label: 'Name', text: 'line' },
   color: { label: 'Color', color: true },
+  delivery: {
+    label: 'Delivery',
+    format: (delivery) =>
+      delivery === 'local'
+        ? 'Merge locally'
+        : delivery === 'github'
+          ? 'GitHub pull request'
+          : 'Choose delivery'
+  },
   description: { label: 'Description', text: 'rich' },
   commitInstructions: { label: 'Commit message instructions', text: 'plain' },
   branchInstructions: { label: 'Branch name instructions', text: 'plain' },
@@ -94,6 +104,7 @@ export function projectDraft(project: Project): ProjectDraft {
     name: project.name,
     description: project.description,
     color: project.color,
+    delivery: project.delivery,
     checks: project.checks,
     standardsFiles: project.standardsFiles ?? [],
     branchInstructions: project.branchInstructions,

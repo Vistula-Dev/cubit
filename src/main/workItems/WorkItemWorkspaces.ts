@@ -11,14 +11,8 @@ import { ExpiringCache } from '../ExpiringCache.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import { SavedState } from '../persistence/SavedState.ts'
 import { discoverProjectStandards, resolveStandardFile } from '../projects/projectStandards.ts'
-import {
-  currentBranch,
-  descendsFrom,
-  git,
-  gitHubRemotes,
-  headCommit,
-  localBranches
-} from '../repository/git.ts'
+import { projectDelivery } from '../projects/projectDelivery.ts'
+import { currentBranch, descendsFrom, git, headCommit, localBranches } from '../repository/git.ts'
 import { updateFromUpstream } from '../repository/updateFromUpstream.ts'
 import { hasUncommittedChanges } from '../repository/workspaceChanges.ts'
 import { UserFacingError, userMessage } from '../UserFacingError.ts'
@@ -260,7 +254,8 @@ export class WorkItemWorkspaces {
       throw new UserFacingError(
         'A code prerequisite is missing or belongs to another Project. Review the breakdown.'
       )
-    if ((await gitHubRemotes(cwd)).length) {
+    const delivery = projectDelivery(await this.store.project(item.projectId))
+    if (delivery === 'github') {
       const key = JSON.stringify([item.projectId, blockerIds])
       if (requireCurrentTarget) this.evidence.delete(key)
       const evidence = await this.evidence.get(key, () =>

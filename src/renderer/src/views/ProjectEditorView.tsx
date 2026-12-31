@@ -3,6 +3,7 @@ import { ProjectStandardsInput } from '../components/projects/ProjectStandardsIn
 import { WorkItemNameInput } from '../components/workItems/WorkItemNameInput'
 import { ProjectSkillPreset } from '../components/projects/ProjectSkillPreset'
 import { FieldHeader } from '../components/FieldHeader'
+import { usePlaceTarget } from '../components/navigation/usePlaceTarget'
 import { CollapsibleCard } from '../components/CollapsibleCard'
 import { useId, type ReactNode } from 'react'
 import { GitHubProjectSettings } from '../integrations/github/GitHubProjectSettings'
@@ -10,6 +11,7 @@ import { ClickUpProjectSettings } from '../integrations/clickup/ClickUpProjectSe
 import { Divider, Group, Stack, Text, Textarea, UnstyledButton } from '@mantine/core'
 import { DeleteConfirmationControl } from '../components/DeleteConfirmationControl'
 import { ProjectChecksInput } from '../components/projects/ProjectChecksInput'
+import { ProjectDelivery } from '../components/projects/ProjectDelivery'
 import { ProjectColorInput } from '../components/projects/ProjectColorInput'
 import { RichTextEditor } from '../components/richTextEditor/RichTextEditor'
 import type { Project } from '../../../shared/projects'
@@ -181,10 +183,10 @@ function ProjectComparison({
     <SavedRecordComparison
       comparison={editor.comparison}
       name={saved.name}
-      saved={(field) => values[field as keyof ProjectDraft]}
+      saved={(field) => values[field as keyof ProjectDraft] ?? null}
       definitions={projectFieldDefinitions}
       drafted={Object.fromEntries(
-        changedFields(values, editor.draft).map((field) => [field, editor.draft[field]])
+        changedFields(values, editor.draft).map((field) => [field, editor.draft[field] ?? null])
       )}
     />
   )
@@ -197,6 +199,11 @@ export default function ProjectEditorView({
   onEdit
 }: ProjectEditorViewProps): React.JSX.Element {
   const editor = useProjectEditor(project, onEdit)
+  const githubTarget = usePlaceTarget<HTMLElement>({
+    kind: 'projectSettings',
+    projectId: project.id,
+    section: 'github'
+  })
   return (
     <main className="mx-auto w-full max-w-7xl p-4">
       <Stack component="section" aria-label="Project details" gap="lg">
@@ -214,11 +221,12 @@ export default function ProjectEditorView({
           {project.name}
         </UnstyledButton>
         <ProjectGeneralFields editor={editor} />
+        <ProjectDelivery projectId={project.id} editor={editor} />
         <ProjectAgentInstructions editor={editor} />
         <CollapsibleCard title="Skills">
           <ProjectSkillPreset key={`preset-${project.id}`} projectId={project.id} />
         </CollapsibleCard>
-        <CollapsibleCard title="GitHub">
+        <CollapsibleCard title="GitHub" summaryRef={githubTarget}>
           <GitHubProjectSettings key={project.id} projectId={project.id} showAccount={false} />
         </CollapsibleCard>
         <CollapsibleCard title="ClickUp">

@@ -17,6 +17,90 @@ beforeEach(async () => {
 afterEach(() => fixture.close())
 jest.setTimeout(45_000)
 
+test('Review cannot finish until the Project delivery is chosen', async () => {
+  const id = await fixture.implement()
+  const reviewId = await fixture.review(id)
+  expect(await fixture.refusal({ action: 'completeReview', conversationId: reviewId })).toContain(
+    'Choose delivery'
+  )
+  expect(await fixture.lifecycle()).toBe('review')
+})
+
+test('local delivery merges even when a GitHub remote exists', async () => {
+  const saved = await fixture.projects.request({
+    action: 'edit',
+    projectId: fixture.projectId,
+    delivery: 'local',
+    base: {}
+  })
+  expect(saved.ok).toBe(true)
+  const id = await fixture.implement()
+  const reviewId = await fixture.review(id)
+  await fixture.git(['remote', 'add', 'origin', 'git@github.com:owner/repo.git'])
+  await fixture.run({ action: 'completeReview', conversationId: reviewId })
+  expect(await fixture.lifecycle()).toBe('completed')
+})
+
+test('GitHub delivery cannot prepare a Review without a connected repository', async () => {
+  expect(
+    (
+      await fixture.projects.request({
+        action: 'edit',
+        projectId: fixture.projectId,
+        delivery: 'github',
+        base: {}
+      })
+    ).ok
+  ).toBe(true)
+  const id = await fixture.implement()
+  const reviewId = await fixture.review(id)
+  expect(await fixture.refusal({ action: 'finalizeReview', conversationId: reviewId })).toContain(
+    'Connect'
+  )
+  expect(await fixture.lifecycle()).toBe('review')
+})
+
+test('changing delivery while GitHub is checked prevents Review preparation', async () => {
+  expect(
+    (
+      await fixture.projects.request({
+        action: 'edit',
+        projectId: fixture.projectId,
+        delivery: 'github',
+        base: {}
+      })
+    ).ok
+  ).toBe(true)
+  const id = await fixture.implement()
+  const reviewId = await fixture.review(id)
+  let release!: () => void
+  let checking = false
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  fixture.verifyPullRequestConnection = async () => {
+    checking = true
+    await pending
+  }
+  const finish = fixture.refusal({ action: 'finalizeReview', conversationId: reviewId })
+  await waitFor(() => checking)
+  expect(
+    (
+      await fixture.projects.request({
+        action: 'edit',
+        projectId: fixture.projectId,
+        delivery: 'local',
+        base: { delivery: 'github' }
+      })
+    ).ok
+  ).toBe(true)
+  release()
+  expect(await finish).toContain('delivery setting changed')
+  expect((await fixture.workItem()).timeline.some(({ type }) => type === 'review_prepared')).toBe(
+    false
+  )
+})
+
 test('stopping a Review during its checks leaves it ready to retry', async () => {
   const id = await fixture.implement()
   const marker = join(await fixture.workspace(), '..', `check-${crypto.randomUUID()}`)
@@ -45,6 +129,16 @@ test('stopping a Review during its checks leaves it ready to retry', async () =>
 })
 
 test('Review cannot be prepared when its checks change files', async () => {
+  expect(
+    (
+      await fixture.projects.request({
+        action: 'edit',
+        projectId: fixture.projectId,
+        delivery: 'local',
+        base: {}
+      })
+    ).ok
+  ).toBe(true)
   const id = await fixture.implement()
   await fixture.setChecks([
     ...reviewChecks,
@@ -55,14 +149,24 @@ test('Review cannot be prepared when its checks change files', async () => {
     }
   ])
   const reviewId = await fixture.review(id)
-  expect(await fixture.refusal({ action: 'finalizeReview', conversationId: reviewId })).toContain(
+  expect(await fixture.refusal({ action: 'completeReview', conversationId: reviewId })).toContain(
     'Checks changed files'
   )
   expect(await fixture.lifecycle()).toBe('review')
   expect(fixture.slot).toBeNull()
 })
 
-test('completing Review merges it locally unless the Project uses GitHub', async () => {
+test('completing Review merges locally and preserves the original Run', async () => {
+  expect(
+    (
+      await fixture.projects.request({
+        action: 'edit',
+        projectId: fixture.projectId,
+        delivery: 'local',
+        base: {}
+      })
+    ).ok
+  ).toBe(true)
   const id = await fixture.implement()
   const reviewId = await fixture.review(id)
   await fixture.run({
@@ -74,15 +178,9 @@ test('completing Review merges it locally unless the Project uses GitHub', async
   await fixture.finished(reviewId, 2)
   const workspace = await fixture.workspace()
   await fixture.git(['remote', 'add', 'origin', 'git@github.com:owner/repo.git'])
-  expect(await fixture.refusal({ action: 'completeReview', conversationId: reviewId })).toContain(
-    'GitHub remote'
-  )
-  await fixture.run({ action: 'finalizeReview', conversationId: reviewId })
+  await fixture.run({ action: 'completeReview', conversationId: reviewId })
   expect(await fixture.git(['show', 'HEAD:review-fix.txt'], workspace)).toBe('fixed during review')
   expect(await fixture.git(['status', '--porcelain'], workspace)).toBe('')
-
-  await fixture.git(['remote', 'set-url', 'origin', 'https://gitlab.com/owner/repo.git'])
-  await fixture.run({ action: 'completeReview', conversationId: reviewId })
   expect(await fixture.git(['show', 'HEAD:review-fix.txt'])).toBe('fixed during review')
   expect(await fixture.lifecycle()).toBe('completed')
 

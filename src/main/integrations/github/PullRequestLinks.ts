@@ -21,6 +21,8 @@ import type { GitHubConnection } from './GitHubConnection.ts'
 import { GitHubError } from './GitHubError.ts'
 import type { GitHubDocument, GitHubStore } from './GitHubStore.ts'
 import { pullRequestTimelineEntries } from './pullRequestTimeline.ts'
+import { projectDelivery } from '../../projects/projectDelivery.ts'
+import { getWorkItemLifecycle } from '../../../shared/workItems/workItemLifecycle.ts'
 
 export interface ItemRequest {
   projectId: string
@@ -150,9 +152,21 @@ export class PullRequestLinks {
     pr: RemotePullRequest
   ): Promise<GitHubPullRequest> {
     let cached = describePullRequest(pr)
-    await this.record(request, ({ timeline }) =>
-      pullRequestTimelineEntries(timeline, binding.repositoryId, cached)
-    )
+    await this.record(request, (item, state) => {
+      const delivery = projectDelivery(state.projects.find(({ id }) => id === request.projectId)!)
+      const entries = pullRequestTimelineEntries(item.timeline, binding.repositoryId, cached)
+      if (delivery !== 'github') return entries.filter(({ type }) => type !== 'task_completed')
+      if (
+        cached.state === 'merged' &&
+        getWorkItemLifecycle(item.timeline, item.implementationRuns) !== 'completed' &&
+        !entries.some(({ type }) => type === 'task_completed')
+      )
+        entries.push({
+          type: 'task_completed',
+          description: 'Task completed after pull request merge.'
+        })
+      return entries
+    })
     await this.store.update((state) => {
       const previous = state.workItems[request.workItemId]
       // A merge is final, so a later answer that says otherwise is out of date.
@@ -181,11 +195,11 @@ export class PullRequestLinks {
 
   async record(
     request: ItemRequest,
-    entries: (item: WorkItemData) => WorkItemTimelineEntryInput[]
+    entries: (item: WorkItemData, state: PersistedAppState) => WorkItemTimelineEntryInput[]
   ): Promise<void> {
     await this.saved.update((state) => {
       const item = projectWorkItem(state, request)
-      const added = entries(item).map((entry) => createWorkItemTimelineEntry(entry))
+      const added = entries(item, state).map((entry) => createWorkItemTimelineEntry(entry))
       if (!added.length) return state
       return {
         ...state,

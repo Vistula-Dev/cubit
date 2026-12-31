@@ -58,4 +58,5 @@ export interface ConversationDependencies {
   emitPublicationChanged?: () => void
   /** Whether the Work Item's linked pull request currently has merge conflicts. */
   hasPullRequestConflict?: (item: WorkItemData) => Promise<boolean>
+  verifyPullRequestConnection?: (projectId: string) => Promise<void>
 }

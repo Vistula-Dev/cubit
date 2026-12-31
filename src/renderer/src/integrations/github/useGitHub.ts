@@ -1,6 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { unavailableMessage, useTrackedRequest } from '../../utils/useTrackedRequest'
-import type { GitHubReply, GitHubRequest } from '../../../../shared/integrations/github/contracts'
+import type {
+  GitHubBinding,
+  GitHubReply,
+  GitHubRequest
+} from '../../../../shared/integrations/github/contracts'
+
+/** A saved binding is connected only while its configured push remote still matches. */
+export function connectedGitHubBinding(reply: GitHubReply<'project'> | null): GitHubBinding | null {
+  if (!reply?.ok || !reply.binding) return null
+  const { binding, remotes } = reply
+  return remotes.some(
+    (remote) =>
+      remote.name === binding.remote &&
+      remote.owner.toLowerCase() === binding.owner.toLowerCase() &&
+      remote.repository.toLowerCase() === binding.repository.toLowerCase()
+  )
+    ? binding
+    : null
+}
 
 export function useGitHubResource<Request extends GitHubRequest>(
   request: Request,
