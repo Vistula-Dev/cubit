@@ -18,6 +18,7 @@ import {
 } from './permissionOperation.ts'
 import { contextChipMaxCount, contextChipSchema } from './contextChips.ts'
 import { activityStatusSchema, runSchema } from './workItems/runs.ts'
+import { reviewVerdictSchema } from './workItems/reviewVerdict.ts'
 import { savedVersionSchema } from './workItems/savedVersions.ts'
 import { implementationPlanSchema } from './workItems/implementationPlan.ts'
 import {
@@ -193,6 +194,8 @@ export const conversationTurnRecordSchema = z
     executionInput: executionInputSchema.optional(),
     /** Only for the Turns of an Idea. Null if the Idea had no Project, so no repository was read. */
     researchBaseline: researchBaselineSchema.nullable().optional(),
+    /** Only on a Review Turn whose answer ended with a readable marker. */
+    reviewVerdict: reviewVerdictSchema.optional(),
     createdAt: timestamp,
     updatedAt: timestamp,
     timing: turnTimingSchema.optional(),

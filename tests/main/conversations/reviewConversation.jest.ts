@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ImplementationFixture, reviewChecks } from '../../support/implementationFixture.ts'
+import { currentVerdict } from '../../../src/shared/workItems/reviewVerdict.ts'
 import { waitFor } from '../../support/waitFor.ts'
 
 let fixture: ImplementationFixture
@@ -196,4 +197,27 @@ test('a worktree that moved asks before Implementation or Review uses it', async
   await fixture.run({ ...message, conversationId: reviewId, checkoutBranch: 'experiment' })
   await fixture.finished(reviewId, 2)
   expect(await branch()).toBe(workItemBranch)
+})
+
+test('the verdict is saved on the Review Turn with the state of the worktree', async () => {
+  const reviewId = await fixture.review(await fixture.implement())
+  const current = async (): Promise<ReturnType<typeof currentVerdict>> =>
+    currentVerdict(await fixture.workItem(), fixture.latest(reviewId))
+  const cwd = await fixture.workspace()
+  expect(await current()).toMatchObject({
+    outcome: 'changesNeeded',
+    commit: await fixture.git(['rev-parse', 'HEAD'], cwd),
+    tree: expect.stringMatching(/^[a-f0-9]{40}$/)
+  })
+
+  const followUp = { action: 'send', conversationId: reviewId, permission: 'allowAll' } as const
+  await fixture.run({ ...followUp, prompt: 'All findings resolved' })
+  await fixture.finished(reviewId, 2)
+  expect(await current()).toMatchObject({ outcome: 'noChangesNeeded' })
+
+  await fixture.run({ action: 'retryReview', conversationId: reviewId })
+  await fixture.finished(reviewId, 3)
+  expect(await current()).toMatchObject({ outcome: 'changesNeeded' })
+  const saved = (await fixture.state()).conversations.find(({ id }) => id === reviewId)!
+  expect(currentVerdict(await fixture.workItem(), saved)).toEqual(await current())
 })

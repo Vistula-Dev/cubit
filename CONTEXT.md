@@ -131,6 +131,13 @@ The stage-specific evidence offered for progression: a plan from Planning, works
 verification from Implementation, or findings and a verdict from Review.
 _Avoid_: Raw chat output
 
+**Review Verdict**:
+The reviewer's answer to whether a Review needs implementation changes: **No changes needed** or
+**Changes needed**, saved on the Review Turn that gave it with the commit and tree it was given for.
+It is read only from the marker that ends the answer, never from headings or prose. The latest one of
+the current Review Run is in force; without one the Review has **No verdict**.
+_Avoid_: Completed Turn as a pass, guessed outcome
+
 **Stage Acceptance**:
 The human decision that a Stage's result is acceptable and the Work Item may advance.
 _Avoid_: Tool approval, permission prompt

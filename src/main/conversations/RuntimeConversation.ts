@@ -1,5 +1,6 @@
 import { matchSearchContent, type SearchFragment } from '../../shared/search.ts'
 import { renderContextChips } from '../../shared/contextChips.ts'
+import { getReviewMessage } from '../../shared/workItems/review.ts'
 import {
   steeredMessages,
   summarizeConversation,
@@ -21,6 +22,7 @@ import {
   queueHoldMessages,
   queuedMessagesMax,
   type ConversationActivity,
+  type ConversationMessage,
   type Conversation,
   type ConversationEarlierAttemptRecord,
   type ConversationRecord,
@@ -374,15 +376,17 @@ export class RuntimeConversation {
     return pending
   }
   search(query: string, fuzzy: boolean): ConversationSearchMatch | null {
+    const visible = ({ role, content }: ConversationMessage): string =>
+      this.record.purpose === 'review' && role === 'assistant' ? getReviewMessage(content) : content
     const activeMatch = matchSearchContent(
       this.record.title,
-      this.record.turns.flatMap((turn) => turn.messages.map((message) => message.content)),
+      this.record.turns.flatMap((turn) => turn.messages.map(visible)),
       query,
       fuzzy
     )
     if (activeMatch) return activeMatch
     const earlierMessages = this.record.earlierAttempts.flatMap((attempt) =>
-      attempt.turns.flatMap((turn) => turn.messages.map((message) => message.content))
+      attempt.turns.flatMap((turn) => turn.messages.map(visible))
     )
     const earlierMatch = matchSearchContent('', earlierMessages, query, fuzzy)
     return earlierMatch ? { ...earlierMatch, earlierAttempt: true } : null
@@ -1758,6 +1762,13 @@ export class RuntimeConversation {
       if (status === 'failed' && !turn.lastFailureKind) {
         turn.lastFailureKind = classifyTurnError(planError ?? reportedError)
       }
+      if (status === 'completed' && turn.concludeReview) {
+        // An answer whose worktree cannot be read stays without a verdict.
+        const verdict = await turn
+          .concludeReview(assistantText(turn.record))
+          .catch(reportUnexpectedError)
+        if (verdict) turn.record.reviewVerdict = verdict
+      }
       turn.record.status = status
       turn.record.error = error
       if (status !== 'completed') {
@@ -2057,11 +2068,15 @@ function projectTurn(turn: ConversationTurnRecord): ConversationTurn {
     })),
     activities: turn.activities.map((activity) => ({ ...activity })),
     prompt: turn.messages.find(({ role }) => role === 'user')?.content ?? '',
-    assistantText: turn.messages
-      .filter(({ role }) => role === 'assistant')
-      .map(({ content }) => content)
-      .join('')
+    assistantText: assistantText(turn)
   }
+}
+
+function assistantText({ messages }: ConversationTurnRecord): string {
+  return messages
+    .filter(({ role }) => role === 'assistant')
+    .map(({ content }) => content)
+    .join('')
 }
 
 async function revalidate(request: TurnRequest): Promise<void> {

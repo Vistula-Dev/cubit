@@ -13,15 +13,16 @@ import {
 } from '../../../src/main/projects/projectStandards.ts'
 import {
   getReviewChecks,
-  getReviewMessage,
-  reviewChangeRequestReasons,
-  reviewNeedsImplementationChanges
+  reviewChangeRequestReasons
 } from '../../../src/shared/workItems/review.ts'
 import {
   createWorkItemTimelineEntry,
+  type WorkItemTimelineEntry,
   type WorkItemTimelineEntryInput
 } from '../../../src/shared/workItems/workItemTimeline.ts'
 import type { CheckResult } from '../../../src/shared/workItems/checks.ts'
+import type { ReviewVerdictOutcome } from '../../../src/shared/workItems/reviewVerdict.ts'
+import type { Run } from '../../../src/shared/workItems/runs.ts'
 
 test('check projections preserve each batch and distinguish pending, running, successful and failed', () => {
   const checks = ['Pass', 'Timeout'].map((name) => ({ id: randomUUID(), name, script: 'test' }))
@@ -115,108 +116,39 @@ test('standards discovery lists individual instruction files and rejects directo
   }
 })
 
-test('implementation handoff is offered only for unresolved actionable changes in the latest completed review', () => {
-  const now = new Date().toISOString()
-  const makeTurn = (
-    assistantText: string,
-    status: 'completed' | 'active' = 'completed'
-  ): ConversationTurn =>
-    conversationTurnSchema.parse({
-      id: randomUUID(),
-      messages: [],
-      status,
-      error: null,
-      createdAt: now,
-      updatedAt: now,
-      prompt: 'Review',
-      assistantText
-    })
-  const report =
-    '## Compliance\n\nStandards were reviewed.\n\n## Fulfillment\n\nDue dates are implemented.\n\n## Must fix\n\n1. **Due-date highlighting becomes stale after midnight** (`src/App.tsx:23-29`)\n   - **Fix:** Refresh when the local calendar day changes.\n\nVerdict: fix 1 first.\n\nNot checked: Manual browser verification.'
-  assert.equal(
-    reviewNeedsImplementationChanges({ purpose: 'review', turns: [makeTurn(report)] }),
-    true
-  )
-  for (const heading of [
-    'Required changes',
-    'Required implementation changes',
-    'Required fixes',
-    'Action items',
-    'Actionable findings'
-  ])
-    assert.equal(
-      reviewNeedsImplementationChanges({
-        purpose: 'review',
-        turns: [makeTurn(`## ${heading}\n\n- Correct the date boundary.`)]
-      }),
-      true
-    )
-  for (const text of [
-    '## Must fix\n\nNone.',
-    '## Required changes\n\n- No implementation changes are required.',
-    '## Must fix\n',
-    '## Compliance\n\nPass.\n\n## Fulfillment\n\nAll requirements pass.',
-    '## Automated checks\n\nThe dependency installer failed.'
-  ])
-    assert.equal(
-      reviewNeedsImplementationChanges({ purpose: 'review', turns: [makeTurn(text)] }),
-      false
-    )
-  assert.equal(
-    reviewNeedsImplementationChanges({
-      purpose: 'review',
-      turns: [makeTurn(`${report}\n\n<!-- cubit-review-changes: none -->`)]
-    }),
-    false
-  )
-  assert.equal(
-    reviewNeedsImplementationChanges({
-      purpose: 'review',
-      turns: [makeTurn('<!-- cubit-review-changes: required -->\n\nNot checked: browser testing.')]
-    }),
-    true
-  )
-  const required = makeTurn('A correction is needed.\n\n<!-- cubit-review-changes: required -->')
-  assert.equal(reviewNeedsImplementationChanges({ purpose: 'review', turns: [required] }), true)
-  assert.equal(
-    reviewNeedsImplementationChanges({ purpose: 'implementation', turns: [required] }),
-    false
-  )
-  for (const turn of [
-    makeTurn('All requirements pass.\n<!-- cubit-review-changes: none -->'),
-    makeTurn('No status metadata'),
-    makeTurn(required.assistantText, 'active')
-  ])
-    assert.equal(
-      reviewNeedsImplementationChanges({ purpose: 'review', turns: [required, turn] }),
-      false
-    )
-  assert.equal(getReviewMessage(required.assistantText), 'A correction is needed.')
-  assert.equal(getReviewMessage('Done.\n<!-- Cubit-Review-Changes: None -->'), 'Done.')
-})
-
 test('reviewChangeRequestReasons combines findings, failed checks, and pull request conflicts', () => {
   const now = new Date().toISOString()
-  const makeTurn = (assistantText: string): ConversationTurn =>
-    conversationTurnSchema.parse({
-      id: randomUUID(),
-      messages: [],
-      status: 'completed',
-      error: null,
-      createdAt: now,
-      updatedAt: now,
-      prompt: 'Review',
-      assistantText
-    })
+  const runId = randomUUID()
+  const makeReview = (outcome: ReviewVerdictOutcome): { turns: ConversationTurn[] } => ({
+    turns: [
+      conversationTurnSchema.parse({
+        id: randomUUID(),
+        messages: [],
+        status: 'completed',
+        error: null,
+        createdAt: now,
+        updatedAt: now,
+        prompt: 'Review',
+        assistantText: '',
+        runId,
+        reviewVerdict: {
+          outcome,
+          recordedAt: now,
+          commit: 'a'.repeat(40),
+          tree: 'b'.repeat(40)
+        }
+      })
+    ]
+  })
+  const workItem = (
+    timeline: WorkItemTimelineEntry[] = []
+  ): { reviewRuns: Run[]; timeline: WorkItemTimelineEntry[] } => ({
+    reviewRuns: [{ id: runId } as Run],
+    timeline
+  })
   const check = { id: randomUUID(), name: 'Tests', script: 'pnpm test' }
-  const cleanReview = {
-    purpose: 'review' as const,
-    turns: [makeTurn('All clear.\n<!-- cubit-review-changes: none -->')]
-  }
-  const findingsReview = {
-    purpose: 'review' as const,
-    turns: [makeTurn('Fix timezone.\n<!-- cubit-review-changes: required -->')]
-  }
+  const cleanReview = makeReview('noChangesNeeded')
+  const findingsReview = makeReview('changesNeeded')
   const failedTimeline = [
     createWorkItemTimelineEntry({
       type: 'checks_started',
@@ -245,11 +177,15 @@ test('reviewChangeRequestReasons combines findings, failed checks, and pull requ
       payload: { successful: 0, failed: 1, cancelled: 0 }
     })
   ]
-  assert.deepEqual(reviewChangeRequestReasons(cleanReview, [], false), [])
-  assert.deepEqual(reviewChangeRequestReasons(findingsReview, [], false), ['findings'])
-  assert.deepEqual(reviewChangeRequestReasons(cleanReview, failedTimeline, false), ['failedChecks'])
-  assert.deepEqual(reviewChangeRequestReasons(cleanReview, [], true), ['pullRequestConflict'])
-  assert.deepEqual(reviewChangeRequestReasons(findingsReview, failedTimeline, true), [
+  assert.deepEqual(reviewChangeRequestReasons(cleanReview, workItem(), false), [])
+  assert.deepEqual(reviewChangeRequestReasons(findingsReview, workItem(), false), ['findings'])
+  assert.deepEqual(reviewChangeRequestReasons(cleanReview, workItem(failedTimeline), false), [
+    'failedChecks'
+  ])
+  assert.deepEqual(reviewChangeRequestReasons(cleanReview, workItem(), true), [
+    'pullRequestConflict'
+  ])
+  assert.deepEqual(reviewChangeRequestReasons(findingsReview, workItem(failedTimeline), true), [
     'findings',
     'failedChecks',
     'pullRequestConflict'

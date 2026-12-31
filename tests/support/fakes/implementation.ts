@@ -96,7 +96,7 @@ function review(turn: FakeTurn, text: string): string {
   if (text.startsWith('Report approval policy')) return `Approval: ${turn.params.approvalPolicy}`
   if (text.startsWith('Fix review finding')) {
     writeFileSync(join(workspace, 'review-fix.txt'), 'fixed during review')
-    return `${report.replace(requiredMarker, '')}\n\n## Must fix\n\n1. Correct the remaining date-boundary issue.`
+    return `${report.replace(requiredMarker, '')}\n\n## Must fix\n\n1. Correct the remaining date-boundary issue.\n\n${requiredMarker}`
   }
   return text.startsWith('All findings resolved')
     ? report.replace(requiredMarker, '<!-- cubit-review-changes: none -->')
