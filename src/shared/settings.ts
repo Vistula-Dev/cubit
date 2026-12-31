@@ -55,6 +55,10 @@ export const preferenceSchema = z
     'conversation.defaultProvider': z.enum(providerIds).default('codex'),
     /** What a message does that is sent during a Turn. */
     'conversation.whileActive': z.enum(['steer', 'queue']).default('steer'),
+    /** Which key sends a message. Ctrl stands for Cmd on macOS. */
+    'conversation.sendWith': z
+      .enum(['enter', 'multiline-ctrl-enter', 'ctrl-enter'])
+      .default('enter'),
     /** The providers and plans whose recommended models were last applied or dismissed. */
     'models.recommendationKey': z.string().max(250).nullable().default(null)
   })
