@@ -54,13 +54,15 @@ export function reviewChangeRequestReasons(
 export function getReviewMessage(text: string): string {
   const message = text.replace(reviewMarker, '')
   const start = message.lastIndexOf('<!--')
+  if (start < 0) return message.trimEnd()
   const rest = message
     .slice(start + 4)
     .trimStart()
     .toLowerCase()
+  // Only what can still become a marker is cut, so that report text after a mention stays.
   const unfinished =
-    start >= 0 &&
-    !rest.includes('-->') &&
-    (reviewMarkerName.startsWith(rest) || rest.startsWith(reviewMarkerName))
+    reviewMarkerName.startsWith(rest) ||
+    (rest.startsWith(reviewMarkerName) &&
+      /^(:\s*[a-z]*\s*-{0,2})?$/.test(rest.slice(reviewMarkerName.length)))
   return (unfinished ? message.slice(0, start) : message).trimEnd()
 }
