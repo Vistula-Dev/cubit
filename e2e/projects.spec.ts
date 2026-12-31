@@ -6,6 +6,34 @@ import type { Project } from '../src/shared/projects'
 import { app, page, test, userData, closeApp, launchApp } from './support/app'
 import { createAndOpenProject, openProjectCreation, openProjectSection } from './support/steps'
 
+test('Project delivery is chosen explicitly and saved', async () => {
+  await createAndOpenProject(process.cwd())
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  await openProjectSection('Delivery and GitHub')
+  const delivery = page.getByRole('radiogroup', { name: 'Delivery' })
+  await expect(delivery).toContainText('Choose delivery')
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('')
+  await delivery.getByRole('radio', { name: /Merge locally/ }).check()
+  await expect
+    .poll(async () =>
+      page.evaluate(async () => {
+        const state = await window.api.projects.request({ action: 'state' })
+        return state.ok ? state.projects[0].delivery : null
+      })
+    )
+    .toBe('local')
+  await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('')
+  await delivery.getByRole('radio', { name: /GitHub pull request/ }).check()
+  await expect
+    .poll(async () =>
+      page.evaluate(async () => {
+        const state = await window.api.projects.request({ action: 'state' })
+        return state.ok ? state.projects[0].delivery : null
+      })
+    )
+    .toBe('github')
+})
+
 test('project creator initializes an opt-in repository using the saved parent location and editable kebab name', async () => {
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
@@ -210,7 +238,7 @@ test('project editor saves GitHub settings on blur, resets the target and discon
     })
   })
   await page.getByRole('button', { name: 'Edit project', exact: true }).click()
-  await openProjectSection('GitHub')
+  await openProjectSection('Delivery and GitHub')
   await openProjectSection('Agent instructions')
   const details = page.getByRole('region', { name: 'Project details', exact: true })
   const github = details.getByRole('region', { name: 'Project GitHub connection', exact: true })

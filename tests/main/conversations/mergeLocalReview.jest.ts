@@ -17,6 +17,8 @@ test('local review merges the recorded commit and protects the target checkout',
     await git('commit', '-m', value)
     return git('rev-parse', 'HEAD')
   }
+  const merge = (branch: string, commit: string): Promise<void> =>
+    mergeLocalReview(directory, branch, commit, async () => {})
   try {
     await git('init', '-b', 'main')
     await git('config', 'user.name', 'Test')
@@ -27,24 +29,20 @@ test('local review merges the recorded commit and protects the target checkout',
     await git('checkout', 'main')
     await commit('other.txt', 'target change')
     await writeFile(join(directory, 'dirty.txt'), 'uncommitted')
-    await expect(mergeLocalReview(directory, 'main', accepted)).rejects.toThrow('uncommitted')
+    await expect(merge('main', accepted)).rejects.toThrow('uncommitted')
     await rm(join(directory, 'dirty.txt'))
-    await expect(mergeLocalReview(directory, 'other', accepted)).rejects.toThrow('source branch')
+    await expect(merge('other', accepted)).rejects.toThrow('source branch')
     await git('remote', 'add', 'origin', 'https://github.com/owner/repo.git')
-    await expect(mergeLocalReview(directory, 'main', accepted)).rejects.toThrow('GitHub remote')
-    await git('remote', 'remove', 'origin')
-    await mergeLocalReview(directory, 'main', accepted)
+    await merge('main', accepted)
     await git('merge-base', '--is-ancestor', accepted, 'HEAD')
     expect(await git('show', 'HEAD:shared.txt')).toBe('item')
-    await mergeLocalReview(directory, 'main', accepted)
+    await merge('main', accepted)
     await git('checkout', '-b', 'conflict')
     const conflicting = await commit('shared.txt', 'conflicting')
     await git('checkout', 'main')
     await commit('shared.txt', 'target conflict')
     const before = await git('rev-parse', 'HEAD')
-    await expect(mergeLocalReview(directory, 'main', conflicting)).rejects.toThrow(
-      'cannot be merged cleanly'
-    )
+    await expect(merge('main', conflicting)).rejects.toThrow('cannot be merged cleanly')
     expect(await git('rev-parse', 'HEAD')).toBe(before)
     expect(await git('status', '--porcelain')).toBe('')
   } finally {

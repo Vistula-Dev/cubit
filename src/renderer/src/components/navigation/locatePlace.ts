@@ -115,6 +115,13 @@ export async function locatePlace(place: Place): Promise<PlaceLocation> {
     case 'fileLine':
     case 'pullRequest':
       return locateInProject(place)
+    case 'projectSettings': {
+      const exists = !!projectStore.get(place.projectId)
+      return {
+        content: exists ? { kind: 'projectEditor', entityId: place.projectId } : null,
+        exists
+      }
+    }
     case 'requirement':
     case 'ticket':
       return locateInIdea(place)

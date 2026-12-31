@@ -105,6 +105,51 @@ function inputBlockedBy(blocker: string): NonNullable<WorkItemData['executionInp
 const connectRemote = (): Promise<string> =>
   git('remote', 'add', 'origin', 'https://github.com/owner/repo.git')
 
+async function setDelivery(delivery: 'local' | 'github'): Promise<void> {
+  const state = await projects.request({ action: 'state' })
+  const previous = state.projects.find((project) => project.id === projectId)?.delivery
+  expect(
+    (await projects.request({ action: 'edit', projectId, delivery, base: { delivery: previous } }))
+      .ok
+  ).toBe(true)
+}
+
+test('local delivery accepts a completed prerequisite despite a GitHub remote', async () => {
+  expect(
+    (await projects.request({ action: 'edit', projectId, delivery: 'local', base: {} })).ok
+  ).toBe(true)
+  await changeWorkItem(blockerId, (item) => ({
+    ...item,
+    timeline: [
+      ...item.timeline,
+      createWorkItemTimelineEntry({
+        type: 'review_prepared',
+        description: 'Prepared',
+        payload: { commit: prerequisite, output: '' }
+      }),
+      createWorkItemTimelineEntry({ type: 'task_completed', description: 'Completed' })
+    ]
+  }))
+  await connectRemote()
+  expect(await projects.workspaces.prepare(dependentId)).toContain('dependent')
+})
+
+test('a dependent can start without choosing delivery when its completed prerequisite is in the base', async () => {
+  await changeWorkItem(blockerId, (item) => ({
+    ...item,
+    timeline: [
+      ...item.timeline,
+      createWorkItemTimelineEntry({
+        type: 'review_prepared',
+        description: 'Prepared',
+        payload: { commit: prerequisite, output: '' }
+      }),
+      createWorkItemTimelineEntry({ type: 'task_completed', description: 'Completed' })
+    ]
+  }))
+  expect(await projects.workspaces.prepare(dependentId)).toContain('dependent')
+})
+
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), 'cubit-dependencies-'))
   repository = join(directory, 'repo')
@@ -137,10 +182,12 @@ afterEach(async () => {
 })
 
 test('only a dependent Work Item waits for its unfinished prerequisite', async () => {
+  await setDelivery('local')
   await expect(projects.workspaces.prepare(dependentId)).rejects.toThrow('not completed')
   const manualId = await createWorkItem('Manual')
   expect(await projects.workspaces.prepare(manualId)).toContain('manual')
   await connectRemote()
+  await setDelivery('github')
   await expect(projects.workspaces.prepare(dependentId)).rejects.toThrow('unavailable')
 })
 
@@ -226,6 +273,7 @@ test('GitHub proves delivery only by a merge that is still in the configured tar
 })
 
 test('a dependent starts and resumes only on a base that contains the merged prerequisite', async () => {
+  await setDelivery('github')
   await connectRemote()
   const evidence: CodeDependencyEvidence = {
     targetCommit: prerequisite,
@@ -286,6 +334,7 @@ test('a dependent starts and resumes only on a base that contains the merged pre
 })
 
 test('a prerequisite completed locally counts by its recorded commit unless GitHub must confirm it', async () => {
+  await setDelivery('local')
   await changeWorkItem(blockerId, (item) => ({
     ...item,
     timeline: [
@@ -316,6 +365,7 @@ test('a prerequisite completed locally counts by its recorded commit unless GitH
   await projects.workspaces.prepareForExecution(dependentId)
 
   await connectRemote()
+  await setDelivery('github')
   projects.connect({
     codeDependencyEvidence: async () => {
       throw new Error('Refresh unavailable')

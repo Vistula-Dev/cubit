@@ -229,8 +229,8 @@ _Avoid_: Second authority setting on the Run, silently denied request
 Human Implementation acceptance advances the Work Item to a model-confirmed Review Conversation.
 Automated checks finish before the review agent checks compliance with Project standards and
 fulfillment of the Work Item. Re-acceptance preserves the Review Conversation and Model Target,
-reruns checks, and reassesses prior findings against the new changes. Projects with a valid GitHub
-remote complete on PR merge; other Projects complete through human acceptance in Review, which
+reruns checks, and reassesses prior findings against the new changes. A Project's explicit delivery
+choice determines whether Work Items complete on GitHub PR merge or through human acceptance in Review, which
 merges the verified commit into the Work Item's clean source branch in the primary checkout.
 Unresolved actionable findings can generate an editable implementation change prompt. Sending that
 prompt resumes the existing Implementation Conversation; generating it alone does not start changes.
@@ -272,8 +272,7 @@ the Turn starts. Cubit never stashes or discards local changes to switch a branc
 Agents never create commits; the application commits Saved Versions, on human Implementation
 acceptance, and when preparing Review changes for publication or local completion. It also makes the
 first commit of a Project's repository in the primary checkout when the user asks for it on the board.
-For Projects without a valid GitHub
-remote, human Review completion merges the verified commit into the clean source branch in the
+For Projects using local delivery, human Review completion merges the verified commit into the clean source branch in the
 primary checkout. Review preparation reruns checks. Externally visible mutations require Publication
 Approval.
 _Avoid_: Autonomous publication, unapproved modification of the primary checkout

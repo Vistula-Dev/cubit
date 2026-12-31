@@ -17,7 +17,8 @@ export async function registerConversations(
     activeWork
   }: Omit<AppServices, 'directory'>,
   onChanged?: () => void,
-  hasPullRequestConflict?: (item: WorkItemData) => Promise<boolean>
+  hasPullRequestConflict?: (item: WorkItemData) => Promise<boolean>,
+  verifyPullRequestConnection?: (projectId: string) => Promise<void>
 ): Promise<ConversationService> {
   const subscriptions = new ConversationSubscriptions(ipc)
   const connect: ConnectRuntime = (target, signal) => providers.connectConversation(target, signal)
@@ -62,7 +63,8 @@ export async function registerConversations(
     emitStream: (event) => subscriptions.stream(event),
     emitSkills: (event) => ipc.broadcast('conversations:skills', event),
     emitPublicationChanged: () => ipc.broadcast('integrations:github-changed'),
-    hasPullRequestConflict
+    hasPullRequestConflict,
+    verifyPullRequestConnection
   })
   await conversations.load()
   activeWork.addSource(() => conversations.activeWork())

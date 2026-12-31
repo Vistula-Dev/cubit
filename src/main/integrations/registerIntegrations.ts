@@ -8,6 +8,7 @@ import {
 } from '../../shared/integrations/github/contracts.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
 import type { ProjectHooks } from '../projects/ProjectService.ts'
+import { UserFacingError } from '../UserFacingError.ts'
 import { ClickUpClient } from './clickup/ClickUpClient.ts'
 import { ClickUpCredentials } from './clickup/ClickUpCredentials.ts'
 import { ClickUpService } from './clickup/ClickUpService.ts'
@@ -36,6 +37,7 @@ export interface Integrations {
     'workspaceCreated' | 'prepareLinkedTasks' | 'codeDependencyEvidence'
   >
   hasPullRequestConflict: (item: WorkItemData) => Promise<boolean>
+  verifyPullRequestConnection: (projectId: string) => Promise<void>
   close: () => Promise<void>
 }
 
@@ -217,6 +219,22 @@ export function registerIntegrations({
       codeDependencyEvidence: (projectId, blockers) => prerequisites.evidence(projectId, blockers)
     },
     hasPullRequestConflict: (item) => hasPullRequestConflict(store, item),
+    verifyPullRequestConnection: async (projectId) => {
+      const reply = await connection.project(projectId)
+      if (!reply.ok) throw new UserFacingError(reply.error)
+      const { binding, remotes } = reply
+      if (
+        !binding ||
+        !remotes.some(
+          (remote) =>
+            remote.name === binding.remote &&
+            remote.owner.toLowerCase() === binding.owner.toLowerCase() &&
+            remote.repository.toLowerCase() === binding.repository.toLowerCase()
+        )
+      )
+        throw new UserFacingError('Connect this Project to GitHub in Project settings.')
+      await connection.writableBinding(projectId)
+    },
     close: async () => {
       await clickup.close()
       await issues.close()

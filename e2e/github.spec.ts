@@ -1157,6 +1157,13 @@ test('a merge on GitHub completes the Work Item with only the board open', async
     const state = await window.api.projects.request({ action: 'state' })
     if (!state.ok) throw new Error(state.error)
     const projectId = state.projects[0].id
+    const chosen = await window.api.projects.request({
+      action: 'edit',
+      projectId,
+      delivery: 'github',
+      base: {}
+    })
+    if (!chosen.ok) throw new Error(chosen.error)
     const { github } = window.api.integrations
     const bound = await github.request({
       action: 'bind',

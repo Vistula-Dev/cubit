@@ -201,7 +201,8 @@ export class ProjectService {
       const project = state.projects.find(({ id }) => id === projectId)
       if (!project) throw new UserFacingError('Project was not found.')
       // A Project without its own list is edited as one with an empty list.
-      const { name, description, color, checks, commitInstructions, branchInstructions } = project
+      const { name, description, color, checks, commitInstructions, branchInstructions, delivery } =
+        project
       const { standardsFiles = [] } = project
       assertUnchanged(
         {
@@ -211,6 +212,7 @@ export class ProjectService {
           checks,
           commitInstructions,
           branchInstructions,
+          delivery,
           standardsFiles
         },
         changes,

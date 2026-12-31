@@ -21,7 +21,13 @@ export interface PlaceRequest {
 }
 
 /** Kinds with an element that calls `usePlaceTarget`. The others open only their tab. */
-const kindsWithTarget = new Set<Place['kind']>(['message', 'activity', 'request', 'setting'])
+const kindsWithTarget = new Set<Place['kind']>([
+  'message',
+  'activity',
+  'request',
+  'setting',
+  'projectSettings'
+])
 
 /** Holds the one place that was asked for until its element is drawn. */
 export class PlaceRequests {

@@ -233,7 +233,8 @@ async function start(): Promise<void> {
   const conversations = await registerConversations(
     services,
     () => attention.changed(),
-    integrations.hasPullRequestConflict
+    integrations.hasPullRequestConflict,
+    integrations.verifyPullRequestConnection
   )
   attention.addSource(permissionEntries(conversations))
   performanceTracker.markStartup('conversationsRegistered')

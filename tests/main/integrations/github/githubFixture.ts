@@ -193,6 +193,13 @@ export function createGitHubTestContext(): GitHubTestContext {
     })
     if (!created.ok || !created.project) throw new Error('Fixture project failed')
     const projectId = created.project.id
+    const delivery = await projects.request({
+      action: 'edit',
+      projectId,
+      delivery: 'github',
+      base: {}
+    })
+    if (!delivery.ok) throw new Error(delivery.error)
     const result = await projects.request({
       action: 'createWorkItem',
       projectId,
