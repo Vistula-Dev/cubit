@@ -45,7 +45,7 @@ export interface ConversationSelection {
   projectId: string | null
 }
 
-/** Why a message was not sent. The composer shows a refusal, and the Conversation any other error. */
+/** Why a message was not sent. The caller handles refusals and the Conversation shows other errors. */
 export interface SendFailure {
   error: string
   refusal?: SendRefusal
@@ -129,8 +129,11 @@ function startingTurn(
   }
 }
 
-/** The composer shows why its own message was refused. Any other request has no such place. */
-function isShownByComposer({ action }: OpenConversationRequest, { refusal }: SendFailure): boolean {
+/** Sending and retrying both provide controls to resolve a checkout refusal. */
+function callerHandlesRefusal(
+  { action }: OpenConversationRequest,
+  { refusal }: SendFailure
+): boolean {
   return (action === 'send' || action === 'retryTurn') && refusal !== undefined
 }
 
@@ -172,7 +175,7 @@ export function useConversation(
       try {
         const reply = await window.api.conversations.request(input)
         if (!reply.ok) {
-          if (!isShownByComposer(input, reply)) reportError(reply.error)
+          if (!callerHandlesRefusal(input, reply)) reportError(reply.error)
           return reply
         }
         if (reply.conversation) {

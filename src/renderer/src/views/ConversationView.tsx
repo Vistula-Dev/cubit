@@ -400,7 +400,7 @@ export default function ConversationView({
     projectId: project?.id,
     workItemId: conversation?.workItemId ?? null,
     active: busy,
-    writable: !access.readOnly && access.permission !== 'restricted'
+    writable: access.writable
   })
   const failed = conversation && retryableTurn(conversation)
   return (

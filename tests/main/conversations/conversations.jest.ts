@@ -87,7 +87,8 @@ describe('public Conversation contract', () => {
   test('retries a failed Turn only once with its saved image and the current model', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'cubit-retry-'))
     const projectId = crypto.randomUUID()
-    const { child, events } = await createFixture(repository, projectId)
+    const child = startFakeCodex('conversations', repository)
+    const events: ConversationEvent[] = []
     const persistence = temporaryPersistence()
     await saveProject(persistence, projectId, repository)
     const models: string[] = []

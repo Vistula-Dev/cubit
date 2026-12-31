@@ -209,7 +209,6 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
   )
   const updateDraftShape = (editor: Editor): void =>
     draftShape.set({ hasText: !isEditorBlank(editor), severalLines: hasSeveralLines(editor) })
-  const writable = !access.readOnly && access.permission !== 'restricted'
 
   const sendUnavailable = disabled || blocked || (active && !conversationId)
   const { 'conversation.whileActive': whileActive, 'conversation.sendWith': sendWith } =
@@ -293,7 +292,7 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
           </Group>
         </Group>
       </div>
-      {!advisory && <WorktreeBar git={git} active={active} writable={writable} />}
+      {!advisory && <WorktreeBar git={git} active={active} writable={access.writable} />}
       {props.error && (
         <Text role="alert" size="sm">
           {props.error}

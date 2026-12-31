@@ -144,9 +144,7 @@ export class ConversationTurns {
       const turn = retryableTurn(conversation)
       if (!turn || turn.id !== turnId || conversation.queuedMessages[0]?.holdReason === null)
         throw new UserFacingError('This Turn can no longer be retried.')
-      if (turn.diff === undefined)
-        throw new UserFacingError('Could not check which files this Turn changed.')
-      if (turn.diff && !confirmChanges)
+      if (turn.diff !== '' && confirmChanges !== (turn.diff === undefined ? 'unknown' : 'changed'))
         throw new UserFacingError('Confirm the existing file changes before trying again.')
       const attachments = await Promise.all(
         turn.attachmentNames.map(async (name, index) => {
@@ -709,7 +707,22 @@ export class ConversationTurns {
         runs.describe(id, () => session.work('implementing', profile.target.providerId))
         return session.send(turn)
       })
-    else await session.send(turn)
+    else {
+      try {
+        await session.send(turn)
+      } catch (error) {
+        // A retry has no draft to restore. Record its changes before the checkout can switch back.
+        if (
+          request.retryOf &&
+          before !== null &&
+          session.projection().turns.at(-1)?.retryOf === request.retryOf
+        ) {
+          diffs.track(session, cwd, before)
+          await diffs.diffSettled(session.id)
+        }
+        throw error
+      }
+    }
     const turnId = session.projection().turns.at(-1)!.id
     diffs.track(session, cwd, before, async () => {
       await discard()

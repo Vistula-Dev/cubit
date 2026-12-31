@@ -1622,3 +1622,18 @@ test('an Idea discussion can retry a failed Turn', async () => {
   await messages().getByRole('button', { name: 'Try again' }).click()
   await expect(messages().locator('[data-turn-id]')).toHaveCount(2)
 })
+
+test('a writable retry refused at startup can be tried again without losing the draft', async () => {
+  await createAndOpenProject(await createRepository())
+  await restoreProjectConversation(page)
+  await sendWithPermission('FAIL_TURN', 'Allow all')
+  const retry = messages().getByRole('button', { name: 'Try again' })
+  await expect(retry).toBeEnabled()
+  const draft = page.getByRole('textbox', { name: 'Message', exact: true })
+  await draft.fill('Next question')
+  await writeFile(join(userData, 'refuse-retry'), '')
+  await retry.click()
+  await expect(messages().getByRole('alert')).toHaveCount(2)
+  await expect(retry).toBeEnabled()
+  await expect(draft).toHaveText('Next question')
+})

@@ -496,7 +496,7 @@ export const conversationRequestSchema = z.union([
       conversationId: id,
       turnId: id,
       ...turnOptions,
-      confirmChanges: z.boolean().optional()
+      confirmChanges: z.enum(['changed', 'unknown']).optional()
     })
     .strict(),
   z.object({ action: z.literal('stop'), conversationId: id }).strict(),

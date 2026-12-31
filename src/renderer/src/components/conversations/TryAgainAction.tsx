@@ -45,7 +45,7 @@ function useRetry({ conversationId, turn, git, permission, retry }: RetryProps):
       conversationId,
       turnId: turn.id,
       permission,
-      confirmChanges: !!turn.diff,
+      confirmChanges: turn.diff === undefined ? 'unknown' : turn.diff ? 'changed' : undefined,
       branch: branch || undefined,
       checkoutBranch: answer?.currentBranch ?? git?.context?.currentBranch,
       confirmUnownedBranch: !!answer
@@ -57,29 +57,33 @@ function useRetry({ conversationId, turn, git, permission, retry }: RetryProps):
   return { sending, submit, refusal, cancel: () => setRefusal(null) }
 }
 
+function changeWarning(diff: string | undefined): string {
+  if (diff === undefined)
+    return 'Cubit could not check which files this Turn changed. Any changes stay as they are.'
+  const count = changedFileSections(diff).length
+  if (count === 0) return 'This Turn made no file changes.'
+  if (count === 1) return 'This Turn already changed 1 file. It stays as it is.'
+  return `This Turn already changed ${count} files. They stay as they are.`
+}
+
 export function TryAgainAction(props: RetryProps): React.JSX.Element {
   const { turn, disabled } = props
   const [confirming, setConfirming] = useState(false)
   const { sending, submit, refusal, cancel } = useRetry(props)
-  const count = confirming ? changedFileSections(turn.diff ?? '').length : 0
   return (
     <div>
       <Button
         className={secondaryClass}
         size="xs"
-        disabled={disabled || sending || turn.diff === undefined}
-        onClick={() => (turn.diff ? setConfirming(true) : void submit())}
+        disabled={disabled || sending}
+        onClick={() => (turn.diff === '' ? void submit() : setConfirming(true))}
       >
         Try again
       </Button>
       {confirming && !disabled && (
         <ConfirmationModal
           title="Try again?"
-          text={
-            count === 1
-              ? 'This Turn already changed 1 file. It stays as it is.'
-              : `This Turn already changed ${count} files. They stay as they are.`
-          }
+          text={changeWarning(turn.diff)}
           confirmLabel="Try again"
           onCancel={() => setConfirming(false)}
           onConfirm={() => {
