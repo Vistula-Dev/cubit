@@ -21,13 +21,7 @@ export const placeSchema = z.discriminatedUnion('kind', [
     })
     .strict(),
   z.object({ kind: z.literal('pullRequest'), projectId: id, workItemId: id }).strict(),
-  z
-    .object({
-      kind: z.literal('projectSettings'),
-      projectId: id,
-      section: z.enum(['delivery', 'github'])
-    })
-    .strict(),
+  z.object({ kind: z.literal('projectSettings'), projectId: id }).strict(),
   z.object({ kind: z.literal('setting'), key: preferenceSchema.keyof() }).strict(),
   z
     .object({ kind: z.literal('requirement'), ideaId: id, revisionId: id, requirementId: id })

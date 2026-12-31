@@ -201,8 +201,7 @@ export default function ProjectEditorView({
   const editor = useProjectEditor(project, onEdit)
   const githubTarget = usePlaceTarget<HTMLElement>({
     kind: 'projectSettings',
-    projectId: project.id,
-    section: 'github'
+    projectId: project.id
   })
   return (
     <main className="mx-auto w-full max-w-7xl p-4">
@@ -221,12 +220,13 @@ export default function ProjectEditorView({
           {project.name}
         </UnstyledButton>
         <ProjectGeneralFields editor={editor} />
-        <ProjectDelivery project={project} onEdit={onEdit} />
         <ProjectAgentInstructions editor={editor} />
         <CollapsibleCard title="Skills">
           <ProjectSkillPreset key={`preset-${project.id}`} projectId={project.id} />
         </CollapsibleCard>
-        <CollapsibleCard title="GitHub" summaryRef={githubTarget}>
+        <CollapsibleCard title="Delivery and GitHub" summaryRef={githubTarget}>
+          <ProjectDelivery key={`delivery-${project.id}`} project={project} onEdit={onEdit} />
+          <Divider className="!border-foreground-secondary/20" />
           <GitHubProjectSettings key={project.id} projectId={project.id} showAccount={false} />
         </CollapsibleCard>
         <CollapsibleCard title="ClickUp">

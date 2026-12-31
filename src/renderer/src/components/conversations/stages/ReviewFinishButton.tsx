@@ -61,11 +61,7 @@ export function ReviewFinishButton(props: ReviewFinishButtonProps): React.JSX.El
       }
       onClick={() =>
         setup
-          ? void openPlace({
-              kind: 'projectSettings',
-              projectId: workItem.projectId,
-              section: delivery ? 'github' : 'delivery'
-            })
+          ? void openPlace({ kind: 'projectSettings', projectId: workItem.projectId })
           : void finish()
       }
     >

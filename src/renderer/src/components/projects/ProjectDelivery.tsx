@@ -2,7 +2,6 @@ import { Radio, Stack, Text } from '@mantine/core'
 import { useState } from 'react'
 import type { Project } from '../../../../shared/projects'
 import { connectedGitHubBinding, useGitHubResource } from '../../integrations/github/useGitHub'
-import { usePlaceTarget } from '../navigation/usePlaceTarget'
 import type { EditProject } from './useProjectEditor'
 
 function useDeliverySave(
@@ -68,17 +67,11 @@ export function ProjectDelivery({
   onEdit: EditProject
 }): React.JSX.Element {
   const { reply, refresh } = useGitHubResource({ action: 'project', projectId: project.id })
-  const target = usePlaceTarget<HTMLDivElement>({
-    kind: 'projectSettings',
-    projectId: project.id,
-    section: 'delivery'
-  })
   const { busy, pending, error, select } = useDeliverySave(project, onEdit)
   const binding = connectedGitHubBinding(reply)
   const connection = binding ? `${binding.owner}/${binding.repository}` : null
   return (
     <Radio.Group
-      ref={target}
       label="Delivery"
       value={pending ?? project.delivery ?? ''}
       onChange={(value) => void select(value)}

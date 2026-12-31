@@ -9,6 +9,7 @@ import { createAndOpenProject, openProjectCreation, openProjectSection } from '.
 test('Project delivery is chosen explicitly and saved', async () => {
   await createAndOpenProject(process.cwd())
   await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  await openProjectSection('Delivery and GitHub')
   const delivery = page.getByRole('radiogroup', { name: 'Delivery' })
   await expect(delivery).toContainText('Choose delivery')
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill('')
@@ -237,7 +238,7 @@ test('project editor saves GitHub settings on blur, resets the target and discon
     })
   })
   await page.getByRole('button', { name: 'Edit project', exact: true }).click()
-  await openProjectSection('GitHub')
+  await openProjectSection('Delivery and GitHub')
   await openProjectSection('Agent instructions')
   const details = page.getByRole('region', { name: 'Project details', exact: true })
   const github = details.getByRole('region', { name: 'Project GitHub connection', exact: true })
