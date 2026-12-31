@@ -34,6 +34,10 @@ export async function configureFakeCodex(userData: string): Promise<void> {
     JSON.stringify({
       providers: {
         codex: config,
+        // An installed Claude Code would open the model recommendations over the app.
+        ...(process.platform === 'linux'
+          ? { claude: { ...config, enabled: false, executable: '', model: '' } }
+          : {}),
         opencode: { ...config, enabled: false, executable: '', model: '' }
       },
       // Tests that do not cover model recommendations start with the prompt already answered.
