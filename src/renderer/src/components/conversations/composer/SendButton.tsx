@@ -42,6 +42,19 @@ function sendButtonLabels(
     : { ariaLabel: 'Send', tooltip: `Send (${sendKey})` }
 }
 
+/** Answers whether Send and Stop swapped a moment ago, when a click may be meant for the other one. */
+function useSwapGuard(showStop: boolean): boolean {
+  const [guard, setGuard] = useState({ showStop, active: false })
+  if (guard.showStop !== showStop) setGuard({ showStop, active: true })
+
+  useEffect(() => {
+    if (!guard.active) return
+    const timeout = setTimeout(() => setGuard({ showStop, active: false }), BUTTON_SWAP_GUARD_MS)
+    return () => clearTimeout(timeout)
+  }, [guard, showStop])
+  return guard.active
+}
+
 /** Sends, steers or queues the message, or stops the Turn that is running when the composer is empty. */
 export function SendButton({
   active,
@@ -70,15 +83,7 @@ export function SendButton({
   )
   const hasContent = hasText || hasFiles
   const showStop = active && !hasContent
-  const [guard, setGuard] = useState({ showStop, active: false })
-  if (guard.showStop !== showStop) setGuard({ showStop, active: true })
-
-  useEffect(() => {
-    if (!guard.active) return
-    const timeout = setTimeout(() => setGuard({ showStop, active: false }), BUTTON_SWAP_GUARD_MS)
-    return () => clearTimeout(timeout)
-  }, [guard, showStop])
-
+  const guarded = useSwapGuard(showStop)
   const stopKey = useCommandShortcut('run.stop')
   const { ariaLabel, tooltip } = sendButtonLabels(
     showStop,
@@ -94,7 +99,7 @@ export function SendButton({
       <ActionIcon
         aria-label={ariaLabel}
         className="!rounded-full !bg-foreground !text-background disabled:!opacity-50"
-        disabled={guard.active || (!showStop && (disabled || !hasContent))}
+        disabled={guarded || (!showStop && (disabled || !hasContent))}
         onClick={() => void (showStop ? onStop() : onSend())}
         radius="xl"
         size="lg"

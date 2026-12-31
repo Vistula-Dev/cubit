@@ -210,7 +210,7 @@ export const preferenceFields: PreferenceField[] = [
   {
     key: 'conversation.sendWith',
     label: 'Send messages with',
-    description: `When ${modifiedEnter} sends, Enter adds a line. Shift+Enter always does.`,
+    description: `When ${modifiedEnter} sends, Enter adds a line.`,
     options: [
       { value: 'enter', label: 'Enter' },
       { value: 'multiline-ctrl-enter', label: `${modifiedEnter} for multiline messages` },

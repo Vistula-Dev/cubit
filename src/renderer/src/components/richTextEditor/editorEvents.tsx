@@ -39,8 +39,17 @@ function isOppositeSend({ shiftKey, ctrlKey, metaKey, altKey }: KeyboardEvent): 
 
 /** Whether the text has more than one line, however wide the editor is. */
 export function hasSeveralLines(editor: Editor): boolean {
-  let lines = 0
-  editor.state.doc.descendants((node) => {
+  const { doc } = editor.state
+  const { lastChild } = doc
+  const previous = doc.maybeChild(doc.childCount - 2)
+  // The editor itself keeps an empty paragraph after a last block of another kind.
+  const added =
+    lastChild?.type.name === 'paragraph' &&
+    !lastChild.content.size &&
+    !!previous &&
+    previous.type !== lastChild.type
+  let lines = added ? -1 : 0
+  doc.descendants((node) => {
     if (
       node.isTextblock ||
       (node.isBlock && node.isLeaf) ||
@@ -48,7 +57,7 @@ export function hasSeveralLines(editor: Editor): boolean {
       node.text?.includes('\n')
     )
       lines++
-    return lines < 2
+    return true
   })
   return lines > 1
 }

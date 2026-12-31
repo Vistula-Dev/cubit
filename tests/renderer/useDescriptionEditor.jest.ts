@@ -146,6 +146,8 @@ const schema = new Schema({
 const paragraph = (text: string): Node => schema.node('paragraph', null, schema.text(text))
 const item = (text: string): Node => schema.node('listItem', null, paragraph(text))
 const code = (text: string): Node => schema.node('codeBlock', null, schema.text(text))
+// The editor keeps an empty paragraph after a last block of another kind.
+const trailing = schema.node('paragraph')
 const messages = {
   'one line': [paragraph('one')],
   'a line break': [
@@ -155,11 +157,12 @@ const messages = {
       schema.text('two')
     ])
   ],
+  'an empty second paragraph': [paragraph('one'), trailing],
   'two paragraphs': [paragraph('one'), paragraph('two')],
-  'a list of one': [schema.node('bulletList', null, item('one'))],
-  'a list of two': [schema.node('bulletList', null, [item('one'), item('two')])],
-  'one line of code': [code('one')],
-  'two lines of code': [code('one\ntwo')]
+  'a list of one': [schema.node('bulletList', null, item('one')), trailing],
+  'a list of two': [schema.node('bulletList', null, [item('one'), item('two')]), trailing],
+  'one line of code': [code('one'), trailing],
+  'two lines of code': [code('one\ntwo'), trailing]
 }
 
 // React is mocked, so the hook is an ordinary function here.
@@ -189,6 +192,7 @@ function sends(
 const oneLine = ['one line', 'a list of one', 'one line of code'] as const
 const severalLines = [
   'a line break',
+  'an empty second paragraph',
   'two paragraphs',
   'a list of two',
   'two lines of code'
