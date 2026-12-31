@@ -94,7 +94,8 @@ test('only a file that holds nothing but an API key is imported', async () => {
 test('the default Model Target is published and follows the settings', async () => {
   expect(await request({ action: 'state' })).toMatchObject({ ok: true, defaultTarget: null })
 
-  const executable = join(directory, 'claude')
+  // Windows accepts only native executables.
+  const executable = join(directory, 'claude.exe')
   await writeFile(executable, '', { mode: 0o755 })
   const model = { efforts: ['low', 'high'], defaultEffort: 'low', thinking: null }
   jest.spyOn(ClaudeCodeProvider.prototype, 'inspect').mockResolvedValue({
