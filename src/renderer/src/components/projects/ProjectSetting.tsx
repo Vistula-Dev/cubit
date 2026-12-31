@@ -6,7 +6,7 @@ import {
 } from '../../../../shared/projectOverrides'
 import type { Project } from '../../../../shared/projects'
 import { FieldHeader } from '../FieldHeader'
-import { StageModelPreference } from '../settings/PreferenceControl'
+import { PreferenceFieldset, StageModelPreference } from '../settings/PreferenceControl'
 import { preferenceFields } from '../settings/preferenceFields'
 import { useSettings } from '../workbench/useSettings'
 
@@ -58,7 +58,7 @@ export function ProjectSetting({ project, settingKey }: ProjectSettingProps): Re
     setSaving(false)
   }
   return (
-    <fieldset disabled={saving} className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
+    <PreferenceFieldset saving={saving} error={error}>
       <FieldHeader
         id={id}
         label={field.label}
@@ -74,11 +74,6 @@ export function ProjectSetting({ project, settingKey }: ProjectSettingProps): Re
         onReselect={own ? undefined : () => void save({ value })}
       />
       <SettingSource name={project.name} own={own} onReset={() => void save(null)} />
-      {error && (
-        <Text role="alert" size="sm" className="!text-foreground">
-          {error}
-        </Text>
-      )}
-    </fieldset>
+    </PreferenceFieldset>
   )
 }

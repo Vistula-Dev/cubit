@@ -7,7 +7,7 @@ import { ModelTargetSelect } from '../modelTargets/ModelTargetSelect'
 import { useModelTargets } from '../modelTargets/useModelTargets'
 import { Box, NumberInput, Select, Text, TextInput } from '@mantine/core'
 import { BracketsCurlyIcon } from '@phosphor-icons/react'
-import { useId } from 'react'
+import { useId, type ReactNode, type Ref } from 'react'
 import { z } from 'zod'
 import {
   defaultSettings,
@@ -155,6 +155,30 @@ function PreferenceHeader({
   )
 }
 
+export function PreferenceFieldset({
+  saving,
+  error,
+  children,
+  ref
+}: {
+  saving: boolean
+  error?: string | null
+  children: ReactNode
+  ref?: Ref<HTMLFieldSetElement>
+}): React.JSX.Element {
+  return (
+    <Box
+      component="fieldset"
+      ref={ref}
+      disabled={saving}
+      className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0"
+    >
+      {children}
+      {error && <Text role="alert">{error}</Text>}
+    </Box>
+  )
+}
+
 export function PreferenceControl({
   field,
   value,
@@ -165,11 +189,10 @@ export function PreferenceControl({
   const target = usePlaceTarget<HTMLFieldSetElement>({ kind: 'setting', key: field.key })
   const valid = preferenceSchema.shape[field.key].safeParse(value).success
   return (
-    <Box
-      component="fieldset"
+    <PreferenceFieldset
       ref={target}
-      disabled={saving}
-      className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0"
+      saving={saving}
+      error={valid ? null : 'Enter a valid value before saving.'}
     >
       <PreferenceHeader
         id={id}
@@ -178,7 +201,6 @@ export function PreferenceControl({
         onReset={() => onChange(defaultSettings[field.key])}
       />
       <PreferenceInput id={id} field={field} value={value} onChange={onChange} />
-      {!valid && <Text role="alert">Enter a valid value before saving.</Text>}
-    </Box>
+    </PreferenceFieldset>
   )
 }
