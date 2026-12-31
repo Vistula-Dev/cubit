@@ -91,3 +91,7 @@ Before adding new UI elements or substantially changing existing ones, read and 
 ### Pull request repair
 
 When asked to fix or handle a pull request, read and follow [unfuck-pr](.agents/skills/unfuck-pr/SKILL.md).
+
+### Filing tickets
+
+When asked to file, create or post a ticket or issue, read and follow [file-ticket](.agents/skills/file-ticket/SKILL.md).
