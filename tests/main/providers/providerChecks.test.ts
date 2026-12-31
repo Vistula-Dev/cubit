@@ -364,3 +364,38 @@ test('reading errors are typed and never expose provider output', async () => {
   await readAllowance('codex', provider, runtime, signal)
   assert.equal(runtime.status.allowanceStatus?.reason, 'unsupportedVersion')
 })
+
+test('failed full reads count toward the refresh interval, but aborted reads do not', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const { newProviderRuntime } = await import('../../../src/main/providers/ProviderRuntime.ts')
+  const { readAllowance, wasAllowanceReadRecently, AllowanceReadingError } =
+    await import('../../../src/main/providers/providerAllowances.ts')
+  const provider = {
+    readAllowance: async () => {
+      throw new AllowanceReadingError({ reason: 'notRunning' })
+    }
+  } as unknown as import('../../../src/main/providers/Provider.ts').Provider
+  const runtime = newProviderRuntime('codex')
+  await readAllowance('codex', provider, runtime, signal)
+  assert.equal(runtime.status.allowanceStatus?.reason, 'notRunning')
+  assert.equal(runtime.lastAllowanceReadAt, runtime.status.allowanceStatus?.at)
+  assert.equal(wasAllowanceReadRecently(runtime), true)
+  t.mock.timers.tick(15_000)
+  assert.equal(wasAllowanceReadRecently(runtime), false)
+
+  const abortedRuntime = newProviderRuntime('codex')
+  const controller = new AbortController()
+  controller.abort()
+  await assert.rejects(readAllowance('codex', provider, abortedRuntime, controller.signal), {
+    name: 'AbortError'
+  })
+  assert.equal(abortedRuntime.lastAllowanceReadAt, undefined)
+  assert.equal(wasAllowanceReadRecently(abortedRuntime), false)
+  assert.equal(abortedRuntime.status.allowanceReading, false)
+
+  provider.readAllowance = async () => ({ reason: 'notReported' })
+  await assert.rejects(readAllowance('codex', provider, abortedRuntime, controller.signal), {
+    name: 'AbortError'
+  })
+  assert.equal(wasAllowanceReadRecently(abortedRuntime), false)
+})

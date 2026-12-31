@@ -28,6 +28,7 @@ export async function readAllowance(
   changed?.()
   try {
     const answer = await provider.readAllowance(signal)
+    signal.throwIfAborted()
     const at = new Date().toISOString()
     runtime.lastAllowanceReadAt = at
     if ('groups' in answer) {
@@ -44,13 +45,15 @@ export async function readAllowance(
     }
   } catch (error) {
     signal.throwIfAborted()
+    const at = new Date().toISOString()
+    runtime.lastAllowanceReadAt = at
     const parsed = allowanceErrorSchema.safeParse(
       error instanceof AllowanceReadingError ? error.detail : null
     )
     status.allowance = null
     status.allowanceStatus = {
       ...(parsed.success ? parsed.data : { reason: 'failed' as const }),
-      at: new Date().toISOString()
+      at
     }
   } finally {
     status.allowanceReading = false
