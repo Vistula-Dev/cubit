@@ -3,45 +3,51 @@ import { PaperPlaneTiltIcon, StopIcon } from '@phosphor-icons/react'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { isMac } from '../../../utils/platform'
 import type { Preferences } from '../../../../../shared/settings'
-import { oppositeSendShortcut } from '../../richTextEditor/editorEvents'
+import { oppositeSendShortcut, sendShortcutFor } from '../../richTextEditor/editorEvents'
 import {
   currentKeybindingPlatform,
   formatKeybinding
 } from '../../workbench/keybindings/keybindings'
 import { useCommandShortcut } from '../../workbench/useWorkbenchCommands'
-import { BUTTON_SWAP_GUARD_MS, type DraftPresence } from './sendButtonGuard'
+import { BUTTON_SWAP_GUARD_MS, type DraftShapeStore } from './sendButtonGuard'
+
+function formatSendShortcut(shortcut: string): string {
+  return formatKeybinding(
+    isMac ? shortcut.replace('Ctrl', 'Cmd') : shortcut,
+    currentKeybindingPlatform()
+  )
+}
 
 function sendButtonLabels(
   showStop: boolean,
   active: boolean,
   sending: boolean,
   whileActive: Preferences['conversation.whileActive'],
+  sendShortcut: string,
   stopKey: string | undefined
 ): { ariaLabel: string; tooltip: string } {
   const stopSuffix = stopKey ? ` (${stopKey})` : ''
   if (showStop) return { ariaLabel: 'Stop', tooltip: `Stop${stopSuffix}` }
+  const sendKey = formatSendShortcut(sendShortcut)
   if (active) {
     const [send, opposite] =
       whileActive === 'steer' ? ['Steer the agent', 'Queue'] : ['Send to queue', 'Steer the agent']
-    const oppositeKey = formatKeybinding(
-      isMac ? oppositeSendShortcut.replace('Ctrl', 'Cmd') : oppositeSendShortcut,
-      currentKeybindingPlatform()
-    )
     return {
       ariaLabel: 'Send',
-      tooltip: `${send} · ${opposite} (${oppositeKey}) · Stop${stopSuffix}`
+      tooltip: `${send} (${sendKey}) · ${opposite} (${formatSendShortcut(oppositeSendShortcut)}) · Stop${stopSuffix}`
     }
   }
   return sending
     ? { ariaLabel: 'Sending', tooltip: 'Sending' }
-    : { ariaLabel: 'Send', tooltip: 'Send' }
+    : { ariaLabel: 'Send', tooltip: `Send (${sendKey})` }
 }
 
 /** Sends, steers or queues the message, or stops the Turn that is running when the composer is empty. */
 export function SendButton({
   active,
   whileActive,
-  draftPresence,
+  sendWith,
+  draftShape,
   hasFiles,
   sending,
   disabled,
@@ -50,14 +56,18 @@ export function SendButton({
 }: {
   active: boolean
   whileActive: Preferences['conversation.whileActive']
-  draftPresence: DraftPresence
+  sendWith: Preferences['conversation.sendWith']
+  draftShape: DraftShapeStore
   hasFiles: boolean
   sending: boolean
   disabled: boolean
   onSend: () => Promise<void>
   onStop: () => Promise<void>
 }): React.JSX.Element {
-  const hasText = useSyncExternalStore(draftPresence.subscribe, draftPresence.getSnapshot)
+  const { hasText, severalLines } = useSyncExternalStore(
+    draftShape.subscribe,
+    draftShape.getSnapshot
+  )
   const hasContent = hasText || hasFiles
   const showStop = active && !hasContent
   const [guard, setGuard] = useState({ showStop, active: false })
@@ -70,7 +80,14 @@ export function SendButton({
   }, [guard, showStop])
 
   const stopKey = useCommandShortcut('run.stop')
-  const { ariaLabel, tooltip } = sendButtonLabels(showStop, active, sending, whileActive, stopKey)
+  const { ariaLabel, tooltip } = sendButtonLabels(
+    showStop,
+    active,
+    sending,
+    whileActive,
+    sendShortcutFor(sendWith, severalLines),
+    stopKey
+  )
 
   return (
     <Tooltip label={tooltip}>

@@ -1,10 +1,13 @@
 import type { Editor } from '@tiptap/react'
+import type { Preferences } from '../../../../shared/settings'
+import { isMac } from '../../utils/platform'
+import { isComposingEvent } from '../workbench/keybindings/keybindings'
 import { openContextChipEvent } from './ContextChip'
 
 const markdownSyntax =
   /(^\s{0,3}(?:#{1,6} |[-*+] |\d+[.)] |> |```|~~~|\|.+\|)|\*\*|__|~~|\[[^\]]+\]\([^)]+\))/m
 
-/** Shift+Enter in a list does what Enter does elsewhere, as Enter sends the text. */
+/** Shift+Enter in a list does what Enter does elsewhere, as Enter may send the text. */
 function continueList(editor: Editor): boolean {
   if (!editor.isActive('listItem')) return false
   return editor.state.selection.$from.parent.content.size
@@ -34,19 +37,49 @@ function isOppositeSend({ shiftKey, ctrlKey, metaKey, altKey }: KeyboardEvent): 
   return shiftKey && (ctrlKey || metaKey) && !altKey
 }
 
-/** Sends the text on Enter. Answers whether the key was used. */
+/** Whether the text has more than one line, however wide the editor is. */
+export function hasSeveralLines(editor: Editor): boolean {
+  let lines = 0
+  editor.state.doc.descendants((node) => {
+    if (
+      node.isTextblock ||
+      (node.isBlock && node.isLeaf) ||
+      node.type.name === 'hardBreak' ||
+      node.text?.includes('\n')
+    )
+      lines++
+    return lines < 2
+  })
+  return lines > 1
+}
+
+/** The key that sends a text of one or several lines. */
+export function sendShortcutFor(
+  sendWith: Preferences['conversation.sendWith'],
+  severalLines: boolean
+): 'Enter' | 'Ctrl+Enter' {
+  return sendWith === 'ctrl-enter' || (sendWith === 'multiline-ctrl-enter' && severalLines)
+    ? 'Ctrl+Enter'
+    : 'Enter'
+}
+
+/** Sends the text on the chosen key. Answers whether the key was used. */
 export function handleSendKey(
   editor: Editor | null,
   event: KeyboardEvent,
+  sendWith: Preferences['conversation.sendWith'],
   send: (opposite: boolean) => void
 ): boolean {
-  if (event.key !== 'Enter' || event.isComposing) return false
+  if (event.key !== 'Enter' || isComposingEvent(event)) return false
   if (isOppositeSend(event)) {
     event.preventDefault()
     send(true)
     return true
   }
-  if (event.ctrlKey || event.altKey || event.metaKey) return false
+  const [modifier, otherModifier] = isMac
+    ? [event.metaKey, event.ctrlKey]
+    : [event.ctrlKey, event.metaKey]
+  if (event.altKey || otherModifier || (modifier && sendWith === 'enter')) return false
   if (event.shiftKey) {
     const handled = !!editor && continueList(editor)
     if (handled) event.preventDefault()
@@ -54,9 +87,13 @@ export function handleSendKey(
   }
   if (event.target instanceof Element && event.target.closest('[data-context-chip-node]'))
     return false
-  if (openSelectedContextChip(editor)) {
-    event.preventDefault()
-    return true
+  if (!modifier) {
+    if (openSelectedContextChip(editor)) {
+      event.preventDefault()
+      return true
+    }
+    // The editor itself adds the line, and continues lists and code blocks.
+    if (sendShortcutFor(sendWith, !!editor && hasSeveralLines(editor)) !== 'Enter') return false
   }
   event.preventDefault()
   send(false)

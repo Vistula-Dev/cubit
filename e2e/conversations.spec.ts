@@ -2,7 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { join } from 'node:path'
-import { expect } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 import { restoreProjectConversation } from './support/restoreProjectConversation'
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
 import { openPlace } from './support/openPlace'
@@ -337,6 +337,93 @@ test('Conversation sends with the keyboard', async () => {
   await composer.fill('Inspect this')
   await composer.press('Enter')
   await expect(page.getByText('Retained response')).toBeVisible({ timeout: 15_000 })
+})
+
+test('the chosen key sends the message in every open window', async () => {
+  test.setTimeout(60_000)
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1200, 800))
+  await createAndOpenProject()
+  await restoreProjectConversation(page)
+  const messageIn = (target: Page): Locator =>
+    target.getByRole('textbox', { name: 'Message', exact: true })
+  const expectSendKey = async (target: Page, key: string): Promise<void> => {
+    await target.mouse.move(0, 0)
+    await target.getByRole('button', { name: 'Send', exact: true }).hover()
+    await expect(target.getByRole('tooltip', { name: `Send (${key})`, exact: true })).toBeVisible()
+  }
+  const chooseSendKey = async (label: string): Promise<void> => {
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+    await settings.getByRole('tab', { name: 'Agents', exact: true }).click()
+    await settings.getByLabel('Send messages with', { exact: true }).click()
+    await page.getByRole('option', { name: label, exact: true }).click()
+    await settings.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(settings.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+    await page.keyboard.press('Escape')
+    await expect(settings).toHaveCount(0)
+  }
+  const mac = process.platform === 'darwin'
+  const modifiedLabel = mac ? 'Cmd+Enter' : 'Ctrl+Enter'
+  const modifiedKey = mac ? '⌘Enter' : 'Ctrl+Enter'
+  const composer = messageIn(page)
+
+  await composer.fill('Draft')
+  await expectSendKey(page, 'Enter')
+  await page.getByRole('tab', { selected: true }).first().click({ button: 'right' })
+  const opened = app!.waitForEvent('window')
+  await page.getByRole('menuitem', { name: 'Copy into New Window', exact: true }).click()
+  const floating = await opened
+  await messageIn(floating).fill('Other draft')
+  await expectSendKey(floating, 'Enter')
+
+  await chooseSendKey(`${modifiedLabel} always`)
+  await expectSendKey(page, modifiedKey)
+  await expectSendKey(floating, modifiedKey)
+  await messageIn(floating).press('Enter')
+  await expect(messageIn(floating).locator(':scope > p')).toHaveCount(2)
+  await floating.close()
+
+  await composer.fill('$rev')
+  await expect(page.getByRole('option', { name: /\$review/ })).toBeVisible()
+  await composer.press('Enter')
+  await expect(composer.locator('[data-skill="review"]')).toBeVisible()
+  await expect(composer.locator(':scope > p')).toHaveCount(1)
+
+  await composer.fill('')
+  await composer.pressSequentially('- First')
+  await composer.press('Enter')
+  await composer.pressSequentially('Second')
+  await expect(composer.locator('ul > li')).toHaveCount(2)
+  await composer.press('Enter')
+  await composer.press('Enter')
+  await expect(composer.locator('ul > li')).toHaveCount(2)
+  await composer.pressSequentially('```')
+  await composer.pressSequentially('const a = 1')
+  await composer.press('Enter')
+  await composer.pressSequentially('const b = 2')
+  await expect(composer.locator('pre')).toHaveText('const a = 1\nconst b = 2')
+  await composer.press('ControlOrMeta+Enter')
+  await expect(composer).toHaveText('')
+  await expect(page.getByText('Retained response')).toBeVisible({ timeout: 15_000 })
+
+  await chooseSendKey(`${modifiedLabel} for multiline messages`)
+  await composer.fill('One line')
+  await expectSendKey(page, 'Enter')
+  await composer.press('Shift+Enter')
+  await composer.pressSequentially('Two lines')
+  await expectSendKey(page, modifiedKey)
+  await page.reload()
+  await expect(composer).toContainText('Two lines')
+  await expectSendKey(page, modifiedKey)
+  await composer.press('Enter')
+  await expect(composer).toContainText('Two lines')
+  await composer.press('ControlOrMeta+Enter')
+  await expect(composer).toHaveText('')
+  await expect(page.getByText('Retained response')).toHaveCount(2, { timeout: 15_000 })
+  await composer.fill('Short')
+  await composer.press('Enter')
+  await expect(composer).toHaveText('')
+  await expect(page.getByText('Retained response')).toHaveCount(3, { timeout: 15_000 })
 })
 
 test('Project preset inspection and replacement persist and dispatch the selected installed method', async () => {

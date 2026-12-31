@@ -5,6 +5,7 @@ import {
   validateContextChip,
   type ContextChip as ContextChipData
 } from '../../../../shared/contextChips'
+import { defaultSettings, type Preferences } from '../../../../shared/settings'
 import { hasText } from '../../utils/hasText'
 import { registerRichEditor } from '../workbench/useWorkbenchEditing'
 import { applyRemoteContent } from './applyRemoteContent'
@@ -32,10 +33,14 @@ export interface DescriptionEditorOptions {
   description: string
   onDescriptionChange?: (description: string) => void
   onDocumentChange?: (editor: Editor) => void
+  /** Receives the editor once it holds the first description. */
+  onReady?: (editor: Editor) => void
   label?: string
   placeholder?: string
   /** `opposite` asks for the other way to send than the default one. */
   onSendShortcut?: (opposite: boolean) => void
+  /** The key that calls `onSendShortcut`. */
+  sendWith?: Preferences['conversation.sendWith']
   parseMarkdownPaste?: boolean
   skillContext?: SkillContext
 }
@@ -78,17 +83,19 @@ export function useDescriptionEditor({
   description,
   onDescriptionChange,
   onDocumentChange,
+  onReady,
   label,
   placeholder,
   onSendShortcut,
+  sendWith = defaultSettings['conversation.sendWith'],
   parseMarkdownPaste = false,
   skillContext
 }: DescriptionEditorOptions): Editor | null {
   const editorContent = useRef(description)
-  const sendShortcut = useRef(onSendShortcut)
+  const sendShortcut = useRef({ sendWith, send: onSendShortcut })
   useEffect(() => {
-    sendShortcut.current = onSendShortcut
-  }, [onSendShortcut])
+    sendShortcut.current = { sendWith, send: onSendShortcut }
+  }, [sendWith, onSendShortcut])
   const editor: Editor | null = useEditor({
     content: description,
     editorProps: {
@@ -101,8 +108,10 @@ export function useDescriptionEditor({
         ...(placeholder ? { 'aria-placeholder': placeholder } : {})
       },
       handleTextInput: handleMarkdownTextInput,
-      handleKeyDown: (_view, event) =>
-        !!sendShortcut.current && handleSendKey(editor, event, sendShortcut.current),
+      handleKeyDown: (_view, event) => {
+        const { sendWith, send } = sendShortcut.current
+        return !!send && handleSendKey(editor, event, sendWith, send)
+      },
       handlePaste: (_view, event) =>
         parseMarkdownPaste && pasteMarkdown(editor, event.clipboardData)
     },
@@ -115,6 +124,7 @@ export function useDescriptionEditor({
       ...(skillContext ? [SkillMention] : [])
     ],
     immediatelyRender: false,
+    onCreate: ({ editor }) => onReady?.(editor),
     onUpdate: ({ editor }) => {
       if (onDocumentChange) onDocumentChange(editor)
       else {
