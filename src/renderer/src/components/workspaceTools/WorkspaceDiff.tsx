@@ -2,7 +2,6 @@ import { ActionIcon, Anchor, Button, Group, Select, Stack, Text } from '@mantine
 import { ArrowClockwiseIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
 import type { DiffScope } from '../../../../shared/workspaceTools'
-import { secondaryClass } from '../controlClasses'
 import { useWorkspaceChanges } from './useWorkspaceChanges'
 import type { WorkspaceScope } from './useWorkspaceQuery'
 import { WorkspaceFileDiff } from './WorkspaceFileDiff'
@@ -116,32 +115,29 @@ function CheckFailure({
   onRetry: () => void
 }): React.JSX.Element {
   return (
-    <Group
+    <Stack
       role="alert"
       gap="xs"
-      wrap="nowrap"
-      className="rounded-lg border border-danger/60 px-3 py-2"
+      className="items-start rounded-lg border border-danger/60 px-3 py-2"
     >
-      <div className="min-w-0 flex-1">
-        <Text size="sm" className="break-words">
-          {error}
+      <Text size="sm" className="w-full break-words">
+        {error}
+      </Text>
+      {filesReadAt && (
+        <Text size="xs" className="!text-foreground-secondary">
+          Last checked at{' '}
+          <time dateTime={filesReadAt}>{new Date(filesReadAt).toLocaleTimeString()}</time>
         </Text>
-        {filesReadAt && (
-          <Text size="xs" className="!text-foreground-secondary">
-            Last checked at{' '}
-            <time dateTime={filesReadAt}>{new Date(filesReadAt).toLocaleTimeString()}</time>
-          </Text>
-        )}
-      </div>
+      )}
       <Button
-        className={`shrink-0 ${secondaryClass}`}
+        className="!bg-background !text-foreground hover:!bg-foreground-secondary/20"
         loading={retrying}
         onClick={onRetry}
         size="xs"
       >
         Try again
       </Button>
-    </Group>
+    </Stack>
   )
 }
 
