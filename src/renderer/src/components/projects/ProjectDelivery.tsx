@@ -21,15 +21,13 @@ function useDeliverySave(
     if (value !== 'local' && value !== 'github') return
     setPending(value)
     setBusy(true)
-    try {
-      const result = await onEdit({ delivery: value }, { delivery: project.delivery })
-      setError(result.ok ? null : result.error)
-    } catch {
-      setError('Delivery could not be saved. Try again.')
-    } finally {
-      setBusy(false)
-      setPending(undefined)
-    }
+    const result = await onEdit({ delivery: value }, { delivery: project.delivery }).catch(() => ({
+      ok: false as const,
+      error: 'Delivery could not be saved. Try again.'
+    }))
+    setError(result.ok ? null : result.error)
+    setBusy(false)
+    setPending(undefined)
   }
   return { busy, pending, error, select }
 }
