@@ -1,6 +1,6 @@
 import type { AvailableModelTarget, ConversationModelTarget } from '../../../../shared/modelTargets'
 import { providerNames } from '../../../../shared/providers'
-import { Badge, Divider, Group, Text, VisuallyHidden } from '@mantine/core'
+import { Badge, Divider, Group, Stack, Text, VisuallyHidden } from '@mantine/core'
 import { effortLabel } from './effortLabel'
 import { EffortSelect } from './EffortSelect'
 import { ModelPicker } from './ModelPicker'
@@ -11,9 +11,9 @@ interface ModelTargetSelectProps {
   active: boolean
   disabled: boolean
   id: string
-  /** Names the harness beside the model, where its icon would otherwise have to identify it. */
+  /** Names the harness below the model and lets the fields use several rows in a narrow place. */
   showHarness?: boolean
-  /** Marks the selection beside the harness as the default instead of the user's own choice. */
+  /** Marks the selection next to the harness as the default instead of the user's own choice. */
   isDefault?: boolean
   showLabels?: boolean
   onSelect: (target: ConversationModelTarget) => void
@@ -24,7 +24,7 @@ interface ModelTargetSelectProps {
 
 /** Lets the fields use several rows and shows a long model name in full instead of cutting it off. */
 const wrappingFields =
-  'min-w-0 max-w-full [&>*]:min-w-0 [&>*]:max-w-full [&_button]:!h-auto [&_button]:!min-h-9 [&_button]:!max-w-full [&_button_span]:!whitespace-normal [&_button_span]:text-left'
+  'min-w-0 max-w-full [&>*]:min-w-0 [&>*]:max-w-full [&_button]:!h-auto [&_button]:!min-h-9 [&_button]:!py-2 [&_button]:!max-w-full [&_button_span]:!whitespace-normal [&_button_span]:text-left'
 
 function findTarget(
   targets: AvailableModelTarget[],
@@ -41,7 +41,8 @@ function effortAnnouncement(model: AvailableModelTarget, effort: string | null):
     : `${modelTargetName(model)} has no reasoning effort setting.`
 }
 
-function TargetDetails({
+/** Lies partly in the empty space of the picker, so that the row hardly gets higher. */
+function HarnessCaption({
   harness,
   isDefault
 }: {
@@ -49,13 +50,13 @@ function TargetDetails({
   isDefault: boolean
 }): React.JSX.Element {
   return (
-    <Group gap="xs" wrap="nowrap">
+    <Group gap="xs" wrap="nowrap" className="pointer-events-none -mt-2 pl-10">
       <Text size="xs" className="whitespace-nowrap !text-foreground-secondary">
         {harness}
       </Text>
       {isDefault && (
         <Badge
-          size="sm"
+          size="xs"
           className="shrink-0 !bg-foreground-secondary/20 !text-foreground !normal-case"
         >
           Default
@@ -103,6 +104,18 @@ export function ModelTargetSelect({
     if (selected && next.effort !== effort) notifyEffortChange(next)
     onSelect(next)
   }
+  const picker = (
+    <ModelPicker
+      disabled={active || disabled}
+      id={id}
+      label={modelLabel}
+      showLabels={showLabels}
+      selected={selected}
+      targets={targets}
+      onSelect={selectModel}
+      triggerRef={triggerRef}
+    />
+  )
   const effortSelect = selected && model?.efforts?.length && (
     <EffortSelect
       effort={selected.effort}
@@ -119,21 +132,16 @@ export function ModelTargetSelect({
         align="center"
         gap="xs"
         grow={showLabels}
-        wrap={showLabels ? 'nowrap' : 'wrap'}
-        className={showLabels ? undefined : wrappingFields}
+        wrap={showHarness ? 'wrap' : 'nowrap'}
+        className={showHarness ? wrappingFields : undefined}
       >
-        <ModelPicker
-          disabled={active || disabled}
-          id={id}
-          label={modelLabel}
-          showLabels={showLabels}
-          selected={selected}
-          targets={targets}
-          onSelect={selectModel}
-          triggerRef={triggerRef}
-        />
-        {selected && showHarness && (
-          <TargetDetails harness={providerNames[selected.providerId]} isDefault={isDefault} />
+        {selected && showHarness ? (
+          <Stack gap={0}>
+            {picker}
+            <HarnessCaption harness={providerNames[selected.providerId]} isDefault={isDefault} />
+          </Stack>
+        ) : (
+          picker
         )}
         {effortSelect &&
           (showLabels ? effortSelect : <SeparatedField>{effortSelect}</SeparatedField>)}
