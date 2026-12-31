@@ -26,7 +26,7 @@ import { DraftShapeStore } from './sendButtonGuard'
 import type { ConversationAccess } from './useConversationPermission'
 import { useFileDrop } from './useFileDrop'
 import { useMessageAttachments, type MessageAttachments } from './useMessageAttachments'
-import { useMessageBranch } from './useMessageBranch'
+import type { MessageBranch } from './useMessageBranch'
 import { useMessageDraft, type MessageDraft } from './useMessageDraft'
 import { useMessageSending } from './useMessageSending'
 import { WorktreeBar } from './WorktreeBar'
@@ -38,6 +38,7 @@ interface ComposerProps {
   stage: ConversationStage
   active: boolean
   blocked: boolean
+  git: MessageBranch
   access: ConversationAccess
   disabled: boolean
   conversationId?: string
@@ -193,7 +194,7 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
     blocked,
     disabled,
     conversationId,
-    projectId,
+    git,
     workItemId
   } = props
   const { target, targets, onStop, queuedMessages = [], onRemoveQueued, onResumeQueue } = props
@@ -209,7 +210,7 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
   const updateDraftShape = (editor: Editor): void =>
     draftShape.set({ hasText: !isEditorBlank(editor), severalLines: hasSeveralLines(editor) })
   const writable = !access.readOnly && access.permission !== 'restricted'
-  const git = useMessageBranch({ projectId, workItemId, active, writable })
+
   const sendUnavailable = disabled || blocked || (active && !conversationId)
   const { 'conversation.whileActive': whileActive, 'conversation.sendWith': sendWith } =
     useSettings().reply.settings

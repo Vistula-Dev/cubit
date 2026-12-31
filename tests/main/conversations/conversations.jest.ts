@@ -28,6 +28,7 @@ import { ProjectService } from '../../../src/main/projects/ProjectService.ts'
 import {
   conversationRequestSchema,
   type ConversationEvent,
+  type OpenConversationReply,
   type ConversationSummary
 } from '../../../src/shared/conversations.ts'
 import {
@@ -43,6 +44,7 @@ const executeFile = promisify(execFile)
 afterAll(removeTemporaryPersistence)
 
 interface ConversationFixture {
+  persistence: PersistenceService
   child: CodexProcess
   events: ConversationEvent[]
   service: ConversationService
@@ -78,10 +80,114 @@ async function createFixture(
     emitSkills: (event) => skillEvents.push(event)
   })
   codexExited = () => service.codexExited()
-  return { child, events, service, skillEvents }
+  return { child, events, service, skillEvents, persistence }
 }
 
 describe('public Conversation contract', () => {
+  test('retries a failed Turn only once with its saved image and the current model', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-retry-'))
+    const projectId = crypto.randomUUID()
+    const { child, events } = await createFixture(repository, projectId)
+    const persistence = temporaryPersistence()
+    await saveProject(persistence, projectId, repository)
+    const models: string[] = []
+    const service = createConversationService({
+      persistence,
+      executionDirectory: async () => repository,
+      targets: () =>
+        ['first', 'second'].map((modelId) => ({
+          providerId: 'codex',
+          modelId,
+          name: modelId,
+          efforts: [],
+          defaultEffort: null
+        })),
+      connect: async (target) => {
+        models.push(target!.modelId)
+        return { process: child, model: target!.modelId }
+      },
+      emit: (event) => events.push(event)
+    })
+    try {
+      const attachment = { name: 'diagram.png', mimeType: 'image/png', data: 'YQ==' }
+      const sent = await service.request({
+        action: 'send',
+        projectId,
+        prompt: 'Inspect diagram',
+        attachments: [attachment]
+      })
+      if (!sent.ok) throw new Error(sent.error)
+      const conversationId = sent.conversation.id
+      await waitFor(() => events.at(-1)?.conversation.status === 'failed')
+      const turnId = sent.conversation.turns[0].id
+      const target = { providerId: 'codex', modelId: 'second', effort: null } as const
+      expect(
+        await service.request({ action: 'selectTarget', conversationId, target })
+      ).toMatchObject({ ok: true })
+      const retry = (): Promise<OpenConversationReply> =>
+        service.request({ action: 'retryTurn', conversationId, turnId, permission: 'restricted' })
+      const results = await Promise.all([retry(), retry()])
+      expect(events.some(({ conversation }) => conversation.retryingTurnId === turnId)).toBe(true)
+      expect(results.filter((result) => result.ok)).toHaveLength(1)
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+      const { turns, queuedMessages } = events.at(-1)!.conversation
+      expect(queuedMessages).toEqual([])
+      expect(turns).toHaveLength(2)
+      expect(turns[1]).toMatchObject({
+        retryOf: turnId,
+        prompt: 'Inspect diagram',
+        permission: 'restricted'
+      })
+      expect(models).toEqual(['first', 'second'])
+      expect(
+        await service.request({
+          action: 'readAttachment',
+          conversationId,
+          turnId: turns[1].id,
+          index: 0
+        })
+      ).toEqual({ ok: true, attachment })
+      expect(await retry()).toMatchObject({ ok: false })
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+    }
+  })
+
+  test('names an unreadable saved file without starting or consuming the retry', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-retry-'))
+    const projectId = crypto.randomUUID()
+    const { child, events, service, persistence } = await createFixture(repository, projectId)
+    try {
+      const attachment = { name: 'missing.png', mimeType: 'image/png', data: 'YQ==' }
+      const sent = await service.request({
+        action: 'send',
+        projectId,
+        prompt: 'Inspect diagram',
+        attachments: [attachment]
+      })
+      if (!sent.ok) throw new Error(sent.error)
+      await waitFor(() => events.at(-1)?.conversation.status === 'failed')
+      const conversationId = sent.conversation.id
+      const turnId = sent.conversation.turns[0].id
+      await persistence.deleteTurnAttachments(conversationId, turnId)
+      const retry = (): Promise<OpenConversationReply> =>
+        service.request({ action: 'retryTurn', conversationId, turnId })
+      expect(await retry()).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('missing.png')
+      })
+      expect(events.at(-1)?.conversation.turns).toHaveLength(1)
+      expect(events.at(-1)?.conversation.retryingTurnId).toBeUndefined()
+      await persistence.saveAttachments(conversationId, turnId, [attachment])
+      expect(await retry()).toMatchObject({ ok: true })
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+    }
+  })
+
   test('retains installed internal helpers without exposing or explicitly dispatching them', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'cubit-method-helpers-'))
     const projectId = crypto.randomUUID()
@@ -1004,6 +1110,13 @@ describe('public Conversation contract', () => {
       expect(events[0].conversation).toMatchObject({ id: newConversationId, status: 'starting' })
       expect((await service.request({ ...send, projectId, newConversationId })).ok).toBe(false)
       expect(events.at(-1)?.conversation.turns).toHaveLength(1)
+      expect(
+        await service.request({
+          action: 'retryTurn',
+          conversationId: newConversationId,
+          turnId: events[0].conversation.turns[0].id
+        })
+      ).toMatchObject({ ok: false })
       await service.request({ ...send, conversationId: newConversationId })
       const list = await service.request({ action: 'list', projectId })
       expect(list.ok && list.conversations.map(({ id }) => id)).toEqual([newConversationId])

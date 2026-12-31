@@ -137,6 +137,8 @@ function toTurnRecord(turn: ConversationTurn): ConversationTurnRecord {
     messages: turn.messages,
     citations: turn.citations,
     activities: turn.activities,
+    ...(turn.retryOf ? { retryOf: turn.retryOf } : {}),
+    ...(turn.notStarted ? { notStarted: true } : {}),
     promptOrigin: turn.promptOrigin,
     ...(turn.permission ? { permission: turn.permission } : {}),
     attachmentNames: turn.attachmentNames,
@@ -164,10 +166,11 @@ export function toRecord(conversation: Conversation): ConversationRecord {
     implementationRun: _run,
     reviewRun: _reviewRun,
     methodRestartAvailable: _restartAvailable,
+    retryingTurnId: _retrying,
     streamRevision: _streamRevision,
     ...record
   } = conversation
-  void [_run, _reviewRun, _restartAvailable, _streamRevision]
+  void [_run, _reviewRun, _restartAvailable, _retrying, _streamRevision]
   return {
     ...record,
     turns: conversation.turns.map(toTurnRecord),

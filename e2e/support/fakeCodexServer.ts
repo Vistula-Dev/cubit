@@ -358,6 +358,13 @@ function runTurn(turn: FakeTurn): void {
     running.set(turn.id, { turn, timers })
     return
   }
+  if (prompt === 'Add a README and a changelog' && !existsSync(join(workspace, 'CHANGELOG.md'))) {
+    writeFileSync(join(workspace, 'README.md'), '# Example')
+    writeFileSync(join(workspace, 'CHANGELOG.md'), '# Changes')
+    turn.delta('I added both files.')
+    turn.finish('failed')
+    return
+  }
   if (prompt === 'CHANGE_AND_WAIT') {
     writeFileSync(join(workspace, 'partial.txt'), 'partial')
     running.set(turn.id, { turn, timers: [setTimeout(() => turn.delta('Partial answer'), 100)] })

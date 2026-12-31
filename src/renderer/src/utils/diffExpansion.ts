@@ -23,6 +23,10 @@ export function splitGitDiffSections(diff: string): GitDiffSection[] {
     }))
 }
 
+export function changedFileSections(diff: string): GitDiffSection[] {
+  return splitGitDiffSections(diff).filter(({ section }) => section.startsWith('diff --git '))
+}
+
 export function summarizeGitDiff(section: string): GitDiffSummary {
   const raw = section.split(/\r?\n/)
   if (raw.at(-1) === '') raw.pop()

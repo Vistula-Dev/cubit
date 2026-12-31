@@ -26,6 +26,7 @@ type OpenConversationRequest = Extract<
     action:
       | 'read'
       | 'send'
+      | 'retryTurn'
       | 'stop'
       | 'selectPermission'
       | 'removeQueuedMessage'
@@ -90,6 +91,9 @@ export interface ConversationController {
   respondToPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
   selectPermission: (permission: ConversationPermission) => Promise<void>
   selectTarget: (target: ConversationModelTarget) => Promise<void>
+  retryTurn: (
+    request: Extract<ConversationRequest, { action: 'retryTurn' }>
+  ) => Promise<SendFailure | null>
   send: SendMessage
   stop: () => Promise<void>
   removeQueuedMessage: (messageId: string) => Promise<void>
@@ -127,7 +131,7 @@ function startingTurn(
 
 /** The composer shows why its own message was refused. Any other request has no such place. */
 function isShownByComposer({ action }: OpenConversationRequest, { refusal }: SendFailure): boolean {
-  return action === 'send' && refusal !== undefined
+  return (action === 'send' || action === 'retryTurn') && refusal !== undefined
 }
 
 /** The open Conversation, the requests it accepts, and why the last of them failed. */
@@ -238,6 +242,7 @@ export function useConversation(
         await request({ action: 'selectTarget', conversationId: conversation.id, target })
       else setDraftTarget(target)
     },
+    retryTurn: request,
     send: (prompt, { steer, ...options }) => {
       if (!projectId && !conversationId) {
         const error = 'Select a Project before sending a message.'

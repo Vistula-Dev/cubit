@@ -567,6 +567,7 @@ export class RuntimeConversation {
         turn.ready.resolve()
         if (turn.stop) await this.finishStop(turn)
         else {
+          if (!request.retryOf) turn.record.notStarted = true
           turn.lastFailureKind ??= classifyTurnError(error)
           await this.finish('failed', error)
         }

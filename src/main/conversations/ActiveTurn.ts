@@ -144,6 +144,7 @@ export class ActiveTurn {
       ...(executionInput ? { executionInput: structuredClone(executionInput) } : {}),
       ...(method ? { method: { ...method, dispatched: [] } } : {}),
       ...(researchBaseline !== undefined ? { researchBaseline } : {}),
+      ...(request.retryOf ? { retryOf: request.retryOf } : {}),
       promptOrigin: request.promptOrigin ?? 'user',
       permission: request.permission,
       attachmentNames: attachments.map(({ name }) => name),

@@ -2,6 +2,7 @@ import { ConversationTime } from '../components/conversations/TurnTime'
 import { Stack, Text } from '@mantine/core'
 import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo } from 'react'
 import {
+  retryableTurn,
   isConversationTurnActive,
   type Conversation,
   type ConversationAttachment,
@@ -14,7 +15,15 @@ import type { Project } from '../../../shared/projects'
 import { providerIds } from '../../../shared/providers'
 import { AttachmentPreview } from '../components/conversations/AttachmentPreview'
 import { ConversationComposer } from '../components/conversations/composer/ConversationComposer'
-import { useConversationPermission } from '../components/conversations/composer/useConversationPermission'
+import { TryAgainAction } from '../components/conversations/TryAgainAction'
+import {
+  useMessageBranch,
+  type MessageBranch
+} from '../components/conversations/composer/useMessageBranch'
+import {
+  useConversationPermission,
+  type ConversationAccess
+} from '../components/conversations/composer/useConversationPermission'
 import {
   ConversationHeader,
   type ConversationStage
@@ -160,10 +169,12 @@ function ConversationTurns({
   workItem,
   onSaveFinding,
   onPermission,
+  retryAction,
   onError
 }: Pick<ConversationViewProps, 'onSaveFinding'> &
   Pick<ConversationController, 'conversation' | 'turns' | 'sentAt'> & {
     workItem: WorkItem | null
+    retryAction?: React.ReactNode
     onPermission: ConversationController['respondToPermission']
     onError: ConversationController['reportError']
   }): React.JSX.Element {
@@ -211,6 +222,7 @@ function ConversationTurns({
               // Only Turns with versions are drawn again when going back changes.
               goBack={goBack.controls.versionsByTurn.has(turn.id) ? goBack.controls : undefined}
             />
+            {index === turns.length - 1 && retryAction}
           </div>
           <EarlierAttemptList attempts={byAnchor.get(turn.id) ?? []} {...sharedAttemptProps} />
         </Fragment>
@@ -248,6 +260,8 @@ function ConversationComposerSection({
   advisory,
   stage,
   busy,
+  access,
+  git,
   modelBlocked,
   planningBlocked,
   disabled,
@@ -273,6 +287,8 @@ function ConversationComposerSection({
 > & {
   advisory: boolean
   stage: ConversationStage
+  access: ConversationAccess
+  git: MessageBranch
   busy: boolean
   modelBlocked: boolean
   planningBlocked: boolean
@@ -283,15 +299,7 @@ function ConversationComposerSection({
   providerError: string | null
   onPreviewAttachment: (attachment: ConversationAttachment) => void
 }): React.JSX.Element {
-  const { active, conversation, turns, target, send } = controller
-  const access = useConversationPermission({
-    advisory,
-    stage,
-    conversation,
-    conversationId,
-    turns,
-    onSelect: controller.selectPermission
-  })
+  const { active, conversation, target, send } = controller
   return (
     <section
       aria-label="Message composer"
@@ -324,6 +332,7 @@ function ConversationComposerSection({
         autoFocus={focusComposer}
         onAutoFocused={onComposerFocused}
         blocked={modelBlocked || planningBlocked}
+        git={git}
         access={access}
         disabled={disabled || !!conversation?.sourceIdeaId || (!project && !advisory)}
         conversationId={conversation?.id ?? conversationId ?? undefined}
@@ -379,6 +388,21 @@ export default function ConversationView({
     Boolean(workItem && isPlanningEstimatePending(workItem)) ||
     (stage === 'review' && run?.status === 'starting')
 
+  const access = useConversationPermission({
+    advisory,
+    stage,
+    conversation,
+    conversationId,
+    turns,
+    onSelect: controller.selectPermission
+  })
+  const git = useMessageBranch({
+    projectId: project?.id,
+    workItemId: conversation?.workItemId ?? null,
+    active: busy,
+    writable: !access.readOnly && access.permission !== 'restricted'
+  })
+  const failed = conversation && retryableTurn(conversation)
   return (
     <main className="mx-auto flex h-full min-h-0 w-full max-w-7xl flex-col">
       <ConversationScrollArea
@@ -401,6 +425,24 @@ export default function ConversationView({
           sentAt={controller.sentAt}
           workItem={workItem}
           onSaveFinding={onSaveFinding}
+          retryAction={
+            conversation &&
+            failed &&
+            failed === turns.at(-1) &&
+            !disabled && (
+              <TryAgainAction
+                key={failed.id}
+                turn={failed}
+                conversationId={conversation.id}
+                disabled={
+                  busy || modelBlocked || !!conversation.retryingTurnId || (!project && !advisory)
+                }
+                git={advisory ? null : git}
+                permission={access.permission}
+                retry={controller.retryTurn}
+              />
+            )
+          }
           onPermission={controller.respondToPermission}
           onError={controller.reportError}
         />
@@ -413,6 +455,8 @@ export default function ConversationView({
         </Text>
       </ConversationScrollArea>
       <ConversationComposerSection
+        git={git}
+        access={access}
         advisory={advisory}
         stage={stage}
         busy={busy}
