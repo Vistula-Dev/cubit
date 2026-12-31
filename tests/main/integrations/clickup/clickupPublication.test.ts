@@ -80,6 +80,7 @@ async function fixture(): Promise<PublicationFixture> {
           repositoryLocation: directory,
           commitInstructions: '',
           branchInstructions: '',
+          overrides: {},
           checks: [],
           taskSource: binding
         }

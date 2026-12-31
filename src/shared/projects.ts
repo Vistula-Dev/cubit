@@ -1,3 +1,4 @@
+import { projectOverridesSchema, setOverrideSchema } from './projectOverrides.ts'
 import { z } from 'zod'
 import { replySchemaFor, type ActionReply, type ReplyContract } from './actionReply.ts'
 import { repositoryNameSchema } from './repositoryCreation.ts'
@@ -20,6 +21,7 @@ export const projectSchema = z
     description: z.string().max(100_000),
     color: z.string().min(1).max(200),
     repositoryLocation: z.string().min(1).max(4096),
+    overrides: projectOverridesSchema.default({}),
     delivery: z.enum(['local', 'github']).optional(),
     commitInstructions: z.string().max(100_000).default(''),
     branchInstructions: z.string().max(100_000).default(''),
@@ -115,6 +117,7 @@ const projectChangesSchema = projectSchema
   .omit({
     id: true,
     repositoryLocation: true,
+    overrides: true,
     skillPreset: true,
     taskSource: true,
     githubIssuesSource: true
@@ -149,11 +152,13 @@ const workItemChangesSchema = workItemFields.partial()
 export type WorkItemChanges = z.infer<typeof workItemChangesSchema>
 
 export const projectRequestSchema = z.discriminatedUnion('action', [
+  setOverrideSchema,
   projectSchema
     .omit({
       id: true,
       checks: true,
       standardsFiles: true,
+      overrides: true,
       skillPreset: true,
       commitInstructions: true,
       branchInstructions: true,

@@ -1,6 +1,6 @@
 import type { ConversationRecord } from '../../../shared/conversations.ts'
 import type { GitHubBinding } from '../../../shared/integrations/github/contracts.ts'
-import type { WorkItemData, WorkItemWorkspace } from '../../../shared/projects.ts'
+import type { Project, WorkItemData, WorkItemWorkspace } from '../../../shared/projects.ts'
 import type { Run } from '../../../shared/workItems/runs.ts'
 import {
   latestTimelineEntry,
@@ -27,6 +27,7 @@ interface ReviewEvidence {
 
 /** A Work Item whose accepted implementation is what its branch contains. */
 export interface PublishableWork {
+  project: Project
   item: WorkItemData
   workspace: WorkItemWorkspace
   binding: GitHubBinding

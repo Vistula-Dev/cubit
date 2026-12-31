@@ -135,6 +135,23 @@ export class ProjectService {
           created: await makeFirstCommit(directory, command.message, command.files)
         }
       }
+      case 'setOverride': {
+        const { projectId, key, override } = command
+        await this.store.update((state) => {
+          const project = state.projects.find(({ id }) => id === projectId)
+          if (!project) throw new UserFacingError('Project was not found.')
+          const overrides = { ...project.overrides }
+          if (override === null) delete overrides[key]
+          else overrides[key] = override
+          return {
+            ...state,
+            projects: state.projects.map((candidate) =>
+              candidate === project ? { ...project, overrides } : candidate
+            )
+          }
+        })
+        return { ok: true }
+      }
       case 'edit': {
         const { action: _action, projectId, base, ...changes } = command
         void _action
@@ -169,6 +186,7 @@ export class ProjectService {
       description: command.description,
       color: command.color,
       repositoryLocation,
+      overrides: {},
       checks: [],
       standardsFiles: await discoverProjectStandards(repositoryLocation),
       commitInstructions: '',

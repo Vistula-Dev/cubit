@@ -1,3 +1,4 @@
+import { ProjectSetting } from '../components/projects/ProjectSetting'
 import { GitHubIssuesProjectSettings } from '../integrations/github/GitHubIssuesProjectSettings'
 import { ProjectStandardsInput } from '../components/projects/ProjectStandardsInput'
 import { WorkItemNameInput } from '../components/workItems/WorkItemNameInput'
@@ -226,6 +227,12 @@ export default function ProjectEditorView({
         </CollapsibleCard>
         <CollapsibleCard title="Delivery and GitHub" summaryRef={githubTarget}>
           <ProjectDelivery key={`delivery-${project.id}`} project={project} onEdit={onEdit} />
+          <Divider className="!border-foreground-secondary/20" />
+          <ProjectSetting
+            key={`summary-${project.id}`}
+            project={project}
+            settingKey="git.pullRequestSummaryTarget"
+          />
           <Divider className="!border-foreground-secondary/20" />
           <GitHubProjectSettings key={project.id} projectId={project.id} showAccount={false} />
         </CollapsibleCard>

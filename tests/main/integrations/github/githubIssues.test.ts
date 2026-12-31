@@ -198,6 +198,7 @@ async function fixture(): Promise<IssueFixture> {
           repositoryLocation: directory,
           commitInstructions: '',
           branchInstructions: '',
+          overrides: {},
           checks: [],
           taskSource: {
             vendor: 'clickup',

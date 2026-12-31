@@ -25,12 +25,14 @@ interface PreferenceInputProps {
   onChange: (value: Preferences[PreferenceKey]) => void
 }
 
-function StageModelPreference({
+export function StageModelPreference({
+  onReselect,
   id,
   value,
   onChange
 }: {
   id: string
+  onReselect?: () => void
   value: ConversationModelTarget | null
   onChange: (value: ConversationModelTarget) => void
 }): React.JSX.Element {
@@ -43,6 +45,7 @@ function StageModelPreference({
       selected={value}
       targets={targets}
       onSelect={onChange}
+      onReselect={onReselect}
     />
   )
 }

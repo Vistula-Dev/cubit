@@ -1,3 +1,4 @@
+import { effectivePreference } from '../../../shared/projectOverrides.ts'
 import { z } from 'zod'
 import { isConversationTurnActive } from '../../../shared/conversations.ts'
 import type {
@@ -40,7 +41,7 @@ export interface PullRequestOptions {
   workspace: GitHubWorkspace
   pushes: BranchPushes
   runActive: () => boolean
-  pullRequestTarget: () => Preferences['github.pullRequestTarget']
+  preferences: () => Preferences
   removeCredits: () => boolean
   summarize: (input: PullRequestSummaryInput, workItemId: string) => Promise<PullRequestSummaries>
 }
@@ -263,7 +264,9 @@ export class GitHubPullRequests {
       )
     if (skipReview) await this.assertBranchPublished(binding, workspace.branch)
     const implementation = conversations.find(({ purpose }) => purpose === 'implementation')
-    return { item, workspace, binding, accepted, review, implementation, branch }
+    const project = state.projects.find(({ id }) => id === item.projectId)
+    if (!project) throw new GitHubError('Project was not found.')
+    return { project, item, workspace, binding, accepted, review, implementation, branch }
   }
 
   private async assertRemote(cwd: string, binding: GitHubBinding): Promise<void> {
@@ -313,7 +316,7 @@ export class GitHubPullRequests {
       body: metadataOnly ? '' : await this.description(work, skipReview),
       commits: branch.commits,
       defaultTargetBranch:
-        this.options.pullRequestTarget() === 'work-item-source'
+        this.options.preferences()['github.pullRequestTarget'] === 'work-item-source'
           ? (workspace.sourceBranch ?? binding.baseBranch)
           : binding.baseBranch
     }
@@ -321,7 +324,15 @@ export class GitHubPullRequests {
 
   private async description(work: PublishableWork, skipReview: boolean): Promise<string> {
     const { item, review, accepted } = work
-    const summaries = await this.pullRequestSummaries(item.id, await summaryInput(work))
+    const input = await summaryInput(work)
+    // Resolve the model before looking up a cached description.
+    const target =
+      effectivePreference(
+        this.options.preferences(),
+        work.project,
+        'git.pullRequestSummaryTarget'
+      ) ?? input.target
+    const summaries = await this.pullRequestSummaries(item.id, { ...input, target })
     return buildPullRequestDescription(
       item,
       skipReview

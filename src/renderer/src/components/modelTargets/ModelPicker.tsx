@@ -34,6 +34,7 @@ interface ModelPickerProps {
   selected: ConversationModelTarget | null | undefined
   targets: AvailableModelTarget[]
   onSelect: (target: ConversationModelTarget) => void
+  onReselect?: () => void
   triggerRef?: React.Ref<HTMLButtonElement>
 }
 
@@ -362,7 +363,8 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
   )
   const onSubmit = (value: string): void => {
     const target = props.targets.find((target) => targetValue(target) === value)
-    if (target && (!props.selected || targetValue(props.selected) !== value))
+    if (props.selected && targetValue(props.selected) === value) props.onReselect?.()
+    else if (target)
       props.onSelect({
         providerId: target.providerId,
         modelId: target.modelId,
