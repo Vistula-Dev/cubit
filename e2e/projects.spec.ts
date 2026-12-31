@@ -11,6 +11,7 @@ test('Project delivery is chosen explicitly and saved', async () => {
   await page.getByRole('button', { name: 'Edit project', exact: true }).click()
   const delivery = page.getByRole('radiogroup', { name: 'Delivery' })
   await expect(delivery).toContainText('Choose delivery')
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('')
   await delivery.getByRole('radio', { name: /Merge locally/ }).check()
   await expect
     .poll(async () =>
@@ -20,6 +21,7 @@ test('Project delivery is chosen explicitly and saved', async () => {
       })
     )
     .toBe('local')
+  await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('')
   await delivery.getByRole('radio', { name: /GitHub pull request/ }).check()
   await expect
     .poll(async () =>

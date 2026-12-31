@@ -1,6 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ComponentProps } from 'react'
 import { Badge, Button, Group, Stack, Text } from '@mantine/core'
-import { ArrowRightIcon, GitPullRequestIcon } from '@phosphor-icons/react'
 import type { Conversation } from '../../../../../shared/conversations'
 import type { WorkItemData } from '../../../../../shared/projects'
 import { getReviewChecks, reviewChangeRequestReasons } from '../../../../../shared/workItems/review'
@@ -10,13 +9,13 @@ import { connectedGitHubBinding, useGitHubResource } from '../../../integrations
 import { useSupportingPanel } from '../../workbench/supportingPanelContext'
 import { projectStore } from '../../workbench/entityStores'
 import { useEntity } from '../../workbench/useEntityStore'
-import { useOpenPlace } from '../../navigation/placeContext'
 import type { ReportError } from '../useConversation'
 import { useConversationAction, type ConversationActionState } from '../useConversationAction'
 import { ChangeRequestDialog } from './ChangeRequestDialog'
 import { ConversationActionGroup } from './ConversationActionGroup'
 import { RetrySummary } from './RetrySummary'
 import { ReviewOptions } from './ReviewChangesModal'
+import { ReviewFinishButton } from './ReviewFinishButton'
 import { useChangeRequestStatus } from './useChangeRequestDraft'
 
 function useReviewCompletion(
@@ -92,75 +91,6 @@ function useReviewCompletion(
   }
 }
 
-function ReviewFinishButton({
-  conversation,
-  active,
-  busy,
-  primary,
-  delivery,
-  connected,
-  checking,
-  error,
-  workItem,
-  finish
-}: {
-  conversation: Conversation
-  active: boolean
-  busy: boolean
-  primary: boolean
-  delivery: 'local' | 'github' | undefined
-  connected: boolean
-  checking: boolean
-  error: string | null
-  workItem: WorkItemData
-  finish: () => Promise<void>
-}): React.JSX.Element {
-  const openPlace = useOpenPlace()
-  const setup = !delivery || (delivery === 'github' && !connected && !checking && !error)
-  return (
-    <Button
-      radius="xl"
-      className={
-        primary
-          ? '!bg-foreground !px-3 !text-sm !text-background disabled:!opacity-50'
-          : '!bg-background-secondary !px-3 !text-sm !text-foreground disabled:!opacity-50'
-      }
-      loading={busy}
-      disabled={
-        active ||
-        busy ||
-        checking ||
-        !!error ||
-        (!setup &&
-          (conversation.turns.at(-1)?.status !== 'completed' ||
-            conversation.turns.at(-1)?.runId !== conversation.reviewRun?.id))
-      }
-      rightSection={
-        delivery === 'github' ? <GitPullRequestIcon aria-hidden /> : <ArrowRightIcon aria-hidden />
-      }
-      onClick={() =>
-        setup
-          ? void openPlace({
-              kind: 'projectSettings',
-              projectId: workItem.projectId,
-              section: delivery ? 'github' : 'delivery'
-            })
-          : void finish()
-      }
-    >
-      {!delivery
-        ? 'Choose delivery'
-        : checking
-          ? 'Checking GitHub…'
-          : setup
-            ? 'Set up pull requests'
-            : delivery === 'github'
-              ? 'Prepare pull request…'
-              : `Merge into ${workItem.workspace?.sourceBranch ?? 'source branch'}…`}
-    </Button>
-  )
-}
-
 function DraftStatusIndicator({
   hasDraft,
   drafting
@@ -188,6 +118,19 @@ function DraftStatusIndicator({
   )
 }
 
+interface ReviewActionButtonsProps {
+  conversation: Conversation
+  active: boolean
+  busy: boolean
+  drafting: boolean
+  canRequestChanges: boolean
+  modelBlocked: boolean
+  completion: ReturnType<typeof useReviewCompletion>
+  workItem: WorkItemData
+  onRetry: (expectedTurnId: string | null) => Promise<unknown>
+  onRequestChanges: () => void
+}
+
 function ReviewActionButtons({
   conversation,
   active,
@@ -195,30 +138,11 @@ function ReviewActionButtons({
   drafting,
   canRequestChanges,
   modelBlocked,
-  delivery,
-  connected,
-  checking,
-  error,
+  completion,
   workItem,
   onRetry,
-  onFinish,
   onRequestChanges
-}: {
-  conversation: Conversation
-  active: boolean
-  busy: boolean
-  drafting: boolean
-  canRequestChanges: boolean
-  modelBlocked: boolean
-  delivery: 'local' | 'github' | undefined
-  connected: boolean
-  checking: boolean
-  error: string | null
-  workItem: WorkItemData
-  onRetry: (expectedTurnId: string | null) => Promise<unknown>
-  onFinish: () => Promise<void>
-  onRequestChanges: () => void
-}): React.JSX.Element {
+}: ReviewActionButtonsProps): React.JSX.Element {
   const reviewCompleted = conversation.turns.at(-1)?.status === 'completed'
   return (
     <ConversationActionGroup label="Review actions">
@@ -234,12 +158,12 @@ function ReviewActionButtons({
         active={active || drafting}
         busy={busy}
         primary={!canRequestChanges}
-        delivery={delivery}
-        connected={connected}
-        checking={checking}
-        error={error}
+        delivery={completion.delivery}
+        connected={completion.connected}
+        checking={completion.checking}
+        error={completion.remoteError}
         workItem={workItem}
-        finish={onFinish}
+        finish={completion.finish}
       />
       {canRequestChanges && (
         <Button
@@ -255,22 +179,99 @@ function ReviewActionButtons({
   )
 }
 
-function ReviewCompletion({
+interface ReviewStatusProps {
+  conversation: Conversation
+  active: boolean
+  busy: boolean
+  modelBlocked: boolean
+  retry: (expectedTurnId: string | null) => Promise<unknown>
+}
+
+function ReviewStatus({
   conversation,
-  workItem,
   active,
+  busy,
   modelBlocked,
-  action
-}: {
+  retry
+}: ReviewStatusProps): React.JSX.Element | null {
+  if (active) return <Text size="xs">Review is running. Wait for it to finish.</Text>
+  const turn = conversation.turns.at(-1)
+  if (turn?.status === 'completed' && turn.runId === conversation.reviewRun?.id) return null
+  const reason =
+    turn?.status === 'interrupted'
+      ? 'The last response was stopped.'
+      : turn?.status === 'failed'
+        ? 'The last response failed.'
+        : 'There is no Review report yet.'
+  return (
+    <>
+      <Text size="xs">
+        {reason}{' '}
+        <a className="underline" href={`#review-retry-${conversation.id}`}>
+          Re-run Review
+        </a>
+      </Text>
+      <div id={`review-retry-${conversation.id}`} className="w-full">
+        <RetrySummary
+          conversation={conversation}
+          mode="resume"
+          actionLabel="Re-run review"
+          disabled={busy}
+          modelBlocked={modelBlocked}
+          registerRetryCommand
+          onRun={retry}
+        />
+      </div>
+    </>
+  )
+}
+
+interface ReviewCompletionProps {
   conversation: Conversation
   workItem: WorkItemData
   active: boolean
   modelBlocked: boolean
   action: ConversationActionState
-}): React.JSX.Element {
-  const [dialogOpen, setDialogOpen] = useState(false)
-  const { delivery, connected, checking, pullRequestConflict, finish, remoteError, refresh } =
-    useReviewCompletion(conversation.id, workItem, action)
+}
+
+function ReviewChangeDialog({
+  open,
+  owner,
+  conversation,
+  workItem,
+  reasons,
+  onClose
+}: {
+  open: boolean
+  owner: ComponentProps<typeof ChangeRequestDialog>['owner']
+  conversation: Conversation
+  workItem: WorkItemData
+  reasons: ReturnType<typeof reviewChangeRequestReasons>
+  onClose: () => void
+}): React.JSX.Element | null {
+  if (!open) return null
+  const failedCheckNames = getReviewChecks(workItem.timeline)
+    .filter((check) => check.status === 'failed')
+    .map((check) => check.check.name)
+  return (
+    <ChangeRequestDialog
+      owner={owner}
+      reviewTarget={conversation.reviewRun?.profile.target ?? conversation.target}
+      reasons={reasons}
+      failedCheckNames={failedCheckNames}
+      onClose={onClose}
+    />
+  )
+}
+
+function useReviewState({ conversation, workItem, action }: ReviewCompletionProps): {
+  completion: ReturnType<typeof useReviewCompletion>
+  draftOwner: ComponentProps<typeof ChangeRequestDialog>['owner']
+  status: ReturnType<typeof useChangeRequestStatus>
+  reasons: ReturnType<typeof reviewChangeRequestReasons>
+  retry: (expectedTurnId: string | null) => Promise<unknown>
+} {
+  const completion = useReviewCompletion(conversation.id, workItem, action)
   const draftOwner = useMemo(
     () => ({
       conversationId: conversation.id,
@@ -281,24 +282,26 @@ function ReviewCompletion({
     [conversation.id, workItem.projectId, workItem.id, workItem.name]
   )
   const status = useChangeRequestStatus(draftOwner)
-  const failedCheckNames = getReviewChecks(workItem.timeline)
-    .filter((check) => check.status === 'failed')
-    .map((check) => check.check.name)
-  const reasons = reviewChangeRequestReasons(conversation, workItem.timeline, pullRequestConflict)
-
-  const interrupted = ['failed', 'interrupted'].includes(conversation.turns.at(-1)?.status ?? '')
-  const needsReport =
-    conversation.turns.at(-1)?.status !== 'completed' ||
-    conversation.turns.at(-1)?.runId !== conversation.reviewRun?.id
+  const reasons = reviewChangeRequestReasons(
+    conversation,
+    workItem.timeline,
+    completion.pullRequestConflict
+  )
   const retry = (expectedTurnId: string | null): Promise<unknown> =>
     action.run({ action: 'retryReview', conversationId: conversation.id, expectedTurnId })
+  return { completion, draftOwner, status, reasons, retry }
+}
 
+function ReviewCompletion(props: ReviewCompletionProps): React.JSX.Element {
+  const { conversation, workItem, active, modelBlocked, action } = props
+  const [dialogOpen, setDialogOpen] = useState(false)
+  const { completion, draftOwner, status, reasons, retry } = useReviewState(props)
   return (
     <>
-      {remoteError && (
+      {completion.remoteError && (
         <Text role="alert" className="text-danger">
-          Could not check GitHub: {remoteError}.{' '}
-          <button type="button" className="underline" onClick={refresh}>
+          Could not check GitHub: {completion.remoteError}.{' '}
+          <button type="button" className="underline" onClick={completion.refresh}>
             Try again
           </button>
         </Text>
@@ -311,53 +314,26 @@ function ReviewCompletion({
         drafting={status.drafting}
         canRequestChanges={reasons.length > 0}
         modelBlocked={modelBlocked}
-        delivery={delivery}
-        connected={connected}
-        checking={checking}
-        error={remoteError}
+        completion={completion}
         workItem={workItem}
         onRetry={retry}
-        onFinish={finish}
         onRequestChanges={() => setDialogOpen(true)}
       />
-      {active ? (
-        <Text size="xs">Review is running. Wait for it to finish.</Text>
-      ) : (
-        needsReport && (
-          <Text size="xs">
-            {interrupted
-              ? conversation.turns.at(-1)?.status === 'failed'
-                ? 'The last response failed.'
-                : 'The last response was stopped.'
-              : 'There is no Review report yet.'}{' '}
-            <a className="underline" href={`#review-retry-${conversation.id}`}>
-              Re-run Review
-            </a>
-          </Text>
-        )
-      )}
-      {!active && needsReport && (
-        <div id={`review-retry-${conversation.id}`} className="w-full">
-          <RetrySummary
-            conversation={conversation}
-            mode="resume"
-            actionLabel="Re-run review"
-            disabled={action.busy || status.drafting}
-            modelBlocked={modelBlocked}
-            registerRetryCommand
-            onRun={retry}
-          />
-        </div>
-      )}
-      {dialogOpen && (
-        <ChangeRequestDialog
-          owner={draftOwner}
-          reviewTarget={conversation.reviewRun?.profile.target ?? conversation.target}
-          reasons={reasons}
-          failedCheckNames={failedCheckNames}
-          onClose={() => setDialogOpen(false)}
-        />
-      )}
+      <ReviewStatus
+        conversation={conversation}
+        active={active}
+        busy={action.busy || status.drafting}
+        modelBlocked={modelBlocked}
+        retry={retry}
+      />
+      <ReviewChangeDialog
+        open={dialogOpen}
+        owner={draftOwner}
+        conversation={conversation}
+        workItem={workItem}
+        reasons={reasons}
+        onClose={() => setDialogOpen(false)}
+      />
     </>
   )
 }

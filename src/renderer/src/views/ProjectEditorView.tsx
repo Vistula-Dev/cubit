@@ -183,10 +183,10 @@ function ProjectComparison({
     <SavedRecordComparison
       comparison={editor.comparison}
       name={saved.name}
-      saved={(field) => values[field as keyof ProjectDraft] ?? null}
+      saved={(field) => values[field as keyof ProjectDraft]}
       definitions={projectFieldDefinitions}
       drafted={Object.fromEntries(
-        changedFields(values, editor.draft).map((field) => [field, editor.draft[field] ?? null])
+        changedFields(values, editor.draft).map((field) => [field, editor.draft[field]])
       )}
     />
   )
@@ -221,7 +221,7 @@ export default function ProjectEditorView({
           {project.name}
         </UnstyledButton>
         <ProjectGeneralFields editor={editor} />
-        <ProjectDelivery projectId={project.id} editor={editor} />
+        <ProjectDelivery project={project} onEdit={onEdit} />
         <ProjectAgentInstructions editor={editor} />
         <CollapsibleCard title="Skills">
           <ProjectSkillPreset key={`preset-${project.id}`} projectId={project.id} />
