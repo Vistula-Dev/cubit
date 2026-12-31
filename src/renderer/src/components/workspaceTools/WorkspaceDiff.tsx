@@ -1,41 +1,17 @@
-import { ActionIcon, Group, Select, Stack, Text } from '@mantine/core'
+import { ActionIcon, Anchor, Button, Group, Select, Stack, Text } from '@mantine/core'
 import { ArrowClockwiseIcon } from '@phosphor-icons/react'
-import { useContext, useState } from 'react'
-import { SupportingPanelVisible } from '../workbench/supportingPanelContext'
+import { useState } from 'react'
 import type { DiffScope } from '../../../../shared/workspaceTools'
-import { useWorkspaceQuery, type WorkspaceScope } from './useWorkspaceQuery'
-import { GitDiff } from '../GitDiff'
+import { useWorkspaceChanges } from './useWorkspaceChanges'
+import type { WorkspaceScope } from './useWorkspaceQuery'
+import { WorkspaceFileDiff } from './WorkspaceFileDiff'
 
-interface DiffSection {
-  key: string
-  fileName: string
-  diff: string
+const scopeTexts: Record<DiffScope, { label: string; empty: string }> = {
+  unstaged: { label: 'Unstaged', empty: 'No unstaged changes.' },
+  staged: { label: 'Staged', empty: 'Nothing is staged.' },
+  branch: { label: 'Branch', empty: 'No committed changes on this branch.' }
 }
-
-/** Git repeats a path when a file changes type, so keys also count its occurrences. */
-function diffSections(diff: string): DiffSection[] {
-  const occurrences = new Map<string, number>()
-  return diff
-    .split(/(?=^diff --git )/m)
-    .filter(Boolean)
-    .map((section) => {
-      const path = section.match(/^diff --git a\/.+ b\/(.+)$/m)?.[1] ?? section.split('\n', 1)[0]
-      const occurrence = occurrences.get(path) ?? 0
-      occurrences.set(path, occurrence + 1)
-      return { key: `${occurrence}:${path}`, fileName: path || 'File', diff: section }
-    })
-}
-
-function RepositoryDiff({ diff }: { diff: string }): React.JSX.Element {
-  if (!diff.trim()) return <Text size="sm">No changes in this scope.</Text>
-  return (
-    <>
-      {diffSections(diff).map(({ key, ...section }) => (
-        <GitDiff key={key} {...section} empty="No changes." initiallyOpen={false} />
-      ))}
-    </>
-  )
-}
+const diffScopes = Object.keys(scopeTexts) as DiffScope[]
 
 function DiffControls({
   selected,
@@ -54,11 +30,11 @@ function DiffControls({
         aria-label="Diff scope"
         className="min-w-0 flex-1"
         size="xs"
-        data={[
-          { value: 'unstaged', label: 'Unstaged' },
-          { value: 'staged', label: 'Staged' },
-          { value: 'branch', label: 'Branch', disabled: !hasBase }
-        ]}
+        data={diffScopes.map((value) => ({
+          value,
+          label: scopeTexts[value].label,
+          disabled: value === 'branch' && !hasBase
+        }))}
         value={selected}
         onChange={(value) => {
           if (value) {
@@ -79,6 +55,92 @@ function DiffControls({
   )
 }
 
+function OtherScopeLink({
+  scope,
+  diffScope,
+  onSelect
+}: {
+  scope: WorkspaceScope
+  diffScope: DiffScope
+  onSelect: (scope: DiffScope) => void
+}): React.JSX.Element | null {
+  const count = useWorkspaceChanges(scope, diffScope).check?.files?.length
+  if (!count) return null
+  return (
+    <Anchor
+      component="button"
+      type="button"
+      size="sm"
+      underline="always"
+      className="!text-foreground"
+      onClick={() => onSelect(diffScope)}
+    >
+      {scopeTexts[diffScope].label} has {count} {count === 1 ? 'file' : 'files'}.
+    </Anchor>
+  )
+}
+
+function EmptyScope({
+  scope,
+  selected,
+  hasBase,
+  onSelect
+}: {
+  scope: WorkspaceScope
+  selected: DiffScope
+  hasBase: boolean
+  onSelect: (scope: DiffScope) => void
+}): React.JSX.Element {
+  return (
+    <Stack gap={4} className="items-start">
+      <Text size="sm">{scopeTexts[selected].empty}</Text>
+      {diffScopes
+        .filter((value) => value !== selected && (value !== 'branch' || hasBase))
+        .map((value) => (
+          <OtherScopeLink key={value} scope={scope} diffScope={value} onSelect={onSelect} />
+        ))}
+    </Stack>
+  )
+}
+
+function CheckFailure({
+  error,
+  filesReadAt,
+  retrying,
+  onRetry
+}: {
+  error: string
+  filesReadAt: string | null
+  retrying: boolean
+  onRetry: () => void
+}): React.JSX.Element {
+  return (
+    <Stack
+      role="alert"
+      gap="xs"
+      className="items-start rounded-lg border border-danger/60 px-3 py-2"
+    >
+      <Text size="sm" className="w-full break-words">
+        {error}
+      </Text>
+      {filesReadAt && (
+        <Text size="xs" className="!text-foreground-secondary">
+          Last checked at{' '}
+          <time dateTime={filesReadAt}>{new Date(filesReadAt).toLocaleTimeString()}</time>
+        </Text>
+      )}
+      <Button
+        className="!bg-background !text-foreground hover:!bg-foreground-secondary/20"
+        loading={retrying}
+        onClick={onRetry}
+        size="xs"
+      >
+        Try again
+      </Button>
+    </Stack>
+  )
+}
+
 export function WorkspaceDiff({
   scope,
   hasBase
@@ -87,29 +149,28 @@ export function WorkspaceDiff({
   hasBase: boolean
 }): React.JSX.Element {
   const [selected, setSelected] = useState<DiffScope>('unstaged')
-  const [revision, setRevision] = useState(0)
-  const visible = useContext(SupportingPanelVisible)
-  const reply = useWorkspaceQuery(
-    { ...scope, action: 'diff', scope: selected },
-    revision,
-    3000,
-    visible
-  )
+  const { check, retrying, retry } = useWorkspaceChanges(scope, selected)
   return (
     <Stack gap="xs">
       <DiffControls
         selected={selected}
         hasBase={hasBase}
         onSelect={setSelected}
-        onRefresh={() => setRevision((value) => value + 1)}
+        onRefresh={retry}
       />
-      {!reply && <Text size="sm">Loading changes…</Text>}
-      {reply && !reply.ok && (
-        <Text role="alert" size="sm">
-          {reply.error}
-        </Text>
+      {!check && <Text size="sm">Loading changes…</Text>}
+      {check?.failure && <CheckFailure {...check.failure} retrying={retrying} onRetry={retry} />}
+      {check?.files?.map((file) => (
+        <WorkspaceFileDiff
+          key={`${selected}:${file.path}`}
+          scope={scope}
+          diffScope={selected}
+          file={file}
+        />
+      ))}
+      {check?.files?.length === 0 && (
+        <EmptyScope scope={scope} selected={selected} hasBase={hasBase} onSelect={setSelected} />
       )}
-      {reply?.ok && <RepositoryDiff diff={reply.text} />}
     </Stack>
   )
 }

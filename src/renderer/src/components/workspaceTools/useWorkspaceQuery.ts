@@ -3,25 +3,26 @@ import type { WorkspaceToolReply, WorkspaceToolRequest } from '../../../../share
 
 export type WorkspaceScope = Pick<WorkspaceToolRequest, 'projectId' | 'workItemId'>
 
+/** Asks for something in a Workspace, and also answers when the request itself fails. */
+export function requestWorkspace<Request extends WorkspaceToolRequest>(
+  request: Request
+): Promise<WorkspaceToolReply<Request['action']>> {
+  return window.api.workspaceTools
+    .request(request)
+    .catch(() => ({ ok: false, error: 'Could not load workspace content.' }))
+}
+
 /**
- * Reads from a Workspace, again whenever the request or revision changes. With an interval it also
- * reads again while the window is visible. Returns null until the reply to the current request.
+ * Reads from a Workspace, again whenever the request or revision changes. Returns null until the
+ * reply to the current request.
  */
 export function useWorkspaceQuery<Request extends WorkspaceToolRequest>(
   request: Request,
-  revision = 0,
-  intervalMs?: number,
-  enabled = true
+  revision = 0
 ): WorkspaceToolReply<Request['action']> | null {
-  type Reply = WorkspaceToolReply<Request['action']>
-  const key = JSON.stringify([request, revision])
-  return useVisibleQuery<Reply>(
-    key,
-    () =>
-      window.api.workspaceTools
-        .request(request)
-        .catch(() => ({ ok: false, error: 'Could not load workspace content.' })),
-    enabled,
-    intervalMs
+  return useVisibleQuery<WorkspaceToolReply<Request['action']>>(
+    JSON.stringify([request, revision]),
+    () => requestWorkspace(request),
+    true
   )
 }
