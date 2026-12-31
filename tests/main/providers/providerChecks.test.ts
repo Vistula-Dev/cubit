@@ -363,6 +363,11 @@ test('reading errors are typed and never expose provider output', async () => {
   }
   await readAllowance('codex', provider, runtime, signal)
   assert.equal(runtime.status.allowanceStatus?.reason, 'unsupportedVersion')
+
+  const known = { groups: [] }
+  runtime.status.allowance = known
+  await readAllowance('codex', provider, runtime, signal)
+  assert.equal(runtime.status.allowance, known)
 })
 
 test('failed full reads count toward the refresh interval, but aborted reads do not', async (t) => {

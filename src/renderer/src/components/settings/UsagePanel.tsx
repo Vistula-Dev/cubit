@@ -13,7 +13,7 @@ function unavailableReason(status: ProviderStatus): string {
   if (status.health === 'unchecked') return 'Not checked yet.'
   if (status.health === 'unavailable')
     return status.lastFailure?.message ?? 'The provider is unavailable.'
-  return allowanceUnavailable()
+  return allowanceUnavailable(status, 'No usage information is available.')
 }
 
 function ProviderUsage({ status }: { status: ProviderStatus }): React.JSX.Element {

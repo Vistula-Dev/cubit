@@ -103,7 +103,7 @@ function AllowanceStatus({ status }: Pick<StatusProps, 'status'>): React.JSX.Ele
         windows.map((window) => <UsageLimit key={window.name} {...window} />)
       ) : (
         <Text size="sm" c="dimmed">
-          {allowanceUnavailable()}
+          {allowanceUnavailable(status, 'Not available — no usage information reported.')}
         </Text>
       )}
     </Stack>

@@ -50,7 +50,7 @@ export async function readAllowance(
     const parsed = allowanceErrorSchema.safeParse(
       error instanceof AllowanceReadingError ? error.detail : null
     )
-    status.allowance = null
+    // A failed read keeps the last known limits; their read times show how old they are.
     status.allowanceStatus = {
       ...(parsed.success ? parsed.data : { reason: 'failed' as const }),
       at

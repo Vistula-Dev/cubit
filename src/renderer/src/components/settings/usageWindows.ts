@@ -1,4 +1,4 @@
-import type { ProviderStatus } from '../../../../shared/providers'
+import { providerNames, type ProviderStatus } from '../../../../shared/providers.ts'
 
 export interface UsageWindow {
   name: string
@@ -25,8 +25,22 @@ export function usageWindows(status: ProviderStatus): UsageWindow[] {
     }))
   )
 }
-export function allowanceUnavailable(): string {
-  return 'No usage information is available.'
+/** Says why a provider has no limits to show; `fallback` covers a provider that reported nothing. */
+export function allowanceUnavailable(
+  { id, allowanceStatus }: ProviderStatus,
+  fallback: string
+): string {
+  switch (allowanceStatus?.reason) {
+    case undefined:
+    case 'notReported':
+      return fallback
+    case 'apiKey':
+    case 'noPlanLimits':
+    case 'notSupported':
+      return `This ${providerNames[id]} account has no subscription limits.`
+    default:
+      return 'Allowance information is unavailable for this account or provider version.'
+  }
 }
 
 export function oldestUsageReadAt(windows: UsageWindow[]): string | undefined {
