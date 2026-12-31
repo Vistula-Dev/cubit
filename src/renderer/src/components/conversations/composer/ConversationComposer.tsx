@@ -42,6 +42,7 @@ interface ComposerProps {
   projectId?: string
   workItemId: string | null
   target: ConversationModelTarget | null
+  targetIsDefault: boolean
   targets: AvailableModelTarget[]
   onTarget: (target: ConversationModelTarget) => Promise<void>
   /** Why the last action in the Conversation failed. */
@@ -136,11 +137,12 @@ function MessageOptions({
   active,
   disabled,
   target,
+  targetIsDefault,
   targets,
   onTarget
 }: Pick<
   ComposerProps,
-  'access' | 'stage' | 'active' | 'disabled' | 'target' | 'targets' | 'onTarget'
+  'access' | 'stage' | 'active' | 'disabled' | 'target' | 'targetIsDefault' | 'targets' | 'onTarget'
 >): React.JSX.Element {
   return (
     <Group gap="xs">
@@ -148,6 +150,8 @@ function MessageOptions({
         active={active}
         disabled={disabled || stage === 'review'}
         id="conversation-model-target"
+        isDefault={targetIsDefault}
+        showHarness
         showLabels={false}
         onSelect={(next) => void onTarget(next)}
         selected={target}

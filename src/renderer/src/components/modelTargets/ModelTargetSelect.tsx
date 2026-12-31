@@ -1,16 +1,20 @@
 import type { AvailableModelTarget, ConversationModelTarget } from '../../../../shared/modelTargets'
-import { Divider, Group, Select } from '@mantine/core'
+import { providerNames } from '../../../../shared/providers'
+import { Badge, Divider, Group, Text, VisuallyHidden } from '@mantine/core'
+import { effortLabel } from './effortLabel'
+import { EffortSelect } from './EffortSelect'
 import { ModelPicker } from './ModelPicker'
-import {
-  conversationSelectAppearance,
-  conversationSelectWidth
-} from './conversationSelectAppearance'
 import { modelTargetName } from './modelTargetName'
+import { useEffortNotice } from './useEffortNotice'
 
 interface ModelTargetSelectProps {
   active: boolean
   disabled: boolean
   id: string
+  /** Names the harness beside the model, where its icon would otherwise have to identify it. */
+  showHarness?: boolean
+  /** Marks the selection beside the harness as the default instead of the user's own choice. */
+  isDefault?: boolean
   showLabels?: boolean
   onSelect: (target: ConversationModelTarget) => void
   selected: ConversationModelTarget | null | undefined
@@ -18,82 +22,125 @@ interface ModelTargetSelectProps {
   triggerRef?: React.Ref<HTMLButtonElement>
 }
 
-const defaultEffortValue = '__default__'
+/** Lets the fields use several rows and shows a long model name in full instead of cutting it off. */
+const wrappingFields =
+  'min-w-0 max-w-full [&>*]:min-w-0 [&>*]:max-w-full [&_button]:!h-auto [&_button]:!min-h-9 [&_button]:!max-w-full [&_button_span]:!whitespace-normal [&_button_span]:text-left'
 
-function effortLabel(effort: string): string {
-  return effort === 'xhigh' ? 'Extra High' : effort[0].toUpperCase() + effort.slice(1)
+function findTarget(
+  targets: AvailableModelTarget[],
+  selected: ConversationModelTarget | null | undefined
+): AvailableModelTarget | undefined {
+  return targets.find(
+    (target) => target.providerId === selected?.providerId && target.modelId === selected?.modelId
+  )
+}
+
+function effortAnnouncement(model: AvailableModelTarget, effort: string | null): string {
+  return model.efforts?.length
+    ? `Reasoning effort changed to ${effortLabel(effort)}.`
+    : `${modelTargetName(model)} has no reasoning effort setting.`
+}
+
+function TargetDetails({
+  harness,
+  isDefault
+}: {
+  harness: string
+  isDefault: boolean
+}): React.JSX.Element {
+  return (
+    <Group gap="xs" wrap="nowrap">
+      <Text size="xs" className="whitespace-nowrap !text-foreground-secondary">
+        {harness}
+      </Text>
+      {isDefault && (
+        <Badge
+          size="sm"
+          className="shrink-0 !bg-foreground-secondary/20 !text-foreground !normal-case"
+        >
+          Default
+        </Badge>
+      )}
+    </Group>
+  )
+}
+
+function SeparatedField({ children }: { children: React.ReactNode }): React.JSX.Element {
+  return (
+    <Group gap="xs" wrap="nowrap">
+      <Divider
+        className="!h-5 !self-center"
+        color="var(--color-foreground-secondary)"
+        opacity={0.4}
+        orientation="vertical"
+      />
+      {children}
+    </Group>
+  )
 }
 
 export function ModelTargetSelect({
   active,
   disabled,
   id,
+  isDefault = false,
+  showHarness = false,
   showLabels = true,
   onSelect,
   selected,
   targets,
   triggerRef
 }: ModelTargetSelectProps): React.JSX.Element {
-  const model = targets.find(
-    (target) => target.providerId === selected?.providerId && target.modelId === selected?.modelId
-  )
+  const [effortChanged, notifyEffortChange] = useEffortNotice(selected)
+  const model = findTarget(targets, selected)
   const modelLabel =
     (model ? modelTargetName(model) : null) ??
     (selected ? `${selected.modelId} · unavailable` : 'Select a model target')
+  const selectModel = (next: ConversationModelTarget): void => {
+    const effort = selected?.effort ?? null
+    if (effort && findTarget(targets, next)?.efforts?.includes(effort))
+      return onSelect({ ...next, effort })
+    if (selected && next.effort !== effort) notifyEffortChange(next)
+    onSelect(next)
+  }
+  const effortSelect = selected && model?.efforts?.length && (
+    <EffortSelect
+      effort={selected.effort}
+      efforts={model.efforts}
+      changed={effortChanged}
+      disabled={active || disabled}
+      showLabel={showLabels}
+      onChange={(effort) => onSelect({ ...selected, effort })}
+    />
+  )
   return (
-    <Group align="center" gap="xs" grow={showLabels} wrap="nowrap">
-      <ModelPicker
-        disabled={active || disabled}
-        id={id}
-        label={modelLabel}
-        showLabels={showLabels}
-        selected={selected}
-        targets={targets}
-        onSelect={onSelect}
-        triggerRef={triggerRef}
-      />
-      {model?.efforts?.length ? (
-        <>
-          {!showLabels && (
-            <Divider
-              className="!h-5 !self-center"
-              color="var(--color-foreground-secondary)"
-              opacity={0.4}
-              orientation="vertical"
-            />
-          )}
-          <Select
-            {...conversationSelectAppearance}
-            allowDeselect={false}
-            aria-label="Reasoning effort"
-            data={[
-              { value: defaultEffortValue, label: 'Default' },
-              ...model.efforts.map((effort) => ({
-                value: effort,
-                label: effortLabel(effort)
-              }))
-            ]}
-            disabled={active || disabled}
-            label={showLabels ? 'Reasoning effort' : undefined}
-            onChange={(effort) =>
-              selected &&
-              onSelect({ ...selected, effort: effort === defaultEffortValue ? null : effort })
-            }
-            placeholder="Default"
-            style={
-              showLabels
-                ? undefined
-                : {
-                    width: conversationSelectWidth(
-                      selected?.effort ? effortLabel(selected.effort) : 'Default'
-                    )
-                  }
-            }
-            styles={{ dropdown: { minWidth: 'max-content' } }}
-            value={selected?.effort ?? defaultEffortValue}
-          />
-        </>
-      ) : null}
-    </Group>
+    <>
+      <Group
+        align="center"
+        gap="xs"
+        grow={showLabels}
+        wrap={showLabels ? 'nowrap' : 'wrap'}
+        className={showLabels ? undefined : wrappingFields}
+      >
+        <ModelPicker
+          disabled={active || disabled}
+          id={id}
+          label={modelLabel}
+          showLabels={showLabels}
+          selected={selected}
+          targets={targets}
+          onSelect={selectModel}
+          triggerRef={triggerRef}
+        />
+        {selected && showHarness && (
+          <TargetDetails harness={providerNames[selected.providerId]} isDefault={isDefault} />
+        )}
+        {effortSelect &&
+          (showLabels ? effortSelect : <SeparatedField>{effortSelect}</SeparatedField>)}
+      </Group>
+      <VisuallyHidden aria-live="polite">
+        {effortChanged && model && effortAnnouncement(model, selected?.effort ?? null)}
+      </VisuallyHidden>
+    </>
   )
 }

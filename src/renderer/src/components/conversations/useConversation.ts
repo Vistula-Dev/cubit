@@ -17,6 +17,7 @@ import {
   type PermissionDecision
 } from '../../../../shared/conversations'
 import type { ContextChip } from '../../../../shared/contextChips'
+import { useDefaultModelTarget } from '../modelTargets/useProviderStatuses'
 import { useTabActive, useTabValue } from '../workbench/tabContext'
 
 type OpenConversationRequest = Extract<
@@ -76,6 +77,8 @@ export interface ConversationController {
   error: string | null
   reportError: ReportError
   target: ConversationModelTarget | null
+  /** Whether the target is the default because this new Conversation has no own choice yet. */
+  targetIsDefault: boolean
   respondToPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
   selectPermission: (permission: ConversationPermission) => Promise<void>
   selectTarget: (target: ConversationModelTarget) => Promise<void>
@@ -143,6 +146,9 @@ export function useConversation(
     [latestTurnId]
   )
   const [draftTarget, setDraftTarget] = useTabValue('conversation-target', savedTargetSchema, null)
+  const defaultTarget = useDefaultModelTarget()
+  const isNew = !conversationId && !conversation
+  const newTarget = draftTarget ?? defaultTarget
   const request = useCallback(
     async (input: OpenConversationRequest): Promise<string | null> => {
       reportError(null)
@@ -205,7 +211,8 @@ export function useConversation(
     sentAt: starting?.turn.createdAt,
     error: failure && failure.turnId === latestTurnId ? failure.message : null,
     reportError,
-    target: conversation?.target ?? draftTarget,
+    target: isNew ? newTarget : (conversation?.target ?? draftTarget),
+    targetIsDefault: isNew && !draftTarget && !!defaultTarget,
     respondToPermission,
     selectPermission: async (permission) => {
       if (conversation)
@@ -250,7 +257,7 @@ export function useConversation(
               projectId: projectId!,
               newConversationId,
               prompt,
-              target: draftTarget ?? undefined,
+              target: newTarget ?? undefined,
               ...options
             }
       ).finally(() => {

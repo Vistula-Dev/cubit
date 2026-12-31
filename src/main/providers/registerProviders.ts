@@ -45,8 +45,11 @@ export async function registerProviders(
   }
   const active = new Set<ProviderId>()
   const reply = (error?: string): ProviderReply => {
-    const statuses = manager.statuses()
-    return error ? { ok: false, error, statuses } : { ok: true, statuses }
+    const state = {
+      statuses: manager.statuses(),
+      defaultTarget: manager.defaultConversationTarget()
+    }
+    return error ? { ok: false, error, ...state } : { ok: true, ...state }
   }
 
   const publishStatuses = snapshotPublisher(

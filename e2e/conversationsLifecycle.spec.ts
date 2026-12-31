@@ -949,15 +949,18 @@ test('an unavailable provider shows one error until a Turn starts', async () => 
     .getByRole('region', { name: 'Projects', exact: true })
     .getByRole('button', { name: 'E2E project', exact: true })
     .click()
-  const { statuses } = await page.evaluate(() => window.api.providers.request({ action: 'state' }))
-  await app!.evaluate(({ ipcMain }, statuses) => {
+  const { statuses, defaultTarget } = await page.evaluate(() =>
+    window.api.providers.request({ action: 'state' })
+  )
+  const state = { statuses, defaultTarget }
+  await app!.evaluate(({ ipcMain }, state) => {
     ipcMain.removeHandler('providers:request')
     ipcMain.handle('providers:request', (_event, request: { action: string }) =>
       request.action === 'refresh'
-        ? { ok: false, error: 'Provider unavailable.', statuses }
-        : { ok: true, statuses }
+        ? { ok: false, error: 'Provider unavailable.', ...state }
+        : { ok: true, ...state }
     )
-  }, statuses)
+  }, state)
   await restoreProjectConversation(page)
   await expect(composerAlert()).toHaveText('Provider unavailable.')
   await expect(conversationAlerts()).toHaveCount(1)

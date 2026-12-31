@@ -1,15 +1,9 @@
 import { z } from 'zod'
 import { modelCapabilitiesSchema } from './attachmentPolicy.ts'
-import { providerIdSchema, providerNames, type ProviderStatus } from './providers.ts'
+import { conversationModelTargetSchema, providerNames, type ProviderStatus } from './providers.ts'
 
-export const conversationModelTargetSchema = z
-  .object({
-    providerId: providerIdSchema,
-    modelId: z.string().min(1).max(200),
-    effort: z.string().min(1).max(100).nullable()
-  })
-  .strict()
-export type ConversationModelTarget = z.infer<typeof conversationModelTargetSchema>
+// Defined beside the provider reply that publishes the default Model Target.
+export { conversationModelTargetSchema, type ConversationModelTarget } from './providers.ts'
 
 export const availableModelTargetSchema = conversationModelTargetSchema
   .omit({ effort: true })

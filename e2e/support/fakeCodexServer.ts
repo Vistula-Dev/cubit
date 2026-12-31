@@ -434,6 +434,13 @@ const models = [
     displayName: 'Text Only',
     inputModalities: ['text'],
     supportedReasoningEfforts: []
+  },
+  {
+    model: 'deep-model',
+    displayName: 'Deep Thinker Extended Context Preview',
+    inputModalities: ['text', 'image'],
+    supportedReasoningEfforts: [{ reasoningEffort: 'medium' }, { reasoningEffort: 'high' }],
+    defaultReasoningEffort: 'medium'
   }
 ]
 

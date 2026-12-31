@@ -88,7 +88,9 @@ test('refresh shares per provider results, expires and retries failures', async 
   const next = Promise.withResolvers<ProviderReply>()
   const send = providerRequests(() => {
     calls++
-    return calls <= 2 ? next.promise : Promise.resolve({ ok: false, error: 'busy', statuses: [] })
+    return calls <= 2
+      ? next.promise
+      : Promise.resolve({ ok: false, error: 'busy', statuses: [], defaultTarget: null })
   })
   const refresh = (): Promise<ProviderReply> => send({ action: 'refresh', id: 'codex' })
   const first = refresh()
@@ -96,7 +98,11 @@ test('refresh shares per provider results, expires and retries failures', async 
   assert.equal(refresh(), first)
   void send({ action: 'refresh', id: 'claude' })
   assert.equal(calls, 2)
-  next.resolve({ ok: true, statuses: [{ id: 'codex', available: true } as ProviderStatus] })
+  next.resolve({
+    ok: true,
+    statuses: [{ id: 'codex', available: true } as ProviderStatus],
+    defaultTarget: null
+  })
   await first
   assert.equal(refresh(), first)
   t.mock.timers.tick(5000)
