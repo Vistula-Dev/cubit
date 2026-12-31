@@ -1,5 +1,5 @@
 import { Text } from '@mantine/core'
-import { Fragment, useState } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 import { parseGitDiff, type GitDiffLine } from '../utils/parseGitDiff'
 
 const lineStyles: Record<GitDiffLine['kind'], string> = {
@@ -91,50 +91,80 @@ function DiffLines({ lines }: { lines: GitDiffLine[] }): React.JSX.Element {
   )
 }
 
+/** The lines of a diff, or a text if there are none. */
+export function DiffText({ diff, empty }: { diff: string; empty: string }): React.JSX.Element {
+  const lines = parseGitDiff(diff, true)
+  if (!lines.length)
+    return (
+      <Text p="xs" size="sm">
+        {empty}
+      </Text>
+    )
+  return (
+    <div className="overflow-x-auto">
+      <DiffLines lines={lines} />
+    </div>
+  )
+}
+
+/** A collapsible file. Its content exists only while it is open. */
+export function DiffFile({
+  fileName,
+  title = fileName,
+  details,
+  open,
+  onOpenChange,
+  children
+}: {
+  fileName: string
+  title?: string
+  details?: ReactNode
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  children: ReactNode
+}): React.JSX.Element {
+  return (
+    <details
+      aria-label={`Git diff for ${fileName}`}
+      className={`${open ? 'diff-file ' : ''}min-w-0 overflow-hidden rounded-md bg-background text-xs`}
+      open={open}
+      onToggle={(event) => {
+        const next = event.currentTarget.open
+        if (next !== open) onOpenChange(next)
+      }}
+    >
+      <summary className="cursor-pointer bg-foreground-secondary/20 px-3 py-1">
+        <Text span className="break-all" fw={600} size="sm">
+          {title}
+        </Text>
+        {details}
+      </summary>
+      {open && children}
+    </details>
+  )
+}
+
 export function GitDiff({
   diff,
   empty,
   fileName,
-  initiallyOpen = true,
   open,
   onOpenChange
 }: {
   diff: string
   empty: string
   fileName: string
-  initiallyOpen?: boolean
   open?: boolean
   onOpenChange?: (open: boolean) => void
 }): React.JSX.Element {
-  const [internalOpen, setInternalOpen] = useState(initiallyOpen)
-  const expanded = open ?? internalOpen
-  const lines = expanded ? parseGitDiff(diff, true) : []
+  const [internalOpen, setInternalOpen] = useState(true)
   return (
-    <details
-      aria-label={`Git diff for ${fileName}`}
-      className={`${expanded ? 'diff-file ' : ''}min-w-0 overflow-hidden rounded-md bg-background text-xs`}
-      open={expanded}
-      onToggle={(event) => {
-        const next = event.currentTarget.open
-        if (next === expanded) return
-        if (onOpenChange) onOpenChange(next)
-        else setInternalOpen(next)
-      }}
+    <DiffFile
+      fileName={fileName}
+      open={open ?? internalOpen}
+      onOpenChange={onOpenChange ?? setInternalOpen}
     >
-      <summary className="cursor-pointer bg-foreground-secondary/20 px-3 py-1">
-        <Text span className="break-all" fw={600} size="sm">
-          {fileName}
-        </Text>
-      </summary>
-      {lines.length ? (
-        <div className="overflow-x-auto">
-          <DiffLines lines={lines} />
-        </div>
-      ) : (
-        <Text p="xs" size="sm">
-          {empty}
-        </Text>
-      )}
-    </details>
+      <DiffText diff={diff} empty={empty} />
+    </DiffFile>
   )
 }

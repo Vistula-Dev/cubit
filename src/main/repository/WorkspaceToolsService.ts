@@ -1,12 +1,11 @@
 import { answerRequest } from '../answerRequest.ts'
-import { UserFacingError } from '../UserFacingError.ts'
+import { reportUnexpectedError, UserFacingError } from '../UserFacingError.ts'
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
-import { git } from './git.ts'
 import { isInsideWorkspace } from './isInsideWorkspace.ts'
+import { gitFailureCause, ScopedChanges } from './ScopedChanges.ts'
 import {
   workspaceToolRequestSchema,
-  type DiffScope,
   type WorkspaceFile,
   type WorkspaceToolReply,
   type WorkspaceToolRequest
@@ -18,11 +17,27 @@ interface WorkspaceLocation {
   baseCommit?: string
 }
 
+type RequestOf<Action extends WorkspaceToolRequest['action']> = Extract<
+  WorkspaceToolRequest,
+  { action: Action }
+>
+
+/** Says what failed and why. The error itself was already reported. */
+function explained(failure: string, error: unknown): UserFacingError {
+  return new UserFacingError(
+    error instanceof UserFacingError ? error.message : `${failure} ${gitFailureCause(error)}`
+  )
+}
+
 export class WorkspaceToolsService {
   private readonly locate: (
     projectId: string,
     workItemId: string | null
   ) => Promise<WorkspaceLocation>
+  private readonly scopedChanges = new ScopedChanges()
+  /** The checks that keep failing and are already reported. */
+  private readonly failing = new Set<string>()
+
   constructor(
     locate: (projectId: string, workItemId: string | null) => Promise<WorkspaceLocation>
   ) {
@@ -43,15 +58,60 @@ export class WorkspaceToolsService {
   }
 
   private async execute(request: WorkspaceToolRequest): Promise<WorkspaceToolReply> {
-    const location = await this.locate(request.projectId, request.workItemId)
-    const root = await realpath(location.path)
     switch (request.action) {
       case 'files':
-        return { ok: true, files: await this.files(root, request.path) }
+        return {
+          ok: true,
+          files: await this.files((await this.location(request)).root, request.path)
+        }
       case 'read':
-        return { ok: true, text: await this.text(root, request.path) }
-      case 'diff':
-        return { ok: true, text: await this.diff(root, request.scope, location.baseCommit) }
+        return {
+          ok: true,
+          text: await this.text((await this.location(request)).root, request.path)
+        }
+      case 'changes':
+        return this.changes(request)
+      case 'fileDiff':
+        return this.fileDiff(request)
+    }
+  }
+
+  private async location({
+    projectId,
+    workItemId
+  }: WorkspaceToolRequest): Promise<{ root: string; baseCommit: string | undefined }> {
+    const { path, baseCommit } = await this.locate(projectId, workItemId)
+    return { root: await realpath(path), baseCommit }
+  }
+
+  /** The interface repeats this check, so a failure that lasts is reported only once. */
+  private async changes(request: RequestOf<'changes'>): Promise<WorkspaceToolReply<'changes'>> {
+    const { projectId, workItemId, scope } = request
+    const key = JSON.stringify([projectId, workItemId, scope])
+    if (request.retry) this.failing.delete(key)
+    try {
+      const subject = { ...(await this.location(request)), scope }
+      const listed = await this.scopedChanges.list(subject)
+      this.failing.delete(key)
+      return { ok: true, ...listed, readAt: new Date().toISOString() }
+    } catch (error) {
+      if (!this.failing.has(key)) reportUnexpectedError(error)
+      this.failing.add(key)
+      throw explained('Changes could not be checked.', error)
+    }
+  }
+
+  private async fileDiff(request: RequestOf<'fileDiff'>): Promise<WorkspaceToolReply<'fileDiff'>> {
+    const { scope, path, previousPath } = request
+    try {
+      const subject = { ...(await this.location(request)), scope }
+      return {
+        ok: true,
+        content: await this.scopedChanges.fileContent(subject, path, previousPath)
+      }
+    } catch (error) {
+      reportUnexpectedError(error)
+      throw explained('This diff could not be read.', error)
     }
   }
 
@@ -76,19 +136,6 @@ export class WorkspaceToolsService {
     const buffer = await readFile(path)
     if (buffer.includes(0)) throw new UserFacingError('Binary files cannot be previewed as text.')
     return buffer.toString('utf8')
-  }
-
-  private diff(root: string, scope: DiffScope, baseCommit: string | undefined): Promise<string> {
-    const args = ['-c', 'core.quotePath=false', 'diff', '--no-ext-diff', '--no-textconv']
-    if (scope === 'staged') args.push('--cached')
-    if (scope === 'branch') {
-      if (!baseCommit)
-        throw new UserFacingError(
-          'Branch comparison needs a Work Item Workspace with a recorded base commit.'
-        )
-      args.push(`${baseCommit}...HEAD`)
-    }
-    return git(root, [...args, '--'], { timeout: 15_000, maxBuffer: 10_000_000 })
   }
 
   private async containedPath(root: string, input: string): Promise<string> {

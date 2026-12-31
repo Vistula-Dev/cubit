@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
@@ -8,6 +8,7 @@ import { PERSISTENCE_SCHEMA_VERSION } from '../src/main/persistence/schemas'
 import { createWorkItemTimelineEntry } from '../src/shared/workItems/workItemTimeline'
 import { restoreProjectConversation } from './support/restoreProjectConversation'
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
+import { createRepository, git, writeFiles } from './support/repository'
 import { createProject } from './support/steps'
 
 test('only visible Changes panels poll and provider state stays event driven', async () => {
@@ -19,13 +20,13 @@ test('only visible Changes panels poll and provider state stays event driven', a
     .click()
   await restoreProjectConversation(page)
   const right = page.getByRole('complementary', { name: 'Supporting panel' })
-  const counts = (): Promise<{ diff: number; providers: number }> =>
+  const counts = (): Promise<{ changes: number; providers: number }> =>
     page.evaluate(async () => {
       const reply = await window.api.performance.request({ action: 'snapshot' })
       if (!reply.ok) throw new Error(reply.error)
       const { counters } = reply.snapshot.main
       return {
-        diff: counters['ipc.request.workspace-tools:request.diff'] ?? 0,
+        changes: counters['ipc.request.workspace-tools:request.changes'] ?? 0,
         providers: counters['ipc.request.providers:request.state'] ?? 0
       }
     })
@@ -38,12 +39,67 @@ test('only visible Changes panels poll and provider state stays event driven', a
   await idle()
   const before = await counts()
   await right.getByRole('tab', { name: 'Changes', exact: true }).click()
-  await expect.poll(async () => (await counts()).diff).toBeGreaterThan(before.diff)
+  await expect.poll(async () => (await counts()).changes).toBeGreaterThan(before.changes)
   await page.getByRole('button', { name: 'Hide right side bar (Ctrl+Alt+B)' }).click()
   await idle()
   const closed = await counts()
   await page.getByRole('button', { name: 'Show right side bar (Ctrl+Alt+B)' }).click()
-  await expect.poll(async () => (await counts()).diff).toBeGreaterThan(closed.diff)
+  await expect.poll(async () => (await counts()).changes).toBeGreaterThan(closed.changes)
+})
+
+test('a failed check keeps the changed files and is reported once', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
+  const repository = await createRepository({ 'one.txt': 'one\n', 'two.txt': 'two\n' })
+  await createProject(repository)
+  await page
+    .getByRole('complementary', { name: 'Main navigation' })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .last()
+    .click()
+  await restoreProjectConversation(page)
+  const right = page.getByRole('complementary', { name: 'Supporting panel' })
+  await right.getByRole('tab', { name: 'Changes', exact: true }).click()
+  await expect(right.getByText('No unstaged changes.')).toBeVisible()
+
+  await writeFiles(repository, { 'one.txt': '1\n', 'two.txt': '2\n' })
+  git(repository, 'add', 'two.txt')
+  const one = right.getByRole('group', { name: 'Git diff for one.txt' })
+  await expect(one).toContainText('+1')
+  await one.getByText('one.txt').click()
+  const removed = one.locator('code').getByText('one', { exact: true })
+  await expect(removed).toBeVisible()
+
+  const index = join(repository, '.git/index')
+  await rename(index, `${index}.kept`)
+  await writeFile(index, 'broken')
+  const failure = right.getByRole('alert')
+  await expect(failure).toContainText('index file smaller than expected')
+  await expect(failure).toContainText('Last checked at')
+  // Two more checks change nothing.
+  await page.waitForTimeout(6500)
+  await expect(failure).toHaveCount(1)
+  await expect(removed).toBeVisible()
+  await page.screenshot({ path: join(process.cwd(), 'output/playwright/failed-check.png') })
+  const occurrences = (): Promise<number[]> =>
+    page.evaluate(async () => {
+      const { reports } = await window.api.diagnostics.request({ action: 'state' })
+      return reports.map((report) => report.occurrences)
+    })
+  expect(await occurrences()).toEqual([1])
+
+  await rename(`${index}.kept`, index)
+  await failure
+    .getByRole('button', { name: 'Try again', exact: true })
+    .click()
+    // The next automatic check can come first.
+    .catch(() => {})
+  await expect(failure).toHaveCount(0)
+  await expect(removed).toBeVisible()
+
+  await writeFiles(repository, { 'one.txt': 'one\n' })
+  await expect(right.getByText('No unstaged changes.')).toBeVisible()
+  await right.getByRole('button', { name: 'Staged has 1 file.', exact: true }).click()
+  await expect(right.getByRole('group', { name: 'Git diff for two.txt' })).toBeVisible()
 })
 
 test('right sidebar tabs can be reordered without changing the active panel', async () => {
