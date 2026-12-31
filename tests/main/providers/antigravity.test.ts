@@ -708,13 +708,17 @@ test('parseAntigravityUsageOutput maps multi-group agy usage --json output', () 
       }
     })
   )
-  assert.ok(allowance?.rateLimitsByLimitId)
-  assert.equal(allowance.rateLimitsByLimitId.Gemini.primary?.usedPercent, 25)
-  assert.equal(allowance.rateLimitsByLimitId.Gemini.primary?.windowDurationMins, 300)
-  assert.equal(allowance.rateLimitsByLimitId.Gemini.secondary?.usedPercent, 10)
-  assert.equal(allowance.rateLimitsByLimitId.Gemini.secondary?.windowDurationMins, 10080)
-  assert.equal(allowance.rateLimitsByLimitId['Claude / GPT'].primary?.usedPercent, 50)
-  assert.equal(allowance.rateLimitsByLimitId['Claude / GPT'].primary?.resetsAt, null)
+  assert.ok(allowance)
+  assert.deepEqual(
+    allowance.groups.map((group) => group.kind),
+    ['plan', 'plan']
+  )
+  assert.equal(allowance.groups[0].windows[0].usedPercent, 25)
+  assert.equal(allowance.groups[0].windows[0].windowDurationMins, 300)
+  assert.equal(allowance.groups[0].windows[1].usedPercent, 10)
+  assert.equal(allowance.groups[0].windows[1].windowDurationMins, 10080)
+  assert.equal(allowance.groups[1].windows[0].usedPercent, 50)
+  assert.equal(allowance.groups[1].windows[0].resetsAt, null)
 })
 
 test('listAntigravitySkills applies project and global priority order', async () => {

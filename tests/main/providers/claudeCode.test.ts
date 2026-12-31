@@ -261,25 +261,30 @@ test('Claude Code usage replies map onto 5-hour and weekly allowance windows', (
     type: 'control_response',
     response: { subtype: 'success', request_id: 'cubit-usage', response }
   })
-  assert.deepEqual(
-    claudeCodeUsageReply(
-      reply({
-        rate_limits_available: true,
-        rate_limits: {
-          five_hour: { utilization: 56, resets_at: '2026-11-11T19:30:00.046822+00:00' },
-          seven_day: { utilization: 4, resets_at: null },
-          seven_day_opus: null
-        }
-      })
-    ),
-    {
-      rateLimits: {
-        primary: { usedPercent: 56, windowDurationMins: 300, resetsAt: 1794425400 },
-        secondary: { usedPercent: 4, windowDurationMins: 10080, resetsAt: null }
+  const result = claudeCodeUsageReply(
+    reply({
+      rate_limits_available: true,
+      rate_limits: {
+        five_hour: { utilization: 56, resets_at: '2026-11-11T19:30:00.046822+00:00' },
+        seven_day: { utilization: 4, resets_at: null }
       }
-    }
+    })
   )
-  assert.equal(claudeCodeUsageReply(reply({ rate_limits_available: false })), null)
+  assert.ok(result && 'groups' in result)
+  assert.deepEqual(
+    result.groups[0].windows.map(({ usedPercent, windowDurationMins, resetsAt }) => ({
+      usedPercent,
+      windowDurationMins,
+      resetsAt
+    })),
+    [
+      { usedPercent: 56, windowDurationMins: 300, resetsAt: 1794425400 },
+      { usedPercent: 4, windowDurationMins: 10080, resetsAt: null }
+    ]
+  )
+  assert.deepEqual(claudeCodeUsageReply(reply({ rate_limits_available: false })), {
+    reason: 'apiKey'
+  })
   assert.ok(
     claudeCodeUsageReply({
       type: 'control_response',
@@ -307,19 +312,19 @@ test('Claude Code usage replies group per-model weekly limits and extra usage', 
       }
     }
   })
-  const week = { windowDurationMins: 10080, resetsAt: null }
-  const main = {
-    primary: { usedPercent: 10, windowDurationMins: 300, resetsAt: null },
-    secondary: { usedPercent: 20, ...week }
-  }
-  assert.deepEqual(allowance, {
-    rateLimits: main,
-    rateLimitsByLimitId: {
-      claude: main,
-      Fable: { secondary: { usedPercent: 30, ...week } },
-      'Extra usage': { primary: { usedPercent: 40, windowDurationMins: 43200, resetsAt: null } }
-    }
-  })
+  assert.ok(allowance && 'groups' in allowance)
+  assert.deepEqual(
+    allowance.groups.map(({ id, kind, windows }) => [
+      id,
+      kind,
+      windows.map((window) => window.usedPercent)
+    ]),
+    [
+      ['claude', 'plan', [10, 20]],
+      ['Fable', 'separate', [30]],
+      ['Extra usage', 'extraUsage', [40]]
+    ]
+  )
 })
 
 test('Live rate-limit updates replace only the windows they carry', () => {
@@ -329,28 +334,32 @@ test('Live rate-limit updates replace only the windows they carry', () => {
     limitId: 'claude',
     secondary: { usedPercent: 26, windowDurationMins: 10080, resetsAt: null }
   })
-  const primary = { usedPercent: 50, windowDurationMins: 300, resetsAt: 1 }
-  const fable = { secondary: { usedPercent: 5 } }
-  // Without groups only the main limits change.
-  assert.deepEqual(mergeAllowance({ rateLimits: { primary } }, weekly!, 'claude'), {
-    rateLimits: { primary, secondary: weekly!.secondary }
-  })
-  // With groups, the main group changes too and other groups are kept.
-  const grouped = mergeAllowance(
-    { rateLimits: { primary }, rateLimitsByLimitId: { claude: { primary }, Fable: fable } },
+  const at = '2026-01-01T00:00:00.000Z'
+  const primary = {
+    id: 'primary',
+    name: null,
+    usedPercent: 50,
+    windowDurationMins: 300,
+    resetsAt: 1,
+    readAt: at
+  }
+  const previous = {
+    groups: [
+      { id: 'claude', name: null, kind: 'plan' as const, windows: [primary] },
+      { id: 'Fable', name: 'Fable', kind: 'separate' as const, windows: [primary] },
+      { id: 'Extra usage', name: 'Extra usage', kind: 'extraUsage' as const, windows: [primary] }
+    ]
+  }
+  const updated = mergeAllowance(
+    previous,
     weekly!,
-    'claude'
-  )
-  assert.deepEqual(grouped.rateLimitsByLimitId, {
-    claude: { primary, secondary: weekly!.secondary },
-    Fable: fable
-  })
-  // A new non-main group keeps the main limit beside it.
-  assert.deepEqual(
-    mergeAllowance({ rateLimits: { primary } }, { limitId: 'other', primary }, 'codex')
-      .rateLimitsByLimitId,
-    { codex: { primary }, other: { primary, secondary: undefined } }
-  )
+    'claude',
+    new Map(),
+    '2026-01-02T00:00:00.000Z'
+  )!
+  assert.deepEqual(updated.groups.slice(1), previous.groups.slice(1))
+  assert.deepEqual(updated.groups[0].windows[0], primary)
+  assert.equal(updated.groups[0].windows[1].usedPercent, 26)
 })
 
 test('Claude Code Threads restrict read-only Turns, resume their session and refuse overlap', async () => {

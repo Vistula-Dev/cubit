@@ -9,6 +9,8 @@ export interface ProviderRuntime {
     ProviderStatus,
     'config' | 'running' | 'busy' | 'available' | 'update' | 'hasCredential' | 'secureStorage'
   >
+  lastAllowanceReadAt?: string
+  liveAllowanceValues?: Map<string, string>
   update?: ProviderUpdate
   process?: ProviderProcess
   controller?: AbortController
@@ -30,8 +32,8 @@ export function newProviderRuntime(id: ProviderId): ProviderRuntime {
       plan: null,
       models: [],
       allowance: null,
-      allowanceFailure: null,
-      allowanceCheckedAt: null,
+      allowanceStatus: null,
+      allowanceReading: false,
       lastFailure: null,
       checkedAt: null
     }
@@ -39,9 +41,11 @@ export function newProviderRuntime(id: ProviderId): ProviderRuntime {
 }
 
 /** Forgets the account limits, which a stopped or failed provider cannot confirm. */
-export function clearAllowance({ status }: ProviderRuntime): void {
+export function clearAllowance(runtime: ProviderRuntime): void {
+  const { status } = runtime
   status.allowance = null
-  status.allowanceCheckedAt = null
+  status.allowanceStatus = null
+  runtime.lastAllowanceReadAt = undefined
 }
 
 export function requireExecutable({ status }: ProviderRuntime): string {

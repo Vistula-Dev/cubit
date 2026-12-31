@@ -14,7 +14,8 @@ import {
 } from '@mantine/core'
 import { ArrowCircleUpIcon, ArrowClockwiseIcon, PlayIcon, StopIcon } from '@phosphor-icons/react'
 import { UsageLimit } from './UsageLimit'
-import { usageWindows } from './usageWindows'
+import { formatMessageTimestamp } from '../../utils/formatMessageTimestamp'
+import { allowanceUnavailable, oldestUsageReadAt, usageWindows } from './usageWindows'
 import { useState, type ReactNode } from 'react'
 import {
   hasProviderHome,
@@ -85,16 +86,24 @@ function ProviderHeader({ status }: Pick<StatusProps, 'status'>): React.JSX.Elem
 
 function AllowanceStatus({ status }: Pick<StatusProps, 'status'>): React.JSX.Element {
   const windows = usageWindows(status)
+  const oldest = oldestUsageReadAt(windows)
   return (
     <Stack gap="xs">
-      <Text size="sm" fw={600}>
-        Usage limits
-      </Text>
+      <Group justify="space-between">
+        <Text size="sm" fw={600}>
+          Usage limits
+        </Text>
+        {oldest && (
+          <Text size="xs" className="text-foreground-secondary">
+            Updated {formatMessageTimestamp(oldest)}
+          </Text>
+        )}
+      </Group>
       {windows.length ? (
         windows.map((window) => <UsageLimit key={window.name} {...window} />)
       ) : (
         <Text size="sm" c="dimmed">
-          {status.allowanceFailure ?? 'Not available — no usage information reported.'}
+          {allowanceUnavailable()}
         </Text>
       )}
     </Stack>

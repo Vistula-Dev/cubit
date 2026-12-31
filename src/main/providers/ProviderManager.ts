@@ -381,7 +381,7 @@ export class ProviderManager {
     runtime.status.models = models
     if (wasAllowanceReadRecently(runtime)) return
     clearAllowance(runtime)
-    await readAllowance(id, provider, runtime, signal)
+    await readAllowance(id, provider, runtime, signal, () => this.onChanged())
   }
 
   private processExited(runtime: ProviderRuntime, process: ProviderProcess): void {
@@ -405,7 +405,7 @@ export class ProviderManager {
           wasAllowanceReadRecently(runtime)
         )
           return undefined
-        return readAllowance(id, this.providers[id], runtime, signal)
+        return readAllowance(id, this.providers[id], runtime, signal, () => this.onChanged())
           .finally(() => this.onChanged())
           .catch(() => undefined)
       })

@@ -1,6 +1,6 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { Allowance } from '../../../shared/providers.ts'
+import type { AllowanceAnswer } from '../../../shared/providers.ts'
 import { claudeCodeEnvironment } from '../discovery.ts'
 import type { Provider, ProviderHost, ProviderInspection } from '../Provider.ts'
 import { requireExecutable } from '../ProviderRuntime.ts'
@@ -45,7 +45,7 @@ export class ClaudeCodeProvider implements Provider {
     return { ...status, models: claudeCodeModels }
   }
 
-  readAllowance(signal: AbortSignal): Promise<Allowance | null> {
+  readAllowance(signal: AbortSignal): Promise<AllowanceAnswer> {
     return readClaudeCodeUsage(requireExecutable(this.host.runtime), this.environment(), signal)
   }
 }

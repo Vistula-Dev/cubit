@@ -66,20 +66,56 @@ export const providerModelSchema = z
   })
   .strict()
 export type ProviderModel = z.infer<typeof providerModelSchema>
-export const allowanceWindowSchema = z.object({
+// Provider wire data is validated separately from the normalized allowance contract.
+export const rateLimitWindowSchema = z.object({
   usedPercent: z.number().min(0),
   windowDurationMins: z.number().nonnegative().nullable().optional(),
   resetsAt: z.number().nonnegative().max(8640000000000).nullable().optional()
 })
 export const rateLimitSchema = z.object({
-  primary: allowanceWindowSchema.nullable().optional(),
-  secondary: allowanceWindowSchema.nullable().optional()
+  primary: rateLimitWindowSchema.nullable().optional(),
+  secondary: rateLimitWindowSchema.nullable().optional()
 })
-export const allowanceSchema = z.object({
+export const codexAllowanceSchema = z.object({
   rateLimits: rateLimitSchema.nullable().optional(),
   rateLimitsByLimitId: z.record(label, rateLimitSchema).nullable().optional()
 })
+export const allowanceWindowSchema = z
+  .object({
+    id: label,
+    name: label.nullable(),
+    usedPercent: z.number().min(0),
+    windowDurationMins: z.number().nonnegative().nullable(),
+    resetsAt: z.number().nonnegative().max(8640000000000).nullable(),
+    readAt: z.string().datetime()
+  })
+  .strict()
+export const allowanceGroupSchema = z
+  .object({
+    id: label,
+    name: label.nullable(),
+    kind: z.enum(['plan', 'separate', 'extraUsage']),
+    windows: z.array(allowanceWindowSchema)
+  })
+  .strict()
+export const allowanceSchema = z.object({ groups: z.array(allowanceGroupSchema) }).strict()
 export type Allowance = z.infer<typeof allowanceSchema>
+export const noLimitSchema = z
+  .object({ reason: z.enum(['apiKey', 'noPlanLimits', 'notReported', 'notSupported']) })
+  .strict()
+export const allowanceErrorSchema = z.discriminatedUnion('reason', [
+  z.object({ reason: z.literal('signedOut') }).strict(),
+  z.object({ reason: z.literal('notRunning') }).strict(),
+  z.object({ reason: z.literal('noAnswer') }).strict(),
+  z.object({ reason: z.literal('unsupportedVersion'), neededVersion: label }).strict(),
+  z.object({ reason: z.literal('failed') }).strict()
+])
+export type AllowanceError = z.infer<typeof allowanceErrorSchema>
+export type AllowanceAnswer = Allowance | z.infer<typeof noLimitSchema>
+export const allowanceStatusSchema = z.union([
+  noLimitSchema.extend({ at: z.string().datetime() }),
+  ...allowanceErrorSchema.options.map((schema) => schema.extend({ at: z.string().datetime() }))
+])
 export const providerStatusSchema = z
   .object({
     id: providerIdSchema,
@@ -96,8 +132,8 @@ export const providerStatusSchema = z
     plan: z.string().max(100).nullable(),
     models: z.array(providerModelSchema).max(10000),
     allowance: allowanceSchema.nullable(),
-    allowanceFailure: z.string().max(300).nullable(),
-    allowanceCheckedAt: z.string().nullable(),
+    allowanceStatus: allowanceStatusSchema.nullable(),
+    allowanceReading: z.boolean(),
     lastFailure: z
       .object({ message: z.string().max(300), at: z.string() })
       .strict()

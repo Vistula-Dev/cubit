@@ -6,7 +6,12 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
 import { z } from 'zod'
-import { defaultProviderConfig, providerRequestSchema } from '../../../src/shared/providers.ts'
+import {
+  allowanceErrorSchema,
+  noLimitSchema,
+  defaultProviderConfig,
+  providerRequestSchema
+} from '../../../src/shared/providers.ts'
 import {
   allowanceSchema,
   codexInitializeParams,
@@ -78,14 +83,41 @@ test('IPC rejects arbitrary commands and secret fields; catalogs are dynamic; mi
       .success,
     false
   )
-  assert.equal(allowanceSchema.parse({}).rateLimits, undefined)
+  assert.deepEqual(allowanceSchema.parse({ groups: [] }), { groups: [] })
+  assert.equal(allowanceSchema.safeParse({ groups: [], extra: 'secret' }).success, false)
   assert.equal(
-    allowanceSchema.parse({ rateLimits: { primary: { usedPercent: 0 } } }).rateLimits?.primary
-      ?.usedPercent,
-    0
+    allowanceSchema.safeParse({
+      groups: [
+        {
+          id: 'a',
+          name: null,
+          kind: 'plan',
+          windows: [
+            {
+              id: 'w',
+              name: null,
+              usedPercent: '0',
+              windowDurationMins: null,
+              resetsAt: null,
+              readAt: new Date().toISOString()
+            }
+          ]
+        }
+      ]
+    }).success,
+    false
+  )
+  for (const reason of ['apiKey', 'noPlanLimits', 'notReported', 'notSupported']) {
+    assert.equal(noLimitSchema.safeParse({ reason }).success, true)
+  }
+  assert.equal(allowanceErrorSchema.safeParse({ reason: 'unsupportedVersion' }).success, false)
+  assert.equal(
+    allowanceErrorSchema.safeParse({ reason: 'unsupportedVersion', neededVersion: '1.5.22' })
+      .success,
+    true
   )
   assert.equal(
-    allowanceSchema.safeParse({ rateLimits: { primary: { usedPercent: '0' } } }).success,
+    allowanceErrorSchema.safeParse({ reason: 'failed', output: 'secret' }).success,
     false
   )
   const page = modelsPageSchema.parse({

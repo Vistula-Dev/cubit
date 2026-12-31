@@ -49,7 +49,23 @@ async function claudeFixture(t: TestContext): Promise<ClaudeFixture> {
     }
   )
   const readAllowance = t.mock.method(ClaudeCodeProvider.prototype, 'readAllowance', async () => ({
-    rateLimits: { primary: { usedPercent: 10 } }
+    groups: [
+      {
+        id: 'claude',
+        name: null,
+        kind: 'plan' as const,
+        windows: [
+          {
+            id: 'primary',
+            name: null,
+            usedPercent: 10,
+            windowDurationMins: 300,
+            resetsAt: null,
+            readAt: new Date().toISOString()
+          }
+        ]
+      }
+    ]
   }))
   const lookup = t.mock.method(globalThis, 'fetch', async () => new Response('2.0.0'))
   const store = await openProviderStore(directory, storage)
@@ -146,7 +162,7 @@ test('a check reuses account limits that were read moments ago', async (t) => {
   await manager.check('claude')
   await manager.check('claude')
   assert.equal(allowanceReads(), 1)
-  assert.equal(status().allowance?.rateLimits?.primary?.usedPercent, 10)
+  assert.equal(status().allowance?.groups[0].windows[0].usedPercent, 10)
   t.mock.timers.tick(15_000)
   await manager.check('claude')
   assert.equal(allowanceReads(), 2)
@@ -280,4 +296,71 @@ test('an update is listed as active work until it ends, also when it fails', asy
   assert.ok(status().lastFailure)
   assert.ok(lists.some(([work]) => work === 'updating claude'))
   assert.deepEqual(lists.at(-1), [])
+})
+
+test('live values are tracked independently from full reads and per window', async () => {
+  const { newProviderRuntime } = await import('../../../src/main/providers/ProviderRuntime.ts')
+  const { trackAllowance, readAllowance, wasAllowanceReadRecently } =
+    await import('../../../src/main/providers/providerAllowances.ts')
+  const runtime = newProviderRuntime('codex')
+  let listener: (message: unknown) => void = () => {}
+  const process = {
+    onMessage: (callback: (message: unknown) => void) => {
+      listener = callback
+    }
+  } as unknown as import('../../../src/main/providers/AgentRuntimeProcess.ts').AgentRuntimeProcess
+  let changes = 0
+  trackAllowance('codex', runtime, process, () => changes++)
+  const emit = (id: string, value: number): void =>
+    listener({
+      method: 'account/rateLimits/updated',
+      params: { rateLimits: { limitId: id, primary: { usedPercent: value } } }
+    })
+  emit('codex', 10)
+  assert.equal(wasAllowanceReadRecently(runtime), false)
+  emit('other', 20)
+  const other = runtime.status.allowance!.groups[1].windows[0]
+  const answer = {
+    groups: runtime.status.allowance!.groups.map((group) => ({
+      ...group,
+      windows: group.windows.map((window) => ({ ...window, usedPercent: 70 }))
+    }))
+  }
+  await readAllowance(
+    'codex',
+    {
+      readAllowance: async () => answer
+    } as unknown as import('../../../src/main/providers/Provider.ts').Provider,
+    runtime,
+    signal
+  )
+  assert.equal(wasAllowanceReadRecently(runtime), true)
+  emit('codex', 10)
+  assert.equal(runtime.status.allowance!.groups[0].windows[0].usedPercent, 70)
+  assert.equal(changes, 2)
+  const otherAfterRead = runtime.status.allowance!.groups[1].windows[0]
+  emit('codex', 11)
+  assert.equal(runtime.status.allowance!.groups[0].windows[0].usedPercent, 11)
+  assert.deepEqual(runtime.status.allowance!.groups[1].windows[0], otherAfterRead)
+  assert.equal(other.usedPercent, 20)
+})
+
+test('reading errors are typed and never expose provider output', async () => {
+  const { newProviderRuntime } = await import('../../../src/main/providers/ProviderRuntime.ts')
+  const { readAllowance, AllowanceReadingError } =
+    await import('../../../src/main/providers/providerAllowances.ts')
+  const runtime = newProviderRuntime('codex')
+  const provider = {
+    readAllowance: async () => {
+      throw new Error('secret raw output')
+    }
+  } as unknown as import('../../../src/main/providers/Provider.ts').Provider
+  await readAllowance('codex', provider, runtime, signal)
+  assert.equal(runtime.status.allowanceStatus?.reason, 'failed')
+  assert.equal(JSON.stringify(runtime.status).includes('secret'), false)
+  provider.readAllowance = async () => {
+    throw new AllowanceReadingError({ reason: 'unsupportedVersion', neededVersion: '1.5.22' })
+  }
+  await readAllowance('codex', provider, runtime, signal)
+  assert.equal(runtime.status.allowanceStatus?.reason, 'unsupportedVersion')
 })

@@ -1,4 +1,4 @@
-import type { Allowance } from '../../../shared/providers.ts'
+import type { AllowanceAnswer } from '../../../shared/providers.ts'
 import { antigravityEnvironment } from '../discovery.ts'
 import type { Provider, ProviderHost, ProviderInspection } from '../Provider.ts'
 import { requireExecutable } from '../ProviderRuntime.ts'
@@ -36,7 +36,7 @@ export class AntigravityProvider implements Provider {
     return (await this.connect()).probe(signal)
   }
 
-  readAllowance(signal: AbortSignal): Promise<Allowance | null> {
+  readAllowance(signal: AbortSignal): Promise<AllowanceAnswer> {
     return readAntigravityUsage(requireExecutable(this.host.runtime), this.environment(), signal)
   }
 }
