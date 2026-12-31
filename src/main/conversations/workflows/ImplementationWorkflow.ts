@@ -214,7 +214,8 @@ export class ImplementationWorkflow {
     conversationId: string
   ): Promise<ConversationReply<'returnToWorkItemBranch'>> {
     const id = this.implementationItem(conversationId)
-    const { dependencies, savedVersions, sessions, store } = this.context
+    const { checkouts, dependencies, savedVersions, sessions, store } = this.context
+    const session = sessions.require(conversationId)
     const checkOut = async (): Promise<ConversationReply<'returnToWorkItemBranch'>> => {
       if (this.agentWorks(id)) throw new UserFacingError(waitForAgent)
       const [cwd, item] = await Promise.all([
@@ -231,8 +232,18 @@ export class ImplementationWorkflow {
       })
       return { ok: true }
     }
-    return sessions.change(conversationId, 'Implementation is changing. Retry this action.', () =>
-      savedVersions.runExclusive(id, checkOut)
+    return sessions.change(
+      conversationId,
+      'Implementation is changing. Retry this action.',
+      async () => {
+        if (this.agentWorks(id)) throw new UserFacingError(waitForAgent)
+        const cwd = await dependencies.locateWorkItemDirectory(id)
+        // Another Conversation can use the worktree without a Turn, as Review does for its checks.
+        return checkouts.use(cwd, session, 'write', ({ assertCanSwitch }) => {
+          assertCanSwitch()
+          return savedVersions.runExclusive(id, checkOut)
+        })
+      }
     )
   }
 

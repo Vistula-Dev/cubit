@@ -42,7 +42,16 @@ export class CheckoutGuard {
     start: (use: CheckoutUse) => Promise<T>
   ): Promise<T> {
     const checkout = await realCheckout(cwd)
-    if (access === 'write') await this.waitForWriter(checkout, user)
+    if (access === 'write') {
+      // Several can wait for the same writer. Nothing may run between the last look and the entry
+      // below, or all of them would start.
+      let writer: ActiveUse | undefined
+      while ((writer = this.others(checkout, user).find(({ access }) => access === 'write'))) {
+        // One that has just ended only delays the next.
+        if (!writer.ended) throw busy(writer)
+        await writer.released
+      }
+    }
     const { promise: released, resolve: release } = Promise.withResolvers<void>()
     const use: ActiveUse = { user, access, ended: false, released }
     const uses = this.uses.get(checkout) ?? new Set()
@@ -66,16 +75,6 @@ export class CheckoutGuard {
           if (!uses.size && this.uses.get(checkout) === uses) this.uses.delete(checkout)
           release()
         })
-    }
-  }
-
-  /** Refuses while another Turn writes. One that has just ended only delays the next. */
-  private async waitForWriter(checkout: string, user: CheckoutUser): Promise<void> {
-    for (;;) {
-      const writer = this.others(checkout, user).find(({ access }) => access === 'write')
-      if (!writer) return
-      if (!writer.ended) throw busy(writer)
-      await writer.released
     }
   }
 

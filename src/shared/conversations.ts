@@ -630,7 +630,9 @@ export const sendRefusalSchema = z.discriminatedUnion('kind', [
       /** Empty without a branch. */
       currentBranch: z.string(),
       /** The branch to switch to, if the message named one. */
-      branch: z.string().nullable()
+      branch: z.string().nullable(),
+      /** Whether the message can also run on what is checked out now. */
+      canContinue: z.boolean()
     })
     .strict(),
   z
@@ -649,6 +651,22 @@ export const sendRefusalSchema = z.discriminatedUnion('kind', [
     .strict()
 ])
 export type SendRefusal = z.infer<typeof sendRefusalSchema>
+
+/** What the user reads when a message is refused. */
+export function describeSendRefusal(refusal: SendRefusal): string {
+  switch (refusal.kind) {
+    case 'confirmBranch':
+      if (!refusal.moved)
+        return `Switch to unowned branch ${refusal.branch}? This may carry working tree changes into that branch.`
+      return refusal.currentBranch
+        ? `The checkout is now on ${refusal.currentBranch}.`
+        : 'The checkout is no longer on a branch.'
+    case 'checkoutBusy':
+      return `${refusal.conversation.title} is working here.`
+    case 'localChanges':
+      return `Switching to ${refusal.branch} would overwrite your local changes. Commit or move them first.`
+  }
+}
 
 const openConversation = { conversation: conversationSchema }
 const conversationReplies = {

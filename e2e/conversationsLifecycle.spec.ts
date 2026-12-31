@@ -893,7 +893,7 @@ test('an open request expires when Cubit quits or ends unexpectedly', async () =
     messages().getByText('Interrupted because Cubit ended unexpectedly', { exact: true })
   ).toBeVisible()
   await expect(allow()).toHaveCount(0)
-  await messages().getByRole('button', { name: 'Open changes', exact: true }).click()
+  await messages().getByRole('button', { name: 'Open Changes', exact: true }).click()
   await expect(page.getByRole('tab', { name: 'Changes', exact: true })).toHaveAttribute(
     'aria-selected',
     'true'

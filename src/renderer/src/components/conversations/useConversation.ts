@@ -122,6 +122,11 @@ function startingTurn(
   }
 }
 
+/** The composer shows why its own message was refused. Any other request has no such place. */
+function isShownByComposer({ action }: OpenConversationRequest, { refusal }: SendFailure): boolean {
+  return action === 'send' && refusal !== undefined
+}
+
 /** The open Conversation, the requests it accepts, and why the last of them failed. */
 export function useConversation(
   projectId: string | undefined,
@@ -157,7 +162,7 @@ export function useConversation(
       try {
         const reply = await window.api.conversations.request(input)
         if (!reply.ok) {
-          if (!reply.refusal) reportError(reply.error)
+          if (!isShownByComposer(input, reply)) reportError(reply.error)
           return reply
         }
         if (reply.conversation) {

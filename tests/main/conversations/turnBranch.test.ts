@@ -6,7 +6,8 @@ import { SendRefusedError } from '../../../src/main/conversations/SendRefusedErr
 import {
   describeBranches,
   enterBranch,
-  readBranch
+  readBranch,
+  startOnBranch
 } from '../../../src/main/conversations/turnBranch.ts'
 import type { SavedState } from '../../../src/main/persistence/SavedState.ts'
 import { currentBranch } from '../../../src/main/repository/git.ts'
@@ -66,7 +67,8 @@ test('a checkout that moved since the message was written asks which branch to u
     kind: 'confirmBranch',
     moved: true,
     currentBranch: tray,
-    branch: 'main'
+    branch: 'main',
+    canContinue: true
   })
   assert.equal(await currentBranch(cwd), tray)
 
@@ -77,6 +79,54 @@ test('a checkout that moved since the message was written asks which branch to u
   assert.equal(await currentBranch(cwd), 'main')
 })
 
+test('a Work Item offers to stay only on a branch that contains its base', async (t) => {
+  const { cwd, tray, git } = await repositoryWithBranches(t)
+  const baseCommit = (await git('rev-parse', 'main')).trim()
+  const item = { name: 'Item', workspace: { branch: 'main', baseCommit } } as WorkItemData
+  const request = { cwd, seenBranch: 'main', branch: 'main', confirmed: false, item }
+  const canContinue = async (options = {}): Promise<boolean> => {
+    const refused = await refusal(enterBranch(store, { ...request, ...options }, noChecks))
+    assert.ok(refused.kind === 'confirmBranch' && refused.moved)
+    return refused.canContinue
+  }
+  await git('switch', tray)
+  assert.equal(await canContinue(), true)
+  assert.equal(await canContinue({ workItemBranchOnly: true }), false)
+  await git('switch', 'old')
+  assert.equal(await canContinue(), false)
+  await enterBranch(store, { ...request, seenBranch: 'old' }, noChecks)
+  assert.equal(await currentBranch(cwd), 'main')
+})
+
+test('a start that fails keeps the branch once another Turn uses the checkout', async (t) => {
+  const { cwd, tray } = await repositoryWithBranches(t)
+  const request = { cwd, seenBranch: 'main', branch: tray, confirmed: false, item: undefined }
+  let used = false
+  const assertCanSwitch = (): void => {
+    if (used)
+      throw new SendRefusedError({
+        kind: 'checkoutBusy',
+        conversation: { id: '1', title: 'Other' }
+      })
+  }
+  const fail = async (): Promise<void> => {
+    assert.equal(await currentBranch(cwd), tray)
+    throw new Error('No provider.')
+  }
+  const start = (): Promise<void> =>
+    startOnBranch(store, request, { assertCanSwitch }, noChecks, fail)
+  await assert.rejects(start(), /No provider/)
+  assert.equal(await currentBranch(cwd), 'main')
+  await assert.rejects(
+    startOnBranch(store, request, { assertCanSwitch }, noChecks, () => {
+      used = true
+      return fail()
+    }),
+    /No provider/
+  )
+  assert.equal(await currentBranch(cwd), tray)
+})
+
 test('a checkout that moves during the last checks also asks', async (t) => {
   const { cwd, tray, git } = await repositoryWithBranches(t)
   const request = { cwd, seenBranch: 'main', branch: 'main', confirmed: false, item: undefined }
@@ -85,7 +135,8 @@ test('a checkout that moves during the last checks also asks', async (t) => {
     kind: 'confirmBranch',
     moved: true,
     currentBranch: tray,
-    branch: 'main'
+    branch: 'main',
+    canContinue: true
   })
 })
 
@@ -96,7 +147,8 @@ test('a branch without the current work needs a confirmation', async (t) => {
     kind: 'confirmBranch',
     moved: false,
     currentBranch: 'main',
-    branch: 'old'
+    branch: 'old',
+    canContinue: false
   })
   assert.equal(await currentBranch(cwd), 'main')
   await enterBranch(store, { ...request, confirmed: true }, noChecks)

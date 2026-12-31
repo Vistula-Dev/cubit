@@ -10,8 +10,8 @@ export interface MessageBranch {
   /** The branch the message will run on. */
   branch: string | null
   select: (branch: string | null) => void
-  /** Reads Git again and stays on a branch that was checked out outside Cubit. */
-  follow: (branch: string) => void
+  /** Reads Git again. */
+  reload: () => void
   /** The selected branch when Cubit does not own it and the message may change files there. */
   unowned: string | null
 }
@@ -51,8 +51,7 @@ export function useMessageBranch({
       cancelled = true
     }
   }, [active, read, select])
-  const follow = (branch: string): void => {
-    select(branch || null)
+  const reload = (): void => {
     void read().then((latest) => {
       if (latest) setContext(latest)
     })
@@ -63,7 +62,7 @@ export function useMessageBranch({
     context,
     branch,
     select,
-    follow,
+    reload,
     unowned: writable && known && !known.owned ? known.name : null
   }
 }

@@ -12,9 +12,11 @@ import {
   headCommit,
   localBranches
 } from '../repository/git.ts'
+import { snapshotTree } from '../repository/workspaceChanges.ts'
 import { WorkspaceGitError } from '../repository/WorkspaceGitError.ts'
 import { reportUnexpectedError } from '../UserFacingError.ts'
 import type { SavedState } from '../persistence/SavedState.ts'
+import type { CheckoutUse } from './CheckoutGuard.ts'
 import { SendRefusedError } from './SendRefusedError.ts'
 
 interface BranchRequest {
@@ -26,6 +28,8 @@ interface BranchRequest {
   /** The user agreed to change a branch that does not belong to the current work. */
   confirmed: boolean
   item: WorkItemData | undefined
+  /** Whether the Turn may only run on the branch of its Work Item. */
+  workItemBranchOnly?: boolean
 }
 
 interface TurnDirectory {
@@ -76,23 +80,36 @@ export async function readBranch(cwd: string, branch: string | undefined): Promi
  */
 export async function enterBranch(
   store: SavedState,
-  { cwd, branch, seenBranch, confirmed, item }: BranchRequest,
+  { cwd, branch, seenBranch, confirmed, item, workItemBranchOnly = false }: BranchRequest,
   check: (switching: boolean) => Promise<void>
 ): Promise<EnteredBranch> {
   const previous = await currentBranch(cwd)
-  const confirm = (moved: boolean, currentBranch: string): SendRefusedError =>
-    new SendRefusedError({ kind: 'confirmBranch', moved, currentBranch, branch: branch ?? null })
+  const confirmMoved = async (currentBranch: string): Promise<SendRefusedError> =>
+    new SendRefusedError({
+      kind: 'confirmBranch',
+      moved: true,
+      currentBranch,
+      branch: branch ?? null,
+      canContinue: !workItemBranchOnly && (await canWorkOn(cwd, currentBranch, item))
+    })
   if (seenBranch !== undefined && seenBranch !== previous && branch !== previous)
-    throw confirm(true, previous)
+    throw await confirmMoved(previous)
   // The current branch may be unborn in a repository without commits, so only others are verified.
   const switching = branch !== undefined && branch !== previous
   if (switching) await requireBranch(cwd, branch)
   const owned =
     !switching || (await isOwned(cwd, branch, item?.workspace?.branch ?? previous, item))
-  if (!owned && !confirmed) throw confirm(false, previous)
+  if (!owned && !confirmed)
+    throw new SendRefusedError({
+      kind: 'confirmBranch',
+      moved: false,
+      currentBranch: previous,
+      branch,
+      canContinue: false
+    })
   await check(switching)
   const current = await currentBranch(cwd)
-  if (current !== previous && current !== branch) throw confirm(true, current)
+  if (current !== previous && current !== branch) throw await confirmMoved(current)
   if (!switching || current === branch) return { leave: async () => {} }
 
   const origin = previous ? [previous] : ['--detach', await headCommit(cwd)]
@@ -113,6 +130,52 @@ export async function enterBranch(
       throw error
     }
   return { leave }
+}
+
+/**
+ * Starts a Turn on its branch. If it does not start, the checkout goes back to what it was on,
+ * unless the agent already changed files or another Turn uses the checkout by then.
+ */
+export async function startOnBranch(
+  store: SavedState,
+  request: BranchRequest,
+  { assertCanSwitch }: CheckoutUse,
+  check: (switching: boolean) => Promise<void>,
+  start: (before: string) => Promise<void>
+): Promise<void> {
+  const { cwd } = request
+  const { leave } = await enterBranch(store, request, async (switching) => {
+    await check(switching)
+    if (switching) assertCanSwitch()
+  })
+  let before: string | undefined
+  try {
+    before = await snapshotTree(cwd)
+    await start(before)
+  } catch (error) {
+    if (before === undefined || before === (await snapshotTree(cwd).catch(() => null)))
+      try {
+        assertCanSwitch()
+        await leave()
+      } catch (cause) {
+        if (!(cause instanceof SendRefusedError)) reportUnexpectedError(cause)
+      }
+    throw error
+  }
+}
+
+/** Whether a Turn can stay on what is checked out. A Work Item needs a branch with its base. */
+async function canWorkOn(
+  cwd: string,
+  branch: string,
+  item: WorkItemData | undefined
+): Promise<boolean> {
+  const workspace = item?.workspace
+  if (!workspace) return true
+  if (!branch) return false
+  return (
+    !!workspace.approvedBranches?.includes(branch) || isOwned(cwd, branch, workspace.branch, item)
+  )
 }
 
 /** Never overwrites a file that Git ignores, which `git switch` does by default. */

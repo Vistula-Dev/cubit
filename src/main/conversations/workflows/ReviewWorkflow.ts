@@ -45,6 +45,7 @@ import {
 import { generateReviewChanges } from './generateReviewChanges.ts'
 import { mergeLocalReview } from './mergeLocalReview.ts'
 import type { RuntimeConversation } from '../RuntimeConversation.ts'
+import { startOnBranch } from '../turnBranch.ts'
 import { commitWorkspace } from './commitWorkspace.ts'
 import { withoutLargeDiff } from '../continuationRecords.ts'
 import { workspaceProgress } from './stageContinuity.ts'
@@ -146,7 +147,7 @@ export class ReviewWorkflow {
     request: SendRequest,
     remember: boolean
   ): Promise<OpenConversationReply> {
-    const { sessions, store, models, runs, checkouts, dependencies } = this.context
+    const { sessions, store, models, runs, checkouts, directories } = this.context
     const conversation = await sessions.describe(session.projection())
     const { reviewRun: run, workItemId } = conversation
     if (!workItemId || !run || conversation.turns.at(-1)?.runId !== run.id)
@@ -159,10 +160,25 @@ export class ReviewWorkflow {
     if (request.branch && request.branch !== item.workspace?.branch)
       throw new UserFacingError('Review must stay on the Work Item branch.')
     models.require(run.profile.target)
-    const cwd = await dependencies.workItemDirectory(workItemId)
-    await checkouts.use(cwd, session, 'write', () =>
-      runs.continue(session, workItemId, run, () =>
-        this.send(session, run, request, permission, remember && Boolean(request.permission))
+    const { checkoutBranch } = request
+    const cwd = await directories.forWorkItemMessage(workItemId, checkoutBranch)
+    await checkouts.use(cwd, session, 'write', (use) =>
+      startOnBranch(
+        store,
+        {
+          cwd,
+          branch: checkoutBranch === undefined ? undefined : item.workspace?.branch,
+          seenBranch: checkoutBranch,
+          confirmed: false,
+          item,
+          workItemBranchOnly: true
+        },
+        use,
+        async () => {},
+        () =>
+          runs.continue(session, workItemId, run, () =>
+            this.send(session, run, request, permission, remember && Boolean(request.permission))
+          )
       )
     )
     return sessions.reply(session)

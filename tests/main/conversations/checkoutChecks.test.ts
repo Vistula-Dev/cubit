@@ -132,7 +132,8 @@ test('a message asks before it uses a checkout that was switched outside Cubit',
       kind: 'confirmBranch',
       moved: true,
       currentBranch: 'spike/tray',
-      branch: 'main'
+      branch: 'main',
+      canContinue: true
     }
   })
   assert.equal(await currentBranch(cwd), 'spike/tray')
@@ -196,7 +197,7 @@ test('a switch that Git refuses names the changed files', async (t) => {
   await writeFile(join(cwd, 'notes.txt'), 'mine')
   assert.deepEqual(await send('Edit', { branch: 'spike/tray' }), {
     ok: false,
-    error: 'Git did not switch to spike/tray because it would overwrite local changes.',
+    error: 'Switching to spike/tray would overwrite your local changes. Commit or move them first.',
     refusal: { kind: 'localChanges', branch: 'spike/tray', files: ['notes.txt'] }
   })
 })

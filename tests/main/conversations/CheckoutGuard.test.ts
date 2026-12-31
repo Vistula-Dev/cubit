@@ -116,3 +116,20 @@ test('a failed start frees the checkout, and a Conversation never blocks itself'
   assert.equal(await guard.use(cwd, next, 'write', started), 'started')
   await assert.rejects(guard.use(cwd, failed, 'write', started), refusedWith(busy('Next')))
 })
+
+test('only one of several waiting Conversations writes next', async (t) => {
+  const { cwd } = await temporaryRepository(t)
+  let finishRecording = (): void => {}
+  const recording = new Promise<void>((resolve) => (finishRecording = resolve))
+  const guard = new CheckoutGuard(() => recording)
+  const first = user('First')
+  await guard.use(cwd, first, 'write', started)
+  first.endTurn()
+  await new Promise(setImmediate)
+
+  const waiting = ['Second', 'Third'].map((title) => guard.use(cwd, user(title), 'write', started))
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  finishRecording()
+  const results = await Promise.allSettled(waiting)
+  assert.deepEqual(results.map(({ status }) => status).sort(), ['fulfilled', 'rejected'])
+})

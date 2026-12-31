@@ -1,8 +1,13 @@
-import { Anchor, Button, Group, Stack, Text } from '@mantine/core'
-import type { SendRefusal as Refusal } from '../../../../../shared/conversations'
+import { Button, Group, Stack, Text } from '@mantine/core'
+import type { ReactNode } from 'react'
+import {
+  describeSendRefusal,
+  type SendRefusal as Refusal
+} from '../../../../../shared/conversations'
 import { ConfirmationModal, DialogFrame } from '../../ConfirmationModal'
 import { buttonClass, secondaryClass } from '../../controlClasses'
-import { useSupportingPanel } from '../../workbench/supportingPanelContext'
+import { TextLink } from '../../TextLink'
+import { OpenChangesLink } from '../OpenChangesLink'
 import { useOpenConversation } from '../conversationNavigationContext'
 import { useConversationAction } from '../useConversationAction'
 
@@ -16,72 +21,56 @@ export interface BranchAnswers {
   onCancel: () => void
 }
 
-/** A sentence below the composer with the place that helps. */
+/** A sentence below the composer with a link to the place that helps. */
 function RefusalNotice({
   text,
-  linkLabel,
-  onOpen,
+  link,
   children
 }: {
   text: string
-  linkLabel: string
-  onOpen: () => void
-  children?: React.ReactNode
+  link: ReactNode
+  children?: ReactNode
 }): React.JSX.Element {
   return (
     <Stack role="alert" gap={4} mt="xs" px="sm">
       <Text size="sm" className="break-words">
-        {text}{' '}
-        <Anchor
-          className="!text-foreground"
-          component="button"
-          inherit
-          onClick={onOpen}
-          type="button"
-          underline="always"
-        >
-          {linkLabel}
-        </Anchor>
+        {text} {link}
       </Text>
       {children}
     </Stack>
   )
 }
 
-function CheckoutBusy({
-  conversation: { id, title }
-}: RefusalOf<'checkoutBusy'>): React.JSX.Element {
+function CheckoutBusy({ refusal }: { refusal: RefusalOf<'checkoutBusy'> }): React.JSX.Element {
   const openConversation = useOpenConversation()
   const { error, run } = useConversationAction()
   const open = async (): Promise<void> => {
-    const reply = await run({ action: 'read', conversationId: id })
+    const reply = await run({ action: 'read', conversationId: refusal.conversation.id })
     if (reply?.conversation) openConversation(reply.conversation)
   }
   return (
     <RefusalNotice
-      text={`${title} is working here.`}
-      linkLabel="Open Conversation"
-      onOpen={() => void open()}
+      text={describeSendRefusal(refusal)}
+      link={<TextLink onClick={() => void open()}>Open Conversation</TextLink>}
     >
-      {error && <Text size="sm">{error}</Text>}
+      {error && (
+        <Text size="sm" className="!text-danger">
+          {error}
+        </Text>
+      )}
     </RefusalNotice>
   )
 }
 
-function LocalChanges({ branch, files }: RefusalOf<'localChanges'>): React.JSX.Element {
-  const { show } = useSupportingPanel()
+function LocalChanges({ refusal }: { refusal: RefusalOf<'localChanges'> }): React.JSX.Element {
   return (
-    <RefusalNotice
-      text={`Switching to ${branch} would overwrite your local changes. Commit or move them first.`}
-      linkLabel="Open Changes"
-      onOpen={() => show({ id: 'changes', title: 'Changes', content: null })}
-    >
-      {files.length > 0 && (
+    <RefusalNotice text={describeSendRefusal(refusal)} link={<OpenChangesLink />}>
+      {refusal.files.length > 0 && (
         <ul
           aria-label="Files with local changes"
           className="max-h-24 list-disc overflow-y-auto pl-5 text-sm text-foreground-secondary"
         >
-          {files.map((file) => (
+          {refusal.files.map((file) => (
             <li key={file} className="break-all">
               {file}
             </li>
@@ -93,26 +82,28 @@ function LocalChanges({ branch, files }: RefusalOf<'localChanges'>): React.JSX.E
 }
 
 function MovedCheckout({
-  currentBranch,
-  branch,
+  refusal,
   onContinue,
   onSwitch,
   onCancel
-}: RefusalOf<'confirmBranch'> & BranchAnswers): React.JSX.Element {
+}: BranchAnswers & { refusal: RefusalOf<'confirmBranch'> }): React.JSX.Element {
+  const { currentBranch, branch, canContinue } = refusal
   return (
     <DialogFrame title="Checkout changed" size="lg" onClose={onCancel}>
       <Stack gap="md">
-        <Text className="break-words">
-          {currentBranch
-            ? `The checkout is now on ${currentBranch}.`
-            : 'The checkout is no longer on a branch.'}
-        </Text>
+        <Text className="break-words">{describeSendRefusal(refusal)}</Text>
         <Group gap="xs">
-          <Button className={buttonClass} maw="100%" onClick={onContinue}>
-            {currentBranch ? `Continue on ${currentBranch}` : 'Continue without a branch'}
-          </Button>
+          {canContinue && (
+            <Button className={buttonClass} maw="100%" onClick={onContinue}>
+              {currentBranch ? `Continue on ${currentBranch}` : 'Continue without a branch'}
+            </Button>
+          )}
           {branch && (
-            <Button className={secondaryClass} maw="100%" onClick={onSwitch}>
+            <Button
+              className={canContinue ? secondaryClass : buttonClass}
+              maw="100%"
+              onClick={onSwitch}
+            >
               {`Switch to ${branch} and send`}
             </Button>
           )}
@@ -132,16 +123,16 @@ export function SendRefusal({
 }: BranchAnswers & { refusal: Refusal }): React.JSX.Element {
   switch (refusal.kind) {
     case 'checkoutBusy':
-      return <CheckoutBusy {...refusal} />
+      return <CheckoutBusy refusal={refusal} />
     case 'localChanges':
-      return <LocalChanges {...refusal} />
+      return <LocalChanges refusal={refusal} />
     case 'confirmBranch':
       return refusal.moved ? (
-        <MovedCheckout {...refusal} {...answers} />
+        <MovedCheckout refusal={refusal} {...answers} />
       ) : (
         <ConfirmationModal
           title="Switch branch"
-          text={`Switch to unowned branch ${refusal.branch}? This may carry working tree changes into that branch.`}
+          text={describeSendRefusal(refusal)}
           confirmLabel="Switch and send"
           onConfirm={answers.onSwitch}
           onCancel={answers.onCancel}

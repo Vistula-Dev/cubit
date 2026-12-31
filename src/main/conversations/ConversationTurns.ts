@@ -32,13 +32,12 @@ import { implementationConversationInstructions } from './prompts/implementation
 import { planningConversationInstructions } from './prompts/planningConversationPrompt.ts'
 import type { SteerOutcome } from '../providers/AgentRuntimeProcess.ts'
 import { currentBranch, git } from '../repository/git.ts'
-import { snapshotTree } from '../repository/workspaceChanges.ts'
 import { UserFacingError, reportUnexpectedError } from '../UserFacingError.ts'
 import type { PreparedQueuedMessage, QueuedStartValidation } from './MessageQueue.ts'
 import type { RuntimeConversation } from './RuntimeConversation.ts'
 import { SkillMethodError } from './skills/SkillMethodError.ts'
 import type { CheckoutUse } from './CheckoutGuard.ts'
-import { enterBranch, readBranch } from './turnBranch.ts'
+import { readBranch, startOnBranch } from './turnBranch.ts'
 import type { TurnRequest } from './TurnRequest.ts'
 import type { PlanningWorkflow } from './workflows/PlanningWorkflow.ts'
 import type { ReviewWorkflow } from './workflows/ReviewWorkflow.ts'
@@ -497,7 +496,7 @@ export class ConversationTurns {
     subject: TurnSubject,
     rememberPermission: boolean
   ): Promise<void> {
-    const { directories, models, dependencies, checkouts } = this.context
+    const { directories, models, checkouts } = this.context
     const conversation = session.projection()
     const { run } = subject
     const target = run?.profile.target ?? conversation.target
@@ -519,7 +518,7 @@ export class ConversationTurns {
     if (attachmentProblem) throw new UserFacingError(attachmentProblem)
     const checkout =
       subject.kind === 'run'
-        ? await dependencies.workItemDirectory(subject.item.id)
+        ? await directories.forWorkItemMessage(subject.item.id, request.checkoutBranch)
         : await directories.forConversation(conversation)
     const permission = turnPermission(subject, conversation, request)
     const prepared = {
@@ -556,13 +555,14 @@ export class ConversationTurns {
   private async writeInCheckout(
     session: RuntimeConversation,
     cwd: string,
-    { assertCanSwitch, assertOpen }: CheckoutUse & { assertOpen: () => void },
+    { assertOpen, ...use }: CheckoutUse & { assertOpen: () => void },
     prepared: PreparedMessage
   ): Promise<void> {
+    const { store, dependencies } = this.context
     const { request, subject } = prepared
     let method: PreparedMethod | undefined
-    const { leave } = await enterBranch(
-      this.context.store,
+    await startOnBranch(
+      store,
       {
         cwd,
         branch: request.branch,
@@ -570,26 +570,23 @@ export class ConversationTurns {
         confirmed: request.confirmUnownedBranch ?? false,
         item: subject.item
       },
+      use,
       async (switching) => {
-        const checked = await this.prepareMethod(session, prepared, cwd)
+        if (subject.kind === 'run' && !switching)
+          await dependencies.workItemDirectory(subject.item.id)
+        // The method of a Run is on its own branch, and can be missing on the one it returns from.
+        const returning = switching && request.branch === subject.item?.workspace?.branch
+        const checked = returning ? undefined : await this.prepareMethod(session, prepared, cwd)
         // The other branch can hold other versions of the skills, which are read once it is there.
-        if (switching) assertCanSwitch()
-        else method = checked
+        if (!switching) method = checked
         assertOpen()
+      },
+      async (before) => {
+        method ??= await this.prepareMethod(session, prepared, cwd)
+        assertOpen()
+        await this.startTurn(session, prepared, { cwd, before, method })
       }
     )
-    let before: string | undefined
-    try {
-      method ??= await this.prepareMethod(session, prepared, cwd)
-      assertOpen()
-      before = await snapshotTree(cwd)
-      await this.startTurn(session, prepared, { cwd, before, method })
-    } catch (error) {
-      // An agent that changed files before it failed keeps its branch.
-      if (before === undefined || before === (await snapshotTree(cwd).catch(() => null)))
-        await leave().catch(reportUnexpectedError)
-      throw error
-    }
   }
 
   /** Makes a check that a Conversation which was already open has not been deleted since. */

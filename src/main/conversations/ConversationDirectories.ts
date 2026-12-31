@@ -1,5 +1,6 @@
 import type { Conversation } from '../../shared/conversations.ts'
 import type { Idea } from '../../shared/ideas/ideas.ts'
+import { currentBranch } from '../repository/git.ts'
 import { UserFacingError } from '../UserFacingError.ts'
 import type { SavedState } from '../persistence/SavedState.ts'
 import type { ConversationDependencies } from './ConversationDependencies.ts'
@@ -34,6 +35,20 @@ export class ConversationDirectories {
     const idea = await this.ideaFor(id)
     if (!idea) throw new UserFacingError('The Conversation has no Idea context.')
     return this.forIdea(idea)
+  }
+
+  /**
+   * The worktree of a Work Item for a message that writes there. If the sender saw what was checked
+   * out, it may be on any branch, because the message can ask to switch back. Without a branch,
+   * leaving it could lose commits.
+   */
+  async forWorkItemMessage(workItemId: string, seenBranch: string | undefined): Promise<string> {
+    const { locateWorkItemDirectory, workItemDirectory } = this.dependencies
+    if (seenBranch !== undefined) {
+      const cwd = await locateWorkItemDirectory(workItemId)
+      if (await currentBranch(cwd)) return cwd
+    }
+    return workItemDirectory(workItemId)
   }
 
   async forIdea(idea: Idea): Promise<string> {

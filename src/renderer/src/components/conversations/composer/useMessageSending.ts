@@ -86,25 +86,30 @@ export function useMessageSending({
           kind: 'confirmBranch',
           moved: false,
           currentBranch: git?.context?.currentBranch ?? '',
-          branch: unowned
+          branch: unowned,
+          canContinue: false
         })
       const attachments = files.ready
       const restore = draft.take()
       draft.focus()
+      const options = answered ?? {
+        branch: git?.branch ?? undefined,
+        checkoutBranch: git?.context?.currentBranch,
+        confirmUnownedBranch: !!unowned
+      }
       const failure = await onSend(prompt.trim() || 'Please inspect the attached files.', {
         steer,
         permission,
-        ...(answered ?? {
-          branch: git?.branch ?? undefined,
-          checkoutBranch: git?.context?.currentBranch,
-          confirmUnownedBranch: !!unowned
-        }),
+        ...options,
         attachments,
         ...(context.length ? { context } : {})
       })
       if (!failure) return draft.focus()
       restore()
-      setRefusal(failure.refusal ?? null)
+      if (failure.refusal) return setRefusal(failure.refusal)
+      // A Turn that did not start can have left its branch again, which the user still wants.
+      if (options.branch && options.branch !== options.checkoutBranch) git?.select(options.branch)
+      git?.reload()
     })()
       .catch((cause) => {
         onError(cause instanceof Error ? cause.message : 'Message could not be sent.')
@@ -126,7 +131,10 @@ export function useMessageSending({
   const answer = (choice: 'continue' | 'switch'): void => {
     if (refusal?.kind !== 'confirmBranch') return
     const { currentBranch, branch } = refusal
-    if (choice === 'continue') git?.follow(currentBranch)
+    if (choice === 'continue') {
+      git?.select(currentBranch || null)
+      git?.reload()
+    }
     void submit(false, {
       branch: (choice === 'continue' ? currentBranch : branch) || undefined,
       checkoutBranch: currentBranch,

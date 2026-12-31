@@ -152,3 +152,48 @@ test('a finished Review can run again', async () => {
   expect(runs[0]).toMatchObject({ id: first.id, status: 'completed' })
   expect(fixture.latest(reviewId).reviewRun!.id).toBe(runs[1].id)
 })
+
+test('a worktree that moved asks before Implementation or Review uses it', async () => {
+  const workItemBranch = 'cubit/yellow-interface'
+  const id = await fixture.implement()
+  const workspace = await fixture.workspace()
+  const branch = (): Promise<string> => fixture.git(['branch', '--show-current'], workspace)
+  const message = {
+    action: 'send',
+    prompt: 'Continue',
+    permission: 'allowAll',
+    branch: workItemBranch,
+    checkoutBranch: workItemBranch
+  } as const
+  const moved = {
+    ok: false,
+    refusal: { kind: 'confirmBranch', moved: true, branch: workItemBranch }
+  }
+
+  // Shares no work with the Work Item.
+  await fixture.git(['switch', '--orphan', 'elsewhere'], workspace)
+  await fixture.git(['commit', '--allow-empty', '-m', 'Elsewhere'], workspace)
+  const run = (await fixture.workItem()).implementationRuns
+  expect(await fixture.service.request({ ...message, conversationId: id })).toMatchObject({
+    ...moved,
+    refusal: { ...moved.refusal, currentBranch: 'elsewhere', canContinue: false }
+  })
+  expect(await branch()).toBe('elsewhere')
+  expect((await fixture.workItem()).implementationRuns).toEqual(run)
+  await fixture.run({ ...message, conversationId: id, checkoutBranch: 'elsewhere' })
+  await fixture.finished(id, 2)
+  expect(await branch()).toBe(workItemBranch)
+
+  const reviewId = await fixture.review(id)
+  await fixture.git(['switch', '-c', 'experiment'], workspace)
+  const { reviewRuns, timeline } = await fixture.workItem()
+  expect(await fixture.service.request({ ...message, conversationId: reviewId })).toMatchObject({
+    ...moved,
+    refusal: { ...moved.refusal, currentBranch: 'experiment', canContinue: false }
+  })
+  expect(await branch()).toBe('experiment')
+  expect(await fixture.workItem()).toMatchObject({ reviewRuns, timeline })
+  await fixture.run({ ...message, conversationId: reviewId, checkoutBranch: 'experiment' })
+  await fixture.finished(reviewId, 2)
+  expect(await branch()).toBe(workItemBranch)
+})

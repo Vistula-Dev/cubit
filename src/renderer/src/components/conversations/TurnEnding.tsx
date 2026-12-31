@@ -1,6 +1,6 @@
-import { Anchor, Text } from '@mantine/core'
+import { Text } from '@mantine/core'
 import type { ConversationTurn, TurnEnd } from '../../../../shared/conversations'
-import { useSupportingPanel } from '../workbench/supportingPanelContext'
+import { OpenChangesLink } from './OpenChangesLink'
 
 const endings: Partial<Record<TurnEnd, string>> = {
   quit: 'Stopped when you quit',
@@ -13,21 +13,11 @@ function wasStopped({ status, endedBy }: ConversationTurn): boolean {
 }
 
 function FileChanges({ diff }: Pick<ConversationTurn, 'diff'>): React.JSX.Element {
-  const { show } = useSupportingPanel()
   if (diff !== undefined)
     return <>{diff ? 'File changes made before stopping remain.' : 'No files changed.'}</>
   return (
     <>
-      Files may have changed.{' '}
-      <Anchor
-        className="!text-foreground"
-        component="button"
-        inherit
-        onClick={() => show({ id: 'changes', title: 'Changes', content: null })}
-        underline="always"
-      >
-        Open changes
-      </Anchor>
+      Files may have changed. <OpenChangesLink />
     </>
   )
 }
