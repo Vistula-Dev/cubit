@@ -4,6 +4,7 @@ import type { Conversation } from '../../../../../shared/conversations'
 import type { WorkItemData } from '../../../../../shared/projects'
 import { getReviewChecks, reviewChangeRequestReasons } from '../../../../../shared/workItems/review'
 import { getWorkItemLifecycle } from '../../../../../shared/workItems/workItemLifecycle'
+import { GitHubLookupError } from '../../../integrations/github/GitHubLookupError'
 import { GitHubPullRequestPanel } from '../../../integrations/github/GitHubWorkItem'
 import { connectedGitHubBinding, useGitHubResource } from '../../../integrations/github/useGitHub'
 import { useSupportingPanel } from '../../workbench/supportingPanelContext'
@@ -299,12 +300,7 @@ function ReviewCompletion(props: ReviewCompletionProps): React.JSX.Element {
   return (
     <>
       {completion.remoteError && (
-        <Text role="alert" className="text-danger">
-          Could not check GitHub: {completion.remoteError}.{' '}
-          <button type="button" className="underline" onClick={completion.refresh}>
-            Try again
-          </button>
-        </Text>
+        <GitHubLookupError error={completion.remoteError} onRetry={completion.refresh} />
       )}
       <DraftStatusIndicator hasDraft={status.hasDraft} drafting={status.drafting} />
       <ReviewActionButtons

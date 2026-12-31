@@ -1,6 +1,7 @@
 import { Radio, Stack, Text } from '@mantine/core'
 import { useState } from 'react'
 import type { Project } from '../../../../shared/projects'
+import { GitHubLookupError } from '../../integrations/github/GitHubLookupError'
 import { connectedGitHubBinding, useGitHubResource } from '../../integrations/github/useGitHub'
 import type { EditProject } from './useProjectEditor'
 
@@ -92,12 +93,7 @@ export function ProjectDelivery({
           </Text>
         )}
         {reply && !reply.ok && (
-          <Text size="xs" role="alert" className="!text-danger">
-            Could not check GitHub: {reply.error}.{' '}
-            <button type="button" className="underline" onClick={() => void refresh()}>
-              Try again
-            </button>
-          </Text>
+          <GitHubLookupError error={reply.error} onRetry={() => void refresh()} />
         )}
       </Stack>
     </Radio.Group>
