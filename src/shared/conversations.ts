@@ -162,6 +162,8 @@ const sendOptions = {
   permission: conversationPermissionSchema.optional(),
   branch: z.string().min(1).max(4096).optional(),
   confirmUnownedBranch: z.boolean().optional(),
+  /** The branch that the sender saw checked out, empty for none. A Turn that writes asks if it changed. */
+  checkoutBranch: z.string().max(4096).optional(),
   attachments: z.array(conversationAttachmentSchema).max(attachmentMaxFiles).optional(),
   context: z.array(contextChipSchema).max(contextChipMaxCount).optional()
 }
@@ -618,10 +620,40 @@ export const goBackPreviewSchema = z
   .strict()
 export type GoBackPreview = z.infer<typeof goBackPreviewSchema>
 
+/** Why a message was not sent, although nothing is wrong with it. Nothing has changed. */
+export const sendRefusalSchema = z.discriminatedUnion('kind', [
+  z
+    .object({
+      kind: z.literal('confirmBranch'),
+      /** Whether the checkout left the branch that the sender saw, or only `branch` is not owned. */
+      moved: z.boolean(),
+      /** Empty without a branch. */
+      currentBranch: z.string(),
+      /** The branch to switch to, if the message named one. */
+      branch: z.string().nullable()
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('checkoutBusy'),
+      conversation: z.object({ id, title: z.string() }).strict()
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('localChanges'),
+      branch: z.string(),
+      /** The files that Git named. */
+      files: z.array(z.string())
+    })
+    .strict()
+])
+export type SendRefusal = z.infer<typeof sendRefusalSchema>
+
 const openConversation = { conversation: conversationSchema }
 const conversationReplies = {
   success: {},
-  failure: {},
+  failure: { refusal: sendRefusalSchema.optional() },
   actions: {
     list: { conversations: z.array(conversationSummarySchema) },
     search: {

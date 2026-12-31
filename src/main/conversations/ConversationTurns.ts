@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { latestTimelineEntry } from '../../shared/workItems/workItemTimeline.ts'
-import { getAttachmentPolicy, attachmentsIssue } from '../../shared/attachmentPolicy.ts'
+import {
+  getAttachmentPolicy,
+  attachmentsIssue,
+  type AttachmentPolicy
+} from '../../shared/attachmentPolicy.ts'
 import {
   queueHoldMessages,
   type Conversation,
@@ -15,9 +19,14 @@ import type { Run } from '../../shared/workItems/runs.ts'
 import { canContinuePlanning } from '../../shared/workItems/planning.ts'
 import { getWorkItemLifecycle } from '../../shared/workItems/workItemLifecycle.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
-import { emptySkillMethod, type SkillMethod } from '../../shared/skillMethods.ts'
+import {
+  emptySkillMethod,
+  type InstalledSkill,
+  type SkillMethod
+} from '../../shared/skillMethods.ts'
 import { observeResearch } from '../ideas/researchBaseline.ts'
 import { ideaConversationContext } from './prompts/ideaConversationPrompt.ts'
+import type { ConversationMethods } from './ConversationMethods.ts'
 import { continuationTurns } from './continuationRecords.ts'
 import { implementationConversationInstructions } from './prompts/implementationConversationPrompt.ts'
 import { planningConversationInstructions } from './prompts/planningConversationPrompt.ts'
@@ -28,7 +37,8 @@ import { UserFacingError, reportUnexpectedError } from '../UserFacingError.ts'
 import type { PreparedQueuedMessage, QueuedStartValidation } from './MessageQueue.ts'
 import type { RuntimeConversation } from './RuntimeConversation.ts'
 import { SkillMethodError } from './skills/SkillMethodError.ts'
-import { enterBranch } from './turnBranch.ts'
+import type { CheckoutUse } from './CheckoutGuard.ts'
+import { enterBranch, readBranch } from './turnBranch.ts'
 import type { TurnRequest } from './TurnRequest.ts'
 import type { PlanningWorkflow } from './workflows/PlanningWorkflow.ts'
 import type { ReviewWorkflow } from './workflows/ReviewWorkflow.ts'
@@ -43,6 +53,31 @@ type TurnSubject =
   | { kind: 'run'; run: Run; item: WorkItemData }
   | { kind: 'planning'; run?: undefined; item: WorkItemData }
   | { kind: 'chat'; run?: undefined; item?: undefined }
+
+/** A message whose model, access and attachments were accepted. */
+interface PreparedMessage {
+  request: SendRequest
+  subject: TurnSubject
+  permission: ConversationPermission
+  contextTokens: number | null | undefined
+  attachmentPolicy: AttachmentPolicy
+  rememberPermission: boolean
+}
+
+interface PreparedMethod {
+  /** The skills that the message names. */
+  direct: InstalledSkill[]
+  options: ReturnType<ConversationMethods['turnOptions']>
+}
+
+interface TurnPlace {
+  cwd: string
+  /** The files before a Turn that may change them. */
+  before: string | null
+  method: PreparedMethod
+  /** Removes the directory if it was only created for this Turn. */
+  discard?: () => Promise<void>
+}
 
 /** Sends the messages that a user writes in a Conversation. */
 export class ConversationTurns {
@@ -462,10 +497,9 @@ export class ConversationTurns {
     subject: TurnSubject,
     rememberPermission: boolean
   ): Promise<void> {
-    const { sessions, store, directories, models, methods, runs, diffs, dependencies } =
-      this.context
+    const { directories, models, dependencies, checkouts } = this.context
     const conversation = session.projection()
-    const { run, item } = subject
+    const { run } = subject
     const target = run?.profile.target ?? conversation.target
     const available = target
       ? models.require(
@@ -483,89 +517,158 @@ export class ConversationTurns {
       attachmentPolicy
     )
     if (attachmentProblem) throw new UserFacingError(attachmentProblem)
-    const isKnown = sessions.get(session.id) === session
-    const permission = turnPermission(subject, conversation, request)
-    const readOnly = permission === 'restricted'
     const checkout =
       subject.kind === 'run'
         ? await dependencies.workItemDirectory(subject.item.id)
         : await directories.forConversation(conversation)
-    const { cwd, discard } = request.branch
-      ? await enterBranch(store, {
-          branch: request.branch,
-          cwd: checkout,
-          readOnly,
-          confirmed: request.confirmUnownedBranch ?? false,
-          item
-        })
-      : { cwd: checkout, discard: async () => {} }
-    try {
-      if (isKnown && sessions.get(session.id) !== session)
-        throw new UserFacingError('Conversation was deleted before the Turn could start.')
-      sessions.add(session)
-      const readSkills = methods.skillsReader(session, cwd)
-      const direct = await methods.mentioned(request.prompt, readSkills)
-      const method = await methods.prepare(session, {
-        cwd,
-        direct,
-        readSkills,
-        slot:
-          subject.kind === 'planning' ? 'planning' : subject.kind === 'idea' ? 'discovery' : null,
-        pinned: pinnedMethod(subject, conversation)
-      })
-      const contextTokens =
+    const permission = turnPermission(subject, conversation, request)
+    const prepared = {
+      request,
+      subject,
+      permission,
+      contextTokens:
         available?.capabilities?.configuredContextTokens ??
-        available?.capabilities?.maxContextTokens
-      const research =
-        subject.kind === 'idea' && subject.idea.projectId
-          ? await observeResearch(subject.idea.projectId, cwd)
-          : null
-      const before = readOnly ? null : await snapshotTree(cwd)
-      const turn: Parameters<typeof session.send>[0] = {
-        prompt: request.prompt,
-        cwd,
-        connect: dependencies.connect,
-        permission,
-        rememberPermission:
-          rememberPermission && (subject.kind === 'chat' || subject.kind === 'run'),
-        skills: direct,
-        ...(run ? { run: { id: run.id, target: run.profile.target } } : {}),
-        ...methods.turnOptions(session, method, readSkills),
-        executionInput: run ? run.executionInput : item?.executionInput,
-        ...(await this.discussionContext(
-          subject,
-          conversation,
-          cwd,
-          request.branch,
-          contextTokens
-        )),
-        ...(subject.kind === 'idea' ? { researchBaseline: research?.baseline ?? null } : {}),
-        contextTokens,
-        planningIsAbsurd:
-          !!item &&
-          latestTimelineEntry(item.timeline, 'planning_started')?.payload.difficulty === 'absurd',
-        context: request.context,
-        attachments: request.attachments,
-        attachmentPolicy
-      }
-      if (subject.kind === 'run')
-        await runs.continue(session, subject.item.id, subject.run, () => {
-          const { id, profile } = subject.run
-          runs.describe(id, () => session.work('implementing', profile.target.providerId))
-          return session.send(turn)
-        })
-      else await session.send(turn)
-      const turnId = session.projection().turns.at(-1)!.id
-      diffs.track(session, cwd, before, async () => {
-        await discard()
-        const changed = await research?.changed()
-        if (changed !== undefined && sessions.get(session.id) === session)
-          await session.setChangedDuringResearch(turnId, changed)
+        available?.capabilities?.maxContextTokens,
+      attachmentPolicy,
+      rememberPermission
+    }
+    const assertOpen = this.openSession(session)
+    if (permission !== 'restricted') {
+      await checkouts.use(checkout, session, 'write', (use) =>
+        this.writeInCheckout(session, checkout, { ...use, assertOpen }, prepared)
+      )
+      return
+    }
+    const { cwd, discard } = await readBranch(checkout, request.branch)
+    await checkouts
+      .use(cwd, session, 'read', async () => {
+        assertOpen()
+        const method = await this.prepareMethod(session, prepared, cwd)
+        await this.startTurn(session, prepared, { cwd, before: null, method, discard })
       })
+      .catch(async (error) => {
+        await discard().catch(reportUnexpectedError)
+        throw error
+      })
+  }
+
+  /** Starts a Turn that may change files, once nothing can refuse it but its provider. */
+  private async writeInCheckout(
+    session: RuntimeConversation,
+    cwd: string,
+    { assertCanSwitch, assertOpen }: CheckoutUse & { assertOpen: () => void },
+    prepared: PreparedMessage
+  ): Promise<void> {
+    const { request, subject } = prepared
+    let method: PreparedMethod | undefined
+    const { leave } = await enterBranch(
+      this.context.store,
+      {
+        cwd,
+        branch: request.branch,
+        seenBranch: request.checkoutBranch,
+        confirmed: request.confirmUnownedBranch ?? false,
+        item: subject.item
+      },
+      async (switching) => {
+        const checked = await this.prepareMethod(session, prepared, cwd)
+        // The other branch can hold other versions of the skills, which are read once it is there.
+        if (switching) assertCanSwitch()
+        else method = checked
+        assertOpen()
+      }
+    )
+    let before: string | undefined
+    try {
+      method ??= await this.prepareMethod(session, prepared, cwd)
+      assertOpen()
+      before = await snapshotTree(cwd)
+      await this.startTurn(session, prepared, { cwd, before, method })
     } catch (error) {
-      await discard().catch(reportUnexpectedError)
+      // An agent that changed files before it failed keeps its branch.
+      if (before === undefined || before === (await snapshotTree(cwd).catch(() => null)))
+        await leave().catch(reportUnexpectedError)
       throw error
     }
+  }
+
+  /** Makes a check that a Conversation which was already open has not been deleted since. */
+  private openSession(session: RuntimeConversation): () => void {
+    const { sessions } = this.context
+    const isKnown = sessions.get(session.id) === session
+    return () => {
+      if (isKnown && sessions.get(session.id) !== session)
+        throw new UserFacingError('Conversation was deleted before the Turn could start.')
+    }
+  }
+
+  private async prepareMethod(
+    session: RuntimeConversation,
+    { request, subject }: PreparedMessage,
+    cwd: string
+  ): Promise<PreparedMethod> {
+    const { methods } = this.context
+    const readSkills = methods.skillsReader(session, cwd)
+    const direct = await methods.mentioned(request.prompt, readSkills)
+    const method = await methods.prepare(session, {
+      cwd,
+      direct,
+      readSkills,
+      slot: subject.kind === 'planning' ? 'planning' : subject.kind === 'idea' ? 'discovery' : null,
+      pinned: pinnedMethod(subject, session.projection())
+    })
+    return { direct, options: methods.turnOptions(session, method, readSkills) }
+  }
+
+  private async startTurn(
+    session: RuntimeConversation,
+    prepared: PreparedMessage,
+    { cwd, before, method, discard = async () => {} }: TurnPlace
+  ): Promise<void> {
+    const { sessions, runs, diffs, dependencies } = this.context
+    const { request, subject, permission, contextTokens, attachmentPolicy } = prepared
+    const conversation = session.projection()
+    const { run, item } = subject
+    sessions.add(session)
+    const research =
+      subject.kind === 'idea' && subject.idea.projectId
+        ? await observeResearch(subject.idea.projectId, cwd)
+        : null
+    const turn: Parameters<typeof session.send>[0] = {
+      prompt: request.prompt,
+      cwd,
+      connect: dependencies.connect,
+      permission,
+      rememberPermission:
+        prepared.rememberPermission && (subject.kind === 'chat' || subject.kind === 'run'),
+      skills: method.direct,
+      ...(run ? { run: { id: run.id, target: run.profile.target } } : {}),
+      ...method.options,
+      executionInput: run ? run.executionInput : item?.executionInput,
+      ...(await this.discussionContext(subject, conversation, cwd, request.branch, contextTokens)),
+      ...(subject.kind === 'idea' ? { researchBaseline: research?.baseline ?? null } : {}),
+      contextTokens,
+      planningIsAbsurd:
+        !!item &&
+        latestTimelineEntry(item.timeline, 'planning_started')?.payload.difficulty === 'absurd',
+      context: request.context,
+      attachments: request.attachments,
+      attachmentPolicy
+    }
+    if (subject.kind === 'run')
+      await runs.continue(session, subject.item.id, subject.run, () => {
+        const { id, profile } = subject.run
+        runs.describe(id, () => session.work('implementing', profile.target.providerId))
+        return session.send(turn)
+      })
+    else await session.send(turn)
+    const turnId = session.projection().turns.at(-1)!.id
+    diffs.track(session, cwd, before, async () => {
+      await discard()
+      const changed = await research?.changed()
+      if (changed !== undefined && sessions.get(session.id) === session)
+        await session.setChangedDuringResearch(turnId, changed)
+    })
   }
 
   private async discussionContext(

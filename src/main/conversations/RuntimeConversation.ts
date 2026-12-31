@@ -252,6 +252,10 @@ export class RuntimeConversation {
     return isConversationTurnActive(this.record.turns.at(-1))
   }
 
+  get title(): string {
+    return this.record.title
+  }
+
   get turnClock(): TurnClock | undefined {
     return this.turn?.clock
   }

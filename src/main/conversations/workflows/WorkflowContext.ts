@@ -1,6 +1,7 @@
 import type { SavedVersions } from '../../workItems/SavedVersions.ts'
 import type { WorkItemRuns } from '../../workItems/WorkItemRuns.ts'
 import type { SavedState } from '../../persistence/SavedState.ts'
+import type { CheckoutGuard } from '../CheckoutGuard.ts'
 import type { ConversationDependencies } from '../ConversationDependencies.ts'
 import type { ConversationDirectories } from '../ConversationDirectories.ts'
 import type { ConversationMethods } from '../ConversationMethods.ts'
@@ -18,5 +19,6 @@ export interface WorkflowContext {
   methods: ConversationMethods
   runs: WorkItemRuns
   diffs: TurnDiffs
+  checkouts: CheckoutGuard
   savedVersions: SavedVersions
 }

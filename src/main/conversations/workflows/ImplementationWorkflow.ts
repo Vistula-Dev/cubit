@@ -283,7 +283,7 @@ export class ImplementationWorkflow {
 
   /** Continues the accepted plan as a new Run with the method that is selected now. */
   async restart(session: RuntimeConversation, workItemId: string): Promise<OpenConversationReply> {
-    const { sessions, store, methods, runs, dependencies } = this.context
+    const { sessions, store, methods, runs, checkouts, dependencies } = this.context
     const conversation = await sessions.describe(session.projection())
     const item = await store.item(workItemId)
     const prior = conversation.implementationRun
@@ -309,7 +309,7 @@ export class ImplementationWorkflow {
           }
         : {})
     }
-    return runs.claimFor(run.id, async () => {
+    const start = async (): Promise<OpenConversationReply> => {
       await store.updateItem(item.id, (current) =>
         changeRun(current, prior.id, (saved) =>
           saved.finishedAt
@@ -324,7 +324,8 @@ export class ImplementationWorkflow {
         run,
         `Continue the accepted Implementation Plan using this newly reviewed method. Preserve all existing workspace work. Never create commits or interact with remotes.\n\n${getCurrentAcceptedPlan(item)}`
       )
-    })
+    }
+    return checkouts.use(cwd, session, 'write', () => runs.claimFor(run.id, start))
   }
 
   private async implementFirstPlan(
@@ -335,7 +336,7 @@ export class ImplementationWorkflow {
     /** A Conversation left by an earlier attempt that failed before its Run was saved. */
     existing?: RuntimeConversation
   ): Promise<OpenConversationReply> {
-    const { sessions, store, models, methods, runs, dependencies } = this.context
+    const { sessions, store, models, methods, runs, checkouts, dependencies } = this.context
     models.require(target)
     const { projectId, title } = planning.projection()
     const runId = randomUUID()
@@ -358,11 +359,14 @@ export class ImplementationWorkflow {
           title: `${title} - Implementation`
         }))
       const plan = getCurrentAcceptedPlan(await store.item(workItemId))
-      return this.startRun(
-        session,
-        workItemId,
-        run,
-        `${promptTasks.implementation} in the current Work Item Workspace. Never create commits or interact with remotes.\n\n${plan}`
+      // The Workspace is new, so no other Conversation can be writing there.
+      return checkouts.use(cwd, session, 'write', () =>
+        this.startRun(
+          session,
+          workItemId,
+          run,
+          `${promptTasks.implementation} in the current Work Item Workspace. Never create commits or interact with remotes.\n\n${plan}`
+        )
       )
     })
   }
@@ -374,14 +378,16 @@ export class ImplementationWorkflow {
     run: Run,
     proposalId: string
   ): Promise<OpenConversationReply> {
-    const { store, models, methods, runs, diffs, savedVersions, dependencies } = this.context
+    const { store, models, methods, runs, diffs, savedVersions, checkouts, dependencies } =
+      this.context
     const { target } = run.profile
     models.require(target)
     await diffs.settled(implementation.id)
     await savedVersions.settled(workItemId)
+    const cwd = await dependencies.prepareWorkItemDirectory(workItemId)
     const prepare = async (): Promise<void> => {
       await methods.prepare(planning, {
-        cwd: await dependencies.prepareWorkItemDirectory(workItemId),
+        cwd,
         slot: 'implementation',
         pinned: run.executionInput?.methods.implementation ?? run.method,
         target
@@ -397,7 +403,9 @@ export class ImplementationWorkflow {
         `The user accepted a revised Implementation Plan. Treat it as a request for follow-up changes. Compare it with the previously accepted plan and focus on the differences, preserving existing work.\n\nPrevious plan:\n${revised ? previous.content : '(none)'}\n\nRevised plan:\n${(revised ?? previous).content}`
       )
     }
-    return runs.continue(implementation, workItemId, run, send, prepare)
+    return checkouts.use(cwd, implementation, 'write', () =>
+      runs.continue(implementation, workItemId, run, send, prepare)
+    )
   }
 
   /** Saves the acceptance of a proposal after checking that it is still the current one. */
@@ -475,14 +483,17 @@ export class ImplementationWorkflow {
     permission?: ConversationPermission,
     rememberPermission = false
   ): Promise<OpenConversationReply> {
-    const { sessions, models, runs, diffs, savedVersions } = this.context
+    const { sessions, models, runs, diffs, savedVersions, checkouts, dependencies } = this.context
     const { workItemId, implementationRun: run } = await sessions.describe(session.projection())
     if (!workItemId || !run) throw new UserFacingError('Implementation cannot be retried now.')
     models.require(run.profile.target)
     await diffs.settled(session.id)
     await savedVersions.settled(workItemId)
-    return runs.continue(session, workItemId, run, () =>
-      this.sendAgain(session, workItemId, run, prompt, permission, rememberPermission)
+    const cwd = await dependencies.workItemDirectory(workItemId)
+    return checkouts.use(cwd, session, 'write', () =>
+      runs.continue(session, workItemId, run, () =>
+        this.sendAgain(session, workItemId, run, prompt, permission, rememberPermission)
+      )
     )
   }
 

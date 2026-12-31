@@ -1,21 +1,27 @@
 import { useRef, useState } from 'react'
-import type { ConversationPermission } from '../../../../../shared/conversations'
+import type { ConversationPermission, SendRefusal } from '../../../../../shared/conversations'
 import type { Preferences } from '../../../../../shared/settings'
 import { convertComposerHtml } from '../../../utils/convertHtmlToMarkdown'
 import { useTabGuard } from '../../workbench/tabContext'
 import type { ReportError, SendMessage } from '../useConversation'
+import type { BranchAnswers } from './SendRefusal'
 import type { MessageAttachments } from './useMessageAttachments'
 import type { MessageBranch } from './useMessageBranch'
 import type { MessageDraft } from './useMessageDraft'
 
+type BranchOptions = Pick<
+  Parameters<SendMessage>[1],
+  'branch' | 'checkoutBranch' | 'confirmUnownedBranch'
+>
+
 export interface MessageSending {
   sending: boolean
-  /** The branch the user must agree to before the message is sent. */
-  confirming: string | null
+  /** Why the message is still here, although nothing is wrong with it. */
+  refusal: SendRefusal | null
+  /** The answers to a refusal that asks which branch to use. */
+  answers: BranchAnswers
   /** `opposite` steers instead of queueing, or the other way round, for this message only. */
   send: (opposite?: boolean) => Promise<void>
-  confirm: () => Promise<void>
-  cancel: () => void
   attach: (files: Iterable<File>) => void
 }
 
@@ -47,7 +53,7 @@ export function useMessageSending({
   // A second shortcut press can arrive before the sending state is drawn.
   const inFlight = useRef(false)
   const [sending, setSending] = useState(false)
-  const [confirming, setConfirming] = useState<string | null>(null)
+  const [refusal, setRefusal] = useState<SendRefusal | null>(null)
   const unowned = git?.unowned ?? null
 
   // Closing the tab now would lose the message if it cannot be sent.
@@ -66,29 +72,39 @@ export function useMessageSending({
     discard: () => {}
   })
 
-  const submit = async (confirmedBranch: string | null, steer: boolean): Promise<void> => {
+  const submit = async (steer: boolean, answered?: BranchOptions): Promise<void> => {
     if (unavailable || files.pending || inFlight.current) return
     inFlight.current = true
     setSending(true)
+    setRefusal(null)
     return await (async () => {
       const { markdown: prompt, context } = await convertComposerHtml(draft.getHtml())
       if (!prompt.trim() && !files.ready.length && !context.length) return
       // A steered message stays on the branch of the running Turn.
-      if (unowned && unowned !== confirmedBranch && !(active && steer))
-        return setConfirming(unowned)
+      if (unowned && !answered && !(active && steer))
+        return setRefusal({
+          kind: 'confirmBranch',
+          moved: false,
+          currentBranch: git?.context?.currentBranch ?? '',
+          branch: unowned
+        })
       const attachments = files.ready
       const restore = draft.take()
       draft.focus()
       const failure = await onSend(prompt.trim() || 'Please inspect the attached files.', {
         steer,
         permission,
-        branch: git?.branch ?? undefined,
-        confirmUnownedBranch: !!unowned,
+        ...(answered ?? {
+          branch: git?.branch ?? undefined,
+          checkoutBranch: git?.context?.currentBranch,
+          confirmUnownedBranch: !!unowned
+        }),
         attachments,
         ...(context.length ? { context } : {})
       })
-      if (failure) restore()
-      else draft.focus()
+      if (!failure) return draft.focus()
+      restore()
+      setRefusal(failure.refusal ?? null)
     })()
       .catch((cause) => {
         onError(cause instanceof Error ? cause.message : 'Message could not be sent.')
@@ -107,15 +123,25 @@ export function useMessageSending({
       onError(cause instanceof Error ? cause.message : 'Could not attach file.')
     }
   }
+  const answer = (choice: 'continue' | 'switch'): void => {
+    if (refusal?.kind !== 'confirmBranch') return
+    const { currentBranch, branch } = refusal
+    if (choice === 'continue') git?.follow(currentBranch)
+    void submit(false, {
+      branch: (choice === 'continue' ? currentBranch : branch) || undefined,
+      checkoutBranch: currentBranch,
+      confirmUnownedBranch: true
+    })
+  }
   return {
     sending,
-    confirming,
-    send: (opposite = false) => submit(null, (whileActive === 'steer') !== opposite),
-    confirm: () => {
-      setConfirming(null)
-      return submit(confirming, false)
+    refusal,
+    answers: {
+      onContinue: () => answer('continue'),
+      onSwitch: () => answer('switch'),
+      onCancel: () => setRefusal(null)
     },
-    cancel: () => setConfirming(null),
+    send: (opposite = false) => submit((whileActive === 'steer') !== opposite),
     attach
   }
 }

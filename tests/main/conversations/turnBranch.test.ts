@@ -1,47 +1,166 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import test from 'node:test'
-import { describeBranches, enterBranch } from '../../../src/main/conversations/turnBranch.ts'
+import test, { type TestContext } from 'node:test'
+import { SendRefusedError } from '../../../src/main/conversations/SendRefusedError.ts'
+import {
+  describeBranches,
+  enterBranch,
+  readBranch
+} from '../../../src/main/conversations/turnBranch.ts'
 import type { SavedState } from '../../../src/main/persistence/SavedState.ts'
-import { currentBranch, git } from '../../../src/main/repository/git.ts'
-import { WorkspaceGitError } from '../../../src/main/repository/WorkspaceGitError.ts'
+import { currentBranch } from '../../../src/main/repository/git.ts'
+import type { SendRefusal } from '../../../src/shared/conversations.ts'
 import type { WorkItemData } from '../../../src/shared/projects.ts'
 import { gitCommands } from '../../support/gitCommands.ts'
-import { temporaryRepository } from '../../support/temporaryRepository.ts'
+import { temporaryRepository, type TemporaryRepository } from '../../support/temporaryRepository.ts'
 
 // Without a Work Item nothing is saved.
 const store = {} as SavedState
 
-test('a read-only Turn gets a temporary worktree and a refused switch is explained', async () => {
-  const cwd = await mkdtemp(join(tmpdir(), 'cubit-turn-branch-'))
-  const commit = async (content: string): Promise<void> => {
-    await writeFile(join(cwd, 'file.txt'), content)
-    await git(cwd, ['add', '.'])
-    const author = ['-c', 'user.name=Cubit', '-c', 'user.email=cubit@example.invalid']
-    await git(cwd, [...author, 'commit', '-m', content])
-  }
-  try {
-    await git(cwd, ['init', '-b', 'main'])
-    await commit('first')
-    await git(cwd, ['switch', '-c', 'other'])
-    await commit('second')
-    await git(cwd, ['switch', 'main'])
-    const request = { branch: 'other', cwd, confirmed: true, item: undefined }
+interface BranchRepository extends TemporaryRepository {
+  /** Contains main and changes `notes.txt`. */
+  tray: 'spike/tray'
+}
 
-    const temporary = await enterBranch(store, { ...request, readOnly: true })
-    assert.equal(await readFile(join(temporary.cwd, 'file.txt'), 'utf8'), 'second')
-    assert.equal(await currentBranch(cwd), 'main')
-    await temporary.discard()
-    await assert.rejects(readFile(join(temporary.cwd, 'file.txt')), { code: 'ENOENT' })
+async function repositoryWithBranches(t: TestContext): Promise<BranchRepository> {
+  const repository = await temporaryRepository(t)
+  await repository.write('notes.txt', 'main')
+  await repository.commit('first')
+  await repository.git('branch', 'old')
+  await repository.commit('second')
+  await repository.git('switch', '-c', 'spike/tray')
+  await repository.write('notes.txt', 'tray')
+  await repository.commit('tray')
+  await repository.git('switch', 'main')
+  return { ...repository, tray: 'spike/tray' }
+}
 
-    await writeFile(join(cwd, 'file.txt'), 'uncommitted')
-    await assert.rejects(enterBranch(store, { ...request, readOnly: false }), WorkspaceGitError)
+const noChecks = async (): Promise<void> => {}
+
+async function refusal(entering: Promise<unknown>): Promise<SendRefusal> {
+  const error = await entering.then(
+    () => assert.fail('The branch must be refused.'),
+    (error: unknown) => error
+  )
+  assert.ok(error instanceof SendRefusedError, String(error))
+  return error.refusal
+}
+
+test('a read-only Turn reads another branch in a temporary worktree', async (t) => {
+  const { cwd, tray } = await repositoryWithBranches(t)
+  const temporary = await readBranch(cwd, tray)
+  assert.equal(await readFile(join(temporary.cwd, 'notes.txt'), 'utf8'), 'tray')
+  assert.equal(await currentBranch(cwd), 'main')
+  await temporary.discard()
+  await assert.rejects(readFile(join(temporary.cwd, 'notes.txt')), { code: 'ENOENT' })
+  assert.equal((await readBranch(cwd, 'main')).cwd, cwd)
+})
+
+test('a checkout that moved since the message was written asks which branch to use', async (t) => {
+  const { cwd, tray, git } = await repositoryWithBranches(t)
+  await git('switch', tray)
+  const request = { cwd, seenBranch: 'main', branch: 'main', confirmed: false, item: undefined }
+
+  assert.deepEqual(await refusal(enterBranch(store, request, noChecks)), {
+    kind: 'confirmBranch',
+    moved: true,
+    currentBranch: tray,
+    branch: 'main'
+  })
+  assert.equal(await currentBranch(cwd), tray)
+
+  // "Continue" names the new branch, and "Switch" names what is checked out now.
+  await enterBranch(store, { ...request, seenBranch: tray, branch: tray }, noChecks)
+  assert.equal(await currentBranch(cwd), tray)
+  await enterBranch(store, { ...request, seenBranch: tray, confirmed: true }, noChecks)
+  assert.equal(await currentBranch(cwd), 'main')
+})
+
+test('a checkout that moves during the last checks also asks', async (t) => {
+  const { cwd, tray, git } = await repositoryWithBranches(t)
+  const request = { cwd, seenBranch: 'main', branch: 'main', confirmed: false, item: undefined }
+  const move = async (): Promise<void> => void (await git('switch', tray))
+  assert.deepEqual(await refusal(enterBranch(store, request, move)), {
+    kind: 'confirmBranch',
+    moved: true,
+    currentBranch: tray,
+    branch: 'main'
+  })
+})
+
+test('a branch without the current work needs a confirmation', async (t) => {
+  const { cwd } = await repositoryWithBranches(t)
+  const request = { cwd, seenBranch: 'main', branch: 'old', confirmed: false, item: undefined }
+  assert.deepEqual(await refusal(enterBranch(store, request, noChecks)), {
+    kind: 'confirmBranch',
+    moved: false,
+    currentBranch: 'main',
+    branch: 'old'
+  })
+  assert.equal(await currentBranch(cwd), 'main')
+  await enterBranch(store, { ...request, confirmed: true }, noChecks)
+  assert.equal(await currentBranch(cwd), 'old')
+})
+
+test('a failed check leaves the checkout, and a later failure can return to its branch', async (t) => {
+  const { cwd, tray, git } = await repositoryWithBranches(t)
+  const request = { cwd, seenBranch: 'main', branch: tray, confirmed: false, item: undefined }
+  const fail = async (switching: boolean): Promise<void> => {
+    assert.equal(switching, true)
     assert.equal(await currentBranch(cwd), 'main')
-  } finally {
-    await rm(cwd, { recursive: true, force: true })
+    throw new Error('Skill review is missing.')
   }
+  await assert.rejects(enterBranch(store, request, fail), /Skill review is missing/)
+  assert.equal(await currentBranch(cwd), 'main')
+
+  const entered = await enterBranch(store, request, noChecks)
+  assert.equal(await currentBranch(cwd), tray)
+  await entered.leave()
+  assert.equal(await currentBranch(cwd), 'main')
+
+  await git('switch', '--detach')
+  const head = await git('rev-parse', 'HEAD')
+  const detached = await enterBranch(
+    store,
+    { ...request, seenBranch: '', confirmed: true },
+    noChecks
+  )
+  await detached.leave()
+  assert.equal(await currentBranch(cwd), '')
+  assert.equal(await git('rev-parse', 'HEAD'), head)
+})
+
+test('a switch that would lose local changes names the files and keeps them', async (t) => {
+  const { cwd, tray, git, write, commit } = await repositoryWithBranches(t)
+  await git('switch', tray)
+  await write('new file ż.txt', 'tray')
+  await write('.env', 'tray')
+  await commit('more')
+  await git('switch', 'main')
+  await write('.gitignore', '.env')
+  await commit('ignore')
+  const request = { cwd, seenBranch: 'main', branch: tray, confirmed: true, item: undefined }
+
+  await write('notes.txt', 'mine')
+  await write('new file ż.txt', 'mine')
+  assert.deepEqual(await refusal(enterBranch(store, request, noChecks)), {
+    kind: 'localChanges',
+    branch: tray,
+    files: ['notes.txt', 'new file ż.txt']
+  })
+  assert.equal(await currentBranch(cwd), 'main')
+  assert.equal(await readFile(join(cwd, 'notes.txt'), 'utf8'), 'mine')
+
+  await git('restore', 'notes.txt')
+  await rm(join(cwd, 'new file ż.txt'))
+  await write('.env', 'secret')
+  assert.deepEqual(await refusal(enterBranch(store, request, noChecks)), {
+    kind: 'localChanges',
+    branch: tray,
+    files: ['.env']
+  })
+  assert.equal(await readFile(join(cwd, '.env'), 'utf8'), 'secret')
 })
 
 test('branch ownership takes the same number of Git commands for any number of branches', async (t) => {

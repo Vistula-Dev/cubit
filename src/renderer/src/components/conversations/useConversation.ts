@@ -6,7 +6,6 @@ import {
 } from '../../../../shared/modelTargets'
 import { unavailableMessage } from '../../utils/useTrackedRequest'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { replyError } from '../../../../shared/actionReply'
 import {
   isConversationTurnActive,
   type Conversation,
@@ -14,7 +13,8 @@ import {
   type ConversationPermission,
   type ConversationRequest,
   type ConversationTurn,
-  type PermissionDecision
+  type PermissionDecision,
+  type SendRefusal
 } from '../../../../shared/conversations'
 import type { ContextChip } from '../../../../shared/contextChips'
 import { useTabActive, useTabValue } from '../workbench/tabContext'
@@ -43,6 +43,12 @@ export interface ConversationSelection {
   projectId: string | null
 }
 
+/** Why a message was not sent. The composer shows a refusal, and the Conversation any other error. */
+export interface SendFailure {
+  error: string
+  refusal?: SendRefusal
+}
+
 /** Resolves with why the message was not sent, or with null. */
 export type SendMessage = (
   prompt: string,
@@ -52,10 +58,12 @@ export type SendMessage = (
     permission: ConversationPermission
     branch?: string
     confirmUnownedBranch?: boolean
+    /** The branch that was checked out when the user sent the message. */
+    checkoutBranch?: string
     attachments: ConversationAttachment[]
     context?: ContextChip[]
   }
-) => Promise<string | null>
+) => Promise<SendFailure | null>
 
 /** Shows why something in the open Conversation failed, or clears the last failure with null. */
 export type ReportError = (message: string | null) => void
@@ -144,12 +152,14 @@ export function useConversation(
   )
   const [draftTarget, setDraftTarget] = useTabValue('conversation-target', savedTargetSchema, null)
   const request = useCallback(
-    async (input: OpenConversationRequest): Promise<string | null> => {
+    async (input: OpenConversationRequest): Promise<SendFailure | null> => {
       reportError(null)
       try {
         const reply = await window.api.conversations.request(input)
-        reportError(replyError(reply))
-        if (!reply.ok) return reply.error
+        if (!reply.ok) {
+          if (!reply.refusal) reportError(reply.error)
+          return reply
+        }
         if (reply.conversation) {
           setConversation((previous) => preserveUnchangedTurns(previous, reply.conversation))
           if (input.action === 'send')
@@ -161,7 +171,7 @@ export function useConversation(
         return null
       } catch {
         reportError(unavailableMessage)
-        return unavailableMessage
+        return { error: unavailableMessage }
       }
     },
     [reportError]
@@ -218,9 +228,9 @@ export function useConversation(
     },
     send: (prompt, { steer, ...options }) => {
       if (!projectId && !conversationId) {
-        const message = 'Select a Project before sending a message.'
-        reportError(message)
-        return Promise.resolve(message)
+        const error = 'Select a Project before sending a message.'
+        reportError(error)
+        return Promise.resolve({ error })
       }
       const selectedId = conversationId ?? conversation?.id
       const newConversationId = crypto.randomUUID()
