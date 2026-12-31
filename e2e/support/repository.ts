@@ -16,8 +16,11 @@ export async function writeFiles(directory: string, files: Record<string, string
 }
 
 /** Creates a repository with these files in one commit on `main`. */
-export async function createRepository(files: Record<string, string> = {}): Promise<string> {
-  const repository = join(userData, 'repository')
+export async function createRepository(
+  files: Record<string, string> = {},
+  directory = 'repository'
+): Promise<string> {
+  const repository = join(userData, directory)
   await mkdir(repository)
   git(repository, 'init', '--initial-branch=main')
   git(repository, 'config', 'user.name', 'E2E')

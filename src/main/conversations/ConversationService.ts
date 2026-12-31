@@ -23,6 +23,7 @@ import { SavedState } from '../persistence/SavedState.ts'
 import { CitationRecovery } from './CitationRecovery.ts'
 import { IdeaAgents } from './IdeaAgents.ts'
 import type { ConversationDependencies } from './ConversationDependencies.ts'
+import { CheckoutGuard } from './CheckoutGuard.ts'
 import { ConversationDirectories } from './ConversationDirectories.ts'
 import { ConversationMethods } from './ConversationMethods.ts'
 import {
@@ -42,6 +43,7 @@ import type {
   PendingPermission,
   RuntimeConversation
 } from './RuntimeConversation.ts'
+import { SendRefusedError } from './SendRefusedError.ts'
 import { publicSkills, SkillCatalog } from './skills/SkillCatalog.ts'
 import { SkillMethodError } from './skills/SkillMethodError.ts'
 import { SkillPresets, type PresetRequest } from './skills/SkillPresets.ts'
@@ -161,6 +163,7 @@ export class ConversationService {
       methods,
       runs,
       diffs,
+      checkouts: new CheckoutGuard((conversationId) => diffs.diffSettled(conversationId)),
       savedVersions
     }
     this.restoreVersion = new RestoreVersion(this.context, (session) => this.isBusy(session))
@@ -242,7 +245,8 @@ export class ConversationService {
           error,
           failureMessages[request.action] ??
             'The operation failed. Check the provider and the Project repository.'
-        )
+        ),
+        ...(error instanceof SendRefusedError ? { refusal: error.refusal } : {})
       }
     }
   }

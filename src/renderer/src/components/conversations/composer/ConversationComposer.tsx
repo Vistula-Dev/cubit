@@ -9,7 +9,6 @@ import { useState } from 'react'
 import type { ConversationAttachment, QueuedMessage } from '../../../../../shared/conversations'
 import type { Preferences } from '../../../../../shared/settings'
 import type { Editor } from '@tiptap/react'
-import { ConfirmationModal } from '../../ConfirmationModal'
 import { ModelTargetSelect } from '../../modelTargets/ModelTargetSelect'
 import { hasSeveralLines } from '../../richTextEditor/editorEvents'
 import { RichTextEditor } from '../../richTextEditor/RichTextEditor'
@@ -22,6 +21,7 @@ import { ConversationAttachments } from './ConversationAttachments'
 import { PermissionSelect, ReadOnlyLabel } from './PermissionSelect'
 import { QueuedMessages } from './QueuedMessages'
 import { SendButton } from './SendButton'
+import { SendRefusal } from './SendRefusal'
 import { DraftShapeStore } from './sendButtonGuard'
 import type { ConversationAccess } from './useConversationPermission'
 import { useFileDrop } from './useFileDrop'
@@ -298,15 +298,7 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
           {props.error}
         </Text>
       )}
-      {message.confirming && (
-        <ConfirmationModal
-          title="Switch branch"
-          text={`Switch to unowned branch ${message.confirming}? This may carry working tree changes into that branch.`}
-          confirmLabel="Switch and send"
-          onConfirm={() => void message.confirm()}
-          onCancel={message.cancel}
-        />
-      )}
+      {message.refusal && <SendRefusal refusal={message.refusal} {...message.answers} />}
     </Stack>
   )
 }

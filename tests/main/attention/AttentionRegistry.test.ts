@@ -114,14 +114,13 @@ function createFakeProcess(): FakeProcessController {
 
 function makeConversationService(
   persistence: PersistenceService,
-  repository: string,
+  directoryOf: (projectId: string) => string,
   connect: () => Promise<{ process: AgentRuntimeProcess }>,
   onChanged: () => void
 ): ConversationService {
   return createConversationService({
     persistence,
-    executionDirectory: async () => repository,
-    workItemDirectory: async () => repository,
+    executionDirectory: async (projectId) => directoryOf(projectId),
     connect,
     targets: () => [availableTarget],
     defaultTarget: () => target,
@@ -238,6 +237,9 @@ test('a throwing or rejecting source keeps other entries and marks snapshot inco
 test('counts live permission requests and test failures, drops from 3 to 2 on answer, and keeps entry on failed answer', async (t) => {
   const repository = await temporaryRepository(t)
   await repository.commit('Initial commit')
+  // Only one Conversation at a time may write in a checkout.
+  const otherRepository = await temporaryRepository(t)
+  await otherRepository.commit('Initial commit')
   const directory = await mkdtemp(join(tmpdir(), 'cubit-attention-live-'))
   try {
     const project = projectSchema.parse({
@@ -247,6 +249,12 @@ test('counts live permission requests and test failures, drops from 3 to 2 on an
       color: 'var(--color-project-1)',
       repositoryLocation: repository.cwd
     })
+    const otherProject = {
+      ...project,
+      id: randomUUID(),
+      name: 'Beta',
+      repositoryLocation: otherRepository.cwd
+    }
     const now = new Date().toISOString()
     // Four Conversations with unread assistant messages add no attention entries.
     const unreadConversations: ConversationRecord[] = Array.from({ length: 4 }, (_, index) =>
@@ -287,7 +295,7 @@ test('counts live permission requests and test failures, drops from 3 to 2 on an
       (
         await persistence.update((state) => ({
           ok: true,
-          value: { ...state, projects: [project], conversations: unreadConversations }
+          value: { ...state, projects: [project, otherProject], conversations: unreadConversations }
         }))
       ).ok,
       true
@@ -300,7 +308,7 @@ test('counts live permission requests and test failures, drops from 3 to 2 on an
     const fake = createFakeProcess()
     const conversations = makeConversationService(
       persistence,
-      repository.cwd,
+      (projectId) => (projectId === project.id ? repository : otherRepository).cwd,
       async () => ({ process: fake.process }),
       () => registry.changed()
     )
@@ -331,7 +339,7 @@ test('counts live permission requests and test failures, drops from 3 to 2 on an
 
     const secondReply = await conversations.request({
       action: 'send',
-      projectId: project.id,
+      projectId: otherProject.id,
       prompt: 'Install dependency',
       permission: 'alwaysAsk'
     })
@@ -496,7 +504,7 @@ test('does not offer a pending permission request from before an application res
     const registry = new AttentionRegistry()
     const conversations = makeConversationService(
       persistence,
-      directory,
+      () => directory,
       async () => {
         throw new Error('Unexpected connect after restart.')
       },
