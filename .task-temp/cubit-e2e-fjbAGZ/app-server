@@ -1,2 +1,0 @@
-#!/usr/bin/env node
-import("file:///C:/Users/itruj/AppData/Roaming/cubit/workspaces/8c00b860-f5a2-49be-887e-13329127caba/usage-window-times-and-errors/e2e/support/fakeCodexServer.ts")

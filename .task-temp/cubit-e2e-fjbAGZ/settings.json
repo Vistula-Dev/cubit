@@ -1,1 +1,0 @@
-{"providers":{"codex":{"enabled":true,"executable":"C:\\Program Files\\nodejs\\node.exe","home":"","model":"fake-model","effort":""},"opencode":{"enabled":false,"executable":"","home":"","model":"","effort":""}},"models.recommendationKey":"codex:unknown"}

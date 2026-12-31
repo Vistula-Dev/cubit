@@ -1,2 +1,0 @@
-# blocked
-Propose reviewed content.
