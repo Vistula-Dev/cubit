@@ -1,7 +1,7 @@
 import type { Conversation } from '../conversations.ts'
 import type { WorkItemData } from '../projects.ts'
 import type { CheckResult, ProjectCheck } from './checks.ts'
-import { currentVerdict, reviewMarker } from './reviewVerdict.ts'
+import { currentVerdict, reviewMarker, reviewMarkerName } from './reviewVerdict.ts'
 import type { WorkItemTimelineEntry } from './workItemTimeline.ts'
 
 export interface ReviewCheck {
@@ -50,8 +50,6 @@ export function reviewChangeRequestReasons(
   return reasons
 }
 
-const markerName = 'cubit-review-changes'
-
 /** A Review answer without its hidden marker, also while the marker is still streaming. */
 export function getReviewMessage(text: string): string {
   const message = text.replace(reviewMarker, '')
@@ -63,6 +61,6 @@ export function getReviewMessage(text: string): string {
   const unfinished =
     start >= 0 &&
     !rest.includes('-->') &&
-    (markerName.startsWith(rest) || rest.startsWith(markerName))
+    (reviewMarkerName.startsWith(rest) || rest.startsWith(reviewMarkerName))
   return (unfinished ? message.slice(0, start) : message).trimEnd()
 }

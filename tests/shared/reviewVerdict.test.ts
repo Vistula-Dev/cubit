@@ -9,7 +9,6 @@ import {
   readReviewVerdict,
   type ReviewVerdictOutcome
 } from '../../src/shared/workItems/reviewVerdict.ts'
-import type { Run } from '../../src/shared/workItems/runs.ts'
 
 const required = '<!-- cubit-review-changes: required -->'
 const none = '<!-- cubit-review-changes: none -->'
@@ -37,6 +36,9 @@ test('the marker is left out of visible text, also while it streams', () => {
   for (const partial of ['<!--', '<!-- cubit-rev', '<!-- cubit-review-changes: requ'])
     assert.equal(getReviewMessage(`Done.\n${partial}`), 'Done.', partial)
   assert.equal(getReviewMessage('A <!-- note'), 'A <!-- note')
+  const mention = `The opening \`<!-- cubit-review-changes\` is documented.\n\n${none}`
+  assert.equal(readReviewVerdict(mention), 'noChangesNeeded')
+  assert.match(getReviewMessage(mention), /is documented\.$/)
 })
 
 function turn(
@@ -68,8 +70,8 @@ function turn(
   })
 }
 
-const reviewRuns = (...ids: string[]): { reviewRuns: Run[] } => ({
-  reviewRuns: ids.map((id) => ({ id }) as Run)
+const reviewRuns = (...ids: string[]): { reviewRuns: Array<{ id: string }> } => ({
+  reviewRuns: ids.map((id) => ({ id }))
 })
 
 test('the current verdict is the latest one of the current Review Run', () => {

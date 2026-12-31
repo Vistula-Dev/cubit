@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { ConversationTurn } from '../conversations.ts'
-import type { WorkItemData } from '../projects.ts'
+import type { Run } from './runs.ts'
 
 export const reviewVerdictOutcomeSchema = z.enum(['noChangesNeeded', 'changesNeeded'])
 export type ReviewVerdictOutcome = z.infer<typeof reviewVerdictOutcomeSchema>
@@ -19,7 +19,12 @@ export type ReviewVerdict = z.infer<typeof reviewVerdictSchema>
 
 type VerdictTurn = Pick<ConversationTurn, 'id' | 'runId' | 'reviewVerdict'>
 
-export const reviewMarker = /<!--\s*cubit-review-changes\b([\s\S]*?)-->/gi
+export const reviewMarkerName = 'cubit-review-changes'
+/** A marker never spans another comment, so a mention of its opening cannot hide report text. */
+export const reviewMarker = new RegExp(
+  `<!--\\s*${reviewMarkerName}\\b((?:(?!<!--)[\\s\\S])*?)-->`,
+  'gi'
+)
 
 /** Reads the verdict only from the marker that ends an answer, and never guesses it. */
 export function readReviewVerdict(answer: string): ReviewVerdictOutcome | null {
@@ -35,7 +40,7 @@ export function readReviewVerdict(answer: string): ReviewVerdictOutcome | null {
 
 /** The latest verdict of the current Review Run, or null where there is no verdict. */
 export function currentVerdict(
-  workItem: Pick<WorkItemData, 'reviewRuns'>,
+  workItem: { reviewRuns: readonly Pick<Run, 'id'>[] },
   conversation: { turns: readonly VerdictTurn[] }
 ): ReviewVerdict | null {
   const runId = workItem.reviewRuns.at(-1)?.id

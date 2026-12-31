@@ -9,7 +9,7 @@ const appearances = {
     color: 'text-kanban-done'
   },
   changesNeeded: { label: 'Changes needed', Icon: WarningCircleIcon, color: 'text-danger' },
-  none: { label: 'No verdict', Icon: MinusCircleIcon, color: 'text-foreground-secondary' }
+  noVerdict: { label: 'No verdict', Icon: MinusCircleIcon, color: 'text-foreground-secondary' }
 } as const
 
 export function ReviewVerdictStatus({
@@ -17,7 +17,7 @@ export function ReviewVerdictStatus({
 }: {
   outcome: ReviewVerdictOutcome | undefined
 }): React.JSX.Element {
-  const { label, Icon, color } = appearances[outcome ?? 'none']
+  const { label, Icon, color } = appearances[outcome ?? 'noVerdict']
   return (
     <Group gap="xs" justify="center" role="status">
       <Icon aria-hidden className={color} size={18} weight="fill" />
