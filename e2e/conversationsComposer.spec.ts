@@ -7,6 +7,7 @@ import { PERSISTENCE_SCHEMA_VERSION } from '../src/main/persistence/schemas'
 import { contextChipMarkerPrefix, contextChipMaxBytes } from '../src/shared/contextChips'
 import { restoreProjectConversation } from './support/restoreProjectConversation'
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
+import { createRepository } from './support/repository'
 import { createProject } from './support/steps'
 
 test('chat composer stays at the panel bottom while messages scroll and the terminal opens', async () => {
@@ -360,7 +361,7 @@ test('providers without image or filesystem capabilities disable attachments and
       ipcMain.removeHandler('providers:request')
       ipcMain.handle('providers:request', () => reply)
     },
-    { ok: true, statuses }
+    { ok: true, statuses, defaultTarget: state.defaultTarget }
   )
   await createProject()
   await page
@@ -907,4 +908,162 @@ test('context chips insert at cursor, undo, survive restart, restore on send fai
     .getByRole('button', { name: 'Terminal · Detect first launch of the day' })
     .click()
   await expect(page.getByRole('region', { name: 'Terminal panel' })).toBeVisible()
+})
+
+async function openNewConversation(): Promise<void> {
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await restoreProjectConversation(page)
+}
+
+const composerRegion = (): Locator =>
+  page.getByRole('region', { name: 'Message composer', exact: true })
+const modelTarget = (): Locator => page.getByRole('combobox', { name: 'Model Target' })
+const effort = (): Locator => page.getByRole('combobox', { name: 'Reasoning effort' })
+const defaultMark = (): Locator => composerRegion().getByText('Default', { exact: true })
+
+async function chooseModel(name: RegExp): Promise<void> {
+  await modelTarget().click()
+  await page.getByRole('option', { name }).click()
+}
+
+async function chooseEffort(name: string): Promise<void> {
+  await effort().click()
+  await page.getByRole('option', { name, exact: true }).click()
+}
+
+const changeDefault = (model: string, effort: string): Promise<unknown> =>
+  page.evaluate(
+    async ({ model, effort }) => {
+      const { statuses } = await window.api.providers.request({ action: 'state' })
+      const { config } = statuses.find(({ id }) => id === 'codex')!
+      const reply = await window.api.providers.request({
+        action: 'configure',
+        id: 'codex',
+        config: { ...config, model, effort }
+      })
+      if (!reply.ok) throw new Error(reply.error)
+    },
+    { model, effort }
+  )
+
+const savedTargets = (): Promise<unknown[]> =>
+  page.evaluate(async () => {
+    const list = await window.api.conversations.request({ action: 'list' })
+    if (!list.ok) throw new Error(list.error)
+    return Promise.all(
+      list.conversations.map(async ({ id }) => {
+        const read = await window.api.conversations.request({ action: 'read', conversationId: id })
+        return read.ok ? read.conversation?.target : read.error
+      })
+    )
+  })
+
+test('a new Conversation preselects the default model, follows Settings and keeps what it sent', async () => {
+  await createProject(await createRepository())
+  await openNewConversation()
+  await expect(modelTarget()).toHaveText('Fake Model')
+  await expect(effort()).toHaveValue('Low')
+  await expect(defaultMark()).toBeVisible()
+
+  await changeDefault('deep-model', 'high')
+  await expect(modelTarget()).toHaveText('Deep Thinker Extended Context Preview')
+  await expect(effort()).toHaveValue('High')
+  await expect(defaultMark()).toBeVisible()
+
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Use the default')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByText('Retained response')).toBeVisible({ timeout: 15_000 })
+  await expect(defaultMark()).toHaveCount(0)
+  expect(await savedTargets()).toEqual([
+    { providerId: 'codex', modelId: 'deep-model', effort: 'high' }
+  ])
+
+  await changeDefault('fake-model', '')
+  await openNewConversation()
+  await expect(modelTarget()).toHaveText('Fake Model')
+  await page.getByRole('tab', { name: 'Use the default', exact: true }).click()
+  await expect(modelTarget()).toHaveText('Deep Thinker Extended Context Preview')
+  await expect(effort()).toHaveValue('High')
+})
+
+test('an own choice in an unsent Conversation survives a new default', async () => {
+  await createProject(await createRepository())
+  await openNewConversation()
+  await chooseEffort('High')
+  await expect(defaultMark()).toHaveCount(0)
+  await changeDefault('text-model', '')
+  await expect
+    .poll(() =>
+      page.evaluate(
+        async () => (await window.api.providers.request({ action: 'state' })).defaultTarget?.modelId
+      )
+    )
+    .toBe('text-model')
+  await expect(modelTarget()).toHaveText('Fake Model')
+  await expect(effort()).toHaveValue('High')
+})
+
+test('without an available default the field asks for a model target', async () => {
+  await createProject(await createRepository())
+  await page.evaluate(() =>
+    window.api.settings.request({
+      action: 'patch',
+      patch: { 'conversation.defaultProvider': 'opencode' }
+    })
+  )
+  await openNewConversation()
+  await expect(modelTarget()).toHaveText('Select a model target')
+  await expect(defaultMark()).toHaveCount(0)
+  await expect(effort()).toHaveCount(0)
+})
+
+test('a model change keeps a supported effort and announces a changed one', async () => {
+  await createProject(await createRepository())
+  await openNewConversation()
+  const announcement = composerRegion().locator('[aria-live="polite"]').filter({
+    hasText: 'easoning effort'
+  })
+  await chooseEffort('High')
+  await chooseModel(/Deep Thinker/)
+  await expect(modelTarget()).toHaveText('Deep Thinker Extended Context Preview')
+  await expect(effort()).toHaveValue('High')
+  await expect(announcement).toHaveCount(0)
+
+  await chooseEffort('Medium')
+  await chooseModel(/Fake Model/)
+  await expect(effort()).toHaveValue('Low')
+  await expect(announcement).toHaveText('Reasoning effort changed to Low.')
+  await expect(effort()).not.toHaveCSS('box-shadow', 'none')
+  await expect(announcement).toHaveCount(0, { timeout: 8_000 })
+  await expect(effort()).toHaveCSS('box-shadow', 'none')
+
+  await chooseModel(/Text Only/)
+  await expect(effort()).toHaveCount(0)
+  await expect(announcement).toHaveText('Text Only has no reasoning effort setting.')
+})
+
+test('model, harness and effort stay readable in the narrowest window', async () => {
+  await createProject(await createRepository())
+  await openNewConversation()
+  await page.getByRole('button', { name: /^Hide left side bar/ }).click()
+  await page.getByRole('button', { name: /^Hide right side bar/ }).click()
+  await page.setViewportSize({ width: 400, height: 700 })
+  await expect(defaultMark()).toBeInViewport({ ratio: 1 })
+  await chooseModel(/Deep Thinker/)
+  const model = modelTarget().getByText('Deep Thinker Extended Context Preview', { exact: true })
+  const harness = composerRegion().getByText('Codex', { exact: true })
+  for (const field of [model, harness, effort()]) {
+    await expect(field).toBeInViewport({ ratio: 1 })
+    expect(await field.evaluate(({ scrollWidth, clientWidth }) => scrollWidth <= clientWidth)).toBe(
+      true
+    )
+  }
+  const composer = (await composerRegion().boundingBox())!
+  for (const field of [modelTarget(), effort()]) {
+    const box = (await field.boundingBox())!
+    expect(box.x + box.width).toBeLessThanOrEqual(composer.x + composer.width)
+  }
 })

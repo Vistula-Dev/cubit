@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { usePlanningStart, type PlanningStartControls } from './usePlanningStart'
 import { useSettings } from '../../workbench/useSettings'
 import { useModelTargets } from '../../modelTargets/useModelTargets'
+import { useDefaultModelTarget } from '../../modelTargets/useProviderStatuses'
 import { PlanningModelFields, type PlanningTargets } from './PlanningModelFields'
 
 function usePlanningSelection(): {
@@ -15,20 +16,7 @@ function usePlanningSelection(): {
   const { reply } = useSettings()
   const targets = useModelTargets()
   const [edits, setValues] = useState<Partial<PlanningTargets>>({})
-  const provider = reply.settings['conversation.defaultProvider']
-  const config = reply.settings.providers[provider]
-  const available = targets.filter((target) => target.providerId === provider)
-  const model = available.find((target) => target.modelId === config.model) ?? available[0]
-  const fallback = model
-    ? {
-        providerId: model.providerId,
-        modelId: model.modelId,
-        effort:
-          config.effort && model.efforts?.includes(config.effort)
-            ? config.effort
-            : model.defaultEffort
-      }
-    : null
+  const fallback = useDefaultModelTarget()
   const values: PlanningTargets = {
     estimateTarget: edits.estimateTarget ?? reply.settings['planning.estimateTarget'] ?? fallback,
     planningTarget: edits.planningTarget ?? reply.settings['planning.planningTarget'] ?? fallback

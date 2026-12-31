@@ -77,7 +77,11 @@ test('provider events publish busy and settled snapshots once per observable cha
   const { manager } = await claudeFixture(t)
   const events: ProviderStatus[] = []
   manager.onChanged = snapshotPublisher(
-    () => ({ ok: true as const, statuses: manager.statuses() }),
+    () => ({
+      ok: true as const,
+      statuses: manager.statuses(),
+      defaultTarget: manager.defaultConversationTarget()
+    }),
     providerReplySchema,
     (reply) => events.push(reply.statuses.find((status) => status.id === 'claude')!)
   )

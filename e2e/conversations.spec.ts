@@ -358,7 +358,10 @@ test('the chosen key sends the message in every open window', async () => {
     await settings.getByLabel('Send messages with', { exact: true }).click()
     await page.getByRole('option', { name: label, exact: true }).click()
     await settings.getByRole('button', { name: 'Save', exact: true }).click()
-    await expect(settings.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+    const save = settings.getByRole('button', { name: 'Save', exact: true })
+    await expect(save).toBeDisabled()
+    // Settings stay open while they are being saved, when the button is disabled too.
+    await expect(save).not.toHaveAttribute('data-loading')
     await page.keyboard.press('Escape')
     await expect(settings).toHaveCount(0)
   }

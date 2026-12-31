@@ -21,6 +21,14 @@ export const providerNames: Record<ProviderId, string> = {
   antigravity: 'Antigravity',
   opencode: 'OpenCode'
 }
+export const conversationModelTargetSchema = z
+  .object({
+    providerId: providerIdSchema,
+    modelId: z.string().min(1).max(200),
+    effort: z.string().min(1).max(100).nullable()
+  })
+  .strict()
+export type ConversationModelTarget = z.infer<typeof conversationModelTargetSchema>
 const label = z.string().min(1).max(200)
 const path = z
   .string()
@@ -130,7 +138,11 @@ export const providerRequestSchema = z.discriminatedUnion('action', [
     .strict()
 ])
 export type ProviderRequest = z.infer<typeof providerRequestSchema>
-const providerState = { statuses: z.array(providerStatusSchema).length(providerIds.length) }
+const providerState = {
+  statuses: z.array(providerStatusSchema).length(providerIds.length),
+  /** What a new Conversation without its own choice uses, or null if nothing is available. */
+  defaultTarget: conversationModelTargetSchema.nullable()
+}
 const providerReplies = {
   success: providerState,
   failure: providerState,

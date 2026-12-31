@@ -9,6 +9,8 @@ import {
 import { ActiveWorkRegistry } from '../../../src/main/activeWork/ActiveWorkRegistry.ts'
 import { AgentRunSlot } from '../../../src/main/AgentRunSlot.ts'
 import { openSettings } from '../../support/settings'
+import { ClaudeCodeProvider } from '../../../src/main/providers/claudeCode/ClaudeCodeProvider.ts'
+import type { SettingsStore } from '../../../src/main/settings/SettingsStore.ts'
 import type { TrustedIpc } from '../../../src/main/TrustedIpc.ts'
 
 const showOpenDialog = jest.fn()
@@ -30,15 +32,19 @@ import {
 
 let directory: string
 let request: (input: unknown) => Promise<ProviderReply>
+let settings: SettingsStore
+let manager: ProviderManager
+const broadcast = jest.fn<void, [string, ProviderReply]>()
 
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), 'cubit-providers-ipc-'))
-  const settings = await openSettings(directory)
+  broadcast.mockClear()
+  settings = await openSettings(directory)
   const ipc = {
     handle: (_channel: string, handler: typeof request) => (request = handler),
-    broadcast: jest.fn()
+    broadcast
   } as unknown as TrustedIpc
-  const manager = await registerProviders(
+  manager = await registerProviders(
     ipc,
     directory,
     settings,
@@ -47,7 +53,11 @@ beforeEach(async () => {
   )
   settings.connect(manager.settingsHooks)
 })
-afterEach(() => rm(directory, { recursive: true, force: true }))
+afterEach(async () => {
+  jest.restoreAllMocks()
+  await manager.shutdown()
+  await rm(directory, { recursive: true, force: true })
+})
 
 test('rejected provider commands say why', async () => {
   const executable = join(directory, 'missing-codex')
@@ -79,6 +89,47 @@ test('only a file that holds nothing but an API key is imported', async () => {
   expect(imported.ok).toBe(true)
   expect(imported.statuses.find(({ id }) => id === 'codex')?.hasCredential).toBe(true)
   expect(JSON.stringify(imported)).not.toContain('secret-value')
+})
+
+test('the default Model Target is published and follows the settings', async () => {
+  expect(await request({ action: 'state' })).toMatchObject({ ok: true, defaultTarget: null })
+
+  // Windows accepts only native executables.
+  const executable = join(directory, 'claude.exe')
+  await writeFile(executable, '', { mode: 0o755 })
+  const model = { efforts: ['low', 'high'], defaultEffort: 'low', thinking: null }
+  jest.spyOn(ClaudeCodeProvider.prototype, 'inspect').mockResolvedValue({
+    version: '1.0.0',
+    authenticated: true,
+    models: [
+      { ...model, id: 'first', name: 'First' },
+      { ...model, id: 'second', name: 'Second' }
+    ]
+  })
+  jest.spyOn(ClaudeCodeProvider.prototype, 'readAllowance').mockResolvedValue(null)
+  manager.connect({ conversationActive: () => false, codexExited: () => {} })
+  const config = { ...defaultProviderConfig(), executable }
+  await request({ action: 'configure', id: 'claude', config })
+  await request({ action: 'start', id: 'claude' })
+  expect((await request({ action: 'state' })).defaultTarget).toBeNull()
+
+  await settings.patch({ 'conversation.defaultProvider': 'claude' })
+  expect(broadcast.mock.lastCall?.[1].defaultTarget).toEqual({
+    providerId: 'claude',
+    modelId: 'first',
+    effort: 'low'
+  })
+
+  await request({
+    action: 'configure',
+    id: 'claude',
+    config: { ...config, model: 'second', effort: 'high' }
+  })
+  expect(broadcast.mock.lastCall?.[1].defaultTarget).toEqual({
+    providerId: 'claude',
+    modelId: 'second',
+    effort: 'high'
+  })
 })
 
 test('CLI updates are looked up after startup and then twice a day, never by a check', async () => {
