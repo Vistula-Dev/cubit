@@ -16,6 +16,7 @@ import type { ConversationAPI } from './conversations.ts'
 import type { ProjectAPI } from './projects.ts'
 import type { TerminalAPI } from './terminal.ts'
 import type { WorkspaceToolsAPI } from './workspaceTools.ts'
+import type { WorktreesAPI } from './worktrees.ts'
 import type { WorkbenchWindowAPI } from './workbenchWindows.ts'
 
 /** The complete API the preload script exposes as `window.api`. */
@@ -38,5 +39,6 @@ export interface AppApi {
   conversations: ConversationAPI
   terminal: TerminalAPI
   workspaceTools: WorkspaceToolsAPI
+  worktrees: WorktreesAPI
   workspace: WorkbenchWindowAPI
 }

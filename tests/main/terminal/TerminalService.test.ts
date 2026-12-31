@@ -1,7 +1,7 @@
 import { UserFacingError } from '../../../src/main/UserFacingError.ts'
 import { strict as assert } from 'node:assert'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -517,4 +517,57 @@ test('tracks unattached terminals by owner and scope and isolates renderer crash
   assert.equal(service.list({ projectId })[0].state, 'busy')
   service.closeWindow(2)
   assert.deepEqual(killed, [0, 1, 2])
+})
+
+test('reports open and past terminals that started inside a folder', async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'cubit-terminal-inside-')))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const nested = join(root, 'worktree', 'src')
+  await mkdir(nested, { recursive: true })
+  let exit: ((event: { exitCode: number }) => void) | undefined
+  const service = new TerminalService(
+    async () => nested,
+    () => undefined,
+    () =>
+      ({
+        onData: () => undefined,
+        onExit: (listener: (event: { exitCode: number }) => void) => {
+          exit = listener
+        },
+        kill: () => undefined
+      }) as unknown as IPty,
+    async () => [{ id: 'shell', name: 'Shell', executable: 'shell', args: [] }]
+  )
+  t.after(() => service.closeAll())
+  const worktree = join(root, 'worktree')
+  assert.deepEqual(service.usageInside(worktree), { open: false, lastOpenedAt: null })
+
+  const open = async (): Promise<string> => {
+    const reply = await service.request({
+      action: 'open',
+      scope: { projectId: randomUUID(), workItemId: null },
+      columns: 80,
+      rows: 24
+    })
+    assert.ok(reply.ok)
+    return reply.sessionId
+  }
+  const before = new Date().toISOString()
+  const sessionId = await open()
+  const used = service.usageInside(worktree)
+  assert.equal(used.open, true)
+  assert.ok(used.lastOpenedAt && used.lastOpenedAt >= before)
+  if (process.platform === 'win32')
+    assert.equal(service.usageInside(worktree.toUpperCase()).open, true)
+  assert.equal(service.usageInside(join(root, 'work')).open, false)
+
+  await service.request({ action: 'close', sessionId })
+  assert.deepEqual(service.usageInside(worktree), {
+    open: false,
+    lastOpenedAt: used.lastOpenedAt
+  })
+
+  await open()
+  exit?.({ exitCode: 0 })
+  assert.equal(service.usageInside(worktree).open, false)
 })

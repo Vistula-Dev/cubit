@@ -19,6 +19,9 @@ import type { SavedState } from '../persistence/SavedState.ts'
 import type { CheckoutUse } from './CheckoutGuard.ts'
 import { SendRefusedError } from './SendRefusedError.ts'
 
+/** Names the worktrees made for one read-only Turn in the temporary folder. */
+export const temporaryWorktreePrefix = 'cubit-branch-'
+
 interface BranchRequest {
   cwd: string
   /** The branch to work on, or none to stay on the one that is checked out. */
@@ -232,7 +235,7 @@ function ownedBase(primaryBranch: string, item: WorkItemData | undefined): strin
 }
 
 async function checkOutTemporarily(repository: string, branch: string): Promise<TurnDirectory> {
-  const cwd = await mkdtemp(join(tmpdir(), 'cubit-branch-'))
+  const cwd = await mkdtemp(join(tmpdir(), temporaryWorktreePrefix))
   // Git only creates a worktree in a directory that does not exist.
   await rm(cwd, { recursive: true })
   await gitStep('check out the branch', repository, ['worktree', 'add', '--detach', cwd, branch])

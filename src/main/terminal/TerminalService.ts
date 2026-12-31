@@ -1,4 +1,5 @@
 import { terminalMarks } from './terminalMarks.ts'
+import { isInsideWorkspace } from '../repository/isInsideWorkspace.ts'
 import { answerRequest } from '../answerRequest.ts'
 import { BoundedTextBuffer } from '../BoundedTextBuffer.ts'
 import { UserFacingError } from '../UserFacingError.ts'
@@ -35,7 +36,16 @@ export interface TerminalServiceOptions {
   flushByteLimit?: number
 }
 
+/** How terminals use a folder, judged by the folder each one started in. */
+export interface TerminalFolderUse {
+  /** Whether a shell that started inside the folder is still running. */
+  open: boolean
+  /** When a terminal was last started there since Cubit launched. */
+  lastOpenedAt: string | null
+}
+
 interface TerminalSession {
+  directory: string
   owner?: TerminalTarget
   info?: TerminalSessionInfo
   readMarks: ReturnType<typeof terminalMarks>
@@ -62,6 +72,8 @@ export class TerminalService {
   private readonly windowGenerations = new Map<number, number>()
 
   private readonly sessions = new Map<string, TerminalSession>()
+  /** When a terminal last started in each folder, which outlives the session. */
+  private readonly openedDirectories = new Map<string, string>()
   private readonly openDirectory: (scope: TerminalScope) => Promise<string>
   private readonly defaultTarget?: TerminalTarget
   private readonly spawnTerminal: typeof spawn
@@ -98,6 +110,17 @@ export class TerminalService {
         results.push(info)
     }
     return results
+  }
+
+  usageInside(folder: string): TerminalFolderUse {
+    const open = [...this.sessions.values()].some(
+      ({ directory, exited }) => !exited && isInsideWorkspace(folder, directory)
+    )
+    let lastOpenedAt: string | null = null
+    for (const [directory, openedAt] of this.openedDirectories)
+      if ((!lastOpenedAt || openedAt > lastOpenedAt) && isInsideWorkspace(folder, directory))
+        lastOpenedAt = openedAt
+    return { open, lastOpenedAt }
   }
 
   private publish(session: TerminalSession): void {
@@ -227,6 +250,7 @@ export class TerminalService {
     const sessionId = randomUUID()
     const opened = { sessionId, workingDirectory, shell: { id: shell.id, name: shell.name } }
     const session: TerminalSession = {
+      directory: workingDirectory,
       owner,
       readMarks: terminalMarks(),
       info: scope ? { ...scope, ...opened, windowId, state: 'unknown', title: '' } : undefined,
@@ -243,6 +267,7 @@ export class TerminalService {
       exited: false
     }
     this.sessions.set(sessionId, session)
+    this.openedDirectories.set(workingDirectory, new Date().toISOString())
     session.dataDisposable = session.process.onData((data) =>
       this.receive(sessionId, session, data)
     )

@@ -41,6 +41,7 @@ import { TrustedIpc } from './TrustedIpc.ts'
 import { AppUpdater } from './updates/AppUpdater.ts'
 import { reportUnexpectedError, reportUnexpectedErrors, userMessage } from './UserFacingError.ts'
 import { WorkbenchWindows } from './windows/WorkbenchWindows.ts'
+import { WorktreeInventory } from './workItems/WorktreeInventory.ts'
 
 app.setName('Cubit')
 app.setPath(
@@ -263,6 +264,8 @@ async function start(): Promise<void> {
   const terminals = new TerminalService(({ projectId, workItemId }) =>
     workspaceDirectory(projectId, workItemId)
   )
+  const worktrees = new WorktreeInventory(persistence, terminals, conversations)
+  ipc.handle('worktrees:request', (input) => worktrees.request(input))
   const updater = new AppUpdater((state) => ipc.broadcast('app-updates:state', state))
   const workbenchWindows = new WorkbenchWindows(directory, ipc, windows.create)
   lifecycle = new AppLifecycle({

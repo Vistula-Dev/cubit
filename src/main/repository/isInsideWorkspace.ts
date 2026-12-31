@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 /** The real location of a path, following links in the part of it that already exists. */
-function realLocation(path: string): string {
+export function realLocation(path: string): string {
   try {
     return realpathSync.native(path)
   } catch {

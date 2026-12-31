@@ -245,7 +245,11 @@ export async function repositoryChanges(
   }
 }
 
-export async function hasUncommittedChanges(cwd: string): Promise<boolean> {
+export async function hasUncommittedChanges(
+  cwd: string,
+  // A commit cannot include new files inside a submodule, but removing the folder loses them.
+  ignoredInSubmodules: 'untracked' | 'none' = 'untracked'
+): Promise<boolean> {
   try {
     // Polled while an agent works here, so it must not take the index lock from the agent's own Git.
     return (
@@ -254,8 +258,7 @@ export async function hasUncommittedChanges(cwd: string): Promise<boolean> {
         'status',
         '--porcelain=v1',
         '--untracked-files=normal',
-        // A commit cannot include new files inside a submodule.
-        '--ignore-submodules=untracked'
+        `--ignore-submodules=${ignoredInSubmodules}`
       ])) !== ''
     )
   } catch (error) {
