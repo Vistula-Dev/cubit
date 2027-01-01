@@ -87,9 +87,18 @@ export class GitHubWorkspace {
     return { head, hasCommit: await descendsFrom(cwd, commit, head) }
   }
 
-  /** How many commits `commit` adds to `since`. */
-  async countCommits(cwd: string, since: string, commit: string): Promise<number> {
-    return Number(await this.git(cwd, ['rev-list', '--count', `${since}..${commit}`]))
+  /**
+   * How many commits pushing `commit` adds to GitHub. For a new branch, without a remote head, these
+   * are the commits that no branch of the remote had when it was last fetched.
+   */
+  async countNewCommits(
+    cwd: string,
+    commit: string,
+    remoteHead: string | null,
+    remote: string
+  ): Promise<number> {
+    const known = remoteHead ?? `--remotes=${remote}`
+    return Number(await this.git(cwd, ['rev-list', '--count', commit, '--not', known]))
   }
 
   async git(cwd: string, args: string[], maxBuffer = 2_000_000): Promise<string> {

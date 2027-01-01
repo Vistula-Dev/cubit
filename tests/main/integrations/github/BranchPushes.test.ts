@@ -78,6 +78,7 @@ interface Item {
 }
 
 interface Fixture extends Cubit {
+  repository: string
   github: LocalGitHub
   remote: string
   item: Item
@@ -102,6 +103,7 @@ async function fixture(t: TestContext): Promise<Fixture> {
   await git(directory, 'init', '--bare', remote)
   await git(repository, ...identity, 'commit', '--allow-empty', '-m', 'base')
   await git(repository, 'remote', 'add', 'origin', remote)
+  await git(repository, 'push', 'origin', 'main')
   const app = join(directory, 'app')
   const persistence = new PersistenceService(app)
   const projects = new ProjectService(persistence)
@@ -175,6 +177,7 @@ async function fixture(t: TestContext): Promise<Fixture> {
   const item = await addItem('Feature')
   return {
     ...cubit,
+    repository,
     github,
     remote,
     item,
@@ -386,6 +389,15 @@ test('a successful push includes earlier commits and clears their failure', asyn
   const [only, ...others] = await f.receipts.list()
   assert.deepEqual(others, [])
   assert.deepEqual([only.state, only.push?.commit, only.push?.commits], ['confirmed', commit, 2])
+})
+
+test('the first push counts earlier commits that were only on this computer', async (t) => {
+  const f = await fixture(t)
+  for (const message of ['private one', 'private two'])
+    await git(f.repository, ...identity, 'commit', '--allow-empty', '-m', message)
+  const item = await f.addItem('After private commits')
+  await f.push(item, await f.commit(item, 'one'))
+  assert.equal((await f.receipt()).push?.commits, 3)
 })
 
 test('pushing the same commit again adds nothing', async (t) => {

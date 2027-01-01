@@ -264,11 +264,11 @@ export class BranchPushes {
       const current = await this.connection.writableBinding(push.projectId)
       if (JSON.stringify(current) !== JSON.stringify(binding))
         throw new GitHubError('GitHub configuration changed. Refresh before pushing the branch.')
-      const { workspace } = await this.saved.item(push.workItemId)
-      const commits = await this.options.workspace.countCommits(
+      const commits = await this.options.workspace.countNewCommits(
         cwd,
-        remote.head ?? workspace?.baseCommit ?? headCommit,
-        headCommit
+        headCommit,
+        remote.head,
+        binding.remote
       )
       receipt = { ...receipt, push: { ...receipt.push, commits } }
       // A retry from outside this service has already marked the receipt.

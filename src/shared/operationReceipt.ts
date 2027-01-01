@@ -32,7 +32,10 @@ export const operationRemoteSchema = z
   .strict()
 export type OperationRemote = z.infer<typeof operationRemoteSchema>
 
-/** What a push sends, so that a later check or retry concerns the same commit. */
+/**
+ * What a push sends, so that a later check or retry concerns the same commit. Unknown properties are
+ * ignored, because a receipt that cannot be read would block every later push.
+ */
 export const operationPushSchema = z.object({
   repositoryId: z.number().int().positive(),
   branch: z.string().min(1).max(255),
