@@ -181,6 +181,13 @@ export class PersistenceService {
     return { ok: true, value: item ? structuredClone(item) : undefined }
   }
 
+  async loadConversationTitle(id: string): Promise<PersistenceResult<string | undefined>> {
+    const loaded = await this.ensureLoaded()
+    if (!loaded.ok) return loaded
+    const conversation = loaded.value.conversations.find((candidate) => candidate.id === id)
+    return { ok: true, value: conversation?.title }
+  }
+
   /** Returns an isolated copy of one Project from the in-memory cache without cloning all state. */
   async loadProject(id: string): Promise<PersistenceResult<Project | undefined>> {
     const loaded = await this.ensureLoaded()

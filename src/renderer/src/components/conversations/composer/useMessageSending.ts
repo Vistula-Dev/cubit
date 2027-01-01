@@ -79,7 +79,7 @@ export function useMessageSending({
     setRefusal(null)
     return await (async () => {
       const { markdown: prompt, context } = await convertComposerHtml(draft.getHtml())
-      if (!prompt.trim() && !files.ready.length && !context.length) return
+      if (!prompt.trim() && !files.items.length && !context.length) return
       // A steered message stays on the branch of the running Turn.
       if (unowned && !answered && !(active && steer))
         return setRefusal({
@@ -89,9 +89,19 @@ export function useMessageSending({
           branch: unowned,
           canContinue: false
         })
-      const attachments = files.ready
-      const restore = draft.take()
+      const restoreText = draft.take()
       draft.focus()
+      const taken = await files.queue.take(files.items)
+      const restore = (): void => {
+        restoreText()
+        files.queue.restore(taken.items)
+      }
+      if (!taken.complete) {
+        restore()
+        return onError(
+          'Another view just sent or removed a file of this message. Check the message, then send it again.'
+        )
+      }
       const options = answered ?? {
         branch: git?.branch ?? undefined,
         checkoutBranch: git?.context?.currentBranch,
@@ -101,7 +111,7 @@ export function useMessageSending({
         steer,
         permission,
         ...options,
-        attachments,
+        attachments: taken.items.flatMap(({ attachment }) => attachment ?? []),
         ...(context.length ? { context } : {})
       })
       if (!failure) return draft.focus()

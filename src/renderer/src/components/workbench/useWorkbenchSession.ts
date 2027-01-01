@@ -77,12 +77,10 @@ export function useWorkbenchSession(): {
             return
           }
           if (workbenchSessionId() === 'current') {
-            void window.api.drafts
-              .request({ action: 'list' })
-              .then((reply) => {
-                if (!cancelled && reply.ok) deleteUnreferencedAttachments(db, reply.drafts)
-              })
-              .catch(() => undefined)
+            void deleteUnreferencedAttachments(db, async () => {
+              const reply = await window.api.drafts.request({ action: 'list' })
+              return !cancelled && reply.ok ? reply.drafts : null
+            }).catch(() => undefined)
           }
           store.restore(restored)
           setDatabase(db)

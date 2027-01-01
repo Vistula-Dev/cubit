@@ -6,16 +6,39 @@ import test from 'node:test'
 import { DraftStore } from '../../src/main/drafts/DraftStore.ts'
 import { LiveDrafts } from '../../src/main/drafts/LiveDrafts.ts'
 import { SharedDraft } from '../../src/renderer/src/components/workbench/SharedDraft.ts'
+import type { DraftSummary } from '../../src/shared/drafts.ts'
 import type { LiveDraftDocument, LiveDraftReply } from '../../src/shared/liveDrafts.ts'
+import { attachmentField, type DraftAttachment } from '../../src/shared/draftAttachments.ts'
 
-const document: LiveDraftDocument = {
+const workItem: LiveDraftDocument = {
   kind: 'workItem',
   id: '11111111-1111-4111-8111-111111111111'
 }
 
+const conversation: LiveDraftDocument = {
+  kind: 'message',
+  id: '22222222-2222-4222-8222-222222222222'
+}
+
+const attachment = (changes: Partial<DraftAttachment> = {}): DraftAttachment => ({
+  name: 'note.txt',
+  size: 3,
+  type: 'text/plain',
+  status: 'ready',
+  progress: 100,
+  remainingSeconds: null,
+  error: null,
+  retryable: false,
+  position: 1,
+  ...changes
+})
+
 interface Harness {
   /** A window's copy of the draft, connected to the main process. */
   openWindow: () => SharedDraft
+  /** The window goes away without a chance to report anything. */
+  loseWindow: (window: SharedDraft) => Promise<void>
+  summaries: () => Promise<DraftSummary[]>
   /** Starts the main process again from the files on disk. */
   restart: () => Promise<void>
   /** Delivers what the main process published to the windows. */
@@ -24,17 +47,23 @@ interface Harness {
   failWrites: (fail: boolean) => void
 }
 
-async function withDrafts(run: (harness: Harness) => Promise<void>): Promise<void> {
+async function withDrafts(
+  run: (harness: Harness) => Promise<void>,
+  document: LiveDraftDocument = workItem
+): Promise<void> {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-live-drafts-'))
   let windows: SharedDraft[] = []
   let events: (() => void)[] = []
   let recordExists = true
   let failing = false
+  let lastWindow = 0
+  const ids = new Map<SharedDraft, number>()
+  let store: DraftStore
   const start = (): LiveDrafts => {
     const { writeFile } = new DraftStore(directory) as unknown as {
       writeFile: (path: string, text: string) => Promise<void>
     }
-    const store = new DraftStore(directory, {
+    store = new DraftStore(directory, {
       writeFile: async (path, text) => {
         if (failing) throw new Error('Disk full')
         await writeFile(path, text)
@@ -50,12 +79,19 @@ async function withDrafts(run: (harness: Harness) => Promise<void>): Promise<voi
   try {
     await run({
       openWindow: () => {
+        const id = ++lastWindow
         const window = new SharedDraft(document, (request): Promise<LiveDraftReply> =>
-          main.request(request)
+          main.request(request, id)
         )
         windows.push(window)
+        ids.set(window, id)
         return window
       },
+      loseWindow: async (window) => {
+        windows = windows.filter((other) => other !== window)
+        await main.release(ids.get(window)!)
+      },
+      summaries: () => store.list(),
       restart: async () => {
         await main.flush()
         windows = []
@@ -266,4 +302,69 @@ test('a deleted record keeps no draft and accepts no late edit', async () => {
     await reopened.load()
     assert.equal(reopened.read('name'), undefined)
   })
+})
+
+test('only one of two windows that take the same file gets it, and it leaves both', async () => {
+  await withDrafts(async ({ openWindow, deliver, summaries }) => {
+    const left = openWindow()
+    const right = openWindow()
+    const field = attachmentField('file-1')
+    left.setValue(field, { ...attachment() }, null)
+    await left.flush()
+    deliver()
+    assert.deepEqual(right.fields(), [field])
+    assert.deepEqual((await summaries())[0].attachmentIds, ['file-1'])
+    assert.equal((await summaries())[0].conversationId, conversation.id)
+    const taken = [left.take([field]), right.take([field])]
+    assert.deepEqual(left.fields(), [])
+    assert.deepEqual(right.fields(), [])
+    assert.deepEqual((await Promise.all(taken)).flat(), [field])
+    deliver()
+    assert.deepEqual([...left.fields(), ...right.fields()], [])
+    assert.deepEqual(await summaries(), [])
+  }, conversation)
+})
+
+test('progress sent after another window removed the file does not bring it back', async () => {
+  await withDrafts(async ({ openWindow, deliver }) => {
+    const reading = openWindow()
+    const removing = openWindow()
+    const field = attachmentField('file-1')
+    reading.setValue(field, { ...attachment({ status: 'reading', progress: 10 }) }, null)
+    await reading.flush()
+    deliver()
+    await removing.take([field])
+    reading.setValue(field, { ...attachment({ status: 'reading', progress: 20 }) }, null)
+    await reading.flush()
+    deliver()
+    assert.deepEqual([...reading.fields(), ...removing.fields()], [])
+  }, conversation)
+})
+
+test('files of a lost window or an earlier run cannot be retried, and stored files stay ready', async () => {
+  await withDrafts(async ({ openWindow, deliver, loseWindow, restart }) => {
+    const reading = openWindow()
+    const other = openWindow()
+    const unfinished = attachment({ status: 'reading', progress: 10 })
+    reading.setValue(attachmentField('stored'), { ...attachment() }, null)
+    reading.setValue(attachmentField('lost'), { ...unfinished }, null)
+    other.setValue(attachmentField('later'), { ...unfinished }, null)
+    await reading.flush()
+    await other.flush()
+    await loseWindow(reading)
+    deliver()
+    const state = (draft: SharedDraft, id: string): unknown[] => {
+      const { status, error, retryable } = draft.read(attachmentField(id)) as DraftAttachment
+      return [status, error, retryable]
+    }
+    const interrupted = ['failed', 'note.txt was not read completely. Attach it again.', false]
+    assert.deepEqual(state(other, 'stored'), ['ready', null, false])
+    assert.deepEqual(state(other, 'lost'), interrupted)
+    assert.deepEqual(state(other, 'later'), ['reading', null, false])
+    await restart()
+    const reopened = openWindow()
+    await reopened.load()
+    assert.deepEqual(state(reopened, 'stored'), ['ready', null, false])
+    assert.deepEqual(state(reopened, 'later'), interrupted)
+  }, conversation)
 })

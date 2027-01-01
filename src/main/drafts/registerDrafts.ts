@@ -1,7 +1,8 @@
+import type { BrowserWindow } from 'electron'
 import { draftRequestSchema, type DraftReply } from '../../shared/drafts.ts'
 import { liveDraftRequestSchema, type LiveDraftReply } from '../../shared/liveDrafts.ts'
 import type { TrustedIpc } from '../TrustedIpc.ts'
-import { userMessage } from '../UserFacingError.ts'
+import { reportUnexpectedError, userMessage } from '../UserFacingError.ts'
 import type { DraftStore } from './DraftStore.ts'
 import type { LiveDrafts } from './LiveDrafts.ts'
 
@@ -47,8 +48,22 @@ export function registerDrafts(ipc: TrustedIpc, store: DraftStore): void {
 }
 
 export function registerLiveDrafts(ipc: TrustedIpc, drafts: LiveDrafts): void {
-  ipc.handle('live-drafts:request', async (input): Promise<LiveDraftReply> => {
+  const followed = new WeakSet<BrowserWindow>()
+  // A page that closes, reloads or crashes can no longer read the files it added.
+  const follow = (window: BrowserWindow): void => {
+    if (followed.has(window)) return
+    followed.add(window)
+    const { id } = window
+    const release = (): void => void drafts.release(id).catch(reportUnexpectedError)
+    window.on('closed', release)
+    window.webContents.on('did-navigate', release)
+    window.webContents.on('render-process-gone', release)
+  }
+  ipc.handle('live-drafts:request', async (input, window): Promise<LiveDraftReply> => {
+    follow(window)
     const { data: request } = liveDraftRequestSchema.safeParse(input)
-    return request ? drafts.request(request) : { ok: false, error: 'Invalid draft request.' }
+    return request
+      ? drafts.request(request, window.id)
+      : { ok: false, error: 'Invalid draft request.' }
   })
 }

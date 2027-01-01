@@ -13,7 +13,7 @@ import {
   type WorkbenchSession,
   type WorkbenchTab
 } from '../../models/workbenchTabs.ts'
-import { attachmentValueKey } from './workbenchStorage.ts'
+import { attachmentIdsIn } from './workbenchStorage.ts'
 
 const valuesSchema = z.record(z.string(), z.unknown())
 const keptViewSchema = z.object({
@@ -43,9 +43,7 @@ function keyPrefix(content: TabContent): string {
 function toDraft({ id, content, values, innerView }: WorkbenchTab, title: string): Draft | null {
   const value = { values, ...(innerView && { innerView }) }
   if (serializeDraftValue(value) === null) return null
-  const attachmentIds = [values, innerView?.values ?? {}]
-    .flatMap((view) => view[attachmentValueKey] ?? [])
-    .filter((item) => typeof item === 'string')
+  const attachmentIds = [values, innerView?.values ?? {}].flatMap(attachmentIdsIn)
   return {
     key: `${keyPrefix(content)}${id}`,
     kind: draftKinds[content.kind] ?? 'form',

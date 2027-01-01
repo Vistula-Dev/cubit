@@ -51,7 +51,7 @@ test('a view kept in one window opens with its drafts in another, once', async (
   floating.connect()
   const main = new KeptViews(drafts.api)
   main.connect()
-  const values = { 'message-html': '<p>Hello</p>', 'message-attachments': ['file'] }
+  const values = { 'message-html': '<p>Hello</p>', 'message-attachments': [{ id: 'file' }] }
   assert.equal(await floating.keep([{ tab: tab('a', values), title: 'Hello' }]), null)
   assert.deepEqual([...drafts.saved.values()][0].attachmentIds, ['file'])
 

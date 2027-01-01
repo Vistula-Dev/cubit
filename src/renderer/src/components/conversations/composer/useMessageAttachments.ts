@@ -1,60 +1,30 @@
 import type { AvailableModelTarget } from '../../../../../shared/modelTargets'
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { z } from 'zod'
+import { useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import {
   attachmentsIssue,
   getAttachmentPolicy,
   type AttachmentPolicy
 } from '../../../../../shared/attachmentPolicy'
-import type { ConversationAttachment } from '../../../../../shared/conversations'
-import { useTabValue } from '../../workbench/tabContext'
-import {
-  attachmentValueKey,
-  readAttachments,
-  writeAttachments
-} from '../../workbench/workbenchStorage'
-import { AttachmentPersistence, type AttachmentSaveState } from './AttachmentPersistence'
+import { TabContext } from '../../workbench/tabContext'
+import { sharedDraft } from '../../workbench/useSharedDraft'
 import { AttachmentQueue, type QueuedAttachment } from './AttachmentQueue'
-
-const savedAttachmentsSchema = z.array(z.string())
+import { attachmentContents, sharedAttachments } from './sharedAttachments'
+import { TabAttachmentList } from './TabAttachmentList'
 
 export interface MessageAttachments {
   queue: AttachmentQueue
   items: QueuedAttachment[]
   policy: AttachmentPolicy
+  /** Whether every view of the Conversation shows the files. Those of a new one belong to its view. */
+  shared: boolean
   /** Whether the selected model accepts any file. */
   available: boolean
-  /** The files that can be sent. */
-  ready: ConversationAttachment[]
   /** Whether a file still blocks sending. */
   pending: boolean
-  /** Puts back files that could not be sent. */
-  restore: (items: QueuedAttachment[]) => void
   /** Why the files may not survive a restart. They can still be sent. */
   storageError: string | null
   /** Why the message cannot move to another window yet. */
   transferError: string | undefined
-}
-
-interface AttachmentRestore {
-  restored: string[]
-  unread: string[]
-}
-
-function transferIssue(
-  loading: boolean,
-  items: QueuedAttachment[],
-  saveState: AttachmentSaveState
-): string | undefined {
-  if (loading || saveState === 'saving' || items.some(({ status }) => status !== 'ready'))
-    return 'Wait for attachments to finish reading, or remove failed attachments before opening a floating window.'
-  if (saveState === 'failed')
-    return 'Attachments could not be saved. Remove them before opening a floating window.'
-  return undefined
-}
-
-function toAttachments(items: QueuedAttachment[]): ConversationAttachment[] {
-  return items.flatMap(({ attachment }) => (attachment ? [attachment] : []))
 }
 
 function acceptsFiles(policy: AttachmentPolicy): boolean {
@@ -66,73 +36,66 @@ function acceptsFiles(policy: AttachmentPolicy): boolean {
   )
 }
 
-/** The files of the message being written, kept with its tab. */
-export function useMessageAttachments(
-  capabilities: AvailableModelTarget['capabilities'] | undefined
-): MessageAttachments {
-  const [saved, setSaved] = useTabValue(attachmentValueKey, savedAttachmentsSchema, [])
-  const [queue] = useState(() => new AttachmentQueue())
-  const [restore, setRestore] = useState<AttachmentRestore | null>(null)
-  const [saveState, setSaveState] = useState<AttachmentSaveState>('saved')
-  const initial = useRef(saved)
-  const save = useRef(setSaved)
-  const persistence = useRef<AttachmentPersistence>(null)
+const unchanging = (): (() => void) => () => {}
+
+/** Whether the shared files are not known yet, and why they may not survive a restart. */
+function useSharedState(conversationId: string | undefined): {
+  loading: boolean
+  error: string | null
+} {
+  const draft = conversationId ? sharedDraft({ kind: 'message', id: conversationId }) : null
+  const subscribe = draft?.subscribe ?? unchanging
+  return {
+    loading: useSyncExternalStore(subscribe, () => draft?.isLoading() ?? false),
+    error: useSyncExternalStore(subscribe, () => draft?.error() ?? null)
+  }
+}
+
+/** The files of a message without a Conversation. They move to the Conversation once it exists. */
+function useOwnAttachments(shared: AttachmentQueue | null): AttachmentQueue {
+  const tab = useContext(TabContext)
+  const [queue] = useState(
+    () => new AttachmentQueue(new TabAttachmentList(tab), attachmentContents)
+  )
   const items = useSyncExternalStore(queue.subscribe, queue.getSnapshot)
   useEffect(() => {
-    save.current = setSaved
-  }, [setSaved])
-  useEffect(() => {
-    let cancelled = false
-    void readAttachments(initial.current)
-      .then((records) => {
-        if (cancelled) return
-        queue.restore(new AttachmentQueue(records).getSnapshot())
-        setRestore({ restored: records.map(({ id }) => id), unread: [] })
-      })
-      .catch(() => {
-        if (!cancelled) setRestore({ restored: [], unread: initial.current })
-      })
-    return () => {
-      cancelled = true
-    }
+    queue.start()
+    return () => queue.stop()
   }, [queue])
   useEffect(() => {
-    if (!restore) return
-    const current = new AttachmentPersistence(queue, {
-      ...restore,
-      write: writeAttachments,
-      saveReferences: (ids) => save.current(ids),
-      onState: setSaveState
-    })
-    persistence.current = current
-    current.start()
-    return () => current.stop()
-  }, [queue, restore])
-  useEffect(() => () => queue.clear(), [queue])
-  const policy = getAttachmentPolicy(capabilities)
-  const issue = attachmentsIssue(
-    items.map(({ file }) => ({ name: file.name, mimeType: file.type, size: file.size })),
-    policy
-  )
-  const loading = !restore
-  return {
-    queue,
-    items,
-    storageError:
-      saveState === 'failed'
-        ? 'Could not save attachments. You can still send them, but they will be lost on restart.'
-        : restore?.unread.length
-          ? 'Could not restore attachments. Reload to retry.'
-          : null,
-    transferError: transferIssue(loading, items, saveState),
-    policy,
-    available: !loading && acceptsFiles(policy),
-    ready: toAttachments(items),
-    pending: loading || !!issue || items.some(({ status }) => status !== 'ready'),
-    restore: (restored) => {
-      queue.restore(restored)
-      // The queue is no longer followed if the composer closed while the message was sent.
-      persistence.current?.persist()
+    if (shared && items.length) queue.moveTo(shared)
+  }, [queue, shared, items])
+  return queue
+}
+
+/** The files of the message being written. */
+export function useMessageAttachments(
+  capabilities: AvailableModelTarget['capabilities'] | undefined,
+  conversationId: string | undefined
+): MessageAttachments {
+  const shared = conversationId ? sharedAttachments(conversationId) : null
+  const own = useOwnAttachments(shared)
+  const queue = shared ?? own
+  const items = useSyncExternalStore(queue.subscribe, queue.getSnapshot)
+  const { loading, error } = useSharedState(conversationId)
+  return useMemo(() => {
+    const policy = getAttachmentPolicy(capabilities)
+    const unfinished = items.some(({ status }) => status !== 'ready')
+    const issue = attachmentsIssue(
+      items.map(({ name, type, size }) => ({ name, mimeType: type, size })),
+      policy
+    )
+    return {
+      queue,
+      items,
+      policy,
+      shared: !!shared,
+      available: !loading && acceptsFiles(policy),
+      pending: loading || !!issue || unfinished || items.some(({ attachment }) => !attachment),
+      storageError: items.length ? error : null,
+      transferError: unfinished
+        ? 'Wait for attachments to finish reading, or remove failed attachments before opening a floating window.'
+        : undefined
     }
-  }
+  }, [queue, items, shared, loading, error, capabilities])
 }

@@ -20,54 +20,44 @@ export interface MessageDraft {
   isEmpty: () => boolean
   save: (source?: Editor) => void
   focus: () => void
-  /** Empties the message after it was sent or discarded. */
-  clear: () => void
-  /** Empties the message to send it. The returned function puts it back before any newer text. */
+  /** Empties the text to send it. The returned function puts it back before any newer text. */
   take: () => () => void
 }
 
 function makeMessageGuard(
-  latestTransferError: RefObject<string | undefined>,
-  transferError: string | undefined,
-  hasFiles: boolean,
+  { queue, items, pending, shared, transferError }: MessageAttachments,
   editor: RefObject<DescriptionEditorHandle | null>,
-  initialHtml: string,
-  queue: MessageAttachments['queue']
+  initialHtml: string
 ): TabGuard {
+  // Closing a view leaves shared files in the Conversation, where other views may show them.
+  const ownsFiles = !shared && (pending || items.length > 0)
   return {
     transferError,
     describe: () => ({ id: 'message-draft', name: '', type: 'Unsent message', changes: [] }),
-    // The text and the files are already stored with the tab, unless files are still being saved.
+    // The text and the files are already stored with the tab, unless files are still being read. A
+    // close dialog holds its guard in the meantime, so this looks at the files as they are now.
     keep: () =>
-      latestTransferError.current ? 'Wait for its files to be stored, or remove them.' : null,
+      !shared && queue.getSnapshot().some(({ status }) => status !== 'ready')
+        ? 'Wait for its files to be stored, or remove them.'
+        : null,
     get dirty() {
-      return hasText(editor.current?.getHTML() ?? initialHtml) || hasFiles
+      return hasText(editor.current?.getHTML() ?? initialHtml) || ownsFiles
     },
-    discard: () => {
+    discard: async () => {
       editor.current?.clear()
-      queue.clear()
+      if (!shared) await queue.clear()
+      return null
     }
   }
 }
 
 /** The text of the message being written, kept with its tab and guarded against being lost. */
-export function useMessageDraft({
-  items,
-  queue,
-  pending,
-  restore,
-  transferError
-}: MessageAttachments): MessageDraft {
+export function useMessageDraft(files: MessageAttachments): MessageDraft {
   const tab = useContext(TabContext)
   const [initialHtml] = useState(() => tab?.getDraft() ?? '')
   const editor = useRef<DescriptionEditorHandle>(null)
   const latestEditor = useRef<Editor | null>(null)
   const pendingDraft = useRef(false)
-  // A close dialog holds its guard while files are still being stored.
-  const latestTransferError = useRef(transferError)
-  useLayoutEffect(() => {
-    latestTransferError.current = transferError
-  }, [transferError])
   const readDraft = useCallback((): string => {
     pendingDraft.current = false
     if (latestEditor.current && !latestEditor.current.isDestroyed)
@@ -91,34 +81,19 @@ export function useMessageDraft({
     editor.current?.clear()
     pendingDraft.current = false
     tab?.setDraft('')
-    queue.clear()
   }
   const take = (): (() => void) => {
     const html = getHtml()
-    const files = queue.getSnapshot()
     clear()
     return () => {
-      if (hasText(html)) {
-        if (editor.current) editor.current.prepend(html)
-        else tab?.setDraft(html + tab.getDraft())
-      }
-      if (files.length) restore(files)
+      if (!hasText(html)) return
+      if (editor.current) editor.current.prepend(html)
+      else tab?.setDraft(html + tab.getDraft())
     }
   }
   useEffect(
-    () =>
-      tab?.registerGuard(
-        'message-draft',
-        makeMessageGuard(
-          latestTransferError,
-          transferError,
-          pending || !!items.length,
-          editor,
-          initialHtml,
-          queue
-        )
-      ),
-    [tab, transferError, pending, items, initialHtml, queue]
+    () => tab?.registerGuard('message-draft', makeMessageGuard(files, editor, initialHtml)),
+    [tab, files, initialHtml]
   )
   return {
     editor,
@@ -127,7 +102,6 @@ export function useMessageDraft({
     isEmpty: () => editor.current?.isEmpty() ?? !hasText(initialHtml),
     save,
     focus: () => editor.current?.focus(),
-    clear,
     take
   }
 }

@@ -8,7 +8,9 @@ test('attachments of open, inner and closed tabs in every session count as refer
     permanent: true
   })
   const [tab] = session.tabs
-  const withFiles = (...ids: string[]): Record<string, unknown> => ({ 'message-attachments': ids })
+  const withFiles = (...ids: string[]): Record<string, unknown> => ({
+    'message-attachments': ids.map((id) => ({ id }))
+  })
   assert.deepEqual(
     referencedAttachments([
       {
@@ -28,7 +30,7 @@ test('attachments of open, inner and closed tabs in every session count as refer
   )
 })
 
-test('attachments named by durable drafts stay referenced even when no tab holds them', () => {
+test('files of shared drafts stay referenced even when no tab holds them', () => {
   assert.deepEqual(
     referencedAttachments(
       [emptyWorkbench],
