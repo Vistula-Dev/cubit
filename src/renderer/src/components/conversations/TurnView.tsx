@@ -7,6 +7,8 @@ import {
   type ConversationTurn,
   type PermissionDecision
 } from '../../../../shared/conversations'
+import type { IdeaSource } from '../../../../shared/ideas/ideas'
+import type { Place } from '../../../../shared/place'
 import type { SavedVersion } from '../../../../shared/workItems/savedVersions'
 import { getPlanningMessage } from '../../../../shared/workItems/planning'
 import { getReviewMessage } from '../../../../shared/workItems/review'
@@ -17,6 +19,8 @@ import { StreamingMarkdown } from '../StreamingMarkdown'
 import { buttonClass } from '../controlClasses'
 import { DiffCounts } from '../DiffCounts'
 import { ChangedDuringResearch } from '../ideas/ResearchBaseline'
+import type { IdeaMessage } from '../ideas/discussions/ideaMessageContext'
+import { IdeaMessageText } from '../ideas/discussions/IdeaMessageText'
 import { usePlaceRequest } from '../navigation/placeContext'
 import { usePlaceTarget } from '../navigation/usePlaceTarget'
 import { ConversationActivityTimeline, type ActivityOwner } from './ConversationActivityTimeline'
@@ -313,11 +317,11 @@ function TurnResponse({
   conversationId,
   streamRevision,
   onOpenDiff,
-  onSaveFinding,
+  message,
   versions,
   goBack
 }: TurnVersionsProps & {
-  onSaveFinding?: (turn: ConversationTurn) => void
+  message?: IdeaMessage
   turn: ConversationTurn
   purpose?: Conversation['purpose']
   hasWorkItem: boolean
@@ -335,7 +339,9 @@ function TurnResponse({
       : streamedText
   return (
     <>
-      <TurnAssistantContent active={active} assistantText={assistantText} turn={turn} />
+      <IdeaMessageText message={assistantText ? message : undefined} label="Message of the agent">
+        <TurnAssistantContent active={active} assistantText={assistantText} turn={turn} />
+      </IdeaMessageText>
       {!active && <TurnEnding turn={turn} />}
       {!active && turn.diff && <TurnDiff diff={turn.diff} onOpen={onOpenDiff} />}
       <ChangedDuringResearch baseline={turn.researchBaseline} />
@@ -346,9 +352,7 @@ function TurnResponse({
             content={assistantText}
             label="agent"
             time={turn.updatedAt}
-            onSaveFinding={
-              onSaveFinding && turn.status === 'completed' ? () => onSaveFinding(turn) : undefined
-            }
+            message={message}
           />
         )}
       </TurnFooter>
@@ -356,12 +360,11 @@ function TurnResponse({
   )
 }
 
-/** Connects the prompt or the response, each drawn for every message of its role in the Turn. */
-function useMessageTarget(
+/** Connects the response, drawn once for all messages of the agent in the Turn. */
+function useResponseTarget(
   conversationId: string,
   turn: ConversationTurn,
-  role: 'user' | 'assistant',
-  enabled = true
+  enabled: boolean
 ): RefObject<HTMLDivElement | null> {
   const place = usePlaceRequest(
     (place) =>
@@ -369,13 +372,13 @@ function useMessageTarget(
       place.kind === 'message' &&
       place.conversationId === conversationId &&
       place.turnId === turn.id &&
-      turn.messages.some((message) => message.id === place.messageId && message.role === role)
+      turn.messages.some(({ id, role }) => id === place.messageId && role === 'assistant')
   )?.place
   return usePlaceTarget({
     kind: 'message',
     conversationId,
     turnId: turn.id,
-    messageId: enabled && place?.kind === 'message' ? place.messageId : ''
+    messageId: place?.kind === 'message' ? place.messageId : ''
   })
 }
 
@@ -390,12 +393,10 @@ export const TurnView = memo(function TurnView({
   hasWorkItem,
   conversationId,
   streamRevision,
-  onSaveFinding,
   versions,
   goBack,
   readOnly = false
 }: TurnVersionsProps & {
-  onSaveFinding?: (turn: ConversationTurn) => void
   onPermission?: (activityId: string, decision: PermissionDecision) => Promise<void>
   onOpenDiff: (diff: string, file?: string) => void
   /** Missing until the attachments are saved with the Turn. */
@@ -410,14 +411,24 @@ export const TurnView = memo(function TurnView({
   readOnly?: boolean
 }): React.JSX.Element {
   const active = isConversationTurnActive(turn)
-  const prompt = useMessageTarget(conversationId, turn, 'user', !readOnly)
-  const response = useMessageTarget(conversationId, turn, 'assistant', !readOnly)
   const userMessage = turn.messages.find(({ role }) => role === 'user')
+  const sourceOf = (messageId = ''): IdeaSource => ({ conversationId, turnId: turn.id, messageId })
+  const placeOf = (messageId?: string): Extract<Place, { kind: 'message' }> => ({
+    kind: 'message',
+    ...sourceOf(readOnly ? '' : messageId)
+  })
+  const ideaMessage = (messageId?: string): IdeaMessage | undefined =>
+    messageId && !active && !readOnly
+      ? { source: sourceOf(messageId), recordable: turn.status === 'completed' }
+      : undefined
+  const prompt = usePlaceTarget<HTMLDivElement>(placeOf(userMessage?.id))
+  const response = useResponseTarget(conversationId, turn, !readOnly)
   const startedAt = (turn.status === 'starting' && sentAt) || turn.createdAt
   return (
     <Stack gap="md">
       <UserMessage
         bubble={prompt}
+        message={ideaMessage(userMessage?.id)}
         content={turn.prompt}
         context={userMessage?.context}
         attachmentNames={turn.attachmentNames}
@@ -428,7 +439,13 @@ export const TurnView = memo(function TurnView({
         }
       />
       {steeredMessages(turn).map((message) => (
-        <SteeredMessage key={message.id} message={message} onOpenAttachment={onOpenAttachment} />
+        <SteeredMessage
+          key={message.id}
+          message={message}
+          place={placeOf(message.id)}
+          ideaMessage={ideaMessage(message.id)}
+          onOpenAttachment={onOpenAttachment}
+        />
       ))}
       <div className="group rounded-sm" ref={response}>
         <ConversationMethod method={turn.method} />
@@ -442,7 +459,7 @@ export const TurnView = memo(function TurnView({
           conversationId={conversationId}
         />
         <TurnResponse
-          onSaveFinding={readOnly ? undefined : onSaveFinding}
+          message={ideaMessage(turn.messages.findLast(({ role }) => role === 'assistant')?.id)}
           turn={turn}
           purpose={purpose}
           hasWorkItem={hasWorkItem}

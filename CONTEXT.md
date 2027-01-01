@@ -28,7 +28,9 @@ _Avoid_: Automatic implementation, implicit Run start
 
 **Idea**:
 A human's early objective, explored in one or more Conversations before any Work Item exists. It
-collects findings, questions, and decisions, and may be personal or attached to a Project.
+collects findings, questions, and decisions, and may be personal or attached to a Project. Each one
+recorded from a message keeps a link to that message and the passage that the human selected in it.
+Only a human adopts a decision, and the source must belong to a completed Turn.
 _Avoid_: Work Item, draft ticket, backlog entry
 
 **Research Baseline**:

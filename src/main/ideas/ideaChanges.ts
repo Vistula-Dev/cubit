@@ -34,6 +34,7 @@ export type IdeaEdit = Extract<
       | 'archive'
       | 'attach'
       | 'propose'
+      | 'recordDecision'
       | 'decide'
       | 'addQuestion'
       | 'dismissQuestion'
@@ -170,9 +171,21 @@ function edit(command: IdeaEdit, idea: Idea, state: PersistedAppState): void {
         id: randomUUID(),
         text: command.text,
         sources: command.sources,
+        passage: command.passage,
         status: 'proposed'
       })
       settleIdeaSuggestion(idea, 'finding', command.suggestionId)
+      break
+    case 'recordDecision':
+      validateEvidence(command.sources, idea, state)
+      idea.findings.push({
+        id: randomUUID(),
+        text: command.text,
+        sources: command.sources,
+        passage: command.passage,
+        status: 'adopted'
+      })
+      settleIdeaSuggestion(idea)
       break
     case 'decide': {
       const finding = idea.findings.find(({ id }) => id === command.findingId)
@@ -181,11 +194,14 @@ function edit(command: IdeaEdit, idea: Idea, state: PersistedAppState): void {
       break
     }
     case 'addQuestion':
+      validateEvidence(command.sources ?? [], idea, state)
       idea.questions.push({
         id: randomUUID(),
         text: command.text,
         blocking: command.blocking,
-        answer: null
+        answer: null,
+        sources: command.sources,
+        passage: command.passage
       })
       settleIdeaSuggestion(idea, 'question', command.suggestionId)
       break

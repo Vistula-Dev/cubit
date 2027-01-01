@@ -112,7 +112,9 @@ export async function sendMessage(message: string): Promise<void> {
 export async function saveLatestFinding(text: string): Promise<void> {
   const messages = page.getByRole('region', { name: 'Conversation messages' })
   const answers = messages.getByText('Retained response', { exact: true })
-  const save = messages.getByRole('button', { name: 'Save finding', exact: true })
+  const save = messages
+    .locator('[data-turn-id] > * > :last-child')
+    .getByRole('button', { name: 'Save finding', exact: true })
   // An answer shows before its Turn ends, and only then gets its button.
   await expect(save).toHaveCount(await answers.count())
   await answers.last().hover()

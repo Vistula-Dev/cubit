@@ -28,6 +28,8 @@ export const ideaTitleMaxLength = 200
 const ideaTitle = z.string().trim().min(1).max(ideaTitleMaxLength)
 export type IdeaSource = z.infer<typeof ideaSourceSchema>
 const sources = z.array(ideaSourceSchema).max(1000)
+/** The part of the source message that the user selected. Missing if the whole message was used. */
+const passage = text
 const dismissedAnswerSchema = z.object({ questionId: id, sources: sources.min(1) }).strict()
 
 /** Whether a suggested answer has no new evidence beyond what was already dismissed for its question. */
@@ -89,7 +91,9 @@ export const specificationRevisionSchema = z
           text,
           blocking: z.boolean(),
           answer: z.string().max(100_000).nullable(),
-          answerSources: sources.optional()
+          answerSources: sources.optional(),
+          sources: sources.optional(),
+          passage: passage.optional()
         })
         .strict()
     ),
@@ -116,6 +120,7 @@ export const ideaSchema = z
             id,
             text,
             sources: sources.min(1),
+            passage: passage.optional(),
             status: z.enum(['proposed', 'adopted', 'rejected'])
           })
           .strict()
@@ -146,7 +151,9 @@ export const ideaSchema = z
             text,
             blocking: z.boolean(),
             answer: z.string().trim().min(1).max(100_000).nullable(),
-            answerSources: sources.optional()
+            answerSources: sources.optional(),
+            sources: sources.optional(),
+            passage: passage.optional()
           })
           .strict()
       )
@@ -266,7 +273,17 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
       ideaId: id,
       text,
       sources: sources.min(1),
+      passage: passage.optional(),
       suggestionId: id.optional()
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('recordDecision'),
+      ideaId: id,
+      text,
+      sources: sources.min(1),
+      passage: passage.optional()
     })
     .strict(),
   z
@@ -283,6 +300,8 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
       ideaId: id,
       text,
       blocking: z.boolean(),
+      sources: sources.optional(),
+      passage: passage.optional(),
       suggestionId: id.optional()
     })
     .strict(),

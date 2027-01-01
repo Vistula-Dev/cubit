@@ -467,6 +467,74 @@ test('focused findings retain evidence and conflicting proposals require explici
   expect(reopened.conversationIds).toEqual(idea.conversationIds)
 })
 
+test('a decision and a question recorded from a message keep its passage and source', async () => {
+  runtime = startFakeCodex('ideas', directory)
+  const projects = new ProjectService(persistence)
+  conversations = createConversationService({
+    executionDirectory: (id) => projects.executionDirectory(id),
+    connect: async () => ({ process: runtime! }),
+    persistence
+  })
+  ideas = new IdeaService(persistence, projects, conversations)
+  let idea = await command({ action: 'create', title: 'Logs', objective: 'Keep logs' })
+  const conversationId = idea.conversationIds[0]
+  await conversations.request({ action: 'send', conversationId, prompt: 'Keep logs. Which disk?' })
+  await waitForTurn(conversationId)
+  const reply = await conversations.request({ action: 'read', conversationId })
+  if (!reply.ok || !reply.conversation) throw new Error('Missing Conversation')
+  const turn = reply.conversation.turns[0]
+  const source = { conversationId, turnId: turn.id, messageId: turn.messages[0].id }
+  idea = await command({
+    action: 'recordDecision',
+    ideaId: idea.id,
+    text: 'Keep all logs',
+    passage: 'Keep logs.',
+    sources: [source]
+  })
+  expect(idea.findings).toEqual([
+    {
+      id: expect.any(String),
+      text: 'Keep all logs',
+      passage: 'Keep logs.',
+      sources: [source],
+      status: 'adopted'
+    }
+  ])
+  idea = await command({
+    action: 'addQuestion',
+    ideaId: idea.id,
+    text: 'Which disk?',
+    passage: 'Which disk?',
+    sources: [source],
+    blocking: false
+  })
+  expect(idea.questions).toMatchObject([
+    { text: 'Which disk?', passage: 'Which disk?', sources: [source], blocking: false }
+  ])
+  idea = await command({
+    action: 'saveSpecification',
+    ideaId: idea.id,
+    baseRevisionId: null,
+    content: specification()
+  })
+  expect(idea.revisions[0].questions).toEqual(idea.questions)
+  const invalid = [{ ...source, messageId: randomUUID() }]
+  for (const request of [
+    { action: 'recordDecision' as const, ideaId: idea.id, text: 'No source', sources: invalid },
+    {
+      action: 'addQuestion' as const,
+      ideaId: idea.id,
+      text: 'No source',
+      blocking: false,
+      sources: invalid
+    }
+  ])
+    expect(await ideas.request(request)).toMatchObject({
+      ok: false,
+      error: 'Evidence must reference a completed message in this Idea.'
+    })
+})
+
 function specification(): SpecificationContent {
   return {
     problem: 'Discovery needs durability',

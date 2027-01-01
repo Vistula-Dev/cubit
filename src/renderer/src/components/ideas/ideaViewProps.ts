@@ -3,6 +3,7 @@ import type { Idea, IdeaSource } from '../../../../shared/ideas/ideas'
 import type { Project } from '../../../../shared/projects'
 import type { IdeaState } from './useIdeas'
 import type { IdeaDiscussionState } from './useIdeaDiscussion'
+import type { RecordKind } from './discussions/ideaMessageContext'
 import type { CreateProject } from '../projects/NewProjectModal'
 
 /** The tab values that hold which discussion, view, and suggestion review state of an Idea are open. */
@@ -21,7 +22,7 @@ export interface IdeaWorkspaceProps {
   conversations: Conversation[]
 }
 
-export type IdeaDialogKind = 'edit' | 'project' | 'question' | 'finding'
+export type IdeaDialogKind = 'edit' | 'project' | RecordKind
 
 export interface IdeaSidebarProps extends IdeaWorkspaceProps {
   conversationId: string

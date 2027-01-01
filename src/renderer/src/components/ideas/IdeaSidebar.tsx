@@ -30,6 +30,7 @@ import {
 } from './answerEditorModel'
 import { useSelectedSuggestion } from './useIdeaDiscussion'
 import { SourceLinks } from './IdeaSources'
+import { RecordedPassage } from './RecordedPassage'
 import { FindingSources } from './ResearchBaseline'
 import { IconButton } from '../IconButton'
 import { IdeaProjectCreator } from './IdeaProjectCreator'
@@ -111,6 +112,23 @@ function QuestionSavedAnswer({
           onSource={onSource}
         />
       )}
+    </Stack>
+  )
+}
+
+/** The message that a question was tracked from. */
+function QuestionSource({
+  question,
+  conversations,
+  onSource
+}: Pick<IdeaSidebarProps, 'conversations' | 'onSource'> & {
+  question: Idea['questions'][number]
+}): React.JSX.Element | null {
+  if (!question.sources?.length) return null
+  return (
+    <Stack gap={4} mt="xs">
+      <RecordedPassage passage={question.passage} text={question.text} />
+      <SourceLinks sources={question.sources} conversations={conversations} onSource={onSource} />
     </Stack>
   )
 }
@@ -285,6 +303,7 @@ function QuestionAnswer(props: QuestionAnswerProps): React.JSX.Element {
         {question.blocking && !question.answer ? ' · Blocks review' : ''}
         {view.hasDraft ? ' · Draft answer' : ''}
       </summary>
+      <QuestionSource question={question} conversations={conversations} onSource={onSource} />
       {editing ? (
         <AnswerEditor
           question={question}
@@ -628,6 +647,7 @@ function FindingCard({
       <Text className="whitespace-pre-wrap" size="sm">
         {finding.text}
       </Text>
+      <RecordedPassage passage={finding.passage} text={finding.text} />
       <FindingSources sources={finding.sources} conversations={conversations} onSource={onSource} />
       <FindingActions finding={finding} idea={idea} state={state} />
     </Stack>

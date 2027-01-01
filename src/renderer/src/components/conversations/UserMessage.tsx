@@ -9,6 +9,8 @@ import {
   ContextChipSourceLink
 } from '../richTextEditor/ContextChip'
 import { hasContextSourceLink } from './contextSourceNavigation'
+import type { IdeaMessage } from '../ideas/discussions/ideaMessageContext'
+import { IdeaMessageText } from '../ideas/discussions/IdeaMessageText'
 import { MessageActions } from './MessageActions'
 
 function SentContextChip({ chip }: { chip: ContextChipData }): React.JSX.Element {
@@ -82,6 +84,7 @@ export function UserMessage({
   time,
   injected = false,
   bubble,
+  message,
   onOpenAttachment
 }: {
   content: string
@@ -92,6 +95,7 @@ export function UserMessage({
   /** Cubit wrote the message, not the user. */
   injected?: boolean
   bubble?: Ref<HTMLDivElement>
+  message?: IdeaMessage
   /** Missing until the attachments are saved. */
   onOpenAttachment?: (index: number, name: string) => void
 }): React.JSX.Element {
@@ -101,7 +105,9 @@ export function UserMessage({
         {injected ? (
           <InjectedPrompt content={content} />
         ) : (
-          <AssistantMarkdown className="chat-content" content={content} />
+          <IdeaMessageText message={message} label="Your message">
+            <AssistantMarkdown className="chat-content" content={content} />
+          </IdeaMessageText>
         )}
       </div>
       {context.length > 0 && (
@@ -112,7 +118,15 @@ export function UserMessage({
         </Group>
       )}
       <SentAttachments names={attachmentNames} onOpen={onOpenAttachment} />
-      {!injected && <MessageActions align="flex-end" content={content} label="user" time={time} />}
+      {!injected && (
+        <MessageActions
+          align="flex-end"
+          content={content}
+          label="user"
+          message={message}
+          time={time}
+        />
+      )}
     </div>
   )
 }

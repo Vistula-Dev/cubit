@@ -6,6 +6,7 @@ import { ideaSourceKey } from '../../../../shared/ideas/ideaEvidence'
 import { quotedMessagesForSources } from './answerEditorModel'
 import { parseSources } from './ideaForms'
 import { inputClasses } from '../controlClasses'
+import { Quote } from './RecordedPassage'
 
 /** Picks source messages: controlled with `sources`, or a form field with `name`. */
 export function SourceSelect({
@@ -102,12 +103,7 @@ export function QuotedEvidence({
   return (
     <Stack gap={4}>
       {quotes.map((quote) => (
-        <blockquote
-          key={ideaSourceKey(quote.source)}
-          className="m-0 border-l-2 border-foreground-secondary/40 pl-2 text-xs text-foreground-secondary whitespace-pre-wrap break-words"
-        >
-          {quote.content}
-        </blockquote>
+        <Quote key={ideaSourceKey(quote.source)}>{quote.content}</Quote>
       ))}
       <SourceLinks sources={sources} conversations={conversations} onSource={onSource} />
     </Stack>

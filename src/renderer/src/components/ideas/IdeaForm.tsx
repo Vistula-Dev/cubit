@@ -2,7 +2,7 @@ import { Button, Checkbox, Stack, Textarea, TextInput } from '@mantine/core'
 import { ideaTitleMaxLength, type Idea } from '../../../../shared/ideas/ideas'
 import { ideaObjectiveMaxLength } from '../../../../shared/ideas/ideaEvidence'
 import type { IdeaState } from './useIdeas'
-import { buttonClass, inputClasses } from '../controlClasses'
+import { buttonClass, checkboxClasses, inputClasses } from '../controlClasses'
 
 function IdeaFields({ idea }: { idea: Idea }): React.JSX.Element {
   return (
@@ -90,11 +90,7 @@ export function QuestionForm({
       <Stack gap="xs">
         <Textarea classNames={inputClasses} label="New question" name="question" required />
         <Checkbox
-          classNames={{
-            label: '!text-foreground',
-            input: '!bg-background !border-foreground-secondary',
-            icon: '!text-foreground'
-          }}
+          classNames={checkboxClasses}
           label="Blocks specification review"
           name="blocking"
         />
