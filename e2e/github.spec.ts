@@ -1323,8 +1323,6 @@ test('a push continues without its dialog, and a lost answer is checked in both 
   await app!.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows().forEach((window) => window.setSize(1600, 1000))
   )
-  // Only sections in the viewport subscribe to branch changes.
-  for (const section of sections) await section.scrollIntoViewIfNeeded()
   await pushAndCloseDialog(sections[0])
   for (const section of sections)
     await expect(section.getByText('Pushing', { exact: true })).toBeVisible()
@@ -1332,6 +1330,10 @@ test('a push continues without its dialog, and a lost answer is checked in both 
     await expect(section.getByText('Result unknown', { exact: true })).toBeVisible({
       timeout: 20_000
     })
+    // Opening the dialog can reset the floating window's scroll position.
+    // Branch checks resume when the section comes back into view.
+    await section.scrollIntoViewIfNeeded()
+    await expect(section).toBeInViewport()
     await expect(section.getByText('Could not check GitHub', { exact: true })).toBeVisible({
       timeout: 20_000
     })
@@ -1345,11 +1347,15 @@ test('a push continues without its dialog, and a lost answer is checked in both 
 
   await reconnect()
   await sections[0].getByRole('button', { name: 'Check GitHub', exact: true }).click()
+  // Recording the push updates the timeline, which can move the section off screen.
   for (const section of sections)
-    await expect(section).toContainText(
-      `Pushed 1 commit to octocat/repo at ${commit.slice(0, 7)}`,
-      { timeout: 15_000 }
-    )
+    await expect(async () => {
+      await section.scrollIntoViewIfNeeded()
+      await expect(section).toContainText(
+        `Pushed 1 commit to octocat/repo at ${commit.slice(0, 7)}`,
+        { timeout: 2_000 }
+      )
+    }).toPass({ timeout: 15_000 })
   expect(await pushedCommits()).toEqual([commit])
   await expect(
     sections[0].getByRole('button', { name: 'Create pull request…', exact: true })
