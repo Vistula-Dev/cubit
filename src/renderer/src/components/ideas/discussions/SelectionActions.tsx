@@ -99,7 +99,14 @@ function selectionObstacle(messages: SelectedMessage[], canRecord: boolean): str
     : null
 }
 
-function SelectionButtons({ messages }: { messages: SelectedMessage[] }): React.JSX.Element {
+function SelectionButtons({
+  messages,
+  readCurrent
+}: {
+  messages: SelectedMessage[]
+  /** Reads what is selected now, because the browser reports a changed selection with a delay. */
+  readCurrent: () => SelectedMessage[]
+}): React.JSX.Element {
   const record = useContext(IdeaMessageContext)?.record
   const [first] = messages
   const single = messages.length === 1
@@ -111,10 +118,12 @@ function SelectionButtons({ messages }: { messages: SelectedMessage[] }): React.
           <RecordActions
             disabled={!!obstacle}
             onRecord={(kind) => {
-              const passage = selectedText(first)
+              const [selected, ...others] = readCurrent()
+              if (!selected?.message.recordable || others.length) return
+              const passage = selectedText(selected)
               // The dialog returns the focus to the message, because these buttons are gone by then.
-              first.element.focus({ preventScroll: true })
-              record(kind, { source: first.message.source, passage })
+              selected.element.focus({ preventScroll: true })
+              record(kind, { source: selected.message.source, passage })
             }}
           />
         )}
@@ -122,13 +131,13 @@ function SelectionButtons({ messages }: { messages: SelectedMessage[] }): React.
           label="Copy"
           icon={<CopyIcon aria-hidden />}
           onClick={() =>
-            void navigator.clipboard.writeText(messages.map(selectedText).join('\n\n'))
+            void navigator.clipboard.writeText(readCurrent().map(selectedText).join('\n\n'))
           }
         />
         <IconButton
           label="Copy as Markdown"
           icon={<MarkdownLogoIcon aria-hidden />}
-          onClick={() => void copyMarkdown(messages)}
+          onClick={() => void copyMarkdown(readCurrent())}
         />
         <CopyMessageLink source={single ? first.message.source : undefined} />
       </Group>
@@ -161,7 +170,10 @@ function SelectionToolbar({
         // Pressing a button must not clear the selection that it acts on.
         onMouseDown={(event) => event.preventDefault()}
       >
-        <SelectionButtons messages={shown.messages} />
+        <SelectionButtons
+          messages={shown.messages}
+          readCurrent={() => (area.current ? readSelectedMessages(area.current) : [])}
+        />
       </Popover.Dropdown>
     </Popover>
   )
