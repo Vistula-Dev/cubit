@@ -13,6 +13,7 @@ const publication: GitHubBranchPublicationStatus = {
   behind: null,
   acceptedCommit: null,
   latestVersion: null,
+  stagedOnly: false,
   changedFiles: null,
   remoteCommit: null
 }

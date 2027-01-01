@@ -18,6 +18,11 @@ export interface RemoteBranch {
   hasCommit: boolean
 }
 
+export interface BranchComparison {
+  ahead: number
+  behind: number
+}
+
 export class GitHubWorkspace {
   async pushTarget(cwd: string, binding: GitHubBinding): Promise<string> {
     const urls = (
@@ -124,7 +129,13 @@ export class GitHubWorkspace {
 
   async git(cwd: string, args: string[], maxBuffer = 2_000_000): Promise<string> {
     try {
-      return (await git(cwd, args, { timeout: 20_000, maxBuffer })).trim()
+      return (
+        await git(cwd, args, {
+          timeout: 20_000,
+          maxBuffer,
+          env: { ...process.env, GIT_NO_LAZY_FETCH: '1' }
+        })
+      ).trimEnd()
     } catch (cause) {
       throw new GitHubError(
         'Git operation failed. Check the workspace, branch, and repository configuration.',
@@ -134,11 +145,7 @@ export class GitHubWorkspace {
     }
   }
 
-  async compareLocal(
-    cwd: string,
-    local: string,
-    remote: string
-  ): Promise<{ ahead: number; behind: number } | null> {
+  async compareLocal(cwd: string, local: string, remote: string): Promise<BranchComparison | null> {
     if (local === remote) return { ahead: 0, behind: 0 }
     const known = await git(cwd, ['cat-file', '-e', remote + '^{commit}'], {
       env: { ...process.env, GIT_NO_LAZY_FETCH: '1' }
@@ -163,24 +170,28 @@ export class GitHubWorkspace {
   ): Promise<{
     branch: string
     headCommit: string
+    stagedOnly: boolean
     changedFiles: number
   }> {
     const branch = await this.git(cwd, ['symbolic-ref', '--short', 'HEAD'])
     const headCommit = await this.git(cwd, ['rev-parse', 'HEAD'])
     await this.git(cwd, ['merge-base', '--is-ancestor', baseCommit, headCommit])
+    // Porcelain keeps the index and worktree columns separate. A leading space matters.
+    const files = (
+      await this.git(cwd, [
+        '--no-optional-locks',
+        'status',
+        '--porcelain=v1',
+        '--untracked-files=all'
+      ])
+    )
+      .split('\n')
+      .filter(Boolean)
     return {
       branch,
       headCommit,
-      changedFiles: (
-        await this.git(cwd, [
-          '--no-optional-locks',
-          'status',
-          '--porcelain=v1',
-          '--untracked-files=all'
-        ])
-      )
-        .split('\n')
-        .filter(Boolean).length
+      changedFiles: files.length,
+      stagedOnly: files.length > 0 && files.every((file) => file[1] === ' ')
     }
   }
 

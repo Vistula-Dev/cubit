@@ -84,6 +84,7 @@ export class GitHubBranchPublicationResource {
             behind: null,
             acceptedCommit: null,
             latestVersion: null,
+            stagedOnly: false,
             changedFiles: null,
             ...this.snapshot.publication,
             state: 'unknown',

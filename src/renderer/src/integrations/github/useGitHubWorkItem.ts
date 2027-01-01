@@ -36,12 +36,13 @@ function pullRequest(projectId: string, workItemId: string): PullRequestResource
     const current = ++sequence
     const response = await window.api.integrations.github
       .request({ action: 'syncWorkItem', projectId, workItemId })
-      .catch((): Reply => ({ ok: false, error: unavailableMessage }))
+      .catch((): Reply => ({
+        ok: false,
+        error: unavailableMessage,
+        pullRequest: reply?.pullRequest ?? null
+      }))
     if (current !== sequence) return
-    reply =
-      response.ok || response.pullRequest
-        ? response
-        : { ...response, pullRequest: reply?.pullRequest ?? null }
+    reply = response
     for (const listener of listeners) listener()
   }
   const subscribe = (listener: () => void): (() => void) => {

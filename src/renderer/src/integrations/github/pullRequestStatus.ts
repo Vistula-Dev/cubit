@@ -7,7 +7,7 @@ export function pullRequestStatus(reply: GitHubReply<'syncWorkItem'> | null): st
       ? 'No pull request found'
       : reply.connected
         ? 'A branch is created when implementation starts.'
-        : 'Set up pull requests'
+        : 'Pull requests not configured'
   if (!reply.pullRequest) return 'Could not check GitHub'
   const time = new Date(reply.pullRequest.syncedAt).toLocaleTimeString(undefined, {
     hour: '2-digit',

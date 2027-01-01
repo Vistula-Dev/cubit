@@ -1,4 +1,3 @@
-import { UnacceptedWorkLine } from './UnacceptedWorkLine'
 import { pullRequestStatus } from './pullRequestStatus'
 import { Group, Stack, Text } from '@mantine/core'
 import { GitBranchIcon } from '@phosphor-icons/react'
@@ -85,10 +84,10 @@ export function GitHubWorkItem(scope: GitHubWorkItemScope): React.JSX.Element {
     <Stack ref={ref} gap="xs" component="section" aria-label="Work Item GitHub">
       <GitHubBranchRow
         publication={branch.snapshot.publication}
-        branch={reply?.ok ? reply.branch : reply?.pullRequest?.headBranch}
+        scope={scope}
+        reply={reply}
         refresh={branch.refresh}
       />
-      <UnacceptedWorkLine scope={scope} publication={branch.snapshot.publication} />
       <GitHubStatusRow name="Pull Request" refreshLabel="Refresh PR status" onRefresh={refresh} />
       <GitHubPublicationControls
         scope={scope}

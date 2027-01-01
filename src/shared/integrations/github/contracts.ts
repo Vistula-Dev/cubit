@@ -151,6 +151,7 @@ export const githubBranchPublicationStatusSchema = z
     latestVersion: z
       .object({ number: z.number().int().positive(), commit: z.string(), accepted: z.boolean() })
       .nullable(),
+    stagedOnly: z.boolean(),
     changedFiles: z.number().int().nonnegative().nullable(),
     message: z.string().optional(),
     error: z.string().optional()

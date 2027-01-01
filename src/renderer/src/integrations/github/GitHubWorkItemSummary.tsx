@@ -1,4 +1,3 @@
-import { UnacceptedWorkLine } from './UnacceptedWorkLine'
 import { pullRequestStatus } from './pullRequestStatus'
 import { Button, Stack, Text } from '@mantine/core'
 import { GitPullRequestIcon } from '@phosphor-icons/react'
@@ -29,11 +28,14 @@ function SummaryStatus({
   refreshBranch: () => Promise<void>
 }): React.JSX.Element {
   const pr = reply?.pullRequest
-  const branch = publication?.branch ?? (reply?.ok ? reply.branch : pr?.headBranch)
   return (
     <>
-      <GitHubBranchRow publication={publication} branch={branch} refresh={refreshBranch} />
-      <UnacceptedWorkLine scope={scope} publication={publication} />
+      <GitHubBranchRow
+        publication={publication}
+        scope={scope}
+        reply={reply}
+        refresh={refreshBranch}
+      />
       <GitHubStatusRow
         icon={<GitPullRequestIcon size={18} />}
         name={pr ? `#${pr.number} - ${pr.title}` : pullRequestStatus(reply)}

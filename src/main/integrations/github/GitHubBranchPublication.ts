@@ -15,7 +15,7 @@ import { repositoryPath, type GitHubClient } from './GitHubClient.ts'
 import type { GitHubConnection } from './GitHubConnection.ts'
 import { GitHubError } from './GitHubError.ts'
 import type { GitHubStore } from './GitHubStore.ts'
-import type { GitHubWorkspace } from './GitHubWorkspace.ts'
+import type { BranchComparison, GitHubWorkspace } from './GitHubWorkspace.ts'
 import type { ItemRequest } from './PullRequestLinks.ts'
 
 interface LocalBranch {
@@ -23,6 +23,7 @@ interface LocalBranch {
   workspace: WorkItemWorkspace
   cwd: string
   headCommit: string
+  stagedOnly: boolean
   changedFiles: number
 }
 interface RemoteBranch {
@@ -108,6 +109,7 @@ export class GitHubBranchPublication {
       workspace: item.workspace,
       cwd,
       headCommit: inspected.headCommit,
+      stagedOnly: inspected.stagedOnly,
       changedFiles: inspected.changedFiles
     }
   }
@@ -126,6 +128,7 @@ export class GitHubBranchPublication {
       behind: null,
       acceptedCommit: null,
       latestVersion: null,
+      stagedOnly: false,
       changedFiles: null,
       remoteCommit: null
     }
@@ -140,6 +143,7 @@ export class GitHubBranchPublication {
       publication.branch = local.workspace.branch
       publication.localCommit = local.headCommit
       publication.changedFiles = local.changedFiles
+      publication.stagedOnly = local.stagedOnly
       const timeline = getCurrentWorkItemTimeline(local.item.timeline)
       const accepted = timeline.findLast(
         (entry) => entry.type === 'implementation_accepted' || entry.type === 'review_prepared'
@@ -175,7 +179,7 @@ export class GitHubBranchPublication {
               message: 'This branch exists locally and has not been published.'
             }
       const head = publication.remoteCommit
-      const compare = (commit: string): Promise<{ ahead: number; behind: number }> =>
+      const compare = (commit: string): Promise<BranchComparison> =>
         this.compare(local, remote.binding, commit, head)
       const counts = await compare(local.headCommit)
       await this.pushes.observed(
@@ -205,7 +209,7 @@ export class GitHubBranchPublication {
     binding: GitHubBinding,
     commit: string,
     head: string
-  ): Promise<{ ahead: number; behind: number }> {
+  ): Promise<BranchComparison> {
     const known = await this.workspace.compareLocal(local.cwd, commit, head)
     if (known) return known
 

@@ -12,6 +12,7 @@ const WorkspaceDiff = lazy(() =>
 )
 
 function unacceptedWork({
+  localCommit,
   changedFiles,
   latestVersion
 }: GitHubBranchPublicationStatus): string | null {
@@ -20,7 +21,7 @@ function unacceptedWork({
       changedFiles +
       (changedFiles === 1 ? ' file' : ' files') +
       ' changed since the last ' +
-      (latestVersion ? 'saved version' : 'commit')
+      (latestVersion && latestVersion.commit === localCommit ? 'saved version' : 'commit')
     )
   if (latestVersion && !latestVersion.accepted)
     return 'Version ' + latestVersion.number + ' is not accepted yet'
@@ -50,7 +51,13 @@ export function UnacceptedWorkLine({
                 <WorkspaceDiff
                   scope={scope}
                   hasBase
-                  initialScope={publication.changedFiles ? 'unstaged' : 'branch'}
+                  initialScope={
+                    publication.stagedOnly
+                      ? 'staged'
+                      : publication.changedFiles
+                        ? 'unstaged'
+                        : 'branch'
+                  }
                 />
               </Suspense>
             )

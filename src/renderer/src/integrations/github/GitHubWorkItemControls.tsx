@@ -1,3 +1,4 @@
+import { UnacceptedWorkLine } from './UnacceptedWorkLine'
 import { ActionIcon, Button, Group, Stack, Text } from '@mantine/core'
 import { ArrowClockwiseIcon, ArrowSquareOutIcon, GitBranchIcon } from '@phosphor-icons/react'
 import { useState, type ReactNode } from 'react'
@@ -69,22 +70,27 @@ export function GitHubStatusRow({
 
 export function GitHubBranchRow({
   publication,
-  branch,
+  scope,
+  reply,
   refresh
 }: {
   publication: GitHubBranchPublicationStatus | null
-  branch?: string | null
+  scope: GitHubWorkItemSummaryProps
+  reply: GitHubReply<'syncWorkItem'> | null
   refresh: () => Promise<void>
 }): React.JSX.Element {
-  const name = publication?.branch ?? branch
+  const name = publication?.branch ?? (reply?.ok ? reply.branch : reply?.pullRequest?.headBranch)
   return (
-    <GitHubStatusRow
-      icon={<GitBranchIcon size={18} />}
-      name={name || 'No branch created'}
-      badge={name ? <GitHubBranchStatusBadge publication={publication} /> : undefined}
-      refreshLabel="Refresh branch status"
-      onRefresh={refresh}
-    />
+    <>
+      <GitHubStatusRow
+        icon={<GitBranchIcon size={18} />}
+        name={name || 'No branch created'}
+        badge={name ? <GitHubBranchStatusBadge publication={publication} /> : undefined}
+        refreshLabel="Refresh branch status"
+        onRefresh={refresh}
+      />
+      <UnacceptedWorkLine scope={scope} publication={publication} />
+    </>
   )
 }
 

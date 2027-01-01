@@ -65,7 +65,7 @@ export function GitHubPullRequestStatusBadge({
   const status = pr.state === 'open' && pr.draft ? 'draft' : pr.state
   const tones: Record<typeof status, StatusTone> = {
     draft: 'grey',
-    open: 'green',
+    open: 'grey',
     merged: 'purple',
     closed: 'red'
   }

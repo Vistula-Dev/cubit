@@ -28,7 +28,7 @@ test('GitHub summary shows empty branch and PR states and keeps details availabl
     .getByRole('main')
     .getByRole('region', { name: 'Work Item GitHub', exact: true })
   await expect(summary).toContainText('No branch created')
-  await expect(summary).toContainText('Set up pull requests')
+  await expect(summary).toContainText('Pull requests not configured')
   await expect(summary.getByRole('button', { name: 'Publish branch', exact: true })).toBeDisabled()
   await expect(summary.getByText('Branch not published', { exact: true })).toHaveCount(0)
   await summary.getByRole('button', { name: 'Open details', exact: true }).click()
@@ -322,6 +322,7 @@ for (const { needsPush, skipReview } of [
                   behind: 0,
                   acceptedCommit: null,
                   latestVersion: null,
+                  stagedOnly: false,
                   changedFiles: 0,
                   state: needsPush && fixture.pushes < 2 ? 'unpushed' : 'published',
                   branch: approval.branch,
@@ -504,6 +505,7 @@ test('GitHub PR modal moves the target selector to a second line when the source
                 behind: 0,
                 acceptedCommit: null,
                 latestVersion: null,
+                stagedOnly: false,
                 changedFiles: 0,
                 state: 'published',
                 branch: approval.branch,
@@ -649,6 +651,7 @@ test('GitHub PR picker searches repository PRs, explains unrelated branches and 
               behind: 0,
               acceptedCommit: null,
               latestVersion: null,
+              stagedOnly: false,
               changedFiles: 0,
               state: 'published',
               branch: 'cubit/existing-task',
@@ -897,6 +900,7 @@ test('GitHub setup recovers discovery and save failures, resets branches per rep
               behind: 0,
               acceptedCommit: null,
               latestVersion: null,
+              stagedOnly: false,
               changedFiles: 0,
               state: 'published',
               branch: 'cubit/existing-task',
@@ -1035,6 +1039,7 @@ test('GitHub setup shows sign-in before loading repository branches', async () =
               behind: 0,
               acceptedCommit: null,
               latestVersion: null,
+              stagedOnly: false,
               changedFiles: 0,
               state: 'published',
               branch: 'cubit/existing-task',
@@ -1141,6 +1146,7 @@ test('GitHub branch status follows the remote branch in the main window and side
   for (const message of ['One', 'Two']) git(workspace, 'commit', '--allow-empty', '-m', message)
   await expectStatus('2 commits not pushed')
 
+  git(workspace, 'add', 'README.md')
   git(repository, 'config', 'core.sshCommand', 'exit 1 #')
   await expectStatus('Could not check GitHub')
   for (const view of [main, sidebar])
@@ -1149,6 +1155,7 @@ test('GitHub branch status follows the remote branch in the main window and side
   expect(git(bare, 'rev-parse', `refs/heads/${branch}`)).toBe(published)
   await main.getByRole('button', { name: 'View changes' }).click()
   await expect(page.getByRole('combobox', { name: 'Diff scope' })).toBeVisible()
+  await expect(page.getByRole('group', { name: 'Git diff for README.md' })).toBeVisible()
 })
 
 /** Lets IntersectionObserver tell views that they are hidden, after which they send no requests. */
@@ -1316,6 +1323,8 @@ test('a push continues without its dialog, and a lost answer is checked in both 
   await app!.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows().forEach((window) => window.setSize(1600, 1000))
   )
+  // Only sections in the viewport subscribe to branch changes.
+  for (const section of sections) await section.scrollIntoViewIfNeeded()
   await pushAndCloseDialog(sections[0])
   for (const section of sections)
     await expect(section.getByText('Pushing', { exact: true })).toBeVisible()
@@ -1407,6 +1416,7 @@ test('GitHub hidden task views stop background requests and visible views poll a
             behind: 0,
             acceptedCommit: null,
             latestVersion: null,
+            stagedOnly: false,
             changedFiles: 0,
             state: 'published',
             branch: 'cubit/polling',
@@ -1802,4 +1812,41 @@ test('open pull requests list GitHub requirements and optional checks separately
   await expect(optional.locator('summary')).toContainText('All passed')
   await expect(summary).toContainText('All GitHub requirements satisfied')
   await expect(summary.getByRole('button', { name: 'Squash and merge', exact: true })).toBeEnabled()
+})
+
+test('the latest unaccepted Saved Version and later file edits appear separately from commits', async () => {
+  const repository = await createRepository({ 'README.md': 'Initial\n' })
+  await createWorkItem('Saved work', repository)
+  await closeApp()
+  const cwd = await prepareWorkspace()
+  await writeFiles(cwd, { 'README.md': 'Saved\n' })
+  git(cwd, 'commit', '-am', 'Save example')
+  const version = createWorkItemTimelineEntry({
+    type: 'version_saved',
+    description: 'Save example',
+    payload: {
+      number: 3,
+      commit: git(cwd, 'rev-parse', 'HEAD'),
+      message: 'Save example',
+      runId: randomUUID(),
+      conversationId: randomUUID(),
+      turnId: randomUUID(),
+      files: ['README.md'],
+      savedAt: new Date().toISOString(),
+      trigger: 'user'
+    }
+  })
+  const saved = await new PersistenceService(userData).update(({ workItems: [item], ...rest }) => ({
+    ok: true,
+    value: { ...rest, workItems: [{ ...item, timeline: [...item.timeline, version] }] }
+  }))
+  if (!saved.ok) throw new Error(saved.error.message)
+  await launchApp()
+  const { main, sidebar } = await branchViews()
+  for (const view of [main, sidebar])
+    await expect(view).toContainText('Version 3 is not accepted yet')
+  await writeFiles(cwd, { 'README.md': 'Later edit\n' })
+  await sidebar.getByRole('button', { name: 'Refresh branch status' }).click()
+  for (const view of [main, sidebar])
+    await expect(view).toContainText('1 file changed since the last saved version')
 })
