@@ -108,6 +108,7 @@ test('standards discovery lists individual instruction files and rejects directo
     assert.deepEqual(await discoverProjectStandards(repo), expected.sort())
     assert.equal(await resolveStandardFile(repo, 'AGENTS.md'), join(repo, 'AGENTS.md'))
     await assert.rejects(resolveStandardFile(repo, 'docs'), /text files/)
+    await assert.rejects(resolveStandardFile(repo, 'docs/none.md'), /docs\/none.md was not found/)
     await assert.rejects(resolveStandardFile(repo, '../outside.md'), /inside the repository/)
     await assert.rejects(resolveStandardFile(repo, join(root, 'outside.md')), /repository-relative/)
   } finally {

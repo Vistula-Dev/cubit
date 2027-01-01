@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { ActionIcon, Button, Group, Modal, Stack, Table, TextInput, Textarea } from '@mantine/core'
 import { PencilIcon, PlusIcon, TrashIcon } from '@phosphor-icons/react'
 import { projectCheckSchema, type ProjectCheck } from '../../../../shared/workItems/checks'
@@ -175,15 +175,19 @@ function ChecksTable({
 
 export function ProjectChecksInput({
   checks,
-  onChange
-}: ProjectChecksInputProps): React.JSX.Element {
+  onChange,
+  title,
+  status
+}: ProjectChecksInputProps & { title: string; status: ReactNode }): React.JSX.Element {
   const [editing, setEditing] = useState<ProjectCheck | null>(null)
   return (
     <Stack gap="xs">
       <FieldHeader
-        label="Automated checks"
+        label={title}
         description="Shell scripts run in the Work Item workspace after implementation acceptance."
-      />
+      >
+        {status}
+      </FieldHeader>
       <ChecksTable checks={checks} onChange={onChange} edit={setEditing} />
       <Button
         className="self-start !bg-background-secondary !text-foreground"

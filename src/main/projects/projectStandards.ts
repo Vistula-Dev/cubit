@@ -1,4 +1,5 @@
 import { UserFacingError } from '../UserFacingError.ts'
+import { errorCode } from '../errorCode.ts'
 import { realpath, stat } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 import { git } from '../repository/git.ts'
@@ -32,7 +33,10 @@ export async function resolveStandardFile(cwd: string, path: string): Promise<st
   if (isAbsolute(path) || /^[a-z]:/i.test(path))
     throw new UserFacingError('Standards must be repository-relative files.')
   const root = await realpath(cwd)
-  const target = await realpath(resolve(root, path))
+  const target = await realpath(resolve(root, path)).catch((cause: unknown) => {
+    if (errorCode(cause) !== 'ENOENT') throw cause
+    throw new UserFacingError(`${path} was not found in the repository.`)
+  })
   if (target === root || !isInsideWorkspace(root, target))
     throw new UserFacingError('Standards files must stay inside the repository.')
   const info = await stat(target)

@@ -3,6 +3,8 @@ import type { FocusEventHandler } from 'react'
 
 interface WorkItemNameInputProps {
   error?: string
+  /** Marks the name as invalid and identifies the element elsewhere that says why. */
+  problemId?: string
   onBlur?: FocusEventHandler<HTMLElement>
   onChange: (name: string) => void
   placeholder?: string
@@ -13,11 +15,18 @@ interface WorkItemNameInputProps {
 export function WorkItemNameInput({
   onChange,
   placeholder = 'Work item name',
+  problemId,
   ...props
 }: WorkItemNameInputProps): React.JSX.Element {
   return (
     <Textarea
       {...props}
+      // Mantine only describes an input by messages of its own, so its attributes are replaced.
+      {...(problemId && {
+        withAria: false,
+        'aria-invalid': true,
+        'aria-describedby': problemId
+      })}
       aria-label="Name"
       autosize
       minRows={1}

@@ -108,6 +108,53 @@ test('an edit is refused when its field changed since the draft started, and oth
   }
 })
 
+test('an edit of one section keeps what another window saved in the others', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-sections-'))
+  try {
+    const repository = join(directory, 'repository')
+    await execute('git', ['init', repository])
+    await writeFile(join(repository, 'STANDARDS.md'), 'Use tabs.')
+    const projects = new ProjectService(new PersistenceService(directory))
+    const created = await projects.request({
+      action: 'create',
+      name: 'Project',
+      description: 'Start',
+      color: 'var(--color-project-1)',
+      repositoryLocation: repository
+    })
+    assert.ok(created.ok)
+    const original = created.project
+    const target = { action: 'edit', projectId: original.id } as const
+    const check = { id: crypto.randomUUID(), name: 'Test', script: 'pnpm test' }
+    const { standardsFiles = [] } = original
+    // Every base comes from the original Project, as in windows that opened it at the same time.
+    const replies = await Promise.all([
+      projects.request({ ...target, name: 'Renamed', base: { name: 'Project' } }),
+      projects.request({ ...target, commitInstructions: 'feat', base: { commitInstructions: '' } }),
+      projects.request({ ...target, branchInstructions: 'fix/', base: { branchInstructions: '' } }),
+      projects.request({ ...target, standardsFiles: ['STANDARDS.md'], base: { standardsFiles } }),
+      projects.request({ ...target, checks: [check], base: { checks: [] } }),
+      projects.request({ ...target, standardsFiles: ['missing.md'], base: { standardsFiles } })
+    ])
+    assert.deepEqual(
+      replies.map(({ ok }) => ok),
+      [true, true, true, true, true, false]
+    )
+    const state = await projects.request({ action: 'state' })
+    assert.ok(state.ok)
+    assert.deepEqual(state.projects[0], {
+      ...original,
+      name: 'Renamed',
+      commitInstructions: 'feat',
+      branchInstructions: 'fix/',
+      standardsFiles: ['STANDARDS.md'],
+      checks: [check]
+    })
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 test('public Project commands reject unusable repositories and retain the canonical checkout', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-projects-'))
   const validRepository = join(directory, 'valid')
