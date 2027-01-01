@@ -18,7 +18,13 @@ import type {
 export interface PullRequestRequirementListProps {
   requirements: GitHubPullRequestRequirements | undefined
   pullRequestUrl: string
+  /** Shown with the conflict, for what the user can do about it. */
+  conflictActions?: ReactNode
+  /** Shown beside each failed check. */
+  failedCheckAction?: FailedCheckAction
 }
+
+type FailedCheckAction = (check: GitHubPullRequestCheck) => ReactNode
 
 type CheckCounts = Record<GitHubPullRequestCheck['result'], number>
 
@@ -56,15 +62,18 @@ function ExternalLink({
 
 function RequirementRow({
   icon,
+  action,
   children
 }: {
   icon: ReactNode
+  action?: ReactNode
   children: ReactNode
 }): React.JSX.Element {
   return (
     <li className="flex items-center gap-2">
       <span className="inline-flex shrink-0 items-center">{icon}</span>
-      <span className="flex min-w-0 items-center break-words">{children}</span>
+      <span className="flex min-w-0 flex-1 items-center break-words">{children}</span>
+      {action}
     </li>
   )
 }
@@ -84,9 +93,18 @@ function CheckStateIcon({
   )
 }
 
-function CheckItem({ check }: { check: GitHubPullRequestCheck }): React.JSX.Element {
+function CheckItem({
+  check,
+  failedCheckAction
+}: {
+  check: GitHubPullRequestCheck
+  failedCheckAction?: FailedCheckAction
+}): React.JSX.Element {
   return (
-    <RequirementRow icon={<CheckStateIcon result={check.result} />}>
+    <RequirementRow
+      icon={<CheckStateIcon result={check.result} />}
+      action={check.result === 'failed' && failedCheckAction?.(check)}
+    >
       {check.url ? (
         <ExternalLink href={check.url}>{check.name}</ExternalLink>
       ) : (
@@ -157,10 +175,12 @@ function ChecksSummary({
 
 function ChecksGroup({
   title,
-  checks
+  checks,
+  failedCheckAction
 }: {
   title: string
   checks: GitHubPullRequestCheck[]
+  failedCheckAction?: FailedCheckAction
 }): React.JSX.Element {
   const counts = checks.reduce<CheckCounts>(
     (current, { result }) => {
@@ -180,7 +200,11 @@ function ChecksGroup({
       </summary>
       <ul className="flex flex-col gap-2 border-t border-foreground-secondary/20 px-3 py-2">
         {checks.map((check, index) => (
-          <CheckItem key={`${check.name}-${check.url ?? index}`} check={check} />
+          <CheckItem
+            key={`${check.name}-${check.url ?? index}`}
+            check={check}
+            failedCheckAction={failedCheckAction}
+          />
         ))}
       </ul>
     </details>
@@ -195,10 +219,12 @@ function approvalMessage(missing: GitHubPullRequestApprovals['missing']): string
 
 function RequiredBlockers({
   approvals,
-  conflicts
+  conflicts,
+  conflictActions
 }: {
   approvals: GitHubPullRequestApprovals
   conflicts: boolean
+  conflictActions?: ReactNode
 }): React.JSX.Element | null {
   const missing = approvalMessage(approvals.missing)
   if (!missing && !approvals.changesRequested && !conflicts) return null
@@ -213,6 +239,7 @@ function RequiredBlockers({
           </Text>
         </RequirementRow>
       )}
+      {conflicts && conflictActions && <li>{conflictActions}</li>}
       {approvals.changesRequested && (
         <RequirementRow icon={<XCircleIcon size={14} className="text-danger" aria-hidden="true" />}>
           <Text span size="xs" className="!text-foreground">
@@ -272,7 +299,9 @@ function UnavailableRequirements({
 /** Summarizes GitHub checks while keeping approval and conflict blockers visible. */
 export function PullRequestRequirementList({
   requirements,
-  pullRequestUrl
+  pullRequestUrl,
+  conflictActions,
+  failedCheckAction
 }: PullRequestRequirementListProps): React.JSX.Element | null {
   if (!requirements) return null
   if (requirements.status === 'unavailable')
@@ -298,12 +327,24 @@ export function PullRequestRequirementList({
           All GitHub requirements satisfied
         </RequirementNotice>
       )}
-      <RequiredBlockers approvals={requirements.approvals} conflicts={requirements.conflicts} />
+      <RequiredBlockers
+        approvals={requirements.approvals}
+        conflicts={requirements.conflicts}
+        conflictActions={conflictActions}
+      />
       {requirements.required.length > 0 && (
-        <ChecksGroup title="Required checks" checks={requirements.required} />
+        <ChecksGroup
+          title="Required checks"
+          checks={requirements.required}
+          failedCheckAction={failedCheckAction}
+        />
       )}
       {requirements.optional.length > 0 && (
-        <ChecksGroup title="Optional checks" checks={requirements.optional} />
+        <ChecksGroup
+          title="Optional checks"
+          checks={requirements.optional}
+          failedCheckAction={failedCheckAction}
+        />
       )}
       {hasChecks && (
         <ExternalLink href={requirements.checksUrl ?? pullRequestUrl}>View all checks</ExternalLink>

@@ -102,7 +102,8 @@ export class ImplementationFixture {
   /** What Runs said they were doing, in order. */
   readonly activities: string[] = []
   executionBlocked = false
-  pullRequestConflict = false
+  /** What GitHub says about the pull request of the Work Item. */
+  pullRequest: 'none' | 'open' | 'conflict' = 'none'
   verifyPullRequestConnection?: () => Promise<void>
   publicationChanges = 0
   beforeSave?: BeforeSave
@@ -379,7 +380,10 @@ export class ImplementationFixture {
       prepareWorkItemForExecution: async () => {
         if (this.executionBlocked) throw new UserFacingError('Task source blocks execution.')
       },
-      hasPullRequestConflict: async () => this.pullRequestConflict,
+      openPullRequest: async () =>
+        this.pullRequest === 'none'
+          ? null
+          : { mergeState: this.pullRequest === 'conflict' ? 'dirty' : 'blocked' },
       verifyPullRequestConnection: async () => {
         if (!this.verifyPullRequestConnection)
           throw new UserFacingError('Connect this Project to GitHub in Project settings.')

@@ -1,3 +1,4 @@
+import type { ContextChip } from '../../src/shared/contextChips'
 import type {
   Conversation,
   ConversationAPI,
@@ -265,7 +266,7 @@ test('discard clears and removes the draft, restore brings it back, and send cle
   expect(controller.getSnapshot().text).toBe('')
   expect(drafts.stored.size).toBe(0)
 
-  await controller.restore('Fix the timezone conversion.')
+  await controller.restore({ text: 'Fix the timezone conversion.', context: [] })
   expect(controller.getSnapshot().text).toBe('Fix the timezone conversion.')
   expect(drafts.stored.size).toBe(1)
 
@@ -273,4 +274,70 @@ test('discard clears and removes the draft, restore brings it back, and send cle
   expect(sent).toBe(implementation)
   expect(controller.getSnapshot().text).toBe('')
   expect(drafts.stored.size).toBe(0)
+})
+
+const log: ContextChip = {
+  id: 'log-1',
+  kind: 'quote',
+  label: 'Failed check: build',
+  source: { title: 'GitHub · #42 · build', url: 'https://github.com/octocat/repo/runs/7' },
+  parts: [{ text: 'expected "New text"' }]
+}
+
+test('an attached problem keeps typed text, survives a restart and is sent apart from it', async () => {
+  const drafts = createMemoryDrafts()
+  const conversations = createConversationsMock(async () => ({
+    ok: true,
+    conversation: { id: '44444444-4444-4444-8444-444444444444' } as Conversation
+  }))
+  const first = new ChangeRequestController(owner, drafts.api, conversations.api)
+  first.setText('Keep the old format.')
+  await first.attach(log, 'Fix the failed check.')
+  // A second click brings the newer log instead of a copy.
+  const newer = { ...log, id: 'log-2', parts: [{ text: 'expected "Newer text"' }] }
+  await first.attach(newer, 'Fix the failed check.')
+  expect(conversations.requests).toEqual([])
+
+  const restarted = new ChangeRequestController(owner, drafts.api, conversations.api)
+  await restarted.ensureLoaded()
+  expect(restarted.getSnapshot()).toMatchObject({
+    text: 'Keep the old format.\n\nFix the failed check.',
+    context: [newer]
+  })
+  await restarted.send()
+  expect(conversations.requests).toEqual([
+    {
+      action: 'applyReviewChanges',
+      conversationId,
+      prompt: 'Keep the old format.\n\nFix the failed check.',
+      context: [newer]
+    }
+  ])
+  expect(restarted.getSnapshot()).toMatchObject({ text: '', context: [] })
+  expect(drafts.stored.size).toBe(0)
+})
+
+test('without the removed log only the own text is sent', async () => {
+  const drafts = createMemoryDrafts()
+  const conversations = createConversationsMock(async () => ({ ok: false, error: 'Busy' }))
+  const controller = new ChangeRequestController(owner, drafts.api, conversations.api)
+  await controller.attach(log, 'Fix the failed check.')
+  await controller.removeContext(log.id)
+  controller.setText('Update the snapshot.')
+  await controller.send()
+  expect(conversations.requests).toEqual([
+    { action: 'applyReviewChanges', conversationId, prompt: 'Update the snapshot.' }
+  ])
+})
+
+test('text added from elsewhere keeps the attached content', async () => {
+  const drafts = createMemoryDrafts()
+  const conversations = createConversationsMock(async () => ({ ok: true }))
+  const controller = new ChangeRequestController(owner, drafts.api, conversations.api)
+  await controller.attach(log, 'Fix the failed check.')
+  await appendToChangeRequestDraft(owner, 'Line comment.', drafts.api)
+  expect(drafts.stored.get(changeRequestDraftKey(conversationId))?.value).toEqual({
+    text: 'Fix the failed check.\n\nLine comment.',
+    context: [log]
+  })
 })

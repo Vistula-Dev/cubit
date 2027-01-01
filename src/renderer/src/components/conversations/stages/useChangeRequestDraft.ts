@@ -7,7 +7,8 @@ import {
   CHANGE_REQUEST_MAX_LENGTH,
   ChangeRequestController,
   changeRequestDraftKey,
-  parseChangeRequestDraftText,
+  changeRequestOwner,
+  parseChangeRequestDraft,
   type ChangeRequestControlsSnapshot,
   type ChangeRequestDraftOwner,
   type ChangeRequestSnapshot,
@@ -17,6 +18,7 @@ import {
 export {
   appendChangeRequestText,
   changeRequestDraftKey,
+  changeRequestOwner,
   type ChangeRequestControlsSnapshot,
   type ChangeRequestDraftOwner,
   type ChangeRequestSnapshot,
@@ -72,26 +74,31 @@ export async function appendToChangeRequestDraft(
   }
   const key = changeRequestDraftKey(owner.conversationId)
   const readReply = await draftsApi.request({ action: 'read', key })
-  const currentText =
-    readReply.ok && readReply.draft
-      ? (parseChangeRequestDraftText(readReply.draft.value) ?? '')
-      : ''
+  const saved = readReply.ok && readReply.draft ? readReply.draft : null
+  const current = parseChangeRequestDraft(saved?.value)
+  const currentText = current?.text ?? ''
   const nextText = appendChangeRequestText(currentText, addition).slice(
     0,
     CHANGE_REQUEST_MAX_LENGTH
   )
   if (nextText === currentText) return currentText
-  const draft = buildChangeRequestDraft(owner, nextText)
+  const draft = buildChangeRequestDraft(owner, {
+    text: nextText,
+    context: current?.context ?? []
+  })
   if (!draft) return currentText
-  const expectedUpdatedAt = readReply.ok && readReply.draft ? readReply.draft.updatedAt : null
+  const expectedUpdatedAt = saved?.updatedAt ?? null
   const saveReply = await draftsApi.request({ action: 'save', draft, expectedUpdatedAt })
   if (!saveReply.ok && saveReply.conflict && saveReply.draft) {
-    const latestText = parseChangeRequestDraftText(saveReply.draft.value) ?? ''
-    const mergedText = appendChangeRequestText(latestText, addition).slice(
+    const latest = parseChangeRequestDraft(saveReply.draft.value)
+    const mergedText = appendChangeRequestText(latest?.text ?? '', addition).slice(
       0,
       CHANGE_REQUEST_MAX_LENGTH
     )
-    const retryDraft = buildChangeRequestDraft(owner, mergedText)
+    const retryDraft = buildChangeRequestDraft(owner, {
+      text: mergedText,
+      context: latest?.context ?? []
+    })
     if (retryDraft) {
       await draftsApi.request({
         action: 'save',

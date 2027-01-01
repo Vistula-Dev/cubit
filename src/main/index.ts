@@ -233,7 +233,7 @@ async function start(): Promise<void> {
   const conversations = await registerConversations(
     services,
     () => attention.changed(),
-    integrations.hasPullRequestConflict,
+    integrations.openPullRequest,
     integrations.verifyPullRequestConnection
   )
   attention.addSource(permissionEntries(conversations))

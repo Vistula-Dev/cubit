@@ -212,8 +212,15 @@ export class ReviewWorkflow {
     return sessions.reply(await this.start(conversation, target))
   }
 
-  /** A finished Review that still asks for changes, with the implementation that must make them. */
-  async requireUnresolvedReview(conversationId: string): Promise<{
+  /**
+   * A finished Review that still asks for changes, with the implementation that must make them.
+   * While a pull request is open, the user can also ask for changes that only GitHub gives a reason
+   * for, which may have changed since the request was written.
+   */
+  async requireUnresolvedReview(
+    conversationId: string,
+    { acceptsPullRequest = false }: { acceptsPullRequest?: boolean } = {}
+  ): Promise<{
     review: FinishedReview
     implementation: RuntimeConversation
     reasons: ReviewChangeRequestReason[]
@@ -223,13 +230,13 @@ export class ReviewWorkflow {
       conversationId,
       'Finish the Review report before generating implementation changes.'
     )
-    const pullRequestConflict = (await dependencies.hasPullRequestConflict?.(review.item)) ?? false
+    const pullRequest = (await dependencies.openPullRequest?.(review.item)) ?? null
     const reasons = reviewChangeRequestReasons(
       review.conversation,
       review.item.timeline,
-      pullRequestConflict
+      pullRequest?.mergeState === 'dirty'
     )
-    if (reasons.length === 0)
+    if (reasons.length === 0 && !(acceptsPullRequest && pullRequest))
       throw new UserFacingError('Review has no unresolved implementation changes.')
     const implementation = sessions.forWorkItem(review.item.id, 'implementation')
     if (!implementation || review.item.implementationRuns.at(-1)?.status !== 'completed')

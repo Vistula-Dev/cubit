@@ -33,8 +33,17 @@ export interface FakeGitHubState {
     state: 'open' | 'closed'
     draft: boolean
     merged_at: string | null
+    mergeable_state?: string
     head: { ref: string; sha: string; repo: { id: number } }
     base: { ref: string; repo: { id: number } }
+  }>
+  /** The checks that GitHub Actions ran for every pull request. */
+  checks?: Array<{
+    id: number
+    name: string
+    conclusion: 'success' | 'failure'
+    required: boolean
+    log: string
   }>
 }
 

@@ -5,7 +5,8 @@ const secretField =
 const assignment =
   /((?:\b[\w-]{0,80}(?:api[_-]?key|secret[_-]?access[_-]?key|access[_-]?key(?:[_-]?id)?|access[_-]?token|refresh[_-]?token|token|secret|password|passwd|client[_-]?secret|authorization|cookie)["']?)\s*[:=]\s*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|`(?:\\.|[^`\\])*`|[^\s,;\r\n}]+)/gi
 
-function redactText(text: string): string {
+/** Removes credentials, email addresses and the names of home directories. */
+export function redactText(text: string): string {
   return (
     text
       // Omit the whole line rather than partially decoding nested serialized credentials.

@@ -69,7 +69,13 @@ export function reviewNeedsImplementationChanges(
     })
 }
 
-export type ReviewChangeRequestReason = 'findings' | 'failedChecks' | 'pullRequestConflict'
+export type ReviewChangeRequestReason =
+  'findings' | 'failedChecks' | 'pullRequestConflict' | 'pullRequestCheck' | 'pullRequestBehind'
+
+/** Whether the Review model knows enough about one of the reasons to draft the request. */
+export function canDraftFromReview(reasons: readonly ReviewChangeRequestReason[]): boolean {
+  return reasons.some((reason) => reason !== 'pullRequestCheck' && reason !== 'pullRequestBehind')
+}
 
 export function reviewChangeRequestReasons(
   conversation: Pick<Conversation, 'purpose' | 'turns'>,

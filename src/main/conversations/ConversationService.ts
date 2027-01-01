@@ -517,7 +517,7 @@ export class ConversationService {
       case 'finishImplementation':
         return this.implementation.finish(request.conversationId, request.target)
       case 'applyReviewChanges':
-        return this.implementation.applyReviewChanges(request.conversationId, request.prompt)
+        return this.implementation.applyReviewChanges(request.conversationId, request)
       case 'generateReviewChanges':
         return this.review.generateChanges(request.conversationId)
       case 'cancelReviewChanges':

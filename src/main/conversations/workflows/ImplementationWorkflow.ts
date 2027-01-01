@@ -41,6 +41,7 @@ import { WorkItemChanges, type WorkspaceChangeState } from '../../workItems/Work
 import { appendToTimeline, changeRun, newRun } from '../../workItems/WorkItemRuns.ts'
 import { canRestartMethod } from '../ConversationMethods.ts'
 import type { RuntimeConversation } from '../RuntimeConversation.ts'
+import type { TurnRequest } from '../TurnRequest.ts'
 import { SkillMethodError } from '../skills/SkillMethodError.ts'
 import { implementationConversationInstructions } from '../prompts/implementationConversationPrompt.ts'
 import { commitWorkspace } from './commitWorkspace.ts'
@@ -57,6 +58,9 @@ const retryPrompt =
 function accepted(reply: OpenConversationReply): ConversationReply<'acceptPlan'> {
   return reply.ok ? { ...reply, implementationTargetRequired: false } : reply
 }
+
+/** What a message to the Implementation Agent carries besides its text. */
+type MessageOptions = Partial<Pick<TurnRequest, 'permission' | 'rememberPermission' | 'context'>>
 
 /** Turns an accepted plan into committed changes that are ready for Review. */
 export class ImplementationWorkflow {
@@ -153,7 +157,10 @@ export class ImplementationWorkflow {
         const nextPermission = permission ?? conversation?.permission ?? 'allowAll'
         if (nextPermission === 'restricted')
           throw new UserFacingError('Implementation requires write permission.')
-        return this.continueLatestRun(session, retryPrompt, nextPermission, Boolean(permission))
+        return this.continueLatestRun(session, retryPrompt, {
+          permission: nextPermission,
+          rememberPermission: Boolean(permission)
+        })
       }
     )
   }
@@ -282,12 +289,17 @@ export class ImplementationWorkflow {
   }
 
   /** Sends the changes requested by a Review to the accepted implementation. */
-  async applyReviewChanges(reviewId: string, prompt: string): Promise<OpenConversationReply> {
+  async applyReviewChanges(
+    reviewId: string,
+    { prompt, context }: Pick<TurnRequest, 'prompt' | 'context'>
+  ): Promise<OpenConversationReply> {
     const { sessions } = this.context
-    const { implementation } = await this.review.requireUnresolvedReview(reviewId)
+    const { implementation } = await this.review.requireUnresolvedReview(reviewId, {
+      acceptsPullRequest: true
+    })
     return sessions.change(reviewId, 'Wait for the active workflow to finish.', () =>
       sessions.change(implementation.id, 'Wait for the active workflow to finish.', () =>
-        this.continueLatestRun(implementation, prompt)
+        this.continueLatestRun(implementation, prompt, { context })
       )
     )
   }
@@ -479,8 +491,7 @@ export class ImplementationWorkflow {
         }
       })
       runs.startDeadline(session, workItemId, run)
-      const permission = session.projection().permission ?? 'allowAll'
-      await this.send(session, workItemId, cwd, run, prompt, permission)
+      await this.send(session, workItemId, cwd, run, prompt)
       return await sessions.reply(session)
     } catch (error) {
       await runs.abandon(workItemId, run.id, error)
@@ -491,8 +502,7 @@ export class ImplementationWorkflow {
   private async continueLatestRun(
     session: RuntimeConversation,
     prompt: string,
-    permission?: ConversationPermission,
-    rememberPermission = false
+    options: MessageOptions = {}
   ): Promise<OpenConversationReply> {
     const { sessions, models, runs, diffs, savedVersions, checkouts, dependencies } = this.context
     const { workItemId, implementationRun: run } = await sessions.describe(session.projection())
@@ -503,7 +513,7 @@ export class ImplementationWorkflow {
     const cwd = await dependencies.workItemDirectory(workItemId)
     return checkouts.use(cwd, session, 'write', () =>
       runs.continue(session, workItemId, run, () =>
-        this.sendAgain(session, workItemId, run, prompt, permission, rememberPermission)
+        this.sendAgain(session, workItemId, run, prompt, options)
       )
     )
   }
@@ -514,20 +524,11 @@ export class ImplementationWorkflow {
     workItemId: string,
     run: Run,
     prompt: string,
-    permission?: ConversationPermission,
-    rememberPermission = false
+    options: MessageOptions = {}
   ): Promise<OpenConversationReply> {
     const { sessions, dependencies } = this.context
     const cwd = await dependencies.workItemDirectory(workItemId)
-    await this.send(
-      session,
-      workItemId,
-      cwd,
-      run,
-      prompt,
-      permission ?? session.projection().permission ?? 'allowAll',
-      rememberPermission
-    )
+    await this.send(session, workItemId, cwd, run, prompt, options)
     return sessions.reply(session)
   }
 
@@ -537,8 +538,11 @@ export class ImplementationWorkflow {
     cwd: string,
     run: Run,
     prompt: string,
-    permission: ConversationPermission = 'allowAll',
-    rememberPermission = false
+    {
+      permission = session.projection().permission ?? 'allowAll',
+      rememberPermission = false,
+      context
+    }: MessageOptions = {}
   ): Promise<void> {
     const { store, models, methods, runs, diffs, dependencies } = this.context
     runs.describe(run.id, () => session.work('implementing', run.profile.target.providerId))
@@ -562,6 +566,7 @@ export class ImplementationWorkflow {
     const before = await snapshotTree(cwd)
     await session.send({
       prompt,
+      context,
       cwd,
       connect: dependencies.connect,
       permission,

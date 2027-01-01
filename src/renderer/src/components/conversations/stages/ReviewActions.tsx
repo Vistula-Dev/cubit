@@ -1,8 +1,8 @@
-import { useMemo, useState, type ComponentProps } from 'react'
+import { useState } from 'react'
 import { Badge, Button, Group, Stack, Text } from '@mantine/core'
 import type { Conversation } from '../../../../../shared/conversations'
 import type { WorkItemData } from '../../../../../shared/projects'
-import { getReviewChecks, reviewChangeRequestReasons } from '../../../../../shared/workItems/review'
+import { reviewChangeRequestReasons } from '../../../../../shared/workItems/review'
 import { getWorkItemLifecycle } from '../../../../../shared/workItems/workItemLifecycle'
 import { GitHubLookupError } from '../../../integrations/github/GitHubLookupError'
 import { GitHubPullRequestPanel } from '../../../integrations/github/GitHubWorkItem'
@@ -12,12 +12,12 @@ import { projectStore } from '../../workbench/entityStores'
 import { useEntity } from '../../workbench/useEntityStore'
 import type { ReportError } from '../useConversation'
 import { useConversationAction, type ConversationActionState } from '../useConversationAction'
-import { ChangeRequestDialog } from './ChangeRequestDialog'
 import { ConversationActionGroup } from './ConversationActionGroup'
 import { RetrySummary } from './RetrySummary'
+import { ReviewChangeDialog } from './ReviewChangeDialog'
 import { ReviewOptions } from './ReviewChangesModal'
 import { ReviewFinishButton } from './ReviewFinishButton'
-import { useChangeRequestStatus } from './useChangeRequestDraft'
+import { changeRequestOwner, useChangeRequestStatus } from './useChangeRequestDraft'
 
 function useReviewCompletion(
   conversationId: string,
@@ -30,6 +30,7 @@ function useReviewCompletion(
   remoteError: string | null
   refresh: () => void
   pullRequestConflict: boolean
+  pullRequestCheckFailed: boolean
   finish: () => Promise<void>
 } {
   const project = useEntity(projectStore, workItem.projectId)
@@ -56,6 +57,10 @@ function useReviewCompletion(
   const pullRequestConflict = Boolean(
     pullRequest?.state === 'open' && pullRequest.mergeState === 'dirty'
   )
+  const requirements = workItemReply?.ok ? workItemReply.requirements : undefined
+  const pullRequestCheckFailed =
+    requirements?.status === 'available' &&
+    requirements.required.some(({ result }) => result === 'failed')
   const finish = async (): Promise<void> => {
     const completionReply = await run({
       action: delivery === 'github' ? 'finalizeReview' : 'completeReview',
@@ -76,6 +81,7 @@ function useReviewCompletion(
     connected: bound,
     checking: delivery === 'github' && (!reply || (bound && !repository)),
     pullRequestConflict,
+    pullRequestCheckFailed,
     finish,
     refresh: () => {
       void refreshProject()
@@ -235,68 +241,29 @@ interface ReviewCompletionProps {
   action: ConversationActionState
 }
 
-function ReviewChangeDialog({
-  open,
-  owner,
-  conversation,
-  workItem,
-  reasons,
-  onClose
-}: {
-  open: boolean
-  owner: ComponentProps<typeof ChangeRequestDialog>['owner']
-  conversation: Conversation
-  workItem: WorkItemData
-  reasons: ReturnType<typeof reviewChangeRequestReasons>
-  onClose: () => void
-}): React.JSX.Element | null {
-  if (!open) return null
-  const failedCheckNames = getReviewChecks(workItem.timeline)
-    .filter((check) => check.status === 'failed')
-    .map((check) => check.check.name)
-  return (
-    <ChangeRequestDialog
-      owner={owner}
-      reviewTarget={conversation.reviewRun?.profile.target ?? conversation.target}
-      reasons={reasons}
-      failedCheckNames={failedCheckNames}
-      onClose={onClose}
-    />
-  )
-}
-
 function useReviewState({ conversation, workItem, action }: ReviewCompletionProps): {
   completion: ReturnType<typeof useReviewCompletion>
-  draftOwner: ComponentProps<typeof ChangeRequestDialog>['owner']
   status: ReturnType<typeof useChangeRequestStatus>
   reasons: ReturnType<typeof reviewChangeRequestReasons>
   retry: (expectedTurnId: string | null) => Promise<unknown>
 } {
   const completion = useReviewCompletion(conversation.id, workItem, action)
-  const draftOwner = useMemo(
-    () => ({
-      conversationId: conversation.id,
-      projectId: workItem.projectId,
-      workItemId: workItem.id,
-      title: `${workItem.name} - Change request`
-    }),
-    [conversation.id, workItem.projectId, workItem.id, workItem.name]
-  )
-  const status = useChangeRequestStatus(draftOwner)
+  const status = useChangeRequestStatus(changeRequestOwner(conversation.id, workItem))
   const reasons = reviewChangeRequestReasons(
     conversation,
     workItem.timeline,
     completion.pullRequestConflict
   )
+  if (completion.pullRequestCheckFailed) reasons.push('pullRequestCheck')
   const retry = (expectedTurnId: string | null): Promise<unknown> =>
     action.run({ action: 'retryReview', conversationId: conversation.id, expectedTurnId })
-  return { completion, draftOwner, status, reasons, retry }
+  return { completion, status, reasons, retry }
 }
 
 function ReviewCompletion(props: ReviewCompletionProps): React.JSX.Element {
   const { conversation, workItem, active, modelBlocked, action } = props
   const [dialogOpen, setDialogOpen] = useState(false)
-  const { completion, draftOwner, status, reasons, retry } = useReviewState(props)
+  const { completion, status, reasons, retry } = useReviewState(props)
   return (
     <>
       {completion.remoteError && (
@@ -322,14 +289,14 @@ function ReviewCompletion(props: ReviewCompletionProps): React.JSX.Element {
         modelBlocked={modelBlocked}
         retry={retry}
       />
-      <ReviewChangeDialog
-        open={dialogOpen}
-        owner={draftOwner}
-        conversation={conversation}
-        workItem={workItem}
-        reasons={reasons}
-        onClose={() => setDialogOpen(false)}
-      />
+      {dialogOpen && (
+        <ReviewChangeDialog
+          conversation={conversation}
+          workItem={workItem}
+          reasons={reasons}
+          onClose={() => setDialogOpen(false)}
+        />
+      )}
     </>
   )
 }

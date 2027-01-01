@@ -8,6 +8,7 @@ import type { GitHubConnection } from './GitHubConnection.ts'
 import { GitHubError } from './GitHubError.ts'
 import type { GitHubMerging } from './GitHubMerging.ts'
 import type { GitHubPullRequests } from './GitHubPullRequests.ts'
+import type { PullRequestProblems } from './pullRequestProblems.ts'
 
 /** Actions the user starts, described for whoever has to wait for them. */
 const startedActions: Partial<Record<GitHubPullRequestRequest['action'], string>> = {
@@ -40,6 +41,7 @@ export class GitHubService {
   private readonly connection: GitHubConnection
   private readonly pullRequests: GitHubPullRequests
   private readonly merging: GitHubMerging
+  private readonly problems: PullRequestProblems
   /** Called after every action that may have changed what the interface shows. */
   private readonly changed: () => void
   private readonly projectName: (id: string) => string | undefined
@@ -50,6 +52,7 @@ export class GitHubService {
     connection: GitHubConnection,
     pullRequests: GitHubPullRequests,
     merging: GitHubMerging,
+    problems: PullRequestProblems,
     changed: () => void = () => {},
     projectName: (id: string) => string | undefined = () => undefined
   ) {
@@ -57,6 +60,7 @@ export class GitHubService {
     this.connection = connection
     this.pullRequests = pullRequests
     this.merging = merging
+    this.problems = problems
     this.changed = changed
     this.projectName = projectName
   }
@@ -108,6 +112,8 @@ export class GitHubService {
           return await pullRequests.list(request)
         case 'preview':
           return { ok: true, preview: await pullRequests.preview(request, request) }
+        case 'describeProblem':
+          return await this.problems.describe(request)
         case 'linkPullRequest':
           return await pullRequests.link(request)
         case 'publish':

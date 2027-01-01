@@ -6,6 +6,7 @@ import type {
   GitHubPullRequestRequirements
 } from '../../../shared/integrations/github/contracts.ts'
 import type { GitHubClient } from './GitHubClient.ts'
+import { safeHttpUrl } from './safeHttpUrl.ts'
 
 const pullRequestRequirementsQuery = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -163,16 +164,6 @@ const requirementsResponseSchema = z.object({
 })
 
 type PullRequestNode = z.infer<typeof pullRequestNodeSchema>
-
-function safeHttpUrl(value: string | null | undefined): string | null {
-  if (!value) return null
-  try {
-    const parsed = new URL(value)
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : null
-  } catch {
-    return null
-  }
-}
 
 function checkRunResult(
   status: string,

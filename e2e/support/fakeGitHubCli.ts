@@ -60,6 +60,10 @@ function createPullRequest(state: FakeGitHubState): PullRequest {
   return created
 }
 
+function checkUrl({ repository: { name, owner } }: FakeGitHubState, id: number): string {
+  return `https://github.com/${owner.login}/${name}/actions/runs/1/job/${id}`
+}
+
 /** Answers the GraphQL queries that the tests need. */
 function graphqlAnswer(state: FakeGitHubState): Record<string, unknown> {
   const input = JSON.parse(readFileSync(0, 'utf8')) as {
@@ -74,13 +78,24 @@ function graphqlAnswer(state: FakeGitHubState): Record<string, unknown> {
           pullRequest: pr
             ? {
                 isDraft: pr.draft,
-                mergeable: 'MERGEABLE',
-                mergeStateStatus: 'CLEAN',
+                mergeable: pr.mergeable_state === 'dirty' ? 'CONFLICTING' : 'MERGEABLE',
+                mergeStateStatus: (pr.mergeable_state ?? 'clean').toUpperCase(),
                 reviewDecision: null,
                 checksUrl: `${pr.html_url}/checks`,
                 baseRef: { refUpdateRule: null, rules: { nodes: [] } },
                 latestOpinionatedReviews: { nodes: [] },
-                statusCheckRollup: null
+                statusCheckRollup: state.checks && {
+                  contexts: {
+                    nodes: state.checks.map(({ id, name, conclusion, required }) => ({
+                      __typename: 'CheckRun',
+                      name,
+                      status: 'COMPLETED',
+                      conclusion: conclusion.toUpperCase(),
+                      detailsUrl: checkUrl(state, id),
+                      isRequired: required
+                    }))
+                  }
+                }
               }
             : null
         }
@@ -126,6 +141,20 @@ function answer(state: FakeGitHubState, method: string, url: URL): unknown {
     const sha = commitOf(state, decodeURIComponent(ref))
     return sha ? { object: { sha } } : undefined
   }
+  if (/^\/commits\/[0-9a-f]+\/check-runs$/.test(path))
+    return {
+      check_runs: (state.checks ?? []).map(({ id, name, conclusion }) => ({
+        id,
+        name,
+        conclusion,
+        details_url: checkUrl(state, id),
+        html_url: checkUrl(state, id),
+        app: { slug: 'github-actions' },
+        output: { title: null, summary: null }
+      }))
+    }
+  const [, job] = /^\/actions\/jobs\/(\d+)\/logs$/.exec(path) ?? []
+  if (job) return state.checks?.find(({ id }) => id === Number(job))?.log
   switch (path) {
     case '':
       return repository
@@ -158,7 +187,12 @@ if (isGitHubCli) {
     }
     // A query changes nothing, and writing its state back could undo a newer change.
     if (method !== 'GET' && path !== 'graphql') writeFileSync(statePath, JSON.stringify(state))
-    writeFileSync(1, JSON.stringify(args.includes('--slurp') ? [result] : result))
+    writeFileSync(
+      1,
+      typeof result === 'string'
+        ? result
+        : JSON.stringify(args.includes('--slurp') ? [result] : result)
+    )
   }
   process.exit(0)
 }
