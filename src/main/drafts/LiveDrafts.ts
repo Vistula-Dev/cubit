@@ -1,5 +1,9 @@
-import { attachmentIdOf, interruptedAttachment } from '../../shared/draftAttachments.ts'
-import type { JsonValue } from '../../shared/drafts.ts'
+import {
+  attachmentIdOf,
+  interruptedAttachment,
+  isAttachmentBeingRead
+} from '../../shared/draftAttachments.ts'
+import type { DraftSummary, JsonValue } from '../../shared/drafts.ts'
 import {
   liveDraftContentSchema,
   liveDraftKey,
@@ -30,6 +34,20 @@ interface OpenDraft {
 
 function snapshot({ document, revision, fields }: OpenDraft): LiveDraft {
   return { document, revision, fields: { ...fields } }
+}
+
+/** How a draft names the record it belongs to. */
+const ownerFields: Record<
+  LiveDraftDocument['kind'],
+  (id: string) => Pick<DraftSummary, 'workItemId' | 'conversationId'>
+> = {
+  workItem: (id) => ({ workItemId: id }),
+  message: (id) => ({ conversationId: id })
+}
+
+interface ReadingWindow {
+  windowId: number
+  finished: () => void
 }
 
 /** Marks the files that no window can finish reading, and returns their fields. */
@@ -67,6 +85,9 @@ export class LiveDrafts {
   private readonly publish: (draft: LiveDraft) => void
   // Requests await the same promise, so they run in the order in which they arrived.
   private readonly drafts = new Map<string, Promise<OpenDraft>>()
+  /** The same drafts once they are open, for answers that cannot wait. */
+  private readonly opened = new Map<string, OpenDraft>()
+  private readonly reading = new Set<ReadingWindow>()
 
   /** `titleOf` names the saved record, or returns null when it does not exist. */
   constructor(
@@ -115,8 +136,7 @@ export class LiveDrafts {
       this.settle(draft, request.values)
     } else this.clear(draft, Object.keys(draft.fields))
     // Later requests may change the draft during the write, so the reply is fixed first.
-    const result = snapshot(draft)
-    this.publish(result)
+    const result = this.announce(draft)
     try {
       await this.write(draft)
       return { ok: true, draft: result, taken }
@@ -133,6 +153,12 @@ export class LiveDrafts {
     }
   }
 
+  /** Resolves once the window has read its files. Undefined when it is not reading any. */
+  finishReading(windowId: number): Promise<void> | undefined {
+    if (!this.isReading(windowId)) return undefined
+    return new Promise((finished) => this.reading.add({ windowId, finished }))
+  }
+
   /** Marks the files that a window was still reading when it closed, reloaded or crashed. */
   async release(windowId: number): Promise<void> {
     await Promise.allSettled(
@@ -145,7 +171,7 @@ export class LiveDrafts {
         if (!fields.length) return
         draft.revision++
         for (const field of fields) draft.changed.set(field, draft.revision)
-        this.publish(snapshot(draft))
+        this.announce(draft)
         await this.write(draft)
       })
     )
@@ -156,6 +182,8 @@ export class LiveDrafts {
     const key = liveDraftKey(document)
     const opened = this.drafts.get(key)
     this.drafts.delete(key)
+    this.opened.delete(key)
+    this.settleReading()
     await opened?.then(({ written }) => written).catch(() => undefined)
     await this.store.remove(key)
   }
@@ -163,6 +191,29 @@ export class LiveDrafts {
   async flush(): Promise<void> {
     await Promise.allSettled([...this.drafts.values()].map(async (draft) => (await draft).written))
     await this.store.flush()
+  }
+
+  private announce(draft: OpenDraft): LiveDraft {
+    const result = snapshot(draft)
+    this.publish(result)
+    this.settleReading()
+    return result
+  }
+
+  private isReading(windowId: number): boolean {
+    return [...this.opened.values()].some(({ fields, owners }) =>
+      Object.entries(fields).some(
+        ([field, { value }]) => owners.get(field) === windowId && isAttachmentBeingRead(value)
+      )
+    )
+  }
+
+  private settleReading(): void {
+    for (const waiting of this.reading) {
+      if (this.isReading(waiting.windowId)) continue
+      this.reading.delete(waiting)
+      waiting.finished()
+    }
   }
 
   private clear(draft: OpenDraft, fields: string[]): void {
@@ -191,9 +242,14 @@ export class LiveDrafts {
     if (!opened) {
       opened = this.load(document)
       this.drafts.set(key, opened)
-      opened.catch(() => {
-        if (this.drafts.get(key) === opened) this.drafts.delete(key)
-      })
+      opened.then(
+        (draft) => {
+          if (this.drafts.get(key) === opened) this.opened.set(key, draft)
+        },
+        () => {
+          if (this.drafts.get(key) === opened) this.drafts.delete(key)
+        }
+      )
     }
     return opened
   }
@@ -239,9 +295,7 @@ export class LiveDrafts {
         key,
         kind: document.kind,
         title,
-        ...(document.kind === 'workItem'
-          ? { workItemId: document.id }
-          : { conversationId: document.id }),
+        ...ownerFields[document.kind](document.id),
         ...(attachmentIds.length && { attachmentIds }),
         value: { revision, fields: { ...fields } },
         baseRevision: null,

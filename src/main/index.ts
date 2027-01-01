@@ -325,7 +325,7 @@ async function start(): Promise<void> {
   registerDiagnostics(ipc, diagnostics)
   registerOperations(ipc, operations)
   registerDrafts(ipc, drafts)
-  registerLiveDrafts(ipc, liveDrafts)
+  registerLiveDrafts(ipc, liveDrafts, () => lifecycle?.closing ?? false)
   registerPerformance(ipc, performanceTracker)
   registerSettings(ipc, settings, () => lifecycle!.reset())
   registerWorkspaceRequests(ipc, projects, terminals, updater, attention)

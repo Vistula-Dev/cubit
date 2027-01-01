@@ -510,12 +510,37 @@ async function openConversationTwice(): Promise<Page> {
   await messageIn(page).fill('Fix login')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(page.getByText('Retained response')).toBeVisible({ timeout: 15000 })
+  await expect(page.getByText(/^Could not restore attachments/)).toHaveCount(0)
   await page.getByRole('tab', { selected: true }).first().click({ button: 'right' })
   const opened = app!.waitForEvent('window')
   await page.getByRole('menuitem', { name: 'Copy into New Window', exact: true }).click()
   const floating = await opened
   await expect(messageIn(floating)).toBeVisible()
   return floating
+}
+
+/** Holds back the content of files until `finishReading` runs in the window. */
+async function pauseReading(window: Page): Promise<void> {
+  await window.evaluate(() => {
+    const read = FileReader.prototype.readAsDataURL
+    FileReader.prototype.readAsDataURL = function (blob): void {
+      Object.assign(window, { finishReading: () => read.call(this, blob) })
+    }
+  })
+}
+
+async function finishReading(window: Page): Promise<void> {
+  await window.evaluate(() => (window as unknown as { finishReading: () => void }).finishReading())
+}
+
+async function requestClose(floating: boolean): Promise<void> {
+  await app!.evaluate(
+    ({ BrowserWindow }, floating) =>
+      BrowserWindow.getAllWindows()
+        .find((window) => window.webContents.getURL().includes('#workspace=') === floating)!
+        .close(),
+    floating
+  )
 }
 
 test('a file added in one view is sent once after the other view closed and Cubit restarted', async () => {
@@ -571,27 +596,32 @@ test('two views share files while they are read, removed and kept through a relo
   await expect(floating.getByText('Content of kept.txt', { exact: true })).toBeVisible()
 
   // The window that reads a large file stays until the file is stored.
-  await floating.evaluate(() => {
-    const read = FileReader.prototype.readAsDataURL
-    FileReader.prototype.readAsDataURL = function (blob): void {
-      Object.assign(window, { finishReading: () => read.call(this, blob) })
-    }
-  })
+  await pauseReading(floating)
   await attach(floating, 'large.txt')
   await expect(page.getByText(/^Reading file/)).toBeVisible()
-  await app!.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()
-      .find((window) => window.webContents.getURL().includes('#workspace='))!
-      .close()
-  )
+  await requestClose(true)
   await expect(page.getByText(/^Reading file/)).toBeVisible()
   expect(app!.windows()).toHaveLength(2)
-  await floating.evaluate(() =>
-    (window as unknown as { finishReading: () => void }).finishReading()
-  )
+  await finishReading(floating)
   await expect.poll(() => app!.windows().length).toBe(1)
   await expect(page.getByText('Ready to send', { exact: true })).toHaveCount(2)
   await expect(page.getByRole('button', { name: 'Preview large.txt', exact: true })).toBeEnabled()
+})
+
+test('the main window closes once the file it reads is stored for the floating window', async () => {
+  const floating = await openConversationTwice()
+  await pauseReading(page)
+  await attach(page, 'large.txt')
+  await expect(floating.getByText(/^Reading file/)).toBeVisible()
+  await requestClose(false)
+  await expect(floating.getByText(/^Reading file/)).toBeVisible()
+  expect(app!.windows()).toHaveLength(2)
+  await finishReading(page)
+  await expect.poll(() => app!.windows().length).toBe(1)
+  await expect(floating.getByText('Ready to send', { exact: true })).toBeVisible()
+  await expect(
+    floating.getByRole('button', { name: 'Preview large.txt', exact: true })
+  ).toBeEnabled()
 })
 
 test('a file whose window reloads while reading it can only be removed', async () => {

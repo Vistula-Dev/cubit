@@ -47,7 +47,12 @@ export function registerDrafts(ipc: TrustedIpc, store: DraftStore): void {
   })
 }
 
-export function registerLiveDrafts(ipc: TrustedIpc, drafts: LiveDrafts): void {
+/** `quitting` tells whether all windows are about to close, which must not be held up. */
+export function registerLiveDrafts(
+  ipc: Pick<TrustedIpc, 'handle'>,
+  drafts: LiveDrafts,
+  quitting: () => boolean
+): void {
   const followed = new WeakSet<BrowserWindow>()
   // A page that closes, reloads or crashes can no longer read the files it added.
   const follow = (window: BrowserWindow): void => {
@@ -55,6 +60,15 @@ export function registerLiveDrafts(ipc: TrustedIpc, drafts: LiveDrafts): void {
     followed.add(window)
     const { id } = window
     const release = (): void => void drafts.release(id).catch(reportUnexpectedError)
+    window.on('close', (event) => {
+      if (event.defaultPrevented || quitting()) return
+      const finished = drafts.finishReading(id)
+      if (!finished) return
+      event.preventDefault()
+      void finished.then(() => {
+        if (!window.isDestroyed()) window.close()
+      })
+    })
     window.on('closed', release)
     window.webContents.on('did-navigate', release)
     window.webContents.on('render-process-gone', release)

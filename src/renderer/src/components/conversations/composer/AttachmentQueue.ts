@@ -52,6 +52,7 @@ export class AttachmentQueue {
   private listed: ListedAttachment[] = []
   private items: QueuedAttachment[] = []
   private unsubscribe: (() => void) | undefined
+  private successor: AttachmentQueue | null = null
 
   constructor(list: AttachmentList, contents: AttachmentContents) {
     this.list = list
@@ -80,7 +81,7 @@ export class AttachmentQueue {
   add(files: File[], policy: AttachmentPolicy = getAttachmentPolicy()): void {
     const current = this.list.read()
     const issue = attachmentsIssue(
-      [...current, ...files].map(({ name, type, size }) => ({ name, mimeType: type, size })),
+      [...current, ...files.map(({ name, type, size }) => ({ name, mimeType: type, size }))],
       policy
     )
     if (issue) throw new Error(issue)
@@ -94,7 +95,7 @@ export class AttachmentQueue {
       this.list.set(id, {
         name: file.name,
         size: file.size,
-        type: file.type,
+        mimeType: file.type,
         status: 'reading',
         progress: 0,
         remainingSeconds: null,
@@ -132,6 +133,7 @@ export class AttachmentQueue {
 
   /** Puts back files that were taken but not sent. Their contents may have been cleaned up. */
   restore(items: QueuedAttachment[]): void {
+    if (this.successor) return this.successor.restore(items)
     for (const { id, attachment, file, ...listed } of items) {
       if (!attachment) continue
       this.loaded.set(id, { attachment, file })
@@ -141,13 +143,18 @@ export class AttachmentQueue {
     }
   }
 
-  /** Hands over the files of a message whose Conversation exists now. */
-  moveTo(target: AttachmentQueue): void {
+  /**
+   * Hands over the files of a message whose Conversation exists now, including those that a failed
+   * send returns later. Null ends this.
+   */
+  async moveTo(target: AttachmentQueue | null): Promise<void> {
+    this.successor = target
     const ready = this.list.read().filter(({ status }) => status === 'ready')
-    if (!ready.length) return
-    void this.list.take(ready.map(({ id }) => id))
+    if (!target || !ready.length) return
     for (const { id, ...file } of ready) target.list.set(id, file)
-    void target.list.flush()
+    // A cleanup in between must find the files in one of the lists.
+    await target.list.flush()
+    await this.list.take(ready.map(({ id }) => id))
   }
 
   /** Resolves once every file that this window works on is stored or has failed. */
@@ -189,7 +196,7 @@ export class AttachmentQueue {
     if (data === undefined || !this.find(id)) return
     if (data === null)
       return this.change(id, { status: 'failed', error: `Could not read ${file.name}.` })
-    const attachment = { name: file.name, mimeType: file.type, data }
+    const attachment = { name: file.name, mimeType: file.mimeType, data }
     this.loaded.set(id, { attachment, file: source })
     await this.store(id, { ...file, progress: 99 }, attachment)
   }
@@ -274,8 +281,8 @@ export class AttachmentQueue {
   private change(id: string, changes: Partial<DraftAttachment>): void {
     const item = this.find(id)
     if (!item) return
-    const { id: itemId, ...file } = item
-    this.list.set(itemId, { ...file, ...changes })
+    const { id: listedId, ...file } = item
+    this.list.set(listedId, { ...file, ...changes })
   }
 
   private publish(listed: ListedAttachment[]): void {

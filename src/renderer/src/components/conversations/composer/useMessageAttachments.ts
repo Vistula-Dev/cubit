@@ -8,7 +8,7 @@ import {
 import { TabContext } from '../../workbench/tabContext'
 import { sharedDraft } from '../../workbench/useSharedDraft'
 import { AttachmentQueue, type QueuedAttachment } from './AttachmentQueue'
-import { attachmentContents, sharedAttachments } from './sharedAttachments'
+import { attachmentContents, sharedAttachmentQueue } from './sharedAttachments'
 import { TabAttachmentList } from './TabAttachmentList'
 
 export interface MessageAttachments {
@@ -46,8 +46,14 @@ function useSharedState(conversationId: string | undefined): {
   const draft = conversationId ? sharedDraft({ kind: 'message', id: conversationId }) : null
   const subscribe = draft?.subscribe ?? unchanging
   return {
-    loading: useSyncExternalStore(subscribe, () => draft?.isLoading() ?? false),
-    error: useSyncExternalStore(subscribe, () => draft?.error() ?? null)
+    loading: useSyncExternalStore(subscribe, () => draft?.getLoadState() === 'loading'),
+    error: useSyncExternalStore(subscribe, () =>
+      draft?.getLoadState() === 'failed'
+        ? 'Could not restore attachments. Reload to retry.'
+        : draft?.fields().length
+          ? draft.error()
+          : null
+    )
   }
 }
 
@@ -63,7 +69,7 @@ function useOwnAttachments(shared: AttachmentQueue | null): AttachmentQueue {
     return () => queue.stop()
   }, [queue])
   useEffect(() => {
-    if (shared && items.length) queue.moveTo(shared)
+    void queue.moveTo(shared)
   }, [queue, shared, items])
   return queue
 }
@@ -73,7 +79,7 @@ export function useMessageAttachments(
   capabilities: AvailableModelTarget['capabilities'] | undefined,
   conversationId: string | undefined
 ): MessageAttachments {
-  const shared = conversationId ? sharedAttachments(conversationId) : null
+  const shared = conversationId ? sharedAttachmentQueue(conversationId) : null
   const own = useOwnAttachments(shared)
   const queue = shared ?? own
   const items = useSyncExternalStore(queue.subscribe, queue.getSnapshot)
@@ -81,10 +87,7 @@ export function useMessageAttachments(
   return useMemo(() => {
     const policy = getAttachmentPolicy(capabilities)
     const unfinished = items.some(({ status }) => status !== 'ready')
-    const issue = attachmentsIssue(
-      items.map(({ name, type, size }) => ({ name, mimeType: type, size })),
-      policy
-    )
+    const issue = attachmentsIssue(items, policy)
     return {
       queue,
       items,
@@ -92,7 +95,7 @@ export function useMessageAttachments(
       shared: !!shared,
       available: !loading && acceptsFiles(policy),
       pending: loading || !!issue || unfinished || items.some(({ attachment }) => !attachment),
-      storageError: items.length ? error : null,
+      storageError: error,
       transferError: unfinished
         ? 'Wait for attachments to finish reading, or remove failed attachments before opening a floating window.'
         : undefined

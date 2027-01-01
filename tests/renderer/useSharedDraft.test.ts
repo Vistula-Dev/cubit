@@ -23,7 +23,7 @@ const conversation: LiveDraftDocument = {
 const attachment = (changes: Partial<DraftAttachment> = {}): DraftAttachment => ({
   name: 'note.txt',
   size: 3,
-  type: 'text/plain',
+  mimeType: 'text/plain',
   status: 'ready',
   progress: 100,
   remainingSeconds: null,
@@ -38,6 +38,7 @@ interface Harness {
   openWindow: () => SharedDraft
   /** The window goes away without a chance to report anything. */
   loseWindow: (window: SharedDraft) => Promise<void>
+  finishReading: (window: SharedDraft) => Promise<void> | undefined
   summaries: () => Promise<DraftSummary[]>
   /** Starts the main process again from the files on disk. */
   restart: () => Promise<void>
@@ -91,6 +92,7 @@ async function withDrafts(
         windows = windows.filter((other) => other !== window)
         await main.release(ids.get(window)!)
       },
+      finishReading: (window) => main.finishReading(ids.get(window)!),
       summaries: () => store.list(),
       restart: async () => {
         await main.flush()
@@ -366,5 +368,34 @@ test('files of a lost window or an earlier run cannot be retried, and stored fil
     await reopened.load()
     assert.deepEqual(state(reopened, 'stored'), ['ready', null, false])
     assert.deepEqual(state(reopened, 'later'), interrupted)
+  }, conversation)
+})
+
+test('a closing window waits for its own files, and not for those of other windows', async () => {
+  await withDrafts(async ({ openWindow, finishReading }) => {
+    const closing = openWindow()
+    const other = openWindow()
+    const field = attachmentField('file-1')
+    closing.setValue(field, { ...attachment({ status: 'reading' }) }, null)
+    await closing.flush()
+    assert.equal(finishReading(other), undefined)
+    const finished = finishReading(closing)
+    assert.ok(finished)
+    closing.setValue(field, { ...attachment() }, null)
+    await closing.flush()
+    await finished
+    assert.equal(finishReading(closing), undefined)
+  }, conversation)
+})
+
+test('a draft that could not be read says so until the main process answers', async () => {
+  await withDrafts(async ({ openWindow, deleteRecord }) => {
+    await deleteRecord()
+    const view = openWindow()
+    assert.equal(view.getLoadState(), 'loading')
+    await view.load()
+    assert.equal(view.getLoadState(), 'failed')
+    view.receive({ document: conversation, revision: 0, fields: {} })
+    assert.equal(view.getLoadState(), 'loaded')
   }, conversation)
 })

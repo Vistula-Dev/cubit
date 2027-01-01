@@ -295,8 +295,15 @@ test('the files of a new Conversation stay with its view and move once it exists
     assert.deepEqual(statuses(reopened), ['kept.txt ready'])
     const conversation = openWindow()
     const other = openWindow()
-    reopened.moveTo(conversation)
+    await reopened.moveTo(conversation)
     assert.deepEqual(statuses(reopened), [])
     await until(() => loaded(conversation, 1) && loaded(other, 1))
+
+    // The first message failed after it created the Conversation, which shows the files at once.
+    const { items } = await conversation.take(conversation.getSnapshot())
+    reopened.restore(items)
+    await until(() => conversation.getSnapshot().length === 1)
+    await until(() => loaded(conversation, 1) && loaded(other, 1))
+    assert.deepEqual(statuses(reopened), [])
   })
 })

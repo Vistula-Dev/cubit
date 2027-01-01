@@ -32,7 +32,7 @@ export class SharedDraft {
   /** Fields that left the draft here, although the main process has not confirmed it yet. */
   private readonly taking = new Set<string>()
   private current: LiveDraft
-  private loading = true
+  private loadState: 'loading' | 'loaded' | 'failed' = 'loading'
   private failure: string | null = null
   private sending: Promise<void> | undefined
   private saving: Promise<string | null> | undefined
@@ -67,8 +67,8 @@ export class SharedDraft {
     return [...fields].filter((field) => this.read(field) !== undefined)
   }
 
-  /** Whether the draft was not read from the main process yet. */
-  isLoading = (): boolean => this.loading
+  /** Whether the draft was read from the main process. Until then, its fields may be missing. */
+  getLoadState = (): 'loading' | 'loaded' | 'failed' => this.loadState
 
   error = (): string | null => this.failure
 
@@ -87,16 +87,23 @@ export class SharedDraft {
 
   async load(): Promise<void> {
     const reply = await this.request({ action: 'read', document: this.document })
-    this.loading = false
-    if (reply.draft && reply.draft.revision > this.current.revision) this.current = reply.draft
+    if (reply.draft) this.adopt(reply.draft)
+    else this.loadState = 'failed'
     this.notify()
   }
 
   /** Applies a draft from the main process. Text still being typed here stays on top of it. */
   receive(draft: LiveDraft): void {
-    if (draft.revision <= this.current.revision) return
+    if (this.adopt(draft)) this.notify()
+  }
+
+  /** Keeps the newer of two drafts, and tells whether that changed anything. */
+  private adopt(draft: LiveDraft): boolean {
+    const loaded = this.loadState === 'loaded'
+    this.loadState = 'loaded'
+    if (draft.revision <= this.current.revision) return !loaded
     this.current = draft
-    this.notify()
+    return true
   }
 
   /** Shows the value at once and sends it after typing settles. */
@@ -155,7 +162,7 @@ export class SharedDraft {
       this.taking.delete(field)
       if (reply.draft) this.local.delete(field)
     }
-    if (reply.draft && reply.draft.revision > this.current.revision) this.current = reply.draft
+    if (reply.draft) this.adopt(reply.draft)
     this.failure = reply.ok ? null : reply.error
     this.notify()
     return reply.taken ?? []
@@ -199,7 +206,7 @@ export class SharedDraft {
         else if (latest) latest.revision = draft.revision
         this.failure = reply.ok ? null : reply.error
       }
-      if (draft.revision > this.current.revision) this.current = draft
+      this.adopt(draft)
       this.notify()
     }
   }

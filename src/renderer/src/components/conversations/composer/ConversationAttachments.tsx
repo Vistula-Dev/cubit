@@ -7,7 +7,7 @@ import { formatFileSize } from '../../../utils/formatFileSize'
 import { attachmentIssue, type AttachmentPolicy } from '../../../../../shared/attachmentPolicy'
 
 function FileThumbnail({
-  item: { file, name, type }
+  item: { file, name, mimeType }
 }: {
   item: QueuedAttachment
 }): React.JSX.Element {
@@ -18,7 +18,7 @@ function FileThumbnail({
     if (image.current) image.current.src = next
     return () => URL.revokeObjectURL(next)
   }, [file])
-  return file && type.startsWith('image/') ? (
+  return file && mimeType.startsWith('image/') ? (
     <img alt={name} className="size-8 rounded object-cover" ref={image} />
   ) : (
     <FileIcon aria-hidden className="size-8 text-foreground-secondary" />
@@ -71,7 +71,7 @@ function AttachmentDetails({
         {item.name}
       </Text>
       <Text size="xs" truncate className="!text-foreground-secondary">
-        {item.type ||
+        {item.mimeType ||
           (item.name.includes('.') ? item.name.split('.').at(-1)?.toUpperCase() : 'File')}{' '}
         · {formatFileSize(item.size)}
       </Text>
@@ -140,10 +140,7 @@ function AttachmentCard({
       >
         <FileThumbnail item={item} />
       </Button>
-      <AttachmentDetails
-        item={item}
-        issue={attachmentIssue({ name: item.name, mimeType: item.type, size: item.size }, policy)}
-      />
+      <AttachmentDetails item={item} issue={attachmentIssue(item, policy)} />
       <AttachmentActions item={item} queue={queue} disabled={disabled} />
     </Group>
   )

@@ -12,7 +12,7 @@ export const attachmentContents: AttachmentContents = {
 const queues = new Map<string, AttachmentQueue>()
 
 /** This window's queue for the files of the unsent message of a Conversation. */
-export function sharedAttachments(conversationId: string): AttachmentQueue {
+export function sharedAttachmentQueue(conversationId: string): AttachmentQueue {
   let queue = queues.get(conversationId)
   if (!queue) {
     const draft = sharedDraft({ kind: 'message', id: conversationId })

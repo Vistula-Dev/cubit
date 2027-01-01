@@ -5,7 +5,7 @@ export const draftAttachmentSchema = z
   .object({
     name: z.string().min(1).max(255),
     size: z.number().int().nonnegative(),
-    type: z.string().max(100),
+    mimeType: z.string().max(100),
     /** Ready means that the content is stored, so that every window can use it. */
     status: z.enum(['reading', 'ready', 'failed']),
     progress: z.number().int().min(0).max(100),
@@ -28,6 +28,10 @@ export function attachmentField(id: string): string {
 
 export function attachmentIdOf(field: string): string | undefined {
   return field.startsWith(fieldPrefix) ? field.slice(fieldPrefix.length) : undefined
+}
+
+export function isAttachmentBeingRead(value: unknown): boolean {
+  return draftAttachmentSchema.safeParse(value).data?.status === 'reading'
 }
 
 /** The file once the window that read it is gone, or null if that changes nothing. */
