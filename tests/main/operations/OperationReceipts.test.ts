@@ -278,6 +278,23 @@ test('a result that cannot be saved still ends the request', async (t) => {
   assert.equal((await only(receipts)).state, 'unknown')
 })
 
+test('a saved push with a property that Cubit does not know stays readable', async (t) => {
+  const directory = await temporaryDirectory(t)
+  const push = {
+    repositoryId: 5,
+    branch: 'cubit/feature',
+    commit: 'a'.repeat(40),
+    commits: null,
+    skipReview: false
+  }
+  await new OperationReceipts(directory).begin({ ...createTask, kind: 'push', push })
+  const path = join(directory, 'integrations', 'operations.json')
+  const document = JSON.parse(await readFile(path, 'utf8'))
+  document.receipts[0].push.removedProperty = true
+  await writeFile(path, JSON.stringify(document))
+  assert.deepEqual((await only(new OperationReceipts(directory))).push, push)
+})
+
 test('a damaged file blocks new operations and is not overwritten', async (t) => {
   const directory = await temporaryDirectory(t)
   const path = join(directory, 'integrations', 'operations.json')

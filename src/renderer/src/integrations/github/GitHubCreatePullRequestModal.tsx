@@ -164,8 +164,7 @@ function PullRequestForm({ preview, ...props }: PullRequestFormProps): React.JSX
         <PullRequestFields preview={preview} />
         {props.publishedCommit !== preview.approval.headCommit && (
           <Text size="xs" className="!text-foreground-secondary">
-            This will push the accepted changes to the existing branch before creating the pull
-            request.
+            This will push the accepted changes to GitHub before creating the pull request.
           </Text>
         )}
         {(push?.step || unknown) && <PushProgress push={push} onChecked={props.onPublished} />}

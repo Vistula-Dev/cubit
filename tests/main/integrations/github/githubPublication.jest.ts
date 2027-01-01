@@ -100,35 +100,29 @@ test('gh process receives JSON on stdin instead of command arguments', async () 
   expect(executeFile.mock.calls[0][1]).not.toContain(payload)
 })
 
-test.each(['initial', 'subsequent'])(
-  '%s push reports its configured deadline safely',
-  async (path) => {
-    jest.useFakeTimers()
-    try {
-      executeFile.mockImplementation((_file, _args, options, callback) => {
-        options.signal.addEventListener('abort', () => callback(new Error('private-token'), '', ''))
+test('a push reports its configured deadline safely', async () => {
+  jest.useFakeTimers()
+  try {
+    executeFile.mockImplementation((_file, _args, options, callback) => {
+      options.signal.addEventListener('abort', () => callback(new Error('private-token'), '', ''))
+    })
+    const result = new GitHubWorkspace()
+      .push('/workspace', {
+        ...approval,
+        binding: { ...approval.binding, pushTimeoutMinutes: 5 }
       })
-      const workspace = new GitHubWorkspace()
-      const operation =
-        path === 'initial'
-          ? workspace.createBranch('/workspace', 'origin', 'feature', 'a'.repeat(40), 5)
-          : workspace.push('/workspace', {
-              ...approval,
-              binding: { ...approval.binding, pushTimeoutMinutes: 5 }
-            })
-      const result = operation.catch((error: Error) => error.message)
-      await jest.advanceTimersByTimeAsync(299_999)
-      expect(executeFile.mock.calls[0][2].signal.aborted).toBe(false)
-      await jest.advanceTimersByTimeAsync(1)
-      const message = await result
-      expect(message).toContain('5 minutes')
-      expect(message).toContain('increase the limit')
-      expect(message).not.toContain('private-token')
-    } finally {
-      jest.useRealTimers()
-    }
+      .catch((error: Error) => error.message)
+    await jest.advanceTimersByTimeAsync(299_999)
+    expect(executeFile.mock.calls[0][2].signal.aborted).toBe(false)
+    await jest.advanceTimersByTimeAsync(1)
+    const message = await result
+    expect(message).toContain('5 minutes')
+    expect(message).toContain('increase the limit')
+    expect(message).not.toContain('private-token')
+  } finally {
+    jest.useRealTimers()
   }
-)
+})
 
 test('binding and bind requests default and validate push timeout', () => {
   const { pushTimeoutMinutes, ...oldBinding } = approval.binding

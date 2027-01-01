@@ -32,10 +32,7 @@ import { PullRequestLinks } from './github/PullRequestLinks.ts'
 import { PullRequestRequirements } from './github/PullRequestRequirements.ts'
 
 export interface Integrations {
-  projectHooks: Pick<
-    ProjectHooks,
-    'workspaceCreated' | 'prepareLinkedTasks' | 'codeDependencyEvidence'
-  >
+  projectHooks: Pick<ProjectHooks, 'prepareLinkedTasks' | 'codeDependencyEvidence'>
   hasPullRequestConflict: (item: WorkItemData) => Promise<boolean>
   verifyPullRequestConnection: (projectId: string) => Promise<void>
   close: () => Promise<void>
@@ -136,18 +133,10 @@ export function registerIntegrations({
     }
   )
   activeWork.addSource(() => pushes.activeWork())
-  const publication = new GitHubBranchPublication(
-    store,
-    client,
-    connection,
-    projects,
-    persistence,
-    {
-      workspace,
-      pushes,
-      autoPublishEnabled: () => settings.snapshot().settings['github.autoPublishBranches']
-    }
-  )
+  const publication = new GitHubBranchPublication(client, connection, projects, persistence, {
+    workspace,
+    pushes
+  })
   const links = new PullRequestLinks(store, client, connection, persistence)
   const removeCredits = (): boolean => settings.snapshot().settings['git.removeAgentCredits']
   const merging = new GitHubMerging(client, connection, links, removeCredits)
@@ -211,7 +200,6 @@ export function registerIntegrations({
   ipc.handle('integrations:github', answerGitHub)
   return {
     projectHooks: {
-      workspaceCreated: (workItemId) => publication.workspaceCreated(workItemId),
       prepareLinkedTasks: async (workItemId) => {
         await clickup.prepareTaskForExecution(workItemId)
         await issues.prepareTaskForExecution(workItemId)

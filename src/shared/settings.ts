@@ -37,7 +37,6 @@ export const preferenceSchema = z
     'terminal.cursorBlink': z.boolean().default(true),
     'terminal.scrollback': z.number().int().min(0).max(100000).default(1000),
     'workItem.richTextControls': z.boolean().default(true),
-    'github.autoPublishBranches': z.boolean().default(true),
     'github.pullRequestTarget': z
       .enum(['project-default', 'work-item-source'])
       .default('project-default'),

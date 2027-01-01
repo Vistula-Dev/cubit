@@ -83,7 +83,7 @@ interface Fixture extends Cubit {
   item: Item
   addItem: (name: string) => Promise<Item>
   commit: (item: Item, name: string) => Promise<string>
-  push: (item: Item, headCommit: string, createsBranch?: boolean) => Promise<unknown>
+  push: (item: Item, headCommit: string) => Promise<unknown>
   /** Starts Cubit again with the same saved data. */
   restart: () => Cubit
   refuse: (reason: string | null, kind?: GitHubError['kind']) => void
@@ -185,12 +185,11 @@ async function fixture(t: TestContext): Promise<Fixture> {
       await git(cwd, ...identity, 'commit', '-m', name)
       return git(cwd, 'rev-parse', 'HEAD')
     },
-    push: ({ projectId, workItemId, branch }, headCommit, createsBranch = false) =>
+    push: ({ projectId, workItemId, branch }, headCommit) =>
       cubit.pushes.push({
         projectId,
         workItemId,
-        approval: { headCommit, branch, binding },
-        createsBranch
+        approval: { headCommit, branch, binding }
       }),
     restart: start,
     refuse: (reason, kind) => {
@@ -454,33 +453,6 @@ test('a commit whose branch was deleted on GitHub is pushed again', async (t) =>
   await f.push(f.item, commit)
   assert.deepEqual(f.github.pushed, [commit, commit])
   assert.deepEqual(await f.timeline(), [commit])
-})
-
-test('automatic publication does not claim a branch that already existed', async (t) => {
-  const f = await fixture(t)
-  await git(f.item.cwd, 'push', 'origin', `HEAD:refs/heads/${f.item.branch}`)
-  assert.equal(await f.push(f.item, f.item.base, true), null)
-  assert.deepEqual(await f.receipts.list(), [])
-  assert.deepEqual(await f.timeline(), [])
-})
-
-test('a retry from the list of operations answers when the branch exists by now', async (t) => {
-  const f = await fixture(t)
-  f.github.offline = true
-  await f.push(f.item, f.item.base, true)
-  f.github.offline = false
-  const unrelated = await git(
-    f.item.cwd,
-    ...identity,
-    'commit-tree',
-    'HEAD^{tree}',
-    '-m',
-    'unrelated'
-  )
-  await git(f.item.cwd, 'push', 'origin', `${unrelated}:refs/heads/${f.item.branch}`)
-  const result = await f.receipts.retry((await f.receipt()).id)
-  assert.equal(result.state, 'failed')
-  assert.match(result.error!, /already exists/)
 })
 
 test('trying again checks the approval again and keeps the push when it is refused', async (t) => {

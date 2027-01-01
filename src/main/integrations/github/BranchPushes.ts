@@ -26,22 +26,17 @@ import type { ItemRequest } from './PullRequestLinks.ts'
 export interface BranchPush extends ItemRequest {
   /** The exact commit and the connection to push it to. */
   approval: GitHubApproval
-  /** Publishes the branch without a click, and leaves a branch that already exists as it is. */
-  createsBranch: boolean
 }
 
 type PushReceipt = OperationReceipt & { push: OperationPush }
-
-/** Null when the branch existed already and nothing had to be pushed. */
-type PushResult = OperationReceipt | null
 
 interface RunningPush {
   push: BranchPush
   step: GitHubPushStep
   startedAt: string
-  result: Promise<PushResult>
+  result: Promise<OperationReceipt>
   /** The newest version that was requested meanwhile. */
-  next?: { push: BranchPush; result: PromiseWithResolvers<PushResult> }
+  next?: { push: BranchPush; result: PromiseWithResolvers<OperationReceipt> }
 }
 
 interface BranchPushesOptions {
@@ -59,8 +54,6 @@ interface BranchPushesOptions {
 function isPushReceipt(receipt: OperationReceipt): receipt is PushReceipt {
   return receipt.kind === 'push' && receipt.push !== undefined
 }
-
-const branchExists = 'This branch already exists on GitHub and was not changed.'
 
 /** Whether the approval no longer holds, so that trying the same push again cannot succeed. */
 function isRefusal(error: unknown): boolean {
@@ -122,7 +115,7 @@ export class BranchPushes {
    * Pushes one commit. The same commit joins a running push. Another one waits for it, and
    * everyone who waits gets the result of the newest, which includes the earlier commits.
    */
-  push(push: BranchPush): Promise<PushResult> {
+  push(push: BranchPush): Promise<OperationReceipt> {
     const running = this.running.get(push.workItemId)
     if (!running) return this.start(push)
     if (running.push.approval.headCommit === push.approval.headCommit) return running.result
@@ -132,7 +125,7 @@ export class BranchPushes {
   }
 
   /** Repeats the last push of a Work Item after reading from GitHub whether it is needed. */
-  async retry({ workItemId }: ItemRequest): Promise<PushResult> {
+  async retry({ workItemId }: ItemRequest): Promise<OperationReceipt> {
     const receipt = await this.latest(workItemId)
     if (!receipt) throw new GitHubError('This push is no longer recorded.')
     return this.push(await this.recorded(receipt))
@@ -209,9 +202,9 @@ export class BranchPushes {
     }))
   }
 
-  private start(push: BranchPush): Promise<PushResult> {
+  private start(push: BranchPush): Promise<OperationReceipt> {
     const { workItemId } = push
-    const result = Promise.withResolvers<PushResult>()
+    const result = Promise.withResolvers<OperationReceipt>()
     const running: RunningPush = {
       push,
       step: 'checking',
@@ -234,7 +227,7 @@ export class BranchPushes {
     return result.promise
   }
 
-  private async run(running: RunningPush): Promise<PushResult> {
+  private async run(running: RunningPush): Promise<OperationReceipt> {
     const { push } = running
     this.client.forget()
     let receipt = await this.openReceipt(push)
@@ -251,16 +244,15 @@ export class BranchPushes {
       const check = await this.check(receipt).catch(() => null)
       if (check?.outcome === 'found') return this.settlePushed(receipt)
     }
-    if (!push.createsBranch)
-      try {
-        await this.options.validate(push)
-      } catch (error) {
-        // Whoever asked is told why.
-        const kept = await this.settleFailed(receipt, error)
-        if (!isNew || !isRefusal(error)) return kept
-        await this.receipts.dismiss(receipt.id)
-        throw error
-      }
+    try {
+      await this.options.validate(push)
+    } catch (error) {
+      // Whoever asked is told why.
+      const kept = await this.settleFailed(receipt, error)
+      if (!isNew || !isRefusal(error)) return kept
+      await this.receipts.dismiss(receipt.id)
+      throw error
+    }
     let sent = false
     try {
       const { approval } = push
@@ -268,12 +260,6 @@ export class BranchPushes {
       const cwd = await this.projects.workspaces.directory(push.workItemId)
       const target = await this.options.workspace.pushTarget(cwd, binding)
       const remote = await this.options.workspace.remoteBranch(cwd, target, branch, headCommit)
-      if (push.createsBranch && remote.head) {
-        await this.settleFailed(receipt, new GitHubError(branchExists))
-        // A retry from outside this service still settles its receipt.
-        if (receipt.state !== 'requested') await this.receipts.dismiss(receipt.id)
-        return null
-      }
       if (remote.hasCommit) return await this.settlePushed(receipt)
       const current = await this.connection.writableBinding(push.projectId)
       if (JSON.stringify(current) !== JSON.stringify(binding))
@@ -289,7 +275,7 @@ export class BranchPushes {
       if (receipt.state !== 'requested') await this.receipts.requested(receipt.id, receipt.push)
       sent = true
       this.setStep(running, 'pushing')
-      const failure = await this.send(cwd, target, push).then(
+      const failure = await this.options.workspace.push(cwd, approval).then(
         () => null,
         (error: unknown) => ({ error })
       )
@@ -310,20 +296,6 @@ export class BranchPushes {
     }
   }
 
-  private send(cwd: string, target: string, push: BranchPush): Promise<void> {
-    const { approval, createsBranch } = push
-    const { binding, branch, headCommit } = approval
-    return createsBranch
-      ? this.options.workspace.createBranch(
-          cwd,
-          target,
-          branch,
-          headCommit,
-          binding.pushTimeoutMinutes
-        )
-      : this.options.workspace.push(cwd, approval)
-  }
-
   /** The receipt of an earlier attempt at the same push, or a new one. */
   private async openReceipt(push: BranchPush): Promise<PushReceipt> {
     const { binding, branch, headCommit } = push.approval
@@ -335,19 +307,13 @@ export class BranchPushes {
       : this.begin(push)
   }
 
-  private async begin({
-    projectId,
-    workItemId,
-    approval,
-    createsBranch
-  }: BranchPush): Promise<PushReceipt> {
+  private async begin({ projectId, workItemId, approval }: BranchPush): Promise<PushReceipt> {
     const { binding, branch, headCommit, skipReview = false } = approval
     const push: OperationPush = {
       repositoryId: binding.repositoryId,
       branch,
       commit: headCommit,
       commits: null,
-      createsBranch,
       skipReview
     }
     const receipt = await this.receipts.begin({
@@ -363,7 +329,7 @@ export class BranchPushes {
 
   /** The same push again, with the current settings of the connection. */
   private async recorded({ projectId, workItemId, push }: PushReceipt): Promise<BranchPush> {
-    const { repositoryId, branch, commit, createsBranch, skipReview } = push
+    const { repositoryId, branch, commit, skipReview } = push
     const binding = (await this.store.read()).projects[projectId]
     if (!workItemId || binding?.repositoryId !== repositoryId)
       throw new GitHubError(
@@ -377,8 +343,7 @@ export class BranchPushes {
         branch,
         binding,
         ...(skipReview ? { skipReview: true as const } : {})
-      },
-      createsBranch
+      }
     }
   }
 
@@ -402,11 +367,11 @@ export class BranchPushes {
   private async repeat(receipt: OperationReceipt): Promise<OperationResult> {
     if (!isPushReceipt(receipt)) throw new GitHubError('This push cannot be repeated.')
     const result = await this.push(await this.recorded(receipt))
-    return result?.state === 'confirmed'
+    return result.state === 'confirmed'
       ? { state: 'confirmed', remote: result.remote }
       : {
-          state: result?.state === 'unknown' ? 'unknown' : 'failed',
-          error: result?.error ?? branchExists
+          state: result.state === 'unknown' ? 'unknown' : 'failed',
+          error: result.error ?? 'The push did not complete.'
         }
   }
 

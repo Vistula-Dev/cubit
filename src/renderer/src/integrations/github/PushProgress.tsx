@@ -42,12 +42,10 @@ function PushedReceipt({ receipt }: { receipt: OperationReceipt }): React.JSX.El
   const { destination, push, remote } = receipt
   const count = push?.commits
   const commits = count ? ` ${count} ${count === 1 ? 'commit' : 'commits'}` : ''
-  // A push that creates the branch sends no changes of the Work Item.
-  const summary = push?.createsBranch ? 'Branch published' : `Pushed${commits}`
   return (
     <PushRow icon={<CheckCircleIcon size={18} />}>
       <Text size="sm" role="status" className="min-w-0 break-words">
-        {summary} to {destination} at{' '}
+        Pushed{commits} to {destination} at{' '}
         {remote ? (
           <Anchor
             href={remote.url}

@@ -92,36 +92,6 @@ export class GitHubWorkspace {
     return Number(await this.git(cwd, ['rev-list', '--count', `${since}..${commit}`]))
   }
 
-  async createBranch(
-    cwd: string,
-    target: string,
-    branch: string,
-    baseCommit: string,
-    timeoutMinutes = DEFAULT_GITHUB_PUSH_TIMEOUT_MINUTES
-  ): Promise<void> {
-    try {
-      await this.pushGit(
-        cwd,
-        [
-          'push',
-          '--porcelain',
-          `--force-with-lease=refs/heads/${branch}:`,
-          '--',
-          target,
-          `${baseCommit}:refs/heads/${branch}`
-        ],
-        timeoutMinutes
-      )
-    } catch (cause) {
-      if (cause instanceof PushTimeoutError) throw this.timeoutError(timeoutMinutes, cause)
-      throw new GitHubError(
-        'Branch publication did not complete. Check Git credentials, push hooks, network, and whether this branch already exists. For HTTPS credentials, run gh auth setup-git. Local work is preserved.',
-        'failed',
-        { cause }
-      )
-    }
-  }
-
   async git(cwd: string, args: string[], maxBuffer = 2_000_000): Promise<string> {
     try {
       return (await git(cwd, args, { timeout: 20_000, maxBuffer })).trim()

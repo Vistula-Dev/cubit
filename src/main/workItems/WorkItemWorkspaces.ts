@@ -31,7 +31,6 @@ import {
 } from './codeDependencyReadiness.ts'
 
 export interface WorkspaceHooks {
-  workspaceCreated: (workItemId: string) => void
   prepareLinkedTasks: (workItemId: string) => Promise<void>
   codeDependencyEvidence: CodeDependencyEvidenceProvider
 }
@@ -178,7 +177,6 @@ export class WorkItemWorkspaces {
         { cause }
       )
     }
-    this.hooks().workspaceCreated(workItemId)
     return this.directory(workItemId)
   }
 
