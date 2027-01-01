@@ -1,6 +1,7 @@
 import { useConversationDetails } from '../components/conversations/useConversationDetails'
 import { replyError } from '../../../shared/actionReply'
 import { IconButton } from '../components/IconButton'
+import { menuItemClass } from '../components/controlClasses'
 import { z } from 'zod'
 import { IdeaDelivery } from '../components/ideas/IdeaDelivery'
 import type { WorkItem } from '../models/WorkItem'
@@ -19,6 +20,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useIdeaDiscussion } from '../components/ideas/useIdeaDiscussion'
 import {
+  discussionContextNames,
   discussionContextOf,
   discussionProjectId,
   type DiscussionContext
@@ -154,12 +156,12 @@ function ResearchMenu(props: DiscussionProps): React.JSX.Element {
           Start research chat
         </Menu.Item>
         <Menu.Item
-          className="!text-foreground hover:!bg-foreground-secondary/10"
+          className={menuItemClass}
           leftSection={<ScalesIcon aria-hidden size={16} />}
           disabled={props.idea.archived}
           onClick={props.onAssessment}
         >
-          Independent assessment
+          {discussionContextNames.independent}
         </Menu.Item>
       </Menu.Dropdown>
     </Menu>
@@ -210,32 +212,42 @@ function IdeaHeader({
   )
 }
 
+/** Selects a discussion and shows what its next message knows and reads. */
+function DiscussionControls({
+  conversation,
+  ...props
+}: DiscussionProps & { conversation: Conversation | undefined }): React.JSX.Element {
+  return (
+    <Group gap="xs">
+      <ResearchMenu {...props} />
+      {conversation && (
+        <ContextModeMenu
+          key={conversation.id}
+          idea={props.idea}
+          state={props.state}
+          conversation={conversation}
+        />
+      )}
+      {conversation && !props.idea.archived && (
+        <NextResearchBaseline
+          idea={{
+            id: props.idea.id,
+            projectId: discussionProjectId(props.idea, conversation)
+          }}
+          turn={conversation.turns.at(-1)}
+        />
+      )}
+    </Group>
+  )
+}
+
 function Discussion(props: DiscussionProps): React.JSX.Element {
   const conversation = props.conversations.find(
     (conversation) => conversation.id === props.conversationId
   )
   return (
     <section aria-label="Idea discovery" className="flex h-full min-h-0 flex-col gap-2">
-      <Group gap="xs">
-        <ResearchMenu {...props} />
-        {conversation && (
-          <ContextModeMenu
-            key={conversation.id}
-            idea={props.idea}
-            state={props.state}
-            conversation={conversation}
-          />
-        )}
-        {conversation && !props.idea.archived && (
-          <NextResearchBaseline
-            idea={{
-              id: props.idea.id,
-              projectId: discussionProjectId(props.idea, conversation)
-            }}
-            turn={conversation.turns.at(-1)}
-          />
-        )}
-      </Group>
+      <DiscussionControls {...props} conversation={conversation} />
       {props.idea.archived && <Text>This Idea is archived. Reopen it to continue discussion.</Text>}
       {!conversation?.turns.length && (
         <Text size="sm" className="!text-foreground-secondary">

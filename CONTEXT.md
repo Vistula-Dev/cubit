@@ -35,7 +35,7 @@ _Avoid_: Work Item, draft ticket, backlog entry
 What one Conversation of an Idea may know of it, saved on that Conversation. Shared Idea context adds
 the other discussions, adopted decisions, and questions to the objective. Decisions only adds the
 adopted decisions and, if wanted, the questions. Independent assessment adds nothing. Each may read the
-attached Project while it is selected, and none may write. Changing to a narrower context replaces the
+attached Project while it is selected, and none may write. Changing to a narrower context starts a new
 Agent Session, and leaves out the earlier messages of that Conversation unless the human keeps them.
 _Avoid_: Permission, Specification sources
 
@@ -112,7 +112,8 @@ _Avoid_: Provider default, automatic model switch
 The provider's own thread behind a Conversation. If the provider loses it or cannot make room in it,
 Cubit starts another one once and hands over the retained records: accepted plans and decisions
 always, other messages whole while they fit, and the rest in a file that exists while a Turn runs.
-A rewind, a restored attempt, or a provider switch starts a new one with the same handover.
+A rewind, a restored attempt, a provider switch, or selecting the Project of a discussion again starts
+a new one with the same handover.
 Records from before a reset, such as a new planning attempt or Run, are never handed over.
 _Avoid_: Run, stage
 

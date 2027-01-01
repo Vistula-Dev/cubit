@@ -27,7 +27,8 @@ import type { WorkItemData } from '../../shared/projects.ts'
 import {
   emptySkillMethod,
   type InstalledSkill,
-  type SkillMethod
+  type SkillMethod,
+  type SkillSlot
 } from '../../shared/skillMethods.ts'
 import { observeResearch } from '../ideas/researchBaseline.ts'
 import { ideaConversationContext, permittedRecords } from './prompts/ideaConversationPrompt.ts'
@@ -616,7 +617,7 @@ export class ConversationTurns {
       cwd,
       direct,
       readSkills,
-      slot: subject.kind === 'planning' ? 'planning' : subject.kind === 'idea' ? 'discovery' : null,
+      slot: methodSlot(subject, session.projection()),
       pinned: pinnedMethod(subject, session.projection())
     })
     return { direct, options: methods.turnOptions(session, method, readSkills) }
@@ -767,18 +768,29 @@ function turnPermission(
 /** The method accepted when the attempt began, which later messages keep using. */
 function pinnedMethod(subject: TurnSubject, conversation: Conversation): SkillMethod | undefined {
   if (subject.kind === 'chat') return undefined
-  // The method of an earlier message can belong to the Project, which is no longer read.
-  if (subject.kind === 'idea' && !discussionProjectId(subject.idea, conversation)) return undefined
   if (subject.kind === 'run')
     return (
       subject.run.executionInput?.methods.implementation ??
       subject.run.method ??
       emptySkillMethod('implementation')
     )
+  if (subject.kind === 'idea')
+    return methodSlot(subject, conversation)
+      ? conversation.turns.findLast((turn) => turn.method?.slot === 'discovery')?.method
+      : undefined
   return (
-    (subject.kind === 'planning' ? subject.item.executionInput?.methods.planning : undefined) ??
+    subject.item.executionInput?.methods.planning ??
     conversation.turns.findLast((turn) => turn.method)?.method
   )
+}
+
+/** The Stage whose method a message uses. */
+function methodSlot(subject: TurnSubject, conversation: Conversation): SkillSlot | null {
+  if (subject.kind === 'planning') return 'planning'
+  if (subject.kind !== 'idea') return null
+  // The pinned method can belong to the Project, so it waits until the Project is selected again.
+  const { projectId } = subject.idea
+  return projectId === discussionProjectId(subject.idea, conversation) ? 'discovery' : null
 }
 
 async function tryCurrentBranch(cwd: string): Promise<string | null> {

@@ -875,6 +875,38 @@ test('Idea discovery dispatches and pins the Project method across preset change
     presetRevision: 1,
     dispatched: [skill.id]
   })
+
+  const methodWhile = async (project: boolean): Promise<unknown> => {
+    await command({
+      action: 'changeContext',
+      ideaId: idea.id,
+      conversationId,
+      context: { mode: 'shared', project },
+      keepMessages: true
+    })
+    await discuss(conversationId, 'Continue')
+    return (await savedDiscussion(conversationId)).turns.at(-1)?.method
+  }
+  expect(await methodWhile(false)).toBeUndefined()
+  expect(await methodWhile(true)).toMatchObject({ presetRevision: 1, dispatched: [skill.id] })
+})
+
+test('an Idea without a Project keeps the skill that a message named', async () => {
+  connectCodex()
+  const idea = await command({ action: 'create', objective: 'Keep user notes' })
+  const [conversationId] = idea.conversationIds
+  for (const root of [directory, join(directory, 'advisory', idea.id)]) {
+    await mkdir(join(root, 'method'), { recursive: true })
+    await writeFile(join(root, 'method/SKILL.md'), '# Discover')
+    await writeFile(join(root, 'method/cubit-skill.json'), JSON.stringify({ slots: ['discovery'] }))
+  }
+
+  await discuss(conversationId, '$spec-method Discover')
+  await discuss(conversationId, 'Continue')
+
+  const [first, second] = (await savedDiscussion(conversationId)).turns
+  expect(first.method?.selected).toHaveLength(1)
+  expect(second.method?.selected).toEqual(first.method?.selected)
 })
 
 test('automatic specification drafting uses the Project method with retained native dispatch history', async () => {
@@ -2026,7 +2058,10 @@ async function discuss(conversationId: string, prompt: string): Promise<Received
       permission: 'allowAll'
     })
   ).toMatchObject({ ok: true })
-  return JSON.parse(await waitForTurn(conversationId))
+  const received = JSON.parse(await waitForTurn(conversationId))
+  // A reply is still saved after it ends, which refuses messages that were built from it.
+  await conversations.settled(conversationId)
+  return received
 }
 
 async function savedDiscussion(conversationId: string): Promise<Conversation> {

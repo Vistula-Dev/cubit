@@ -28,6 +28,7 @@ import {
   mergeDiscussionSuggestions,
   pruneSettledSuggestions
 } from '../../shared/ideas/suggestions.ts'
+import { discussionContextNames } from '../../shared/ideas/discussionContext.ts'
 import { conversationTitleFromPrompt } from '../../shared/conversations.ts'
 import type { ConversationRecord } from '../../shared/conversations.ts'
 import type { PersistedAppState } from '../persistence/schemas.ts'
@@ -354,7 +355,7 @@ export class IdeaService {
     const title = discussionTitle(
       discussionTitles(idea, conversations),
       command.title ??
-        (command.context?.mode === 'independent' ? 'Independent assessment' : undefined)
+        (command.context?.mode === 'independent' ? discussionContextNames.independent : undefined)
     )
     const record: ConversationRecord = {
       ...this.conversations.newDiscussion(title, command.target),

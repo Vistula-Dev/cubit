@@ -92,7 +92,7 @@ Ticket/skill generation, multi-Project ownership, cloud collaboration, and destr
 
 - Propose something in the main discussion, then choose **Independent assessment** in the menu of discussions. The agent must not know the proposal, its findings, questions, or decisions.
 - Beside the name of every discussion, **Change context** switches between **Shared Idea context**, **Decisions only**, and **Independent assessment**, and selects the attached Project and, for **Decisions only**, the tracked questions.
-- In a discussion with messages, a narrower context asks before it starts a new provider session. Earlier messages reach that session only if selected. A wider context changes without a question.
+- In a discussion with messages, a narrower context asks before it starts a new Agent Session. Earlier messages reach that session only if selected. A wider context changes without a question.
 
 ## Left sidebar navigation
 

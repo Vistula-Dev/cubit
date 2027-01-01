@@ -16,6 +16,12 @@ export const discussionContextSchema = z.discriminatedUnion('mode', [
 export type DiscussionContext = z.infer<typeof discussionContextSchema>
 export type DiscussionContextMode = DiscussionContext['mode']
 
+export const discussionContextNames: Record<DiscussionContextMode, string> = {
+  shared: 'Shared Idea context',
+  decisionsOnly: 'Decisions only',
+  independent: 'Independent assessment'
+}
+
 const defaultDiscussionContext: DiscussionContext = { mode: 'shared', project: true }
 
 interface Discussion {
