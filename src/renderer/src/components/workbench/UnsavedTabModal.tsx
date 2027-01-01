@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { buttonClass } from '../controlClasses'
 import { unsavedDialogProps } from './autosave'
 import { DraftChanges } from './DraftChanges'
+import { isUnkeptDraft } from './isUnkeptDraft'
 import type { WorkbenchTabs } from './useWorkbenchTabs'
 
 function UnsavedTabActions({
@@ -67,7 +68,8 @@ function useUnsavedTabActions(tabs: WorkbenchTabs): {
           return
         }
       }
-      pending.proceed()
+      const issue = await pending.proceed()
+      if (issue) return setFailure({ pending, error: issue })
       tabs.resolve()
     })()
       .catch(() => {
@@ -83,7 +85,7 @@ function useUnsavedTabActions(tabs: WorkbenchTabs): {
 export function UnsavedTabModal({ tabs }: { tabs: WorkbenchTabs }): React.JSX.Element {
   const { busy, error, finish } = useUnsavedTabActions(tabs)
   // Keeps the content in place while the closed dialog fades out.
-  const pending = tabs.pending?.close ? null : tabs.pending
+  const pending = tabs.pending?.close || isUnkeptDraft(tabs.pending) ? null : tabs.pending
   const [shown, setShown] = useState(pending)
   if (pending && pending !== shown) setShown(pending)
   const canSave = shown?.guards.every((guard) => guard.save)

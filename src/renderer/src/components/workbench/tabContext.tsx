@@ -45,8 +45,29 @@ export interface DraftDescription {
   discardNote?: string
 }
 
+/** A part of a draft that closing its view now would lose. */
+export interface UnkeptPart {
+  id: string
+  name: string
+  /** Why it is not stored, as a sentence that names it. */
+  issue: string
+  /** Absent while waiting is enough. */
+  retry?: () => void
+  remove: () => void
+}
+
+export interface UnkeptParts {
+  subscribe: (listener: () => void) => () => void
+  getSnapshot: () => UnkeptPart[]
+}
+
 export interface TabGuard {
   dirty: boolean
+  /**
+   * Present on a draft that closing keeps without a question, unless it lists parts that cannot be
+   * kept yet.
+   */
+  unkept?: UnkeptParts
   /** Runs only when Cubit asks about the draft. */
   describe: () => DraftDescription
   /** The external service that saving updates. */

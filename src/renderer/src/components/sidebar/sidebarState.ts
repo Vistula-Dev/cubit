@@ -1,4 +1,7 @@
 import { type ConversationSummary } from '../../../../shared/conversations.ts'
+import type { DraftSummary } from '../../../../shared/drafts.ts'
+import type { WorkbenchWindowSummary } from '../../../../shared/workbenchWindows.ts'
+import { isKeptView } from '../workbench/KeptViews.ts'
 
 export type ConversationCountKind = 'waitingForPermission' | 'failed' | 'unread'
 export type ConversationFilter = ConversationCountKind | 'archived'
@@ -62,6 +65,30 @@ export function getConversationState(
     working: conversation.status === 'active' || conversation.status === 'starting',
     unread: Boolean(messageId && messageId !== seenMessageId)
   }
+}
+
+function sortedIds(ids: string[]): string[] {
+  return [...new Set(ids)].sort()
+}
+
+/** The Conversations with an unsent message in an open view of any window. */
+export function unsentInWindows(windows: WorkbenchWindowSummary[]): string[] {
+  return sortedIds(
+    windows.flatMap(({ records }) =>
+      records.flatMap(({ kind, entityId, unsent }) =>
+        kind === 'conversation' && unsent && entityId ? [entityId] : []
+      )
+    )
+  )
+}
+
+/** The Conversations with an unsent message in a view that was closed. */
+export function unsentInKeptViews(drafts: DraftSummary[]): string[] {
+  return sortedIds(
+    drafts.flatMap((draft) =>
+      isKeptView(draft) && draft.conversationId ? [draft.conversationId] : []
+    )
+  )
 }
 
 export function countConversationStates(

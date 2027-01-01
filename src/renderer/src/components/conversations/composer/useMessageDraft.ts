@@ -10,7 +10,9 @@ import {
 } from 'react'
 import { hasText } from '../../../utils/hasText'
 import type { DescriptionEditorHandle } from '../../richTextEditor/useDescriptionEditor'
-import { TabContext, type TabGuard } from '../../workbench/tabContext'
+import { TabContext, type TabControls, type TabGuard } from '../../workbench/tabContext'
+import { holdsMessage } from '../../workbench/unsentMessage'
+import { attachmentValueKey, messageValueKey } from '../../workbench/workbenchStorage'
 import type { MessageAttachments } from './useMessageAttachments'
 
 export interface MessageDraft {
@@ -26,48 +28,49 @@ export interface MessageDraft {
   take: () => () => void
 }
 
+/** Reads the draft when asked, because a close dialog holds its guard while the draft changes. */
 function makeMessageGuard(
-  latestTransferError: RefObject<string | undefined>,
-  transferError: string | undefined,
-  hasFiles: boolean,
+  { transferError, queue, unkept }: Pick<MessageAttachments, 'transferError' | 'queue' | 'unkept'>,
+  tab: TabControls,
   editor: RefObject<DescriptionEditorHandle | null>,
-  initialHtml: string,
-  queue: MessageAttachments['queue']
+  initialHtml: string
 ): TabGuard {
   return {
     transferError,
+    unkept,
     describe: () => ({ id: 'message-draft', name: '', type: 'Unsent message', changes: [] }),
-    // The text and the files are already stored with the tab, unless files are still being saved.
+    // The text and the stored files are already in the tab, whose view is kept.
     keep: () =>
-      latestTransferError.current ? 'Wait for its files to be stored, or remove them.' : null,
+      unkept
+        .getSnapshot()
+        .map(({ issue }) => issue)
+        .join(' ') || null,
     get dirty() {
-      return hasText(editor.current?.getHTML() ?? initialHtml) || hasFiles
+      return (
+        queue.getSnapshot().length > 0 ||
+        holdsMessage({
+          [messageValueKey]: editor.current?.getHTML() ?? initialHtml,
+          // Includes files that are still being restored.
+          [attachmentValueKey]: tab.getValue(attachmentValueKey)
+        })
+      )
     },
     discard: () => {
       editor.current?.clear()
       queue.clear()
+      tab.setValue(attachmentValueKey, [])
     }
   }
 }
 
 /** The text of the message being written, kept with its tab and guarded against being lost. */
-export function useMessageDraft({
-  items,
-  queue,
-  pending,
-  restore,
-  transferError
-}: MessageAttachments): MessageDraft {
+export function useMessageDraft(files: MessageAttachments): MessageDraft {
+  const { queue, restore, transferError, unkept } = files
   const tab = useContext(TabContext)
   const [initialHtml] = useState(() => tab?.getDraft() ?? '')
   const editor = useRef<DescriptionEditorHandle>(null)
   const latestEditor = useRef<Editor | null>(null)
   const pendingDraft = useRef(false)
-  // A close dialog holds its guard while files are still being stored.
-  const latestTransferError = useRef(transferError)
-  useLayoutEffect(() => {
-    latestTransferError.current = transferError
-  }, [transferError])
   const readDraft = useCallback((): string => {
     pendingDraft.current = false
     if (latestEditor.current && !latestEditor.current.isDestroyed)
@@ -95,30 +98,23 @@ export function useMessageDraft({
   }
   const take = (): (() => void) => {
     const html = getHtml()
-    const files = queue.getSnapshot()
+    const taken = queue.getSnapshot()
     clear()
     return () => {
       if (hasText(html)) {
         if (editor.current) editor.current.prepend(html)
         else tab?.setDraft(html + tab.getDraft())
       }
-      if (files.length) restore(files)
+      if (taken.length) restore(taken)
     }
   }
   useEffect(
     () =>
       tab?.registerGuard(
         'message-draft',
-        makeMessageGuard(
-          latestTransferError,
-          transferError,
-          pending || !!items.length,
-          editor,
-          initialHtml,
-          queue
-        )
+        makeMessageGuard({ transferError, queue, unkept }, tab, editor, initialHtml)
       ),
-    [tab, transferError, pending, items, initialHtml, queue]
+    [tab, transferError, queue, unkept, initialHtml]
   )
   return {
     editor,

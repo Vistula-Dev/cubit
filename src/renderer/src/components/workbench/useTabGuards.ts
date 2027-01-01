@@ -6,7 +6,8 @@ import {
   savesLocally,
   type CloseDraft,
   type CloseOutcome,
-  type GuardedTab
+  type GuardedTab,
+  type KeptTab
 } from './closeDrafts'
 import type { DraftDescription, TabGuard } from './tabContext'
 
@@ -18,6 +19,8 @@ export interface PendingClose {
   tabCount: number
   closesWindow: boolean
   drafts: CloseDraft[]
+  /** Drafts that are kept without a question. */
+  kept: CloseDraft[]
 }
 
 export interface PendingTabAction {
@@ -25,7 +28,10 @@ export interface PendingTabAction {
   /** The only draft this affects, when it edits a local record. */
   draft?: DraftDescription
   close?: PendingClose
-  proceed: (outcome?: CloseOutcome) => void
+  /** Why a draft that is kept without a question could not be stored. */
+  error?: string
+  /** Keeps what needs no question, then runs the action. Returns why it could not. */
+  proceed: (outcome?: CloseOutcome) => Promise<string | null>
 }
 
 interface ProtectOptions {
@@ -52,8 +58,12 @@ export interface TabGuards {
   transferError: (tabs: WorkbenchTab[]) => string | undefined
 }
 
-/** Tracks which open tabs hold unsaved changes. */
-export function useTabGuards(): TabGuards {
+function keepsItself({ guard }: GuardedTab): boolean {
+  return !!guard.unkept && !guard.unkept.getSnapshot().length
+}
+
+/** Tracks which open tabs hold unsaved changes. `keepViews` stores views before they close. */
+export function useTabGuards(keepViews: (tabs: KeptTab[]) => Promise<string | null>): TabGuards {
   const guards = useRef(new Map<string, Map<string, TabGuard>>())
   const [pending, setPending] = useState<PendingTabAction | null>(null)
   const waiting = useRef(false)
@@ -81,20 +91,57 @@ export function useTabGuards(): TabGuards {
     )
   const protect: TabGuards['protect'] = (tabs, action, options = {}) => {
     const { preview, innerOnly, closing } = options
-    const proceed = (outcome = closeEverything): void => action(outcome)
     if (waiting.current) return
+    const findDirty = (): GuardedTab[] =>
+      guardsOf(tabs, innerOnly).filter(({ guard }) => guard.dirty)
+    const proceed = async (outcome = closeEverything): Promise<string | null> => {
+      // Joining the views of a tab leaves no closed view that could be stored.
+      const unstored = innerOnly
+        ? []
+        : findDirty().filter(
+            ({ tabId, guard }) =>
+              guard.unkept && !outcome.open.has(tabId) && !outcome.kept.has(tabId)
+          )
+      for (const { guard } of unstored) {
+        const issue = await guard.keep?.()
+        if (issue) return issue
+      }
+      const ids = [...new Set(unstored.map(({ tabId }) => tabId))]
+      const error = ids.length ? await keepViews(ids.map((tabId) => ({ tabId, title: '' }))) : null
+      if (error) return error
+      action({ ...outcome, kept: new Set([...outcome.kept, ...ids]) })
+      return null
+    }
+    const resolve = (): void => {
+      waiting.current = false
+      setPending(null)
+    }
     const ask = (): void => {
-      const dirty = guardsOf(tabs, innerOnly).filter(({ guard }) => guard.dirty)
+      const dirty = findDirty()
       waiting.current = dirty.length > 0
-      if (!dirty.length) return proceed()
-      const guards = dirty.map(({ guard }) => guard)
-      const drafts = closing ? collectCloseDrafts(dirty) : []
+      if (!dirty.length) return action(closeEverything)
+      const kept = innerOnly ? [] : dirty.filter(keepsItself)
+      const asked = dirty.filter((entry) => !kept.includes(entry))
+      if (!asked.length)
+        return void proceed()
+          .catch(() => 'The draft could not be stored. Keep its tab open and retry.')
+          .then((error) => {
+            if (error) setPending({ guards: kept.map(({ guard }) => guard), error, proceed })
+            else resolve()
+          })
+      const guards = asked.map(({ guard }) => guard)
+      const drafts = closing ? collectCloseDrafts(asked) : []
       setPending({
         guards,
         draft: guards.length === 1 && savesLocally(guards[0]) ? guards[0].describe() : undefined,
         close:
           drafts.length > 1 || (closing && closing !== 'tab')
-            ? { tabCount: tabs.length, closesWindow: closing === 'window', drafts }
+            ? {
+                tabCount: tabs.length,
+                closesWindow: closing === 'window',
+                drafts,
+                kept: collectCloseDrafts(kept)
+              }
             : undefined,
         proceed
       })

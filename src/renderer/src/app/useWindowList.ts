@@ -1,9 +1,11 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
 import type {
   WorkbenchWindowId,
   WorkbenchWindowSummary,
   WorkbenchWindowView
 } from '../../../shared/workbenchWindows'
+import { holdsMessage } from '../components/workbench/unsentMessage'
+import { attachmentValueKey, messageValueKey } from '../components/workbench/workbenchStorage'
 import { workbenchSessionId } from '../components/workbench/useWorkbenchSession'
 import { activeTabId } from '../models/workbenchTabs'
 import { tabTitle, type Workbench } from './useWorkbench'
@@ -53,6 +55,15 @@ export function currentWorkbenchWindowId(): WorkbenchWindowId {
   return sessionId === 'current' ? MAIN_WINDOW_ID : sessionId
 }
 
+function viewHoldsMessage({ getValue }: Workbench['tabs'], id: string): boolean {
+  return [false, true].some((inner) =>
+    holdsMessage({
+      [messageValueKey]: getValue(id, inner, messageValueKey),
+      [attachmentValueKey]: getValue(id, inner, attachmentValueKey)
+    })
+  )
+}
+
 export function buildWindowViews(workbench: Workbench): WorkbenchWindowView[] {
   const activeId = activeTabId(workbench.tabs.session)
   return workbench.tabs.session.tabs.map((tab) => {
@@ -68,7 +79,8 @@ export function buildWindowViews(workbench: Workbench): WorkbenchWindowView[] {
         entityId: content.entityId,
         projectId: content.projectId,
         title,
-        ...(active ? { active: true } : {})
+        ...(active ? { active: true } : {}),
+        ...(viewHoldsMessage(workbench.tabs, tab.id) ? { unsent: true } : {})
       }
     }
     return {
@@ -82,16 +94,25 @@ export function buildWindowViews(workbench: Workbench): WorkbenchWindowView[] {
 
 export function useReportWindowViews(workbench: Workbench): void {
   const lastReported = useRef<string | null>(null)
-  const serialized = workbench.ready ? JSON.stringify(buildWindowViews(workbench)) : null
+  const latest = useRef(workbench)
+  const report = useCallback((): void => {
+    if (!latest.current.ready) return
+    const views = buildWindowViews(latest.current)
+    const serialized = JSON.stringify(views)
+    if (serialized === lastReported.current) return
+    lastReported.current = serialized
+    void window.api.workspace.reportViews({ views }).catch(() => undefined)
+  }, [])
   useEffect(() => {
     startSync()
   }, [])
   useEffect(() => {
-    if (serialized === null || serialized === lastReported.current) return
-    lastReported.current = serialized
-    const views = JSON.parse(serialized) as WorkbenchWindowView[]
-    void window.api.workspace.reportViews({ views }).catch(() => undefined)
-  }, [serialized])
+    latest.current = workbench
+    report()
+  })
+  // Typing changes only the values of a tab, which do not draw the window again.
+  const { subscribeValues } = workbench.tabs
+  useEffect(() => subscribeValues(report), [subscribeValues, report])
 }
 
 export function useWindowList(): {

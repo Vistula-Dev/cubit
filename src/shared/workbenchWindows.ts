@@ -36,7 +36,9 @@ export const workbenchWindowRecordSchema = z
   .object({
     kind: workbenchWindowRecordKindSchema,
     entityId: z.string().max(256).nullable(),
-    projectId: z.string().max(256).nullable().optional()
+    projectId: z.string().max(256).nullable().optional(),
+    /** Whether the view holds a message that was not sent. */
+    unsent: z.literal(true).optional()
   })
   .strict()
 export type WorkbenchWindowRecord = z.infer<typeof workbenchWindowRecordSchema>

@@ -22,6 +22,7 @@ import {
   type DraftChoice,
   type DraftChoices
 } from './closeDrafts'
+import { UnkeptPartList } from './UnkeptPartList'
 import type { PendingTabAction } from './useTabGuards'
 import type { WorkbenchTabs } from './useWorkbenchTabs'
 
@@ -106,6 +107,7 @@ const DraftRow = memo(function DraftRow({
           />
         ))}
       </Group>
+      {draft.guard.unkept && <UnkeptPartList parts={draft.guard.unkept} disabled={disabled} />}
     </Radio.Group>
   )
 })
@@ -192,14 +194,19 @@ function useCloseForm(
   const apply = async (): Promise<void> => {
     setBusy(true)
     setError(null)
-    const { error, settled, outcome } = await applyCloseChoices(drafts, choices, tabs.keepViews)
+    const kept = pending.close?.kept ?? []
+    const { error, settled, outcome } = await applyCloseChoices(
+      [...drafts, ...kept],
+      { ...choices, ...saveAllLocally(kept) },
+      tabs.keepViews
+    )
+    const issue = error ?? (await pending.proceed(outcome))
     setBusy(false)
-    if (error) {
+    if (issue) {
       setDrafts(drafts.filter(({ key }) => !settled.includes(key)))
-      setError(error)
+      setError(issue)
       return
     }
-    pending.proceed(outcome)
     tabs.resolve()
   }
   return {

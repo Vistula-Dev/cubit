@@ -5,6 +5,9 @@ import {
 import type { DraftSummary } from '../../../../shared/drafts.ts'
 import type { WorkbenchSession } from '../../models/workbenchTabs.ts'
 
+/** The tab value that holds the text of the message being written. */
+export const messageValueKey = 'message-html'
+
 /** The tab value that lists the stored attachments of the message being written. */
 export const attachmentValueKey = 'message-attachments'
 

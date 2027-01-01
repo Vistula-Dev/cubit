@@ -13,7 +13,9 @@ import {
   hasProjectConversationCounts,
   latestMessage,
   matchesConversationFilter,
-  sortConversations
+  sortConversations,
+  unsentInWindows,
+  unsentInKeptViews
 } from '../../src/renderer/src/components/sidebar/sidebarState.ts'
 
 function summary(overrides: Partial<ConversationSummary> = {}): ConversationSummary {
@@ -195,4 +197,36 @@ test('archived conversations appear only under Archived', () => {
   assert.deepEqual(shown('unread'), [listed.id])
   assert.deepEqual(shown('archived'), [archived.id])
   assert.equal(countConversationStates([listed, archived], {}).failed, 1)
+})
+
+test('unsent messages are found in the open views of every window and in kept views', () => {
+  const record = { kind: 'conversation', projectId: null } as const
+  assert.deepEqual(
+    unsentInWindows([
+      { id: 'main', name: 'Main', isMain: true, records: [{ ...record, entityId: 'b' }] },
+      {
+        id: '00000000-0000-4000-8000-000000000001',
+        name: 'Floating',
+        isMain: false,
+        records: [
+          { ...record, entityId: 'b', unsent: true },
+          { ...record, entityId: 'a', unsent: true },
+          // A new Conversation has no row to mark.
+          { ...record, entityId: null, unsent: true }
+        ]
+      }
+    ]),
+    ['a', 'b']
+  )
+  const draft = { title: '', baseRevision: null, updatedAt: '2026-01-01T10:00:00.000Z' }
+  assert.deepEqual(
+    unsentInKeptViews([
+      { ...draft, key: 'view:1', kind: 'message', conversationId: 'b' },
+      { ...draft, key: 'view:2', kind: 'message', conversationId: 'b' },
+      { ...draft, key: 'view:3', kind: 'message' },
+      // A change request is not a message of the composer.
+      { ...draft, key: 'changeRequest:a', kind: 'message', conversationId: 'a' }
+    ]),
+    ['b']
+  )
 })

@@ -113,11 +113,11 @@ test('a message and a specification kept from a closed floating window open in t
       .close()
   )
   const dialog = floating.getByRole('dialog', { name: 'Unsaved changes', exact: true })
-  await expect(dialog).toContainText('1 tab closing. 2 drafts need a decision.')
+  await expect(dialog).toContainText('1 tab closing. 1 draft needs a decision.')
   await dialog.getByRole('button', { name: 'Save all locally', exact: true }).click()
   await expect(dialog.getByRole('status').locator(':scope > *')).toHaveText([
     '0 to save',
-    '2 to keep as drafts',
+    '1 to keep as draft',
     '0 to discard',
     '0 to upload'
   ])
@@ -721,7 +721,7 @@ test('workspace restores scroll after work item content becomes tall enough', as
   await expect.poll(() => restoredPane.evaluate((element) => element.scrollTop)).toBe(0)
 })
 
-test('conversation drafts and attachments survive restart and offer discard without sending on Save', async () => {
+test('conversation drafts and attachments survive restart and a silent close without being sent', async () => {
   await createProject()
   await page.evaluate(async (repositoryLocation) => {
     const reply = await window.api.projects.request({
@@ -738,7 +738,7 @@ test('conversation drafts and attachments survive restart and offer discard with
     .getByRole('button', { name: 'E2E project', exact: true })
     .dblclick()
   await restoreProjectConversation(page)
-  const message = page.getByRole('textbox', { name: 'Message', exact: true })
+  let message = page.getByRole('textbox', { name: 'Message', exact: true })
   await message.fill('Keep this draft')
   await page.locator('input[type=file]').setInputFiles({
     name: 'draft.txt',
@@ -752,7 +752,8 @@ test('conversation drafts and attachments survive restart and offer discard with
     'Keep this draft'
   )
   await expect(page.getByText('draft.txt', { exact: true })).toBeVisible()
-  const strip = page.getByRole('tablist', { name: 'Workspace tabs' })
+  message = page.getByRole('textbox', { name: 'Message', exact: true })
+  let strip = page.getByRole('tablist', { name: 'Workspace tabs' })
   await expect(strip.getByRole('tab')).toHaveCount(2)
   await expect(strip.getByRole('tab', { name: /New conversation/ })).toHaveCSS(
     'font-style',
@@ -762,21 +763,28 @@ test('conversation drafts and attachments survive restart and offer discard with
     .getByRole('region', { name: 'Projects', exact: true })
     .getByRole('button', { name: 'Preview project', exact: true })
     .click()
-  const dialog = page.getByRole('dialog', { name: 'Unsaved changes' })
-  await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0)
-  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
-  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toContainText(
-    'Keep this draft'
-  )
+  // The preview is replaced and the message is kept, so that reopening brings it back.
+  await expect(strip.getByRole('tab')).toHaveText(['E2E project', 'Preview project'])
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.keyboard.press('ControlOrMeta+Shift+T')
+  await expect(message).toContainText('Keep this draft')
+  await expect(page.getByText('draft.txt', { exact: true })).toBeVisible()
   await page
     .getByRole('button', { name: 'Close New conversation · E2E project', exact: true })
     .click()
-  await dialog.getByRole('button', { name: 'Discard', exact: true }).click()
-  await expect(strip.getByRole('tab')).toHaveCount(1)
-  await expect(dialog).toHaveCount(0)
+  await expect(strip.getByRole('tab')).toHaveCount(2)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await app!.close()
+  await launchApp()
+  message = page.getByRole('textbox', { name: 'Message', exact: true })
+  strip = page.getByRole('tablist', { name: 'Workspace tabs' })
+  await expect(strip.getByRole('tab')).toHaveCount(2)
   await page.keyboard.press('ControlOrMeta+Shift+T')
-  await expect(strip.getByRole('tab', { name: /New conversation/ })).toBeVisible()
-  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible()
+  await expect(message).toContainText('Keep this draft')
+  await expect(page.getByText('draft.txt', { exact: true })).toBeVisible()
+  await expect(page.getByText('Retained response')).toHaveCount(0)
+  await message.fill('')
+  await page.getByRole('button', { name: 'Remove draft.txt', exact: true }).click()
   await expect(page.getByText('draft.txt', { exact: true })).toHaveCount(0)
   await page.reload()
   await expect(strip.getByRole('tab', { name: /New conversation/ })).toBeVisible()
