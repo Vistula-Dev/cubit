@@ -11,7 +11,8 @@ import {
   type LiveDraftDocument,
   type LiveDraftField,
   type LiveDraftReply,
-  type LiveDraftRequest
+  type LiveDraftRequest,
+  type ReturnedText
 } from '../../shared/liveDrafts.ts'
 import { sameValue } from '../../shared/sameValue.ts'
 import { UserFacingError, userMessage } from '../UserFacingError.ts'
@@ -28,12 +29,21 @@ interface OpenDraft {
   settled: Map<string, { revision: number; value: JsonValue }>
   /** The window that added each field, which alone can read the file of an attachment. */
   owners: Map<string, number>
+  /** The window that is sending the message. */
+  sender: number | null
+  returned: Record<string, ReturnedText>
   storedAt: string | null
   written: Promise<void>
 }
 
-function snapshot({ document, revision, fields }: OpenDraft): LiveDraft {
-  return { document, revision, fields: { ...fields } }
+function snapshot({ document, revision, fields, sender, returned }: OpenDraft): LiveDraft {
+  return {
+    document,
+    revision,
+    fields: { ...fields },
+    sending: sender !== null,
+    returned: { ...returned }
+  }
 }
 
 /** How a draft names the record it belongs to. */
@@ -45,7 +55,7 @@ const ownerFields: Record<
   message: (id) => ({ conversationId: id })
 }
 
-interface ReadingWindow {
+interface WorkingWindow {
   windowId: number
   finished: () => void
 }
@@ -87,7 +97,7 @@ export class LiveDrafts {
   private readonly drafts = new Map<string, Promise<OpenDraft>>()
   /** The same drafts once they are open, for answers that cannot wait. */
   private readonly opened = new Map<string, OpenDraft>()
-  private readonly reading = new Set<ReadingWindow>()
+  private readonly working = new Set<WorkingWindow>()
 
   /** `titleOf` names the saved record, or returns null when it does not exist. */
   constructor(
@@ -109,7 +119,7 @@ export class LiveDrafts {
       return { ok: false, error: userMessage(error, 'The draft could not be opened.') }
     }
     if (request.action === 'read') return { ok: true, draft: snapshot(draft) }
-    let taken: string[] | undefined
+    let taken: Record<string, JsonValue> | undefined
     if (request.action === 'change') {
       if ((draft.changed.get(request.field) ?? 0) > request.revision)
         return {
@@ -118,8 +128,7 @@ export class LiveDrafts {
           error: 'This field was changed in another window.',
           draft: snapshot(draft)
         }
-      draft.revision++
-      draft.changed.set(request.field, draft.revision)
+      this.touch(draft, [request.field])
       if (request.edit && !draft.fields[request.field]) draft.owners.set(request.field, windowId)
       if (request.edit)
         draft.fields[request.field] = {
@@ -127,10 +136,21 @@ export class LiveDrafts {
           base: baseOf(draft, request.field, request.edit, request.revision)
         }
       else delete draft.fields[request.field]
-    } else if (request.action === 'take') {
-      taken = [...new Set(request.fields)].filter((field) => draft.fields[field])
-      if (!taken.length) return { ok: true, draft: snapshot(draft), taken }
-      this.clear(draft, taken)
+    } else if (request.action === 'take' || request.action === 'takeToSend') {
+      const toSend = request.action === 'takeToSend'
+      const present =
+        toSend && draft.sender !== null
+          ? []
+          : [...new Set(request.fields)].filter((field) => draft.fields[field])
+      taken = Object.fromEntries(present.map((field) => [field, draft.fields[field].value]))
+      if (!present.length) return { ok: true, draft: snapshot(draft), taken }
+      if (toSend) draft.sender = windowId
+      this.clear(draft, present)
+    } else if (request.action === 'putBack') this.putBack(draft, request.field, request.text)
+    else if (request.action === 'endSending') {
+      if (draft.sender !== windowId) return { ok: true, draft: snapshot(draft) }
+      draft.sender = null
+      draft.revision++
     } else if (request.action === 'saved') {
       draft.revision++
       this.settle(draft, request.values)
@@ -153,13 +173,16 @@ export class LiveDrafts {
     }
   }
 
-  /** Resolves once the window has read its files. Undefined when it is not reading any. */
-  finishReading(windowId: number): Promise<void> | undefined {
-    if (!this.isReading(windowId)) return undefined
-    return new Promise((finished) => this.reading.add({ windowId, finished }))
+  /**
+   * Resolves once the window has read its files and sent its messages. Undefined when it has nothing
+   * to finish.
+   */
+  finishWork(windowId: number): Promise<void> | undefined {
+    if (!this.isWorking(windowId)) return undefined
+    return new Promise((finished) => this.working.add({ windowId, finished }))
   }
 
-  /** Marks the files that a window was still reading when it closed, reloaded or crashed. */
+  /** Ends the work of a window that closed, reloaded or crashed. Its unread files are marked. */
   async release(windowId: number): Promise<void> {
     await Promise.allSettled(
       [...this.drafts.values()].map(async (opened) => {
@@ -168,9 +191,10 @@ export class LiveDrafts {
           draft.fields,
           (field) => draft.owners.get(field) === windowId
         )
-        if (!fields.length) return
-        draft.revision++
-        for (const field of fields) draft.changed.set(field, draft.revision)
+        const sending = draft.sender === windowId
+        if (!fields.length && !sending) return
+        if (sending) draft.sender = null
+        this.touch(draft, fields)
         this.announce(draft)
         await this.write(draft)
       })
@@ -183,7 +207,7 @@ export class LiveDrafts {
     const opened = this.drafts.get(key)
     this.drafts.delete(key)
     this.opened.delete(key)
-    this.settleReading()
+    this.settleWork()
     await opened?.then(({ written }) => written).catch(() => undefined)
     await this.store.remove(key)
   }
@@ -196,30 +220,49 @@ export class LiveDrafts {
   private announce(draft: OpenDraft): LiveDraft {
     const result = snapshot(draft)
     this.publish(result)
-    this.settleReading()
+    this.settleWork()
     return result
   }
 
-  private isReading(windowId: number): boolean {
-    return [...this.opened.values()].some(({ fields, owners }) =>
-      Object.entries(fields).some(
-        ([field, { value }]) => owners.get(field) === windowId && isAttachmentBeingRead(value)
-      )
+  private isWorking(windowId: number): boolean {
+    return [...this.opened.values()].some(
+      ({ fields, owners, sender }) =>
+        sender === windowId ||
+        Object.entries(fields).some(
+          ([field, { value }]) => owners.get(field) === windowId && isAttachmentBeingRead(value)
+        )
     )
   }
 
-  private settleReading(): void {
-    for (const waiting of this.reading) {
-      if (this.isReading(waiting.windowId)) continue
-      this.reading.delete(waiting)
+  private settleWork(): void {
+    for (const waiting of this.working) {
+      if (this.isWorking(waiting.windowId)) continue
+      this.working.delete(waiting)
       waiting.finished()
     }
   }
 
-  private clear(draft: OpenDraft, fields: string[]): void {
+  /** Counts a change of the fields, so that edits that do not know it are refused. */
+  private touch(draft: OpenDraft, fields: string[]): void {
     draft.revision++
     for (const field of fields) {
       draft.changed.set(field, draft.revision)
+      delete draft.returned[field]
+    }
+  }
+
+  private putBack(draft: OpenDraft, field: string, text: string): void {
+    const after = draft.changed.get(field) ?? 0
+    const current = draft.fields[field]
+    const newer = typeof current?.value === 'string' ? current.value : ''
+    this.touch(draft, [field])
+    draft.fields[field] = { value: text + newer, base: current?.base ?? '' }
+    draft.returned[field] = { text, revision: draft.revision, after }
+  }
+
+  private clear(draft: OpenDraft, fields: string[]): void {
+    this.touch(draft, fields)
+    for (const field of fields) {
       draft.owners.delete(field)
       delete draft.fields[field]
     }
@@ -270,6 +313,8 @@ export class LiveDrafts {
       changed: new Map(Object.keys(fields).map((field) => [field, revision])),
       settled: new Map(),
       owners: new Map(),
+      sender: null,
+      returned: {},
       storedAt: stored?.updatedAt ?? null,
       written: Promise.resolve()
     }

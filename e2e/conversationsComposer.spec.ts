@@ -7,7 +7,7 @@ import { PERSISTENCE_SCHEMA_VERSION } from '../src/main/persistence/schemas'
 import { contextChipMarkerPrefix, contextChipMaxBytes } from '../src/shared/contextChips'
 import { restoreProjectConversation } from './support/restoreProjectConversation'
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
-import { createRepository } from './support/repository'
+import { createRepository, git } from './support/repository'
 import { createProject } from './support/steps'
 
 test('chat composer stays at the panel bottom while messages scroll and the terminal opens', async () => {
@@ -500,8 +500,8 @@ async function attach(window: Page, name: string): Promise<void> {
 }
 
 /** Starts a Conversation and copies its tab, so that two windows show it. */
-async function openConversationTwice(): Promise<Page> {
-  await createProject()
+async function openConversationTwice(repository?: string): Promise<Page> {
+  await createProject(repository)
   await page
     .getByRole('region', { name: 'Projects', exact: true })
     .getByRole('button', { name: 'E2E project', exact: true })
@@ -510,7 +510,7 @@ async function openConversationTwice(): Promise<Page> {
   await messageIn(page).fill('Fix login')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(page.getByText('Retained response')).toBeVisible({ timeout: 15000 })
-  await expect(page.getByText(/^Could not restore attachments/)).toHaveCount(0)
+  await expect(page.getByText(/^Could not restore the unsent message/)).toHaveCount(0)
   await page.getByRole('tab', { selected: true }).first().click({ button: 'right' })
   const opened = app!.waitForEvent('window')
   await page.getByRole('menuitem', { name: 'Copy into New Window', exact: true }).click()
@@ -639,6 +639,122 @@ test('a file whose window reloads while reading it can only be removed', async (
   }
   await removeIn(page, 'lost.txt').click()
   await expect(removeIn(floating, 'lost.txt')).toHaveCount(0)
+})
+
+const sendIn = (window: Page): Locator => window.getByRole('button', { name: 'Send', exact: true })
+
+/** The prompts of the only Conversation. */
+const sentPrompts = (): Promise<string[]> =>
+  page.evaluate(async () => {
+    const list = await window.api.conversations.request({ action: 'list' })
+    if (!list.ok) throw new Error(list.error)
+    const conversationId = list.conversations[0].id
+    const detail = await window.api.conversations.request({ action: 'read', conversationId })
+    if (!detail.ok) throw new Error(detail.error)
+    return detail.conversation!.turns.map(({ prompt }) => prompt)
+  })
+
+test('a message typed in one view is sent once from another and survives a restart', async () => {
+  const floating = await openConversationTwice()
+  await messageIn(page).pressSequentially('First part')
+  await expect(messageIn(floating)).toHaveText('First part')
+  // An edit from another view keeps the cursor, the selection and the focus in this one.
+  await messageIn(floating).press('Home')
+  await messageIn(floating).press('Shift+ArrowRight')
+  await messageIn(page).press('End')
+  await messageIn(page).pressSequentially(' and more')
+  await expect(messageIn(floating)).toHaveText('First part and more')
+  await expect(messageIn(floating)).toBeFocused()
+  expect(await floating.evaluate(() => getSelection()!.toString())).toBe('F')
+  await floating.keyboard.type('T')
+  await expect(messageIn(page)).toHaveText('Tirst part and more')
+
+  await app!.close()
+  await launchApp()
+  await expect.poll(() => app!.windows().length).toBe(2)
+  const restored = app!.windows().find((window) => window.url().includes('#workspace='))!
+  for (const view of [page, restored])
+    await expect(messageIn(view)).toHaveText('Tirst part and more')
+  expect(await sentPrompts()).toEqual(['Fix login'])
+
+  // Both views send at the same moment.
+  await Promise.all([sendIn(page).click(), messageIn(restored).press('Enter')])
+  for (const view of [page, restored]) await expect(messageIn(view)).toHaveText('')
+  await expect(page.getByText('Retained response')).toHaveCount(2)
+  expect(await sentPrompts()).toEqual(['Fix login', 'Tirst part and more'])
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(restored.getByRole('alert')).toHaveCount(0)
+})
+
+test('a message that fails returns once, before what another view typed meanwhile', async () => {
+  const floating = await openConversationTwice()
+  await messageIn(page).pressSequentially('SLOW_START 3000 THEN_FAIL')
+  await expect(messageIn(floating)).toHaveText('SLOW_START 3000 THEN_FAIL')
+  await sendIn(page).click()
+  await expect(messageIn(floating)).toHaveText('')
+  for (const view of [page, floating])
+    await expect(view.getByRole('button', { name: 'Sending', exact: true })).toBeDisabled()
+  await messageIn(floating).pressSequentially('Newer text')
+  await expect(messageIn(page)).toHaveText('Newer text')
+  for (const view of [page, floating])
+    await expect(messageIn(view).locator('p')).toHaveText([
+      'SLOW_START 3000 THEN_FAIL',
+      'Newer text'
+    ])
+  // The cursor is still behind the newer text.
+  await floating.keyboard.type('!')
+  await expect(messageIn(page).locator('p').last()).toHaveText('Newer text!')
+  for (const view of [page, floating]) await expect(sendIn(view)).toBeEnabled()
+})
+
+test('the branch chosen for a message is shared until its Turn ends', async () => {
+  const repository = await createRepository()
+  git(repository, 'branch', 'spike')
+  const floating = await openConversationTwice(repository)
+  const branchIn = (window: Page): Locator =>
+    window.getByRole('combobox', { name: 'Branch', exact: true })
+  await branchIn(floating).click()
+  await floating.getByRole('option', { name: 'spike', exact: true }).click()
+  await expect(branchIn(page)).toHaveValue('spike')
+  await app!.close()
+  await launchApp()
+  await expect.poll(() => app!.windows().length).toBe(2)
+  const restored = app!.windows().find((window) => window.url().includes('#workspace='))!
+  for (const view of [page, restored]) await expect(branchIn(view)).toHaveValue('spike')
+
+  await messageIn(page).pressSequentially('Work on the spike')
+  await sendIn(page).click()
+  await expect(page.getByText('Retained response')).toHaveCount(2)
+  await expect.poll(() => git(repository, 'branch', '--show-current')).toBe('spike')
+  git(repository, 'switch', 'main')
+  for (const view of [page, restored]) {
+    await view.reload()
+    await expect(branchIn(view)).toHaveValue('main')
+  }
+})
+
+test('closing a view keeps the message, and two new Conversations keep theirs apart', async () => {
+  const floating = await openConversationTwice()
+  await messageIn(floating).pressSequentially('Keep me')
+  await expect(messageIn(page)).toHaveText('Keep me')
+  await requestClose(true)
+  await expect.poll(() => app!.windows().length).toBe(1)
+  await expect(messageIn(page)).toHaveText('Keep me')
+
+  await openNewConversation()
+  const messages = page.getByRole('textbox', { name: 'Message', exact: true })
+  await expect(messages).toHaveText('')
+  await messages.pressSequentially('First new')
+  await page.keyboard.press('Control+\\')
+  await expect(messages).toHaveCount(2)
+  await messages.last().press('ControlOrMeta+a')
+  await messages.last().pressSequentially('Second new')
+  await expect(messages).toHaveText(['First new', 'Second new'])
+  // What is typed while the first message creates the Conversation moves there.
+  await messages.last().press('Enter')
+  await messages.last().pressSequentially('Next')
+  await expect(page.getByText('Retained response')).toBeVisible({ timeout: 15_000 })
+  await expect(messages).toHaveText(['First new', 'Next'])
 })
 
 test('slash skills stay visible while typing a hyphenated name', async () => {

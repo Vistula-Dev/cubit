@@ -5,14 +5,15 @@ import type {
 import type { ConversationStage } from '../ConversationHeader'
 import { Divider, Group, Stack, Text } from '@mantine/core'
 import { UploadSimpleIcon } from '@phosphor-icons/react'
-import { useState } from 'react'
-import type { ConversationAttachment, QueuedMessage } from '../../../../../shared/conversations'
+import type {
+  ConversationAttachment,
+  ConversationTurn,
+  QueuedMessage
+} from '../../../../../shared/conversations'
 import type { Preferences } from '../../../../../shared/settings'
-import type { Editor } from '@tiptap/react'
 import { ModelTargetSelect } from '../../modelTargets/ModelTargetSelect'
-import { hasSeveralLines } from '../../richTextEditor/editorEvents'
 import { RichTextEditor } from '../../richTextEditor/RichTextEditor'
-import { isEditorBlank } from '../../richTextEditor/useDescriptionEditor'
+import { RefusedDraftText } from '../../workbench/RefusedDraftText'
 import { useSettings } from '../../workbench/useSettings'
 import { useWorkbenchCommands } from '../../workbench/useWorkbenchCommands'
 import type { ReportError, SendMessage } from '../useConversation'
@@ -22,7 +23,7 @@ import { PermissionSelect, ReadOnlyLabel } from './PermissionSelect'
 import { QueuedMessages } from './QueuedMessages'
 import { SendButton } from './SendButton'
 import { SendRefusal } from './SendRefusal'
-import { DraftShapeStore } from './sendButtonGuard'
+import { messageTextField } from './SharedMessage'
 import type { ConversationAccess } from './useConversationPermission'
 import { useFileDrop } from './useFileDrop'
 import { useMessageAttachments, type MessageAttachments } from './useMessageAttachments'
@@ -41,6 +42,7 @@ interface ComposerProps {
   access: ConversationAccess
   disabled: boolean
   conversationId?: string
+  turns: ConversationTurn[]
   projectId?: string
   workItemId: string | null
   target: ConversationModelTarget | null
@@ -76,7 +78,7 @@ function DropOverlay({ available }: { available: boolean }): React.JSX.Element {
 }
 
 function MessageInput({
-  draft: { editor, initialHtml },
+  draft,
   files,
   locked,
   autoFocus,
@@ -85,8 +87,6 @@ function MessageInput({
   conversationId,
   target,
   sendWith,
-  onReady,
-  onChange,
   onSend,
   onPreviewAttachment
 }: Pick<
@@ -97,8 +97,6 @@ function MessageInput({
   files: MessageAttachments
   locked: boolean
   sendWith: Preferences['conversation.sendWith']
-  onReady: (editor: Editor) => void
-  onChange: (editor: Editor) => void
   onSend: (opposite: boolean) => void
 }): React.JSX.Element {
   return (
@@ -106,13 +104,12 @@ function MessageInput({
       <RichTextEditor
         autoFocus={autoFocus}
         onAutoFocused={onAutoFocused}
-        description={initialHtml}
-        editorRef={editor}
+        description={draft.initialHtml}
         hideLabel
         hideToolbar
         label="Message"
-        onReady={onReady}
-        onDocumentChange={onChange}
+        onReady={draft.connect}
+        onDocumentChange={draft.save}
         sendWith={sendWith}
         onSendShortcut={onSend}
         parseMarkdownPaste
@@ -130,6 +127,15 @@ function MessageInput({
         disabled={locked}
         onPreview={onPreviewAttachment}
       />
+      {draft.shared && (
+        <RefusedDraftText
+          draft={draft.shared}
+          field={messageTextField}
+          label="message"
+          saved=""
+          rich
+        />
+      )}
       {files.storageError && (
         <Text role="alert" size="sm">
           {files.storageError}
@@ -203,14 +209,16 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
     )?.capabilities,
     conversationId
   )
-  const draft = useMessageDraft(files)
-  const [draftShape] = useState(
-    () => new DraftShapeStore({ hasText: !draft.isEmpty(), severalLines: false })
-  )
-  const updateDraftShape = (editor: Editor): void =>
-    draftShape.set({ hasText: !isEditorBlank(editor), severalLines: hasSeveralLines(editor) })
+  const draft = useMessageDraft(files, conversationId)
   const writable = !access.readOnly && access.permission !== 'restricted'
-  const git = useMessageBranch({ projectId, workItemId, active, writable })
+  const git = useMessageBranch({
+    conversationId,
+    turns: props.turns,
+    projectId,
+    workItemId,
+    active,
+    writable
+  })
   const sendUnavailable = disabled || blocked || (active && !conversationId)
   const { 'conversation.whileActive': whileActive, 'conversation.sendWith': sendWith } =
     useSettings().reply.settings
@@ -263,11 +271,6 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
             files={files}
             locked={sendLocked}
             sendWith={sendWith}
-            onReady={updateDraftShape}
-            onChange={(editor) => {
-              draft.save(editor)
-              updateDraftShape(editor)
-            }}
             onSend={(opposite) => void message.send(opposite)}
           />
         </div>
@@ -283,7 +286,7 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
               active={active}
               whileActive={whileActive}
               sendWith={sendWith}
-              draftShape={draftShape}
+              draftShape={draft.shape}
               hasFiles={files.items.length > 0}
               sending={message.sending}
               disabled={sendLocked || files.pending}

@@ -99,6 +99,8 @@ export function SendButton({
       <ActionIcon
         aria-label={ariaLabel}
         className="!rounded-full !bg-foreground !text-background disabled:!opacity-50"
+        loaderProps={{ color: 'var(--color-foreground)', size: 18 }}
+        loading={sending && !showStop}
         disabled={guarded || (!showStop && (disabled || !hasContent))}
         onClick={() => void (showStop ? onStop() : onSend())}
         radius="xl"

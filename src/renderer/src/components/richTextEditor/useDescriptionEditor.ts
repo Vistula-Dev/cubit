@@ -1,12 +1,11 @@
 import { useEditor, type Editor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
-import { useEffect, useImperativeHandle, useRef, type Ref } from 'react'
+import { useEffect, useRef } from 'react'
 import {
   validateContextChip,
   type ContextChip as ContextChipData
 } from '../../../../shared/contextChips'
 import { defaultSettings, type Preferences } from '../../../../shared/settings'
-import { hasText } from '../../utils/hasText'
 import { registerRichEditor } from '../workbench/useWorkbenchEditing'
 import { applyRemoteContent } from './applyRemoteContent'
 import { ContextChip, insertContextChipEvent } from './ContextChip'
@@ -15,19 +14,7 @@ import { handleMarkdownTextInput } from './MarkdownTextInput'
 import { SkillMention } from './SkillMention'
 import type { SkillContext } from './useConversationSkills'
 
-export interface DescriptionEditorHandle {
-  getHTML: () => string
-  isEmpty: () => boolean
-  clear: () => void
-  focus: () => void
-  /** Puts content before what was written, without moving the cursor. */
-  prepend: (html: string) => void
-  /** Inserts a quoted context chip at the cursor, or returns an error text when rejected. */
-  insertContextChip: (chip: ContextChipData) => string | null
-}
-
 export interface DescriptionEditorOptions {
-  editorRef?: Ref<DescriptionEditorHandle>
   autoFocus?: boolean
   onAutoFocused?: () => void
   description: string
@@ -63,7 +50,11 @@ export function isEditorBlank(editor: Editor): boolean {
   return blank
 }
 
-function insertContextChipIntoEditor(editor: Editor | null, chip: ContextChipData): string | null {
+/** Inserts a quoted context chip at the cursor, or returns an error text when rejected. */
+export function insertContextChipIntoEditor(
+  editor: Editor | null,
+  chip: ContextChipData
+): string | null {
   const validation = validateContextChip(chip)
   if (!validation.ok) return validation.error
   if (!editor || editor.isDestroyed) return 'Message editor is unavailable.'
@@ -77,7 +68,6 @@ function insertContextChipIntoEditor(editor: Editor | null, chip: ContextChipDat
 
 /** The editor of one description, kept in step with the text its owner holds. */
 export function useDescriptionEditor({
-  editorRef,
   autoFocus = false,
   onAutoFocused,
   description,
@@ -163,26 +153,6 @@ export function useDescriptionEditor({
     element.addEventListener(insertContextChipEvent, handle)
     return () => element.removeEventListener(insertContextChipEvent, handle)
   }, [editor])
-
-  useImperativeHandle(
-    editorRef,
-    () => ({
-      getHTML: () => editor?.getHTML() ?? editorContent.current,
-      isEmpty: () => (editor ? isEditorBlank(editor) : !hasText(editorContent.current)),
-      clear: () => {
-        editor?.commands.clearContent()
-      },
-      focus: () => {
-        editor?.commands.focus()
-      },
-      prepend: (html) => {
-        if (editor?.isEmpty) editor.commands.setContent(html, { emitUpdate: true })
-        else editor?.commands.insertContentAt(0, html, { updateSelection: false })
-      },
-      insertContextChip: (chip) => insertContextChipIntoEditor(editor, chip)
-    }),
-    [editor]
-  )
 
   useEffect(() => {
     if (editor && description !== editorContent.current) {

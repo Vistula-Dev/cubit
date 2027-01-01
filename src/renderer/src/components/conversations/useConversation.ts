@@ -226,7 +226,7 @@ export function useConversation(
     sentAt: starting?.turn.createdAt,
     error: failure && failure.turnId === latestTurnId ? failure.message : null,
     reportError,
-    target: isNew ? newTarget : (conversation?.target ?? draftTarget),
+    target: isNew ? newTarget : (conversation?.target ?? null),
     targetIsDefault: isNew && !draftTarget && !!defaultTarget,
     respondToPermission,
     selectPermission: async (permission) => {
@@ -234,8 +234,8 @@ export function useConversation(
         await request({ action: 'selectPermission', conversationId: conversation.id, permission })
     },
     selectTarget: async (target) => {
-      if (conversation)
-        await request({ action: 'selectTarget', conversationId: conversation.id, target })
+      const selectedId = conversation?.id ?? conversationId
+      if (selectedId) await request({ action: 'selectTarget', conversationId: selectedId, target })
       else setDraftTarget(target)
     },
     send: (prompt, { steer, ...options }) => {

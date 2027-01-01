@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { draftKindSchema, draftValueSchema } from './drafts.ts'
+import { draftKindSchema, draftValueSchema, type JsonValue } from './drafts.ts'
 
 /**
  * The record a live draft belongs to. Every view of it shares the one draft. The unsent message of a
@@ -31,8 +31,26 @@ export const liveDraftContentSchema = z
   })
   .strict()
 
+/** Text that was put back before the text of a field. */
+const returnedTextSchema = z
+  .object({
+    text: z.string(),
+    /** The revision that put it back. */
+    revision: revisionSchema,
+    /** The revision that last changed the field before. Edits based on it only need the text added. */
+    after: revisionSchema
+  })
+  .strict()
+export type ReturnedText = z.infer<typeof returnedTextSchema>
+
 export const liveDraftSchema = liveDraftContentSchema
-  .extend({ document: liveDraftDocumentSchema })
+  .extend({
+    document: liveDraftDocumentSchema,
+    /** Whether a window took the message and is still sending it. */
+    sending: z.boolean(),
+    /** Only fields that did not change since their text was put back. */
+    returned: z.record(fieldNameSchema, returnedTextSchema)
+  })
   .strict()
 export type LiveDraft = z.infer<typeof liveDraftSchema>
 
@@ -67,13 +85,32 @@ export const liveDraftRequestSchema = z.discriminatedUnion('action', [
       fields: z.array(fieldNameSchema).min(1).max(1000)
     })
     .strict(),
+  /** Takes a message to send it. Takes nothing while another one is being sent. */
+  z
+    .object({
+      action: z.literal('takeToSend'),
+      ...documentFields,
+      fields: z.array(fieldNameSchema).min(1).max(1001)
+    })
+    .strict(),
+  /** Puts taken text back before the text that the field has now. */
+  z
+    .object({
+      action: z.literal('putBack'),
+      ...documentFields,
+      field: fieldNameSchema,
+      text: z.string().min(1)
+    })
+    .strict(),
+  /** Ends what `takeToSend` began, whether or not the message was sent. */
+  z.object({ action: z.literal('endSending'), ...documentFields }).strict(),
   z.object({ action: z.literal('discard'), ...documentFields }).strict()
 ])
 export type LiveDraftRequest = z.infer<typeof liveDraftRequestSchema>
 
 export type LiveDraftReply = {
-  /** The fields that a take removed for its caller. */
-  taken?: string[]
+  /** The values of the fields that a take removed for its caller. */
+  taken?: Record<string, JsonValue>
 } & (
   | { ok: true; draft: LiveDraft }
   | {

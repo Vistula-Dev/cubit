@@ -46,6 +46,6 @@ export class SharedAttachmentList implements AttachmentList {
 
   take = async (ids: string[]): Promise<string[]> => {
     const taken = await this.draft.take(ids.map(attachmentField))
-    return taken.flatMap((field) => attachmentIdOf(field) ?? [])
+    return Object.keys(taken).flatMap((field) => attachmentIdOf(field) ?? [])
   }
 }

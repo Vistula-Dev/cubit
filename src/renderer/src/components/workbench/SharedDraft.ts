@@ -16,6 +16,22 @@ interface LocalEdit {
   revision: number
 }
 
+/** Text that is read only once typing settles, because reading it is slow. */
+interface QueuedText {
+  read: () => string
+  saved: JsonValue
+}
+
+/** Joins two texts, or keeps the later value of a field without text. */
+function joinText(
+  first: JsonValue | undefined,
+  second: JsonValue | undefined
+): JsonValue | undefined {
+  return typeof first === 'string' && typeof second === 'string'
+    ? first + second
+    : (second ?? first)
+}
+
 const unavailable: LiveDraftReply = {
   ok: false,
   error: 'The draft could not be kept for a restart. Keep this window open and retry.'
@@ -29,8 +45,12 @@ export class SharedDraft {
   private readonly listeners = new Set<() => void>()
   private readonly local = new Map<string, LocalEdit>()
   private readonly refused = new Map<string, string>()
-  /** Fields that left the draft here, although the main process has not confirmed it yet. */
-  private readonly taking = new Set<string>()
+  private readonly queued = new Map<string, QueuedText>()
+  /**
+   * Fields that left the draft here, although the main process has not confirmed it yet, with what
+   * was typed since.
+   */
+  private readonly taking = new Map<string, LocalEdit | null>()
   private current: LiveDraft
   private loadState: 'loading' | 'loaded' | 'failed' = 'loading'
   private failure: string | null = null
@@ -40,7 +60,7 @@ export class SharedDraft {
   constructor(document: LiveDraftDocument, send: LiveDraftsAPI['request']) {
     this.document = document
     this.send = send
-    this.current = { document, revision: 0, fields: {} }
+    this.current = { document, revision: 0, fields: {}, sending: false, returned: {} }
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -50,7 +70,8 @@ export class SharedDraft {
 
   /** The unsaved value of a field, or undefined when the field has none. */
   read(field: string): JsonValue | undefined {
-    if (this.taking.has(field)) return undefined
+    const taking = this.taking.get(field)
+    if (taking !== undefined) return taking?.edit?.value
     const local = this.local.get(field)
     return local ? local.edit?.value : this.current.fields[field]?.value
   }
@@ -63,7 +84,11 @@ export class SharedDraft {
 
   /** The fields that have an unsaved value. */
   fields(): string[] {
-    const fields = new Set([...Object.keys(this.current.fields), ...this.local.keys()])
+    const fields = new Set([
+      ...Object.keys(this.current.fields),
+      ...this.local.keys(),
+      ...this.taking.keys()
+    ])
     return [...fields].filter((field) => this.read(field) !== undefined)
   }
 
@@ -71,6 +96,9 @@ export class SharedDraft {
   getLoadState = (): 'loading' | 'loaded' | 'failed' => this.loadState
 
   error = (): string | null => this.failure
+
+  /** Whether any window is sending the message that it took from this draft. */
+  isSending = (): boolean => this.current.sending
 
   /** Fields whose text was refused because another window changed them first. */
   refusedFields(): string[] {
@@ -102,8 +130,22 @@ export class SharedDraft {
     const loaded = this.loadState === 'loaded'
     this.loadState = 'loaded'
     if (draft.revision <= this.current.revision) return !loaded
+    // Typing so far does not know the newer draft.
+    this.readQueued()
     this.current = draft
+    this.followReturned()
     return true
+  }
+
+  /** Adds text that was put back to the edits that did not know it, which are otherwise refused. */
+  private followReturned(): void {
+    for (const [field, { text, revision, after }] of Object.entries(this.current.returned)) {
+      const local = this.local.get(field)
+      if (!local || local.revision < after || local.revision >= revision) continue
+      const { value, base } = local.edit ?? { value: '', base: '' }
+      if (typeof value === 'string')
+        this.local.set(field, { edit: { value: text + value, base }, revision })
+    }
   }
 
   /** Shows the value at once and sends it after typing settles. */
@@ -112,14 +154,30 @@ export class SharedDraft {
     // The saved value is about to change during a save, so equal text can still be an edit.
     const edit =
       !this.saving && Object.is(value, saved) ? null : { value, base: this.base(field) ?? saved }
-    const revision = this.local.get(field)?.revision ?? this.current.revision
-    this.local.set(field, { edit, revision })
+    const edits = this.taking.has(field) ? this.taking : this.local
+    edits.set(field, { edit, revision: edits.get(field)?.revision ?? this.current.revision })
     this.notify()
     this.timer.schedule()
   }
 
+  /** Like `setValue`, but reads the text after typing settles or when something needs it. */
+  queueValue(field: string, read: () => string, saved: JsonValue): void {
+    const queued = this.queued.get(field)
+    if (queued && queued.read !== read) this.readQueued()
+    this.queued.set(field, { read, saved })
+    this.timer.schedule()
+  }
+
+  /** Reads the text that is still being typed, for example before its editor closes. */
+  readQueued(): void {
+    const queued = [...this.queued]
+    this.queued.clear()
+    for (const [field, { read, saved }] of queued) this.setValue(field, read(), saved)
+  }
+
   /** Resolves once the main process has every edit made here. */
   flush = (): Promise<void> => {
+    this.readQueued()
     this.timer.cancel()
     this.sending ??= this.sendEdits().finally(() => {
       this.sending = undefined
@@ -148,28 +206,54 @@ export class SharedDraft {
   }
 
   /**
-   * Removes the fields from every view, and resolves with the ones that this call removed. A field
-   * that another window takes at the same time goes to only one of them.
+   * Removes the fields from every view, and resolves with the values that this call removed. A
+   * field that another window takes at the same time goes to only one of them.
    */
-  async take(fields: string[]): Promise<string[]> {
-    const wanted = fields.filter((field) => this.read(field) !== undefined)
-    if (!wanted.length) return []
-    wanted.forEach((field) => this.taking.add(field))
-    this.notify()
+  async take(fields: string[]): Promise<Record<string, JsonValue>> {
+    const wanted = this.beginTaking(fields)
+    if (!wanted.length) return {}
     await this.flush()
-    const reply = await this.request({ action: 'take', document: this.document, fields: wanted })
-    for (const field of wanted) {
-      this.taking.delete(field)
-      if (reply.draft) this.local.delete(field)
-    }
-    if (reply.draft) this.adopt(reply.draft)
-    this.failure = reply.ok ? null : reply.error
+    return this.finishTaking('take', wanted)
+  }
+
+  /**
+   * Takes a message like `take`, and marks it as being sent in every view until `endSending`. Takes
+   * nothing if a message is already being sent, or if another window just changed this one.
+   */
+  async takeToSend(fields: string[]): Promise<Record<string, JsonValue>> {
+    const wanted = this.beginTaking(fields)
+    if (!wanted.length) return {}
+    const refused = wanted.map((field) => this.refused.get(field))
+    await this.flush()
+    const unchanged = wanted.every(
+      (field, index) => !this.local.has(field) && this.refused.get(field) === refused[index]
+    )
+    if (unchanged) return this.finishTaking('takeToSend', wanted)
+    this.readQueued()
+    for (const field of wanted) this.keepTypedSince(field)
     this.notify()
-    return reply.taken ?? []
+    return {}
+  }
+
+  async endSending(): Promise<void> {
+    const reply = await this.request({ action: 'endSending', document: this.document })
+    if (reply.draft) this.receive(reply.draft)
+  }
+
+  /** Puts text that was taken back into every view, before anything typed since. */
+  async putBack(field: string, text: string): Promise<void> {
+    const reply = await this.request({ action: 'putBack', document: this.document, field, text })
+    if (reply.draft) this.receive(reply.draft)
+    else {
+      this.readQueued()
+      this.setValue(field, joinText(text, this.read(field)) ?? text, '')
+    }
+    this.setFailure(reply)
   }
 
   async discard(): Promise<void> {
     this.timer.cancel()
+    this.queued.clear()
     this.local.clear()
     this.refused.clear()
     this.current = { ...this.current, fields: {} }
@@ -177,6 +261,45 @@ export class SharedDraft {
     const reply = await this.request({ action: 'discard', document: this.document })
     if (reply.draft) this.receive(reply.draft)
     this.setFailure(reply)
+  }
+
+  private beginTaking(fields: string[]): string[] {
+    this.readQueued()
+    const wanted = fields.filter(
+      (field) => !this.taking.has(field) && this.read(field) !== undefined
+    )
+    if (!wanted.length) return []
+    wanted.forEach((field) => this.taking.set(field, null))
+    this.notify()
+    return wanted
+  }
+
+  private async finishTaking(
+    action: 'take' | 'takeToSend',
+    fields: string[]
+  ): Promise<Record<string, JsonValue>> {
+    const reply = await this.request({ action, document: this.document, fields })
+    const { draft } = reply
+    this.readQueued()
+    if (draft) {
+      for (const field of fields) this.local.delete(field)
+      this.adopt(draft)
+    }
+    for (const field of fields) this.keepTypedSince(field, draft?.revision)
+    this.followReturned()
+    this.failure = reply.ok ? null : reply.error
+    this.notify()
+    return reply.taken ?? {}
+  }
+
+  /** Shows the field again, and turns what was typed during the take into an edit of its own. */
+  private keepTypedSince(field: string, takenAt?: number): void {
+    const typed = this.taking.get(field)
+    this.taking.delete(field)
+    if (!typed?.edit) return
+    if (takenAt !== undefined) this.local.set(field, { edit: typed.edit, revision: takenAt })
+    else this.setValue(field, joinText(this.read(field), typed.edit.value)!, typed.edit.base)
+    this.timer.schedule()
   }
 
   private async sendEdits(): Promise<void> {
@@ -194,7 +317,10 @@ export class SharedDraft {
       })
       const { draft } = reply
       if (!draft) return this.setFailure(reply)
+      this.adopt(draft)
       const latest = this.local.get(field)
+      // An edit that took in the returned text knows the newer draft, so it is sent again.
+      if (latest && latest.revision > revision) continue
       if (!reply.ok && reply.conflict) {
         const text = latest?.edit?.value
         // Only text is worth keeping. A refused choice is made again with one click.
@@ -204,9 +330,9 @@ export class SharedDraft {
       } else {
         if (latest === sent) this.local.delete(field)
         else if (latest) latest.revision = draft.revision
+        this.followReturned()
         this.failure = reply.ok ? null : reply.error
       }
-      this.adopt(draft)
       this.notify()
     }
   }

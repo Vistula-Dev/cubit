@@ -1,5 +1,4 @@
 let mockEditorInstance: unknown = null
-let capturedHandle: unknown = null
 let mockIsMac = false
 let mockOptions: {
   shouldRerenderOnTransaction: boolean
@@ -8,10 +7,7 @@ let mockOptions: {
 }
 jest.mock('react', () => ({
   useRef: (value: unknown) => ({ current: value }),
-  useEffect: () => {},
-  useImperativeHandle: (_ref: unknown, factory: () => unknown) => {
-    capturedHandle = factory()
-  }
+  useEffect: () => {}
 }))
 jest.mock('../../src/renderer/src/utils/platform', () => ({
   get isMac() {
@@ -44,8 +40,8 @@ import { contextChipMaxBytes, type ContextChip } from '../../src/shared/contextC
 import type { Preferences } from '../../src/shared/settings'
 import {
   isEditorBlank,
-  useDescriptionEditor,
-  type DescriptionEditorHandle
+  insertContextChipIntoEditor,
+  useDescriptionEditor
 } from '../../src/renderer/src/components/richTextEditor/useDescriptionEditor'
 
 beforeAll(() => {
@@ -55,7 +51,6 @@ beforeAll(() => {
 beforeEach(() => {
   mockEditorInstance = null
   mockIsMac = false
-  capturedHandle = null
 })
 
 test('composer transactions avoid editor rerenders and HTML serialization', () => {
@@ -101,15 +96,10 @@ test('ordinary description updates still serialize their content', () => {
   expect(onDescriptionChange).toHaveBeenCalledWith('<p>text</p>')
 })
 
-test('insertContextChip inserts valid chips at the cursor and rejects chips over 32 KB', () => {
+test('inserting a context chip places valid chips at the cursor and rejects chips over 32 KB', () => {
   const insertContent = jest.fn(() => ({ run: () => true }))
   const focus = jest.fn(() => ({ insertContent }))
-  mockEditorInstance = {
-    isDestroyed: false,
-    chain: () => ({ focus })
-  }
-  useDescriptionEditor({ description: '' })
-  const handle = capturedHandle as DescriptionEditorHandle
+  const editor = { isDestroyed: false, chain: () => ({ focus }) } as unknown as Editor
   const chip: ContextChip = {
     id: 'chip-1',
     kind: 'terminal',
@@ -118,7 +108,7 @@ test('insertContextChip inserts valid chips at the cursor and rejects chips over
     parts: [{ text: 'ENOENT', startLine: 212, endLine: 225 }]
   }
 
-  expect(handle.insertContextChip(chip)).toBeNull()
+  expect(insertContextChipIntoEditor(editor, chip)).toBeNull()
   expect(insertContent).toHaveBeenCalledWith({ type: 'contextChip', attrs: { chip } })
 
   insertContent.mockClear()
@@ -126,7 +116,7 @@ test('insertContextChip inserts valid chips at the cursor and rejects chips over
     ...chip,
     parts: [{ text: 'x'.repeat(contextChipMaxBytes + 1) }]
   }
-  const error = handle.insertContextChip(oversized)
+  const error = insertContextChipIntoEditor(editor, oversized)
   expect(error).toMatch(/32 KB/i)
   expect(error).toMatch(/file/i)
   expect(insertContent).not.toHaveBeenCalled()

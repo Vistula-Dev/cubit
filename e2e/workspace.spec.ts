@@ -161,7 +161,8 @@ test('a Project creates a Conversation and reopens its tab from the sidebar', as
   await expect(page.getByRole('tablist', { name: 'Workspace tabs' }).getByRole('tab')).toHaveCount(
     3
   )
-  await expect(editor).toBeEmpty()
+  // Every view of a Conversation shows its one unsent message.
+  await expect(editor).toHaveText('Draft retained while arranging tabs')
   const copy = page.getByRole('tab', { name: 'Retained route history', exact: true }).first()
   const copiedPane = page.getByRole('tabpanel', { name: 'Retained route history', exact: true })
   const paneBox = await copiedPane.boundingBox()
@@ -209,7 +210,9 @@ test('a Project creates a Conversation and reopens its tab from the sidebar', as
   const secondPane = page
     .getByRole('tabpanel', { name: 'Retained route history', exact: true })
     .last()
-  await expect(secondPane.getByRole('textbox', { name: 'Message', exact: true })).toBeEmpty()
+  await expect(secondPane.getByRole('textbox', { name: 'Message', exact: true })).toHaveText(
+    'Draft retained while arranging tabs'
+  )
   await secondPane
     .getByRole('textbox', { name: 'Message', exact: true })
     .fill('Shared conversation update')

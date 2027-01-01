@@ -223,6 +223,8 @@ function ConversationTurns({
   )
 }
 
+const noTurns: ConversationTurn[] = []
+
 const stages: Partial<Record<Conversation['purpose'], ConversationStage>> = {
   implementation: 'implementing',
   review: 'review'
@@ -327,6 +329,7 @@ function ConversationComposerSection({
         access={access}
         disabled={disabled || !!conversation?.sourceIdeaId || (!project && !advisory)}
         conversationId={conversation?.id ?? conversationId ?? undefined}
+        turns={conversation?.turns ?? noTurns}
         projectId={project?.id}
         workItemId={conversation?.workItemId ?? null}
         target={target}

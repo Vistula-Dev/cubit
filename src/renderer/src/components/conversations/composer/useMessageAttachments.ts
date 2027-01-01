@@ -49,7 +49,7 @@ function useSharedState(conversationId: string | undefined): {
     loading: useSyncExternalStore(subscribe, () => draft?.getLoadState() === 'loading'),
     error: useSyncExternalStore(subscribe, () =>
       draft?.getLoadState() === 'failed'
-        ? 'Could not restore attachments. Reload to retry.'
+        ? 'Could not restore the unsent message. Reload to retry.'
         : draft?.fields().length
           ? draft.error()
           : null
