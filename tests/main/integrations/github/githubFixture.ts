@@ -102,7 +102,7 @@ export interface GitHubFixture {
   switchAccount: (id: number) => void
   setRepository: (flags: Record<string, unknown>) => void
   /** Makes GitHub refuse auto-merge, as it does for a pull request that can already merge. */
-  refuseAutoMerge: () => void
+  refuseAutoMerge: (message?: string) => void
   writes: { path: string; method: string; body: Record<string, unknown> }[]
 }
 
@@ -151,7 +151,7 @@ export function createGitHubService(
   )
 }
 
-export function createGitHubTestContext(): GitHubTestContext {
+export function createGitHubTestContext(reviewOutput = 'Reviewed'): GitHubTestContext {
   const summarize = jest.fn(async (): Promise<PullRequestSummaries> => ({
     implementation: 'Implemented the requested feature.',
     review: 'Reviewed compliance and fulfillment.'
@@ -237,7 +237,7 @@ export function createGitHubTestContext(): GitHubTestContext {
       startedAt: now,
       finishedAt: now,
       turnId,
-      stageResult: { content: 'Reviewed', changedFiles: ['example.txt'], acceptedAt: now }
+      stageResult: { content: reviewOutput, changedFiles: ['example.txt'], acceptedAt: now }
     })
     const reviewConversation = conversationRecordSchema.parse({
       id: randomUUID(),
@@ -284,7 +284,7 @@ export function createGitHubTestContext(): GitHubTestContext {
                 type: 'review_prepared',
                 agentRunId: reviewId,
                 description: 'Reviewed',
-                payload: { commit: head, output: 'Reviewed' }
+                payload: { commit: head, output: reviewOutput }
               },
               now
             )
@@ -300,7 +300,7 @@ export function createGitHubTestContext(): GitHubTestContext {
     let failRead = false
     let timeoutCreation = false
     let repositoryFlags: Record<string, unknown> = {}
-    let refuseAutoMerge = false
+    let refuseAutoMerge: string | undefined
     const writes: GitHubFixture['writes'] = []
     const remotePr = (): Record<string, unknown> => ({
       number: 42,
@@ -368,7 +368,7 @@ export function createGitHubTestContext(): GitHubTestContext {
           }
         }
       const enable = query.includes('enablePullRequestAutoMerge')
-      if (enable && refuseAutoMerge) throw new GitHubError('Pull request is in clean status')
+      if (enable && refuseAutoMerge) throw new GitHubError(refuseAutoMerge)
       pr = { ...pr, auto_merge: enable ? { merge_method: 'squash' } : null }
       return { data: {} }
     }
@@ -394,7 +394,7 @@ export function createGitHubTestContext(): GitHubTestContext {
       let response: unknown
       if (path.endsWith('/pulls') && args[4] === 'POST') {
         postCount++
-        pr = remotePr()
+        pr = { ...remotePr(), draft: JSON.parse(input ?? '{}').draft }
         if (timeoutCreation) throw new Error('network timeout after successful creation')
         response = pr
       } else if (path.endsWith('/pulls'))
@@ -475,8 +475,8 @@ export function createGitHubTestContext(): GitHubTestContext {
       setRepository: (flags) => {
         repositoryFlags = flags
       },
-      refuseAutoMerge: () => {
-        refuseAutoMerge = true
+      refuseAutoMerge: (message = 'Pull request is in clean status') => {
+        refuseAutoMerge = message
       },
       writes
     }

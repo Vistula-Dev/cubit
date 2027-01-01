@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { implementationPlanSections } from '../../src/shared/workItems/implementationPlan'
 import { app, page, userData } from '../support/app'
-import { changeFakeGitHub, installFakeGitHub } from '../support/fakeGitHub'
+import { installFakeGitHub } from '../support/fakeGitHub'
 import { connectGitHubRemote, createRepository } from '../support/repository'
 import { createWorkItem } from '../support/steps'
 
@@ -58,12 +58,13 @@ async function reachReview(): Promise<void> {
   })
 }
 
-/** Show a Review of a GitHub delivery Project whose repository lookup failed once. */
+/** Open the draft option after a successful Review. */
 export async function openDemo(): Promise<void> {
   const repository = await createRepository()
   const bare = connectGitHubRemote(repository, 'octocat/repo', ['main'])
   await installFakeGitHub(app!, {
     repository: {
+      allow_auto_merge: true,
       id: 5,
       name: 'repo',
       owner: { login: 'octocat' },
@@ -90,20 +91,30 @@ export async function openDemo(): Promise<void> {
       remote: 'origin',
       baseBranch: 'main',
       mergeMethod: 'squash',
-      autoMerge: false,
+      autoMerge: true,
       pushTimeoutMinutes: 2
     })
     if (!bound.ok) throw new Error(bound.error)
   })
-  // GitHub answers "Not Found" while the repository has another name.
-  await changeFakeGitHub((state) => (state.repository.name = 'unreachable'))
   await page.getByRole('button', { name: 'Choose delivery', exact: true }).click()
   await page
     .getByRole('radiogroup', { name: 'Delivery' })
     .getByRole('radio', { name: /GitHub pull request/ })
     .check()
   await page.getByRole('tab', { name: 'Add an example - Review', exact: true }).click()
-  await expect(page.getByText('Could not check GitHub', { exact: false })).toBeVisible()
-  // The connection is back, so Try again succeeds.
-  await changeFakeGitHub((state) => (state.repository.name = 'repo'))
+  await page
+    .getByRole('textbox', { name: 'Message', exact: true })
+    .fill('No implementation changes remain')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Request changes…', exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Prepare pull request…', exact: true }).click()
+  await page.getByRole('button', { name: 'Publish branch', exact: true }).click({ timeout: 30000 })
+  await page
+    .getByRole('dialog', { name: 'Publish branch' })
+    .getByRole('button', { name: 'Push changes' })
+    .click()
+  await page
+    .getByRole('button', { name: 'Create pull request…', exact: true })
+    .click({ timeout: 30000 })
+  await expect(page.getByText('Drafts are not merged automatically.')).toBeVisible()
 }

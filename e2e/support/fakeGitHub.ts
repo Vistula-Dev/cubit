@@ -12,6 +12,7 @@ export interface FakeGitHubState {
     owner: { login: string }
     default_branch: string
     permissions: { push: boolean }
+    allow_auto_merge?: boolean
   }
   /** The bare repository that holds the branches. */
   bare?: string
@@ -32,6 +33,7 @@ export interface FakeGitHubState {
     html_url: string
     state: 'open' | 'closed'
     draft: boolean
+    mergeable_state?: string
     merged_at: string | null
     head: { ref: string; sha: string; repo: { id: number } }
     base: { ref: string; repo: { id: number } }

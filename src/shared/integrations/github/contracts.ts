@@ -85,6 +85,9 @@ export const githubPullRequestSchema = z
     /** What GitHub says about merging it now, or null while that is unknown. */
     mergeState: z.string().nullable().default(null),
     autoMerge: z.boolean().default(false),
+    /** Evidence from creation and the last enable attempt, absent from GitHub's PR response. */
+    openedWithoutReview: z.literal(true).optional(),
+    autoMergeRefusal: z.string().optional(),
     syncedAt: z.iso.datetime()
   })
   .strict()
@@ -124,6 +127,7 @@ export const githubCommitSchema = z
 export const githubPreviewSchema = z
   .object({
     approval: githubApprovalSchema,
+    autoMergeReason: z.string().optional(),
     title: z.string(),
     body: z.string(),
     commits: z.array(githubCommitSchema),
@@ -278,6 +282,7 @@ const githubReplies = {
       merge: githubMergeOptionsSchema
         .extend({
           defaultMethod: githubMergeMethodSchema,
+          autoMergeReason: z.string().optional(),
           reviewedCommit: z.string().nullable()
         })
         .optional(),

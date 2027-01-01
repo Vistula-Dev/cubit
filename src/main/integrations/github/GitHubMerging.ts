@@ -1,3 +1,4 @@
+import { userMessage } from '../../UserFacingError.ts'
 import { z } from 'zod'
 import type {
   GitHubBinding,
@@ -8,6 +9,7 @@ import type {
 } from '../../../shared/integrations/github/contracts.ts'
 import {
   autoMergeBlocker,
+  autoMergeRefusal,
   githubMergeMethodLabels,
   mergeBlocker
 } from '../../../shared/integrations/github/mergeReadiness.ts'
@@ -36,8 +38,8 @@ interface MergeTarget extends WorkItemContext {
 
 interface MergeOutcome {
   message: string
-  /** The pull request, if it was merged right away. */
-  merged?: RemotePullRequest
+  current?: RemotePullRequest
+  refusal?: string
 }
 
 const mergeMessageQuery = `query($owner: String!, $name: String!, $number: Int!, $method: PullRequestMergeMethod!) {
@@ -98,7 +100,7 @@ export class GitHubMerging {
     const blocker = mergeBlocker(describePullRequest(target.pr))
     if (blocker) throw new GitHubError(blocker)
     const merged = await this.mergeNow(target.binding, target.pr, request.method)
-    return this.reply(request, target, { message: 'Pull request merged.', merged })
+    return this.reply(request, target, { message: 'Pull request merged.', current: merged })
   }
 
   async setAutoMerge(request: MergeRequest<'setAutoMerge'>): Promise<GitHubReply<'setAutoMerge'>> {
@@ -112,7 +114,11 @@ export class GitHubMerging {
       return this.reply(request, target, { message: 'Auto-merge cancelled.' })
     }
     const { reviewedCommit } = reviewEvidence(item, state.conversations)
-    const blocker = autoMergeBlocker(describePullRequest(pr), options, reviewedCommit)
+    const blocker = autoMergeBlocker(
+      describePullRequest(pr),
+      options,
+      target.linked?.cached?.openedWithoutReview ? null : reviewedCommit
+    )
     if (blocker) throw new GitHubError(blocker)
     if (!options.methods.includes(binding.mergeMethod))
       throw new GitHubError(
@@ -121,7 +127,7 @@ export class GitHubMerging {
     return this.reply(request, target, await this.enableAutoMerge(binding, branch, pr))
   }
 
-  /** Lets GitHub merge the reviewed commit, or merges it now if there is nothing to wait for. */
+  /** Lets GitHub merge the reviewed commit, leaving the pull request open on refusal. */
   async enableAutoMerge(
     binding: GitHubBinding,
     branch: string,
@@ -136,14 +142,10 @@ export class GitHubMerging {
         message: 'Auto-merge enabled. GitHub merges the pull request once its requirements pass.'
       }
     } catch (error) {
-      // GitHub refuses auto-merge for a pull request that can already merge.
-      const current = await this.links.read(binding, branch, pr.number)
-      if (current.head.sha !== pr.head.sha || mergeBlocker(describePullRequest(current)))
-        throw error
-      return {
-        message: 'GitHub reported nothing left to wait for, so the pull request was merged.',
-        merged: await this.mergeNow(binding, current, binding.mergeMethod)
-      }
+      const refusal = userMessage(error, 'Could not enable auto-merge.')
+      const current = await this.links.read(binding, branch, pr.number).catch(() => undefined)
+      if (!current || current.head.sha !== pr.head.sha) throw error
+      return { current, refusal, message: autoMergeRefusal(describePullRequest(current), refusal) }
     }
   }
 
@@ -164,10 +166,14 @@ export class GitHubMerging {
   private async reply(
     request: MergeRequest,
     { binding, branch, pr }: MergeTarget,
-    { message, merged }: MergeOutcome
+    { message, current, refusal }: MergeOutcome
   ): Promise<GitHubReply<MergeAction>> {
-    const current = merged ?? (await this.links.read(binding, branch, pr.number))
-    return { ok: true, pullRequest: await this.links.save(request, binding, current), message }
+    const updated = current ?? (await this.links.read(binding, branch, pr.number))
+    return {
+      ok: true,
+      pullRequest: await this.links.save(request, binding, updated, { autoMergeRefusal: refusal }),
+      message
+    }
   }
 
   /** Merges a pull request and describes it from that answer, because a read may still say open. */

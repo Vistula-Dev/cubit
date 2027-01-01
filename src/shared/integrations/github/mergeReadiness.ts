@@ -41,3 +41,11 @@ export function autoMergeBlocker(
     return 'Auto-merge requires a successful Review of the pull request’s current commit.'
   return null
 }
+
+export const draftAutoMergeReason = 'Drafts are not merged automatically.'
+
+export function autoMergeRefusal(pr: GitHubPullRequest, refusal: string): string {
+  if (/pull request is in clean status/i.test(refusal) && !mergeBlocker(pr))
+    return 'Not merged automatically. This branch has no required checks or reviewers.'
+  return 'Auto-merge was not enabled. ' + refusal
+}
