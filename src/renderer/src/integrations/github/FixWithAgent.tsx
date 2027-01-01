@@ -5,7 +5,11 @@ import type {
   GitHubPullRequestProblem,
   GitHubPullRequestRequirements
 } from '../../../../shared/integrations/github/contracts'
-import { reviewChangeRequestReasons } from '../../../../shared/workItems/review'
+import {
+  pullRequestChangeReasons,
+  reviewChangeRequestReasons,
+  type ReviewChangeRequestReason
+} from '../../../../shared/workItems/review'
 import { BlockedAction } from '../../components/BlockedAction'
 import { secondaryClass } from '../../components/controlClasses'
 import { ReviewChangeDialog } from '../../components/conversations/stages/ReviewChangeDialog'
@@ -110,20 +114,59 @@ function BranchUpdateNotice(
 }
 
 function RepairDialog({
-  repair: { opened, close }
+  repair: { opened, close },
+  reasons
 }: {
   repair: PullRequestRepair
+  reasons: readonly ReviewChangeRequestReason[]
 }): React.JSX.Element | null {
   if (!opened) return null
   const { review, workItem, reason } = opened
-  const reasons = reviewChangeRequestReasons(review, workItem.timeline)
+  const all = [
+    ...reviewChangeRequestReasons(review, workItem.timeline),
+    ...reasons,
+    ...(reason ? [reason] : [])
+  ]
   return (
     <ReviewChangeDialog
       conversation={review}
       workItem={workItem}
-      reasons={[...reasons, reason]}
+      reasons={[...new Set(all)]}
       onClose={close}
     />
+  )
+}
+
+interface PullRequestRepairsProps {
+  scope: GitHubWorkItemScope
+  pr: GitHubPullRequest
+  requirements?: GitHubPullRequestRequirements
+}
+
+/** The requirements of GitHub, with an action beside each problem that an agent can repair. */
+function RepairableRequirements({
+  pr,
+  requirements,
+  reasons,
+  ...action
+}: Omit<PullRequestRepairsProps, 'scope'> &
+  RepairActionProps & { reasons: readonly ReviewChangeRequestReason[] }): React.JSX.Element {
+  const conflict = reasons.includes('pullRequestConflict')
+  const listed = requirements?.status === 'available' && requirements.conflicts
+  return (
+    <Stack gap="xs" className="w-full">
+      {(reasons.includes('pullRequestBehind') || (conflict && !listed)) && (
+        <BranchUpdateNotice {...action} pr={pr} conflict={conflict} />
+      )}
+      <PullRequestRequirementList
+        requirements={requirements}
+        pullRequestUrl={pr.url}
+        conflictActions={<BranchUpdateActions {...action} pr={pr} conflict />}
+        failedCheckAction={({ name, url }) => (
+          <FixWithAgentButton {...action} problem={{ kind: 'check', name, url }} name={name} />
+        )}
+      />
+    </Stack>
   )
 }
 
@@ -132,54 +175,32 @@ export function PullRequestRepairs({
   scope,
   pr,
   requirements
-}: {
-  scope: GitHubWorkItemScope
-  pr: GitHubPullRequest
-  requirements?: GitHubPullRequestRequirements
-}): React.JSX.Element {
+}: PullRequestRepairsProps): React.JSX.Element {
   const repair = usePullRequestRepair(scope, pr)
-  const available = requirements?.status === 'available' ? requirements : null
-  const open = pr.state === 'open'
-  const listedConflict = open && Boolean(available?.conflicts)
-  const conflict = listedConflict || (open && pr.mergeState === 'dirty')
-  const behind = open && pr.mergeState === 'behind'
-  const failed = [...(available?.required ?? []), ...(available?.optional ?? [])].some(
-    ({ result }) => result === 'failed'
-  )
-  const reason = repair.blocked && (failed || conflict || behind) ? { text: repair.blocked } : null
+  const reasons = pullRequestChangeReasons(pr, requirements)
+  const repairable =
+    reasons.length > 0 ||
+    (requirements?.status === 'available' &&
+      requirements.optional.some(({ result }) => result === 'failed'))
   return (
     <>
-      <BlockedAction reason={reason}>
-        {({ describedBy }) => {
-          const action = { repair, describedBy, pr }
-          return (
-            <Stack gap="xs" className="w-full">
-              {(behind || (conflict && !listedConflict)) && (
-                <BranchUpdateNotice {...action} conflict={conflict} />
-              )}
-              <PullRequestRequirementList
-                requirements={requirements}
-                pullRequestUrl={pr.url}
-                conflictActions={<BranchUpdateActions {...action} conflict />}
-                failedCheckAction={({ name, url }) => (
-                  <FixWithAgentButton
-                    repair={repair}
-                    describedBy={describedBy}
-                    problem={{ kind: 'check', name, url }}
-                    name={name}
-                  />
-                )}
-              />
-            </Stack>
-          )
-        }}
+      <BlockedAction reason={repair.blocked && repairable ? { text: repair.blocked } : null}>
+        {({ describedBy }) => (
+          <RepairableRequirements
+            pr={pr}
+            requirements={requirements}
+            reasons={reasons}
+            repair={repair}
+            describedBy={describedBy}
+          />
+        )}
       </BlockedAction>
       {repair.error && (
-        <Text size="xs" role="alert">
+        <Text size="xs" role="alert" className="!text-danger">
           {repair.error}
         </Text>
       )}
-      <RepairDialog repair={repair} />
+      <RepairDialog repair={repair} reasons={reasons} />
     </>
   )
 }

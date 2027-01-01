@@ -1785,7 +1785,7 @@ test('a failed check and a conflict open an editable change request without send
   const dialog = page.getByRole('dialog', { name: 'Request changes', exact: true })
   const text = dialog.getByRole('textbox', { name: 'Change request', exact: true })
   const attached = dialog.getByRole('list', { name: 'Attached as a quote' }).getByRole('listitem')
-  await expect(text).toHaveValue('Fix the failed GitHub check described in the attached quote.')
+  await expect(text).toHaveValue('Fix every failed GitHub check that is attached as a quote.')
   await expect(attached).toHaveCount(1)
   await expect(attached).toContainText('Failed check: build')
   await expect(attached).toContainText('expected "New text"')

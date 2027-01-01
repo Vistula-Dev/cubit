@@ -100,6 +100,29 @@ test('a failed check is quoted with its name, link and the end of its failing st
   })
 })
 
+test('a step that fails after the failed one does not replace its output', async () => {
+  const f = await linked(checkRun())
+  f.answers.set('/repos/octocat/repo/actions/jobs/7', {
+    steps: [
+      { conclusion: 'success', completed_at: '2027-01-01T00:39:00Z' },
+      { conclusion: 'failure', completed_at: '2027-01-01T00:39:12Z' },
+      { conclusion: 'failure', completed_at: '2027-01-01T00:39:20Z' }
+    ]
+  })
+  f.answers.set(
+    logPath,
+    [
+      line('##[group]Run pnpm test'),
+      line('##[error]Process completed with exit code 1.'),
+      '2027-01-01T00:39:20.1Z ##[group]Run actions/upload-artifact@v4',
+      '2027-01-01T00:39:20.2Z ##[error]No files were found'
+    ].join('\n')
+  )
+  expect((await describe(f, failedCheck)).parts[0].text).toBe(
+    '##[group]Run pnpm test\n##[error]Process completed with exit code 1.'
+  )
+})
+
 test('a long log keeps its end within the limit of a chip', async () => {
   const f = await linked(checkRun())
   const lines = Array.from({ length: 5000 }, (_, index) => line(`żółw ${index}`))

@@ -296,6 +296,33 @@ function UnavailableRequirements({
   )
 }
 
+function CheckGroups({
+  requirements: { required, optional },
+  failedCheckAction
+}: {
+  requirements: Extract<GitHubPullRequestRequirements, { status: 'available' }>
+  failedCheckAction?: FailedCheckAction
+}): React.JSX.Element {
+  return (
+    <>
+      {required.length > 0 && (
+        <ChecksGroup
+          title="Required checks"
+          checks={required}
+          failedCheckAction={failedCheckAction}
+        />
+      )}
+      {optional.length > 0 && (
+        <ChecksGroup
+          title="Optional checks"
+          checks={optional}
+          failedCheckAction={failedCheckAction}
+        />
+      )}
+    </>
+  )
+}
+
 /** Summarizes GitHub checks while keeping approval and conflict blockers visible. */
 export function PullRequestRequirementList({
   requirements,
@@ -332,20 +359,7 @@ export function PullRequestRequirementList({
         conflicts={requirements.conflicts}
         conflictActions={conflictActions}
       />
-      {requirements.required.length > 0 && (
-        <ChecksGroup
-          title="Required checks"
-          checks={requirements.required}
-          failedCheckAction={failedCheckAction}
-        />
-      )}
-      {requirements.optional.length > 0 && (
-        <ChecksGroup
-          title="Optional checks"
-          checks={requirements.optional}
-          failedCheckAction={failedCheckAction}
-        />
-      )}
+      <CheckGroups requirements={requirements} failedCheckAction={failedCheckAction} />
       {hasChecks && (
         <ExternalLink href={requirements.checksUrl ?? pullRequestUrl}>View all checks</ExternalLink>
       )}

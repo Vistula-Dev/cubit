@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { contextChipMaxBytes, type ContextChip } from '../../../shared/contextChips.ts'
+import type { ContextChip } from '../../../shared/contextChips.ts'
 import type {
   GitHubBinding,
   GitHubPullRequest,
@@ -16,15 +16,13 @@ import { repositoryPath, type GitHubClient } from './GitHubClient.ts'
 import { GitHubError } from './GitHubError.ts'
 import type { GitHubWorkspace } from './GitHubWorkspace.ts'
 import type { ItemRequest, PullRequestLinks } from './PullRequestLinks.ts'
+import { keepStart, logExcerpt, plainText } from './problemText.ts'
 import { safeHttpUrl } from './safeHttpUrl.ts'
 
 type Check = Extract<GitHubPullRequestProblem, { kind: 'check' }>
 
-/** What a check reported, with the address of its log if GitHub keeps one. */
-interface CheckReport {
-  summary: string
-  logPath: string | null
-}
+/** What a check reported: the job whose log GitHub keeps, or the summary of another service. */
+type CheckReport = { jobPath: string } | { summary: string }
 
 const checkRunsSchema = z.object({
   check_runs: z.array(
@@ -40,61 +38,15 @@ const checkRunsSchema = z.object({
   )
 })
 
+const jobSchema = z.object({
+  steps: z.array(
+    z.object({ conclusion: z.string().nullable(), completed_at: z.string().nullable() })
+  )
+})
+
 const statusesSchema = z.object({
   statuses: z.array(z.object({ context: z.string(), description: z.string().nullable() }))
 })
-
-/** Leaves room in the chip for a comment of the user. */
-const maxTextBytes = contextChipMaxBytes - 4096
-const maxLogCharacters = 1_000_000
-const omittedLog = '[Earlier lines of the log were left out.]\n'
-
-/** The output of the step that failed, which GitHub Actions ends with an error line. */
-function failingStep(log: string): string {
-  const lines = log
-    .replace(/^\uFEFF/, '')
-    .split(/\r?\n/)
-    .map((line) => line.replace(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z ?/, ''))
-  const error = lines.findLastIndex((line) => line.startsWith('##[error]'))
-  const end = error < 0 ? lines.length : error + 1
-  const start = lines.slice(0, end).findLastIndex((line) => line.startsWith('##[group]Run '))
-  return lines.slice(Math.max(0, start), end).join('\n')
-}
-
-/** Removes colors and other control characters, which an agent cannot read. */
-function plainText(text: string): string {
-  return (
-    text
-      // eslint-disable-next-line no-control-regex
-      .replace(/\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-Z\\-_])/g, '')
-      // eslint-disable-next-line no-control-regex
-      .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '')
-      .trimEnd()
-  )
-}
-
-function keepEnd(text: string): string {
-  const bytes = Buffer.from(text)
-  if (bytes.length <= maxTextBytes) return text
-  const end = bytes.subarray(bytes.length - maxTextBytes + omittedLog.length).toString()
-  // The cut can go through a line, and through a character of it.
-  return omittedLog + end.slice(end.indexOf('\n') + 1).replace(/^\uFFFD+/, '')
-}
-
-function keepStart(text: string): string {
-  const bytes = Buffer.from(text)
-  return bytes.length <= maxTextBytes
-    ? text
-    : `${bytes
-        .subarray(0, maxTextBytes - 16)
-        .toString()
-        .replace(/\uFFFD+$/, '')}…`
-}
-
-/** Redacts before shortening, so that a cut cannot leave the end of a secret. */
-function logExcerpt(log: string): string {
-  return keepEnd(redactText(plainText(failingStep(log)).slice(-maxLogCharacters)))
-}
 
 function logFailure(error: unknown): string {
   const reasons: Partial<Record<TaskFailure['reason'], string>> = {
@@ -166,12 +118,23 @@ export class PullRequestProblems {
     check: Check
   ): Promise<string> {
     try {
-      const { summary, logPath } = await this.report(binding, pr.headCommit, check)
-      if (!logPath) return keepStart(redactText(plainText(summary)))
-      return logExcerpt(await this.client.text(logPath)) || 'The log is empty.'
+      const report = await this.report(binding, pr.headCommit, check)
+      if ('summary' in report) return keepStart(redactText(plainText(report.summary)))
+      const [log, failedAt] = await Promise.all([
+        this.client.text(`${report.jobPath}/logs`),
+        this.failedAt(report.jobPath)
+      ])
+      return logExcerpt(log, failedAt) || 'The log is empty.'
     } catch (error) {
       return keepStart(redactText(logFailure(error)))
     }
+  }
+
+  /** When the step that failed the job ended. Later steps, such as an upload, can fail as well. */
+  private async failedAt(jobPath: string): Promise<string | null> {
+    // Without the steps, the end of the log is still worth showing.
+    const job = await this.client.api(jobPath, jobSchema).catch(() => null)
+    return job?.steps.find(({ conclusion }) => conclusion === 'failure')?.completed_at ?? null
   }
 
   private async report(
@@ -194,7 +157,7 @@ export class PullRequestProblems {
     if (run) {
       // Only GitHub Actions keeps its logs on GitHub. Its check and its job share one ID.
       if (run.app?.slug === 'github-actions')
-        return { summary: '', logPath: `${repositoryPath(binding)}/actions/jobs/${run.id}/logs` }
+        return { jobPath: `${repositoryPath(binding)}/actions/jobs/${run.id}` }
       return this.external([run.output.title, run.output.summary])
     }
     const { statuses } = await this.client.api(`${path}/status?per_page=100`, statusesSchema)
@@ -206,8 +169,7 @@ export class PullRequestProblems {
   private external(texts: (string | null)[]): CheckReport {
     const summary = texts.filter(Boolean).join('\n\n')
     return {
-      summary: summary || 'Another service ran this check and left no summary on GitHub.',
-      logPath: null
+      summary: summary || 'Another service ran this check and left no summary on GitHub.'
     }
   }
 

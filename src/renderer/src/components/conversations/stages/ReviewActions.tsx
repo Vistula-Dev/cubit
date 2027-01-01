@@ -2,7 +2,11 @@ import { useState } from 'react'
 import { Badge, Button, Group, Stack, Text } from '@mantine/core'
 import type { Conversation } from '../../../../../shared/conversations'
 import type { WorkItemData } from '../../../../../shared/projects'
-import { reviewChangeRequestReasons } from '../../../../../shared/workItems/review'
+import {
+  pullRequestChangeReasons,
+  reviewChangeRequestReasons,
+  type ReviewChangeRequestReason
+} from '../../../../../shared/workItems/review'
 import { getWorkItemLifecycle } from '../../../../../shared/workItems/workItemLifecycle'
 import { GitHubLookupError } from '../../../integrations/github/GitHubLookupError'
 import { GitHubPullRequestPanel } from '../../../integrations/github/GitHubWorkItem'
@@ -29,8 +33,8 @@ function useReviewCompletion(
   checking: boolean
   remoteError: string | null
   refresh: () => void
-  pullRequestConflict: boolean
-  pullRequestCheckFailed: boolean
+  pullRequestOpen: boolean
+  pullRequestReasons: ReviewChangeRequestReason[]
   finish: () => Promise<void>
 } {
   const project = useEntity(projectStore, workItem.projectId)
@@ -54,13 +58,10 @@ function useReviewCompletion(
   )
   const { show } = useSupportingPanel()
   const pullRequest = workItemReply?.pullRequest
-  const pullRequestConflict = Boolean(
-    pullRequest?.state === 'open' && pullRequest.mergeState === 'dirty'
+  const pullRequestReasons = pullRequestChangeReasons(
+    pullRequest,
+    workItemReply?.ok ? workItemReply.requirements : undefined
   )
-  const requirements = workItemReply?.ok ? workItemReply.requirements : undefined
-  const pullRequestCheckFailed =
-    requirements?.status === 'available' &&
-    requirements.required.some(({ result }) => result === 'failed')
   const finish = async (): Promise<void> => {
     const completionReply = await run({
       action: delivery === 'github' ? 'finalizeReview' : 'completeReview',
@@ -80,8 +81,8 @@ function useReviewCompletion(
     delivery,
     connected: bound,
     checking: delivery === 'github' && (!reply || (bound && !repository)),
-    pullRequestConflict,
-    pullRequestCheckFailed,
+    pullRequestOpen: pullRequest?.state === 'open',
+    pullRequestReasons,
     finish,
     refresh: () => {
       void refreshProject()
@@ -249,12 +250,10 @@ function useReviewState({ conversation, workItem, action }: ReviewCompletionProp
 } {
   const completion = useReviewCompletion(conversation.id, workItem, action)
   const status = useChangeRequestStatus(changeRequestOwner(conversation.id, workItem))
-  const reasons = reviewChangeRequestReasons(
-    conversation,
-    workItem.timeline,
-    completion.pullRequestConflict
-  )
-  if (completion.pullRequestCheckFailed) reasons.push('pullRequestCheck')
+  const reasons = [
+    ...reviewChangeRequestReasons(conversation, workItem.timeline),
+    ...completion.pullRequestReasons
+  ]
   const retry = (expectedTurnId: string | null): Promise<unknown> =>
     action.run({ action: 'retryReview', conversationId: conversation.id, expectedTurnId })
   return { completion, status, reasons, retry }
@@ -275,7 +274,10 @@ function ReviewCompletion(props: ReviewCompletionProps): React.JSX.Element {
         active={active}
         busy={action.busy}
         drafting={status.drafting}
-        canRequestChanges={reasons.length > 0}
+        canRequestChanges={
+          // A draft about the pull request stays reachable after its reason is gone.
+          reasons.length > 0 || (completion.pullRequestOpen && status.hasDraft)
+        }
         modelBlocked={modelBlocked}
         completion={completion}
         workItem={workItem}

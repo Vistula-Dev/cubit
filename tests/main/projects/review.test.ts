@@ -14,6 +14,7 @@ import {
 import {
   getReviewChecks,
   getReviewMessage,
+  pullRequestChangeReasons,
   reviewChangeRequestReasons,
   reviewNeedsImplementationChanges
 } from '../../../src/shared/workItems/review.ts'
@@ -254,4 +255,32 @@ test('reviewChangeRequestReasons combines findings, failed checks, and pull requ
     'failedChecks',
     'pullRequestConflict'
   ])
+})
+
+test('GitHub gives reasons for a change request only while the pull request is open', () => {
+  const requirements = {
+    status: 'available',
+    required: [{ name: 'build', result: 'failed', url: null }],
+    optional: [],
+    approvals: { missing: 0, changesRequested: false },
+    conflicts: true,
+    checksUrl: null
+  } as const
+  const open = { state: 'open', mergeState: 'blocked' } as const
+  assert.deepEqual(
+    pullRequestChangeReasons(open, {
+      ...requirements,
+      required: [...requirements.required],
+      optional: []
+    }),
+    ['pullRequestConflict', 'pullRequestCheck']
+  )
+  assert.deepEqual(pullRequestChangeReasons({ ...open, mergeState: 'dirty' }), [
+    'pullRequestConflict'
+  ])
+  assert.deepEqual(pullRequestChangeReasons({ ...open, mergeState: 'behind' }), [
+    'pullRequestBehind'
+  ])
+  assert.deepEqual(pullRequestChangeReasons({ state: 'merged', mergeState: 'dirty' }), [])
+  assert.deepEqual(pullRequestChangeReasons(null), [])
 })

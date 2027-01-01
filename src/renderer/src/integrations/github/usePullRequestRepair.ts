@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import type { Conversation } from '../../../../shared/conversations'
+import { useState, useSyncExternalStore } from 'react'
+import type { Conversation, ConversationSummary } from '../../../../shared/conversations'
 import type {
   GitHubPullRequest,
   GitHubPullRequestProblem
@@ -10,16 +10,16 @@ import {
   getChangeRequestController
 } from '../../components/conversations/stages/useChangeRequestDraft'
 import { conversationStore, workItemStore } from '../../components/workbench/entityStores'
-import { useEntity, useEntityList } from '../../components/workbench/useEntityStore'
+import { useEntity } from '../../components/workbench/useEntityStore'
 import type { WorkItem } from '../../models/WorkItem'
 import { useTrackedRequest } from '../../utils/useTrackedRequest'
 import type { GitHubWorkItemScope } from './useGitHubWorkItem'
 
-/** The opened change request and what on GitHub it is about. */
+/** The opened change request, and the reason of the problem that the user chose. */
 export interface OpenedRepair {
   review: Conversation
   workItem: WorkItem
-  reason: ReviewChangeRequestReason
+  reason: ReviewChangeRequestReason | null
 }
 
 export interface PullRequestRepair {
@@ -37,10 +37,25 @@ export interface PullRequestRepair {
   close: () => void
 }
 
+/** Says nothing that only GitHub knows, because that belongs inside the quote. */
 function instruction(problem: GitHubPullRequestProblem, pr: GitHubPullRequest): string {
   return problem.kind === 'check'
-    ? 'Fix the failed GitHub check described in the attached quote.'
-    : `Resolve the merge conflicts with ${pr.baseBranch} in the files listed in the attached quote.`
+    ? 'Fix every failed GitHub check that is attached as a quote.'
+    : `Resolve the merge conflicts with ${pr.baseBranch}.`
+}
+
+const problemReasons = {
+  check: 'pullRequestCheck',
+  conflict: 'pullRequestConflict'
+} as const satisfies Record<GitHubPullRequestProblem['kind'], ReviewChangeRequestReason>
+
+/** The Review of a Work Item. Changes of other Conversations do not draw the caller again. */
+function useReviewSummary(workItemId: string): ConversationSummary | undefined {
+  const snapshot = (): ConversationSummary | undefined =>
+    conversationStore
+      .getSnapshot()
+      .find((item) => item.workItemId === workItemId && item.purpose === 'review')
+  return useSyncExternalStore(conversationStore.subscribe, snapshot)
 }
 
 /** Lets the user send a problem of a pull request back to Implementation through its Review. */
@@ -52,9 +67,7 @@ export function usePullRequestRepair(
   const [pending, setPending] = useState<GitHubPullRequestProblem | null>(null)
   const [opened, setOpened] = useState<OpenedRepair | null>(null)
   const workItem = useEntity(workItemStore, scope.workItemId)
-  const review = useEntityList(conversationStore).find(
-    ({ workItemId, purpose }) => workItemId === scope.workItemId && purpose === 'review'
-  )
+  const review = useReviewSummary(scope.workItemId)
   const blocked =
     workItem?.lifecycleState !== 'review'
       ? 'Accept the implementation before requesting changes.'
@@ -73,18 +86,18 @@ export function usePullRequestRepair(
         window.api.integrations.github.request({ action: 'describeProblem', ...scope, problem })
       )
       if (!described) return
+      // Reading a log takes time, in which a request could have been sent from elsewhere.
+      if (workItemStore.get(workItem.id)?.lifecycleState !== 'review') return
       await getChangeRequestController(changeRequestOwner(review.id, workItem)).attach(
         described.context,
         instruction(problem, pr)
       )
     }
-    const reason =
-      problem?.kind === 'check'
-        ? 'pullRequestCheck'
-        : pr.mergeState === 'behind'
-          ? 'pullRequestBehind'
-          : 'pullRequestConflict'
-    setOpened({ review: read.conversation, workItem, reason })
+    setOpened({
+      review: read.conversation,
+      workItem,
+      reason: problem && problemReasons[problem.kind]
+    })
   }
   const start = (problem: GitHubPullRequestProblem | null): void => {
     setPending(problem)
