@@ -175,7 +175,7 @@ export function GitHubMergeControls({
   const finish = async (action: ReturnType<typeof run<MergeRequest>>): Promise<void> => {
     setMessage(null)
     const reply = await action
-    if (reply) setMessage(reply.message)
+    if (reply && !reply.pullRequest.autoMergeRefusal) setMessage(reply.message)
     await refresh()
   }
   return (

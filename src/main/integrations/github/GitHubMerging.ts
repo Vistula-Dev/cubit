@@ -17,7 +17,7 @@ import { removeAgentCredits } from '../../repository/removeAgentCredits.ts'
 import { repositoryPath, type GitHubClient, type RemotePullRequest } from './GitHubClient.ts'
 import type { GitHubConnection } from './GitHubConnection.ts'
 import { GitHubError } from './GitHubError.ts'
-import { reviewEvidence } from './publishableWork.ts'
+import { reviewEvidence, reviewedCommitFor } from './publishableWork.ts'
 import {
   describePullRequest,
   type PullRequestLinks,
@@ -113,11 +113,11 @@ export class GitHubMerging {
       })
       return this.reply(request, target, { message: 'Auto-merge cancelled.' })
     }
-    const { reviewedCommit } = reviewEvidence(item, state.conversations)
+    const review = reviewEvidence(item, state.conversations)
     const blocker = autoMergeBlocker(
       describePullRequest(pr),
       options,
-      target.linked?.cached?.openedWithoutReview ? null : reviewedCommit
+      reviewedCommitFor(review, target.linked?.cached?.openedWithoutReview)
     )
     if (blocker) throw new GitHubError(blocker)
     if (!options.methods.includes(binding.mergeMethod))
@@ -142,9 +142,13 @@ export class GitHubMerging {
         message: 'Auto-merge enabled. GitHub merges the pull request once its requirements pass.'
       }
     } catch (error) {
+      if (!binding.autoMerge) throw error
       const refusal = userMessage(error, 'Could not enable auto-merge.')
-      const current = await this.links.read(binding, branch, pr.number).catch(() => undefined)
-      if (!current || current.head.sha !== pr.head.sha) throw error
+      // A failed refresh gives no evidence that the pull request can merge right now.
+      const current = await this.links
+        .read(binding, branch, pr.number)
+        .catch(() => ({ ...pr, mergeable_state: undefined }))
+      if (current.head.sha !== pr.head.sha || current.base.ref !== pr.base.ref) throw error
       return { current, refusal, message: autoMergeRefusal(describePullRequest(current), refusal) }
     }
   }

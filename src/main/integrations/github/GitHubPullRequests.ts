@@ -36,6 +36,7 @@ import {
   autoMergeExclusion,
   withoutReview,
   reviewEvidence,
+  reviewedCommitFor,
   summaryInput,
   type PublishableWork
 } from './publishableWork.ts'
@@ -53,7 +54,7 @@ function autoMergeReason(
 ): string | undefined {
   if (pr.autoMerge) return undefined
   if (pr.draft) return draftAutoMergeReason
-  if (pr.openedWithoutReview) return withoutReview
+  if (pr.openedWithoutReview) return review.exclusion ?? withoutReview
   const exclusion = autoMergeExclusion(review, pr.headCommit)
   if (exclusion) return exclusion
   return pr.autoMergeRefusal ? autoMergeRefusal(pr, pr.autoMergeRefusal) : undefined
@@ -201,7 +202,7 @@ export class GitHubPullRequests {
         merge: {
           ...mergeOptions,
           defaultMethod: binding.mergeMethod,
-          reviewedCommit: pullRequest.openedWithoutReview ? null : review.reviewedCommit,
+          reviewedCommit: reviewedCommitFor(review, pullRequest.openedWithoutReview),
           autoMergeReason: binding.autoMerge ? autoMergeReason(review, pullRequest) : undefined
         },
         requirements
@@ -414,9 +415,12 @@ export class GitHubPullRequests {
     const existing = await this.links.find(binding, branch)
     if (existing)
       return { ok: true, pullRequest: await this.links.save(request, binding, existing) }
+    const { item, state } = await this.links.context(request)
+    const review = reviewEvidence(item, state.conversations)
     const created = await this.createPullRequest(request, binding)
     const pullRequest = await this.links.save(request, binding, created, {
-      openedWithoutReview: request.approval.skipReview
+      openedWithoutReview:
+        request.approval.skipReview || review.reviewedCommit !== created.head.sha ? true : undefined
     })
     if (
       !binding.autoMerge ||
@@ -426,9 +430,7 @@ export class GitHubPullRequests {
       pullRequest.autoMerge
     )
       return { ok: true, pullRequest }
-    const { item, state } = await this.links.context(request)
-    if (autoMergeReason(reviewEvidence(item, state.conversations), pullRequest))
-      return { ok: true, pullRequest }
+    if (autoMergeReason(review, pullRequest)) return { ok: true, pullRequest }
     let outcome
     try {
       outcome = await this.merging.enableAutoMerge(binding, branch, created)

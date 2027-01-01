@@ -249,10 +249,10 @@ test('per-PR auto-merge requires repository support and a Review of the current 
   f.refuseAutoMerge()
   f.setPr({ ...f.remotePr(), draft: false, mergeable_state: 'clean' })
   expect(await f.service.request({ ...toggle, enabled: true })).toMatchObject({
-    ok: true,
-    pullRequest: { state: 'open' },
-    message: 'Not merged automatically. This branch has no required checks or reviewers.'
+    ok: false,
+    error: 'Pull request is in clean status'
   })
+  expect(f.writes.some(({ path }) => path.endsWith('/merge'))).toBe(false)
 })
 
 test('Project auto-merge is enabled on reviewed PRs, PR bodies lose agent credits, and GitHub cancellation is recorded', async () => {
@@ -312,6 +312,15 @@ test('a PR that cannot be merged automatically is created with an explanation', 
     pushTimeoutMinutes: 2
   })
   f.refuseAutoMerge()
+  const api = f.client.api.bind(f.client)
+  let interrupted = false
+  jest.spyOn(f.client, 'api').mockImplementation(async (path, schema, body, method) => {
+    if (!interrupted && path.endsWith('/pulls/42')) {
+      interrupted = true
+      throw new GitHubError('Connection lost')
+    }
+    return api(path, schema, body, method)
+  })
   const preview = await f.service.request({ action: 'preview', ...context })
   if (!preview.ok) throw new Error('Missing preview')
   expect(
@@ -437,4 +446,49 @@ test.each([
     ok: true,
     merge: { autoMergeReason: expect.stringContaining(reason) }
   })
+})
+
+test('a later Review of the same commit cannot authorize a PR opened with assistance off', async () => {
+  const f = await fixture()
+  const context = { projectId: f.projectId, workItemId: f.workItemId }
+  const saved = await f.persistence.load()
+  if (!saved.ok) throw new Error('Missing state')
+  const reviewed = saved.value.workItems[0]
+  await f.persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      workItems: [
+        {
+          ...reviewed,
+          assistanceMode: false,
+          reviewRuns: [],
+          timeline: reviewed.timeline.filter((entry) => entry.type !== 'review_prepared')
+        }
+      ]
+    }
+  }))
+  const preview = await f.service.request({ action: 'preview', ...context })
+  if (!preview.ok) throw new Error(preview.error)
+  expect(
+    await f.service.request({
+      action: 'createPullRequest',
+      ...context,
+      approval: preview.preview.approval,
+      baseBranch: 'main',
+      title: 'Feature',
+      body: '',
+      draft: false
+    })
+  ).toMatchObject({ ok: true })
+  await f.persistence.update((state) => ({ ok: true, value: { ...state, workItems: [reviewed] } }))
+  f.setRepository({ allow_auto_merge: true })
+  expect(
+    await f.service.request({
+      action: 'setAutoMerge',
+      ...context,
+      headCommit: f.head,
+      enabled: true
+    })
+  ).toMatchObject({ ok: false, error: expect.stringContaining('successful Review') })
 })

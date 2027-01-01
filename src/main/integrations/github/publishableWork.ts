@@ -64,6 +64,14 @@ export function autoMergeExclusion(review: ReviewEvidence, head: string): string
   )
 }
 
+/** A later Review cannot authorize a pull request opened without a successful Review. */
+export function reviewedCommitFor(
+  review: ReviewEvidence,
+  openedWithoutReview?: boolean
+): string | null {
+  return openedWithoutReview ? null : review.reviewedCommit
+}
+
 export function reviewEvidence(
   item: WorkItemData,
   conversations: ConversationRecord[]
