@@ -525,7 +525,9 @@ test('edits typed while a save fails are kept, and Try again saves the newest te
   await edits.answer('The disk is still full.')
   await expect(instructions).toBeHidden()
   await expect(agent.locator('summary')).toContainText('Not saved')
-  await expect(agent.locator('summary')).toContainText('Commit message instructions')
+  await expect(agent.locator('summary')).toContainText(
+    'Commit message instructions: The disk is still full.'
+  )
   await unsaved.getByRole('button', { name: 'Commit message instructions' }).click()
   await expect(instructions).toBeVisible()
 

@@ -2,7 +2,7 @@ import { z } from 'zod'
 import type { ComparedFieldDefinition } from '../CompareVersions'
 import type { DraftChange } from '../workbench/tabContext'
 import { sameValue } from '../../../../shared/sameValue'
-import type { Project } from '../../../../shared/projects'
+import { projectNameMaxLength, type Project } from '../../../../shared/projects'
 
 // Drafts may be incomplete, so this is looser than the saved Project.
 const projectDraftSchema = z.object({
@@ -30,7 +30,7 @@ export const projectFieldDefinitions: Record<ProjectField, ComparedFieldDefiniti
   color: { label: 'Color', color: true },
   description: { label: 'Description', text: 'rich' },
   commitInstructions: { label: 'Commit message instructions', text: 'plain' },
-  branchInstructions: { label: 'Branch name instructions', text: 'plain' },
+  branchInstructions: { label: 'Branch naming instructions', text: 'plain' },
   standardsFiles: {
     label: 'Project standards',
     format: (files) => (files as ProjectDraft['standardsFiles']).join('\n')
@@ -42,7 +42,7 @@ export const projectFieldDefinitions: Record<ProjectField, ComparedFieldDefiniti
   }
 }
 
-interface ProjectSectionDefinition {
+export interface ProjectSectionDefinition {
   title: string
   fields: ProjectField[]
   /** When Cubit starts to use a saved change, if that is not at once. */
@@ -53,22 +53,22 @@ interface ProjectSectionDefinition {
 export const projectSections = {
   general: { title: 'General', fields: ['name', 'description', 'color'] },
   commitInstructions: {
-    title: 'Commit message instructions',
+    title: projectFieldDefinitions.commitInstructions.label,
     fields: ['commitInstructions'],
     effect: 'Used for the next commit message'
   },
   branchInstructions: {
-    title: 'Branch naming instructions',
+    title: projectFieldDefinitions.branchInstructions.label,
     fields: ['branchInstructions'],
     effect: 'Used for the next branch name'
   },
   standards: {
-    title: 'Project standards',
+    title: projectFieldDefinitions.standardsFiles.label,
     fields: ['standardsFiles'],
     effect: 'Used from the next Review on'
   },
   checks: {
-    title: 'Automated checks',
+    title: projectFieldDefinitions.checks.label,
     fields: ['checks'],
     effect: 'Used the next time checks run'
   }
@@ -149,7 +149,8 @@ export function normalize(changes: Partial<ProjectDraft>): Partial<ProjectDraft>
 
 export function invalidReason({ name, checks }: Partial<ProjectDraft>): string | null {
   if (name === '') return 'Enter a Project name.'
-  if (name && name.length > 200) return 'Shorten the Project name to 200 characters.'
+  if (name && name.length > projectNameMaxLength)
+    return `Shorten the Project name to ${projectNameMaxLength} characters.`
   if (checks?.some((check) => !check.name || !check.script))
     return 'Add a name and a shell script to every check.'
   return null

@@ -13,10 +13,12 @@ import {
 } from './integrations/taskSources/externalTask.ts'
 import { publicationOutcomeSchema } from './integrations/taskSources/publication.ts'
 
+export const projectNameMaxLength = 200
+
 export const projectSchema = z
   .object({
     id: z.uuid(),
-    name: z.string().trim().min(1).max(200),
+    name: z.string().trim().min(1).max(projectNameMaxLength),
     description: z.string().max(100_000),
     color: z.string().min(1).max(200),
     repositoryLocation: z.string().min(1).max(4096),

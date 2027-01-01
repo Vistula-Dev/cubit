@@ -22,6 +22,7 @@ import {
   type ProjectDraft,
   type ProjectEdits,
   type ProjectField,
+  type ProjectSectionDefinition,
   type ProjectSectionKey
 } from './projectDraft'
 
@@ -48,6 +49,8 @@ type SaveAttempt = 'saving' | 'invalid' | { error: string } | null
 export interface ProjectSection {
   /** The element to reveal when the user asks for this section. */
   id: string
+  /** The element that says why the section is not saved. */
+  reasonId: string
   title: string
   effect?: string
   /** Null while the user is editing and no save was tried yet. */
@@ -82,8 +85,7 @@ export function useProjectSection(
   { project, original, edits, latest, replace, onEdit }: ProjectEditsStore
 ): ProjectSection {
   const id = useId()
-  const { title, fields, effect }: { title: string; fields: ProjectField[]; effect?: string } =
-    projectSections[key]
+  const { title, fields, effect }: ProjectSectionDefinition = projectSections[key]
   const changes = pick(edits.changes, fields)
   const [attempt, setAttempt] = useState(() => restoredAttempt(original, changes))
   const queue = useRef<Promise<WriteResult> | null>(null)
@@ -151,6 +153,7 @@ export function useProjectSection(
   const state = useStateBetweenPresses(saveState(attempt, original, changes))
   return {
     id,
+    reasonId: `${id}-reason`,
     title,
     effect,
     state,

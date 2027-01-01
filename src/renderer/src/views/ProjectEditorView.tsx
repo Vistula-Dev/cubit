@@ -47,7 +47,7 @@ function SectionStatus({ section }: { section: ProjectSection }): React.JSX.Elem
     <SaveStatus
       state={section.state}
       effect={section.effect}
-      reasonId={`${section.id}-reason`}
+      reasonId={section.reasonId}
       onRetry={() => void section.save()}
     />
   )
@@ -81,7 +81,7 @@ function ProjectIdentityFields({
         <WorkItemNameInput
           placeholder="Project name"
           value={draft.name}
-          problemId={invalid ? `${section.id}-reason` : undefined}
+          problemId={invalid ? section.reasonId : undefined}
           onChange={(name) => section.update({ name })}
           onBlur={saveOnBlur(section.save)}
         />
@@ -197,8 +197,8 @@ function ProjectChecksSection({ editor }: { editor: ProjectEditor }): React.JSX.
 
 function ProjectAgentInstructions({ editor }: { editor: ProjectEditor }): React.JSX.Element {
   const { commitInstructions, branchInstructions, standards, checks } = editor.sections
-  const unsaved = [commitInstructions, branchInstructions, standards, checks].filter(
-    ({ state }) => state?.status === 'notSaved'
+  const unsaved = [commitInstructions, branchInstructions, standards, checks].flatMap(
+    ({ title, state }) => (state?.status === 'notSaved' ? [`${title}: ${state.reason}`] : [])
   )
   // Edits that the tab restored must be reachable from the list of unsaved sections.
   const [defaultOpen] = useState(unsaved.length > 0)
@@ -213,7 +213,7 @@ function ProjectAgentInstructions({ editor }: { editor: ProjectEditor }): React.
             <SaveStatus
               state={{
                 status: 'notSaved',
-                reason: unsaved.map(({ title }) => title).join(', '),
+                reason: unsaved.join(' '),
                 invalidInput: false
               }}
             />
