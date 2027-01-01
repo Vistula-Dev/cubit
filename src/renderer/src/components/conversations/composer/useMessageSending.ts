@@ -112,42 +112,47 @@ export function useMessageSending({
     return false
   }
 
+  const reportFailure = (cause: unknown): void =>
+    onError(cause instanceof Error ? cause.message : 'Message could not be sent.')
+
+  const takeAndDeliver = async (
+    steer: boolean,
+    answered: BranchOptions | undefined
+  ): Promise<void> => {
+    const written = await convertComposerHtml(draft.getHtml())
+    if (!written.markdown.trim() && !files.items.length && !written.context.length) return
+    // A steered message stays on the branch of the running Turn.
+    if (unowned && !answered && !(active && steer))
+      return setRefusal({
+        kind: 'confirmBranch',
+        moved: false,
+        currentBranch: git?.context?.currentBranch ?? '',
+        branch: unowned,
+        canContinue: false
+      })
+    const taking = draft.take()
+    draft.focus()
+    const taken = await taking
+    if (!taken) return
+    const sent = await deliver(taken, steer, answered).catch((cause) => {
+      reportFailure(cause)
+      return false
+    })
+    await draft.finish(sent ? null : taken)
+  }
+
   const submit = async (steer: boolean, answered?: BranchOptions): Promise<void> => {
     if (unavailable || files.pending || draft.isSending() || inFlight.current) return
     inFlight.current = true
     setSending(true)
     setSendingOwn(!draft.shared)
     setRefusal(null)
-    try {
-      const written = await convertComposerHtml(draft.getHtml())
-      if (!written.markdown.trim() && !files.items.length && !written.context.length) return
-      // A steered message stays on the branch of the running Turn.
-      if (unowned && !answered && !(active && steer))
-        return setRefusal({
-          kind: 'confirmBranch',
-          moved: false,
-          currentBranch: git?.context?.currentBranch ?? '',
-          branch: unowned,
-          canContinue: false
-        })
-      const taking = draft.take()
-      draft.focus()
-      const taken = await taking
-      if (!taken) return
-      let sent = false
-      try {
-        sent = await deliver(taken, steer, answered)
-      } finally {
-        await draft.finish(sent ? null : taken)
-      }
-    } catch (cause) {
-      onError(cause instanceof Error ? cause.message : 'Message could not be sent.')
-    } finally {
-      inFlight.current = false
-      setSending(false)
-      setSendingOwn(false)
-    }
+    await takeAndDeliver(steer, answered).catch(reportFailure)
+    inFlight.current = false
+    setSending(false)
+    setSendingOwn(false)
   }
+
   const attach = (added: Iterable<File>): void => {
     if (unavailable || draft.isSending() || inFlight.current) return
     try {
