@@ -2,7 +2,7 @@
 
 ## Arrange tabs and groups
 
-Drag a Project, Work Item, Conversation, or Inbox from the sidebar into the editor area to open a permanent tab. A sidebar drop opens a separate view even when that item is already open. Drag a tab along its strip to reorder it, or into another group to move it. Drop near a view edge to create an equal split. Hold Ctrl while dragging a tab to copy its view. Views of the same item share its saved data and keep their own scroll positions. Views of one Work Item also share its unsaved edits, and views of one Conversation the files of its unsent message, as described in [Shared drafts](#shared-drafts). Other views keep their own drafts.
+Drag a Project, Work Item, Conversation, or Inbox from the sidebar into the editor area to open a permanent tab. A sidebar drop opens a separate view even when that item is already open. Drag a tab along its strip to reorder it, or into another group to move it. Drop near a view edge to create an equal split. Hold Ctrl while dragging a tab to copy its view. Views of the same item share its saved data and keep their own scroll positions. Views of one Work Item also share its unsaved edits, and views of one Conversation its unsent message, as described in [Shared drafts](#shared-drafts). Other views keep their own drafts.
 
 Each group has its own selected tab and preview slot. Resize a divider with the mouse or arrow keys, or double-click it to restore equal sizes. Empty groups collapse automatically. Tab drafts, group selections, and split proportions are restored when the app reopens.
 
@@ -20,7 +20,15 @@ Every view of a Work Item edits one draft, including views in floating windows. 
 
 The main process owns the draft in [LiveDrafts](../src/main/drafts/LiveDrafts.ts) and stores it with the other drafts, so it survives a restart. If two windows change the same field at the same time, the later change is refused. Its view shows the newer text and keeps the refused text in a notice until it is used or discarded.
 
-Views of a Conversation share the files of its unsent message, while each view still keeps its own text. Closing a view or discarding its text leaves the files in the Conversation. Each file is one field of the draft, described in [draftAttachments](../src/shared/draftAttachments.ts), and its content stays in the attachment storage that all windows use. The window where a file was added reads and stores it with its [AttachmentQueue](../src/renderer/src/components/conversations/composer/AttachmentQueue.ts), even after the view closed, and a window closes only once its files are stored. If that window reloads or crashes first, or Cubit quits, the file fails and must be attached again. Sending takes the files out of the draft in the main process, so only one view can send them. A new Conversation has no shared draft yet, so its files stay with the view until the first message creates it.
+Views of a Conversation share its unsent message: the text with its skill mentions, the chosen branch and the files. Typing in one view keeps the cursor, selection and focus of the others. Closing a view leaves the message in the Conversation, so Cubit does not ask about it. The model is saved with the Conversation itself.
+
+Sending takes the text and the files out of the draft in the main process, so only one view can send them, and every view shows that the message is being sent. If sending fails, the message returns to all views once, before anything typed in the meantime. Edits that did not know the returned text get it added instead of being refused. A window that is sending closes only once the message is sent or has returned. If it reloads or crashes before that, a message that fails does not return, because Cubit cannot tell whether it was sent.
+
+The chosen branch holds until a Turn that began after the choice ends. It stays if that Turn fails.
+
+Each file is one field of the draft, described in [draftAttachments](../src/shared/draftAttachments.ts), and its content stays in the attachment storage that all windows use. The window where a file was added reads and stores it with its [AttachmentQueue](../src/renderer/src/components/conversations/composer/AttachmentQueue.ts), even after the view closed, and a window closes only once its files are stored. If that window reloads or crashes first, or Cubit quits, the file fails and must be attached again.
+
+A new Conversation has no shared draft yet, so its message stays with the view in a [TabMessage](../src/renderer/src/components/conversations/composer/TabMessage.ts). It moves to the [SharedMessage](../src/renderer/src/components/conversations/composer/SharedMessage.ts) once the first message creates the Conversation.
 
 To share a field of another record, add its kind to `liveDraftDocumentSchema`, name its record in `createLiveDrafts` in the [main process](../src/main/index.ts), which also deletes the draft with its record, and read the field with [useSharedDraft](../src/renderer/src/components/workbench/useSharedDraft.ts).
 

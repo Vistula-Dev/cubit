@@ -54,7 +54,7 @@ export function registerLiveDrafts(
   quitting: () => boolean
 ): void {
   const followed = new WeakSet<BrowserWindow>()
-  // A page that closes, reloads or crashes can no longer read the files it added.
+  // A page that closes, reloads or crashes can no longer finish what it reads or sends.
   const follow = (window: BrowserWindow): void => {
     if (followed.has(window)) return
     followed.add(window)
@@ -62,7 +62,7 @@ export function registerLiveDrafts(
     const release = (): void => void drafts.release(id).catch(reportUnexpectedError)
     window.on('close', (event) => {
       if (event.defaultPrevented || quitting()) return
-      const finished = drafts.finishReading(id)
+      const finished = drafts.finishWork(id)
       if (!finished) return
       event.preventDefault()
       void finished.then(() => {

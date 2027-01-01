@@ -25,6 +25,21 @@ export function sharedDraft(document: LiveDraftDocument): SharedDraft {
   return draft
 }
 
+const unchanging = (): (() => void) => () => {}
+
+/** Reads something from a draft that may not exist. Redraws only when the result changes. */
+export function useDraftSnapshot<T>(
+  draft: SharedDraft | null,
+  read: (draft: SharedDraft | null) => T
+): T {
+  return useSyncExternalStore(draft?.subscribe ?? unchanging, () => read(draft))
+}
+
+/** The draft of the unsent message of a Conversation, or null while there is no Conversation. */
+export function messageDraft(conversationId: string | undefined): SharedDraft | null {
+  return conversationId ? sharedDraft({ kind: 'message', id: conversationId }) : null
+}
+
 /** One field of a live draft, or its saved value. Redraws only when that field changes. */
 export function useSharedDraft<T extends JsonValue>(
   draft: SharedDraft,

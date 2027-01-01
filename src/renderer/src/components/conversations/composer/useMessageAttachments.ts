@@ -6,7 +6,7 @@ import {
   type AttachmentPolicy
 } from '../../../../../shared/attachmentPolicy'
 import { TabContext } from '../../workbench/tabContext'
-import { sharedDraft } from '../../workbench/useSharedDraft'
+import { messageDraft, useDraftSnapshot } from '../../workbench/useSharedDraft'
 import { AttachmentQueue, type QueuedAttachment } from './AttachmentQueue'
 import { attachmentContents, sharedAttachmentQueue } from './sharedAttachments'
 import { TabAttachmentList } from './TabAttachmentList'
@@ -36,20 +36,17 @@ function acceptsFiles(policy: AttachmentPolicy): boolean {
   )
 }
 
-const unchanging = (): (() => void) => () => {}
-
-/** Whether the shared files are not known yet, and why they may not survive a restart. */
+/** Whether the shared message is not known yet, and why it may not survive a restart. */
 function useSharedState(conversationId: string | undefined): {
   loading: boolean
   error: string | null
 } {
-  const draft = conversationId ? sharedDraft({ kind: 'message', id: conversationId }) : null
-  const subscribe = draft?.subscribe ?? unchanging
+  const draft = messageDraft(conversationId)
   return {
-    loading: useSyncExternalStore(subscribe, () => draft?.getLoadState() === 'loading'),
-    error: useSyncExternalStore(subscribe, () =>
+    loading: useDraftSnapshot(draft, (draft) => draft?.getLoadState() === 'loading'),
+    error: useDraftSnapshot(draft, (draft) =>
       draft?.getLoadState() === 'failed'
-        ? 'Could not restore attachments. Reload to retry.'
+        ? 'Could not restore the unsent message. Reload to retry.'
         : draft?.fields().length
           ? draft.error()
           : null

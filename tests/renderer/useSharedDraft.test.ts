@@ -38,7 +38,7 @@ interface Harness {
   openWindow: () => SharedDraft
   /** The window goes away without a chance to report anything. */
   loseWindow: (window: SharedDraft) => Promise<void>
-  finishReading: (window: SharedDraft) => Promise<void> | undefined
+  finishWork: (window: SharedDraft) => Promise<void> | undefined
   summaries: () => Promise<DraftSummary[]>
   /** Starts the main process again from the files on disk. */
   restart: () => Promise<void>
@@ -46,6 +46,10 @@ interface Harness {
   deliver: () => void
   deleteRecord: () => Promise<void>
   failWrites: (fail: boolean) => void
+  /** Holds back replies, but not changes, until the returned function runs. */
+  holdReplies: () => () => void
+  /** Resolves once the main process has handled the requests so far. */
+  handled: () => Promise<void>
 }
 
 async function withDrafts(
@@ -58,6 +62,7 @@ async function withDrafts(
   let recordExists = true
   let failing = false
   let lastWindow = 0
+  let held = Promise.resolve()
   const ids = new Map<SharedDraft, number>()
   let store: DraftStore
   const start = (): LiveDrafts => {
@@ -81,9 +86,11 @@ async function withDrafts(
     await run({
       openWindow: () => {
         const id = ++lastWindow
-        const window = new SharedDraft(document, (request): Promise<LiveDraftReply> =>
-          main.request(request, id)
-        )
+        const window = new SharedDraft(document, async (request): Promise<LiveDraftReply> => {
+          const reply = await main.request(request, id)
+          await held
+          return reply
+        })
         windows.push(window)
         ids.set(window, id)
         return window
@@ -92,7 +99,7 @@ async function withDrafts(
         windows = windows.filter((other) => other !== window)
         await main.release(ids.get(window)!)
       },
-      finishReading: (window) => main.finishReading(ids.get(window)!),
+      finishWork: (window) => main.finishWork(ids.get(window)!),
       summaries: () => store.list(),
       restart: async () => {
         await main.flush()
@@ -107,6 +114,15 @@ async function withDrafts(
       },
       failWrites: (fail) => {
         failing = fail
+      },
+      holdReplies: () => {
+        const { promise, resolve } = Promise.withResolvers<void>()
+        held = promise
+        return resolve
+      },
+      handled: async () => {
+        await new Promise((resolve) => setImmediate(resolve))
+        await main.flush()
       }
     })
     await main.flush()
@@ -320,7 +336,7 @@ test('only one of two windows that take the same file gets it, and it leaves bot
     const taken = [left.take([field]), right.take([field])]
     assert.deepEqual(left.fields(), [])
     assert.deepEqual(right.fields(), [])
-    assert.deepEqual((await Promise.all(taken)).flat(), [field])
+    assert.deepEqual((await Promise.all(taken)).flatMap(Object.keys), [field])
     deliver()
     assert.deepEqual([...left.fields(), ...right.fields()], [])
     assert.deepEqual(await summaries(), [])
@@ -372,19 +388,19 @@ test('files of a lost window or an earlier run cannot be retried, and stored fil
 })
 
 test('a closing window waits for its own files, and not for those of other windows', async () => {
-  await withDrafts(async ({ openWindow, finishReading }) => {
+  await withDrafts(async ({ openWindow, finishWork }) => {
     const closing = openWindow()
     const other = openWindow()
     const field = attachmentField('file-1')
     closing.setValue(field, { ...attachment({ status: 'reading' }) }, null)
     await closing.flush()
-    assert.equal(finishReading(other), undefined)
-    const finished = finishReading(closing)
+    assert.equal(finishWork(other), undefined)
+    const finished = finishWork(closing)
     assert.ok(finished)
     closing.setValue(field, { ...attachment() }, null)
     await closing.flush()
     await finished
-    assert.equal(finishReading(closing), undefined)
+    assert.equal(finishWork(closing), undefined)
   }, conversation)
 })
 
@@ -395,7 +411,238 @@ test('a draft that could not be read says so until the main process answers', as
     assert.equal(view.getLoadState(), 'loading')
     await view.load()
     assert.equal(view.getLoadState(), 'failed')
-    view.receive({ document: conversation, revision: 0, fields: {} })
+    view.receive({
+      document: conversation,
+      revision: 0,
+      fields: {},
+      sending: false,
+      returned: {}
+    })
     assert.equal(view.getLoadState(), 'loaded')
+  }, conversation)
+})
+
+/** Types a message, and delivers it to every window. */
+async function write(view: SharedDraft, deliver: () => void, text: string): Promise<void> {
+  view.setValue('text', text, '')
+  await view.flush()
+  deliver()
+}
+
+test('two views that send at the same moment send the message and its files once', async () => {
+  await withDrafts(async ({ openWindow, deliver }) => {
+    const left = openWindow()
+    const right = openWindow()
+    const file = attachmentField('file-1')
+    left.setValue(file, { ...attachment() }, null)
+    await write(left, deliver, '<p>Hello</p>')
+    const sent = [left.takeToSend(['text', file]), right.takeToSend(['text', file])]
+    assert.deepEqual([...left.fields(), ...right.fields()], [])
+    assert.deepEqual(await Promise.all(sent), [{ text: '<p>Hello</p>', [file]: attachment() }, {}])
+    deliver()
+    assert.deepEqual([left.isSending(), right.isSending()], [true, true])
+
+    // The next message waits until the first one is sent.
+    await write(right, deliver, '<p>Next</p>')
+    assert.deepEqual(await right.takeToSend(['text']), {})
+    await left.endSending()
+    deliver()
+    assert.deepEqual([left.isSending(), right.isSending()], [false, false])
+    assert.equal(left.read('text'), '<p>Next</p>')
+  }, conversation)
+})
+
+test('a failed message returns once, before text that is being typed in every view', async () => {
+  await withDrafts(async ({ openWindow, deliver }) => {
+    const left = openWindow()
+    const right = openWindow()
+    await write(left, deliver, '<p>Failed</p>')
+    const taking = left.takeToSend(['text'])
+    left.setValue('text', '<p>A</p>', '')
+    assert.deepEqual(await taking, { text: '<p>Failed</p>' })
+    await left.flush()
+    deliver()
+    assert.equal(right.read('text'), '<p>A</p>')
+
+    // The right window is still typing when the text returns.
+    right.setValue('text', '<p>AB</p>', '')
+    const typed = right.flush()
+    right.setValue('text', '<p>ABC</p>', '')
+    await left.putBack('text', '<p>Failed</p>')
+    await left.endSending()
+    deliver()
+    await typed
+    right.setValue('text', right.read('text') + '<p>D</p>', '')
+    await right.flush()
+    deliver()
+    for (const view of [left, right]) {
+      assert.equal(view.read('text'), '<p>Failed</p><p>ABC</p><p>D</p>')
+      assert.deepEqual(view.refusedFields(), [])
+    }
+  }, conversation)
+})
+
+test('text typed without knowing that another window took the message is kept as refused', async () => {
+  await withDrafts(async ({ openWindow, deliver }) => {
+    const left = openWindow()
+    const right = openWindow()
+    await write(left, deliver, '<p>Hello</p>')
+    await left.takeToSend(['text'])
+    right.setValue('text', '<p>Hello there</p>', '')
+    assert.deepEqual(await right.takeToSend(['text']), {})
+    assert.equal(right.read('text'), undefined)
+    assert.equal(right.refusedValue('text'), '<p>Hello there</p>')
+  }, conversation)
+})
+
+test('text that returns on top of a typed edit is not applied to an older one', async () => {
+  await withDrafts(async ({ openWindow, deliver }) => {
+    const left = openWindow()
+    const right = openWindow()
+    await write(left, deliver, '<p>First</p>')
+    await left.takeToSend(['text'])
+    deliver()
+    left.setValue('text', '<p>Newer</p>', '')
+    await left.flush()
+    right.setValue('text', '<p>Older</p>', '')
+    await left.putBack('text', '<p>First</p>')
+    deliver()
+    await right.flush()
+    assert.equal(right.read('text'), '<p>First</p><p>Newer</p>')
+    assert.equal(right.refusedValue('text'), '<p>Older</p>')
+  }, conversation)
+})
+
+test('a message that cannot be handed over stays in the composer with what was typed since', async () => {
+  await withDrafts(async ({ openWindow, deleteRecord }) => {
+    const view = openWindow()
+    view.setValue('text', '<p>Hello</p>', '')
+    await view.flush()
+    await deleteRecord()
+    const taking = view.takeToSend(['text'])
+    assert.equal(view.read('text'), undefined)
+    view.setValue('text', '<p>More</p>', '')
+    assert.deepEqual(await taking, {})
+    assert.equal(view.read('text'), '<p>Hello</p><p>More</p>')
+    assert.ok(view.error())
+    await view.putBack('text', '<p>Before</p>')
+    assert.equal(view.read('text'), '<p>Before</p><p>Hello</p><p>More</p>')
+  }, conversation)
+})
+
+test('an unsent message survives a restart, and one being sent does not block the next', async () => {
+  await withDrafts(async ({ openWindow, deliver, loseWindow, restart }) => {
+    const sender = openWindow()
+    const other = openWindow()
+    await write(sender, deliver, '<p>Hello</p>')
+    await sender.takeToSend(['text'])
+    deliver()
+    assert.equal(other.isSending(), true)
+    await loseWindow(sender)
+    deliver()
+    assert.equal(other.isSending(), false)
+    await write(other, deliver, '<p>Unsent</p>')
+    await restart()
+    const reopened = openWindow()
+    await reopened.load()
+    assert.equal(reopened.read('text'), '<p>Unsent</p>')
+    assert.equal(reopened.isSending(), false)
+  }, conversation)
+})
+
+test('a closing window waits until its message is sent', async () => {
+  await withDrafts(async ({ openWindow, deliver, finishWork }) => {
+    const sender = openWindow()
+    const other = openWindow()
+    await write(sender, deliver, '<p>Hello</p>')
+    await sender.takeToSend(['text'])
+    assert.equal(finishWork(other), undefined)
+    const finished = finishWork(sender)
+    assert.ok(finished)
+    await sender.endSending()
+    await finished
+  }, conversation)
+})
+
+test('typing is read once it settles, and before anything else uses the text', async () => {
+  await withDrafts(async ({ openWindow, deliver }) => {
+    const typing = openWindow()
+    const other = openWindow()
+    let text = ''
+    let reads = 0
+    const read = (): string => {
+      reads++
+      return text
+    }
+    for (const typed of ['<p>H</p>', '<p>He</p>', '<p>Hey</p>']) {
+      text = typed
+      typing.queueValue('text', read, '')
+    }
+    assert.equal(reads, 0)
+    await typing.flush()
+    deliver()
+    assert.equal(reads, 1)
+    assert.equal(other.read('text'), '<p>Hey</p>')
+    text = '<p>Hey you</p>'
+    typing.queueValue('text', read, '')
+    assert.deepEqual(await typing.takeToSend(['text']), { text: '<p>Hey you</p>' })
+  }, conversation)
+})
+
+test('typing continues when a newer change arrives before the reply to an earlier edit', async () => {
+  await withDrafts(async ({ openWindow, deliver, holdReplies, handled }) => {
+    const sender = openWindow()
+    const typing = openWindow()
+    await write(sender, deliver, '<p>Failed</p>')
+    await sender.takeToSend(['text'])
+    deliver()
+    // Like an editor, this shows every text of the draft that it did not write itself.
+    let editor = ''
+    let known = ''
+    const read = (): string => (known = editor)
+    typing.subscribe(() => {
+      const text = (typing.read('text') ?? '') as string
+      if (text !== known) editor = known = text
+    })
+    editor = '<p>new</p>'
+    typing.queueValue('text', read, '')
+    const release = holdReplies()
+    const sent = typing.flush()
+    const returned = sender.putBack('text', '<p>Failed</p>')
+    await handled()
+    deliver()
+    editor = editor.replace('new', 'newx')
+    typing.queueValue('text', read, '')
+    release()
+    await Promise.all([sent, returned])
+    await typing.flush()
+    deliver()
+    assert.equal(editor, '<p>Failed</p><p>newx</p>')
+    assert.equal(sender.read('text'), '<p>Failed</p><p>newx</p>')
+  }, conversation)
+})
+
+test('a change of one field keeps the values of the others, so that only its readers redraw', async () => {
+  await withDrafts(async ({ openWindow, deliver }) => {
+    const left = openWindow()
+    const right = openWindow()
+    left.setValue('branch', { branch: 'spike' }, null)
+    await left.flush()
+    deliver()
+    const branch = right.read('branch')
+    left.setValue('text', '<p>Hello</p>', '')
+    await left.flush()
+    // Each update arrives in the window as a copy.
+    right.receive({
+      document: conversation,
+      revision: 99,
+      fields: {
+        branch: { value: { branch: 'spike' }, base: null },
+        text: { value: '<p>Hello</p>', base: '' }
+      },
+      sending: false,
+      returned: {}
+    })
+    assert.equal(right.read('branch'), branch)
   }, conversation)
 })

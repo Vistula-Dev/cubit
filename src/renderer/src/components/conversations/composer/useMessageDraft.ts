@@ -1,107 +1,135 @@
 import type { Editor } from '@tiptap/react'
-import {
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type RefObject
-} from 'react'
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { hasText } from '../../../utils/hasText'
-import type { DescriptionEditorHandle } from '../../richTextEditor/useDescriptionEditor'
-import { TabContext, type TabGuard } from '../../workbench/tabContext'
+import { TabContext, type DraftDescription, type TabGuard } from '../../workbench/tabContext'
+import type { SharedDraft } from '../../workbench/SharedDraft'
+import { messageDraft } from '../../workbench/useSharedDraft'
+import { MessageEditor } from './MessageEditor'
+import type { DraftShapeStore } from './sendButtonGuard'
+import { messageTextField, SharedMessage } from './SharedMessage'
+import { TabMessage } from './TabMessage'
+import type { TakenMessage, UnsentMessage } from './UnsentMessage'
 import type { MessageAttachments } from './useMessageAttachments'
 
 export interface MessageDraft {
-  editor: RefObject<DescriptionEditorHandle | null>
+  /** The draft that all views of an existing Conversation share. */
+  shared: SharedDraft | null
   initialHtml: string
+  /** What the Send button shows about the text. */
+  shape: DraftShapeStore
+  /** Shows the text in the editor, and follows changes from other views. */
+  connect: (editor: Editor) => void
+  /** Keeps what was typed in the editor. */
+  save: () => void
   getHtml: () => string
-  isEmpty: () => boolean
-  save: (source?: Editor) => void
+  subscribe: UnsentMessage['subscribe']
+  isSending: UnsentMessage['isSending']
   focus: () => void
-  /** Empties the text to send it. The returned function puts it back before any newer text. */
-  take: () => () => void
+  /** Removes the message from every view to send it. Null when another view sends it already. */
+  take: () => Promise<TakenMessage | null>
+  /** Ends what `take` began. A message that was not sent returns before anything newer. */
+  finish: (returned: TakenMessage | null) => Promise<void>
 }
 
+const describeMessage = (): DraftDescription => ({
+  id: 'message-draft',
+  name: '',
+  type: 'Unsent message',
+  changes: []
+})
+
+/** Asks before closing the only view of a message that has no Conversation yet. */
 function makeMessageGuard(
-  { queue, items, pending, shared, transferError }: MessageAttachments,
-  editor: RefObject<DescriptionEditorHandle | null>,
-  initialHtml: string
+  { queue, items, pending, transferError }: MessageAttachments,
+  message: UnsentMessage,
+  editor: MessageEditor
 ): TabGuard {
-  // Closing a view leaves shared files in the Conversation, where other views may show them.
-  const ownsFiles = !shared && (pending || items.length > 0)
   return {
     transferError,
-    describe: () => ({ id: 'message-draft', name: '', type: 'Unsent message', changes: [] }),
+    describe: describeMessage,
     // The text and the files are already stored with the tab, unless files are still being read. A
     // close dialog holds its guard in the meantime, so this looks at the files as they are now.
     keep: () =>
-      !shared && queue.getSnapshot().some(({ status }) => status !== 'ready')
+      queue.getSnapshot().some(({ status }) => status !== 'ready')
         ? 'Wait for its files to be stored, or remove them.'
         : null,
     get dirty() {
-      return hasText(editor.current?.getHTML() ?? initialHtml) || ownsFiles
+      return hasText(editor.getHtml()) || pending || items.length > 0
     },
     discard: async () => {
-      editor.current?.clear()
-      if (!shared) await queue.clear()
+      message.clear()
+      await queue.clear()
       return null
     }
   }
 }
 
-/** The text of the message being written, kept with its tab and guarded against being lost. */
-export function useMessageDraft(files: MessageAttachments): MessageDraft {
-  const tab = useContext(TabContext)
-  const [initialHtml] = useState(() => tab?.getDraft() ?? '')
-  const editor = useRef<DescriptionEditorHandle>(null)
-  const latestEditor = useRef<Editor | null>(null)
-  const pendingDraft = useRef(false)
-  const readDraft = useCallback((): string => {
-    pendingDraft.current = false
-    if (latestEditor.current && !latestEditor.current.isDestroyed)
-      return latestEditor.current.getHTML()
-    return editor.current?.getHTML() ?? initialHtml
-  }, [initialHtml])
-  const getHtml = (): string => editor.current?.getHTML() ?? readDraft()
-  const save = (source?: Editor): void => {
-    if (source) latestEditor.current = source
-    pendingDraft.current = true
-    tab?.queueDraft(readDraft)
-  }
-  useLayoutEffect(
-    () => () => {
-      if (pendingDraft.current) tab?.setDraft(readDraft())
+/**
+ * A shared message stays in its Conversation when a view closes. Only text that the main process
+ * refused would be lost.
+ */
+function makeSharedGuard({ transferError }: MessageAttachments, draft: SharedDraft): TabGuard {
+  return {
+    transferError,
+    describe: describeMessage,
+    get dirty() {
+      return draft.refusedValue(messageTextField) !== undefined
     },
-    [tab, readDraft]
-  )
-  const clear = (): void => {
-    pendingDraft.current = false
-    editor.current?.clear()
-    pendingDraft.current = false
-    tab?.setDraft('')
+    discard: () => draft.dismissRefused(messageTextField)
   }
-  const take = (): (() => void) => {
-    const html = getHtml()
-    clear()
+}
+
+/** The text of the message being written, which all views of an existing Conversation share. */
+export function useMessageDraft(
+  files: MessageAttachments,
+  conversationId: string | undefined
+): MessageDraft {
+  const tab = useContext(TabContext)
+  const [own] = useState(() => new TabMessage(tab))
+  const draft = messageDraft(conversationId)
+  const shared = useMemo(() => draft && new SharedMessage(draft), [draft])
+  const message = shared ?? own
+  const [initialHtml] = useState(message.getHtml)
+  const [editor] = useState(() => new MessageEditor(initialHtml))
+  const current = useRef(message)
+  useLayoutEffect(() => {
+    current.current = message
+    // The text moves first, so that the editor never shows an empty message in between.
+    const stopMoving = own.moveTo(shared)
+    const show = (): void => editor.show(message.getHtml())
+    show()
+    const unsubscribe = message.subscribe(show)
     return () => {
-      if (!hasText(html)) return
-      if (editor.current) editor.current.prepend(html)
-      else tab?.setDraft(html + tab.getDraft())
+      message.settle()
+      unsubscribe()
+      stopMoving?.()
     }
-  }
+  }, [message, own, shared, editor])
   useEffect(
-    () => tab?.registerGuard('message-draft', makeMessageGuard(files, editor, initialHtml)),
-    [tab, files, initialHtml]
+    () =>
+      tab?.registerGuard(
+        'message-draft',
+        draft ? makeSharedGuard(files, draft) : makeMessageGuard(files, own, editor)
+      ),
+    [tab, files, own, draft, editor]
   )
   return {
-    editor,
+    shared: draft,
     initialHtml,
-    getHtml,
-    isEmpty: () => editor.current?.isEmpty() ?? !hasText(initialHtml),
-    save,
-    focus: () => editor.current?.focus(),
-    take
+    shape: editor.shape,
+    connect: (created) => {
+      editor.connect(created)
+      editor.show(current.current.getHtml())
+    },
+    save: () => {
+      current.current.queueHtml(editor.read)
+      editor.updateShape()
+    },
+    getHtml: editor.getHtml,
+    subscribe: message.subscribe,
+    isSending: message.isSending,
+    focus: () => editor.focus(),
+    take: () => message.take(files.items, files.queue),
+    finish: (returned) => message.finish(returned, files.queue)
   }
 }

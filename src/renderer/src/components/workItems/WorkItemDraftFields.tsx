@@ -1,12 +1,12 @@
-import { Alert, Button, Group, Text } from '@mantine/core'
+import { Text } from '@mantine/core'
 import { useSyncExternalStore } from 'react'
 import type { WorkItem } from '../../models/WorkItem'
 import { savedFlag, savedText } from '../../utils/savedValues'
-import { secondaryClass } from '../controlClasses'
 import { SavedRecordComparison } from '../SavedRecordComparison'
 import { workItemStore } from '../workbench/entityStores'
 import { useEntity } from '../workbench/useEntityStore'
 import { saveOnBlur } from '../workbench/autosave'
+import { RefusedDraftText } from '../workbench/RefusedDraftText'
 import type { SharedDraft } from '../workbench/SharedDraft'
 import { useTabGuard } from '../workbench/tabContext'
 import { useSharedDraft } from '../workbench/useSharedDraft'
@@ -102,53 +102,6 @@ export function WorkItemComparison({ workItem, editor }: DraftFieldProps): React
   )
 }
 
-function plainText(html: string): string {
-  return new DOMParser().parseFromString(html, 'text/html').body.innerText.trim()
-}
-
-function RefusedText({
-  draft,
-  field,
-  workItem
-}: {
-  draft: SharedDraft
-  field: 'name' | 'description'
-  workItem: WorkItem
-}): React.JSX.Element | null {
-  const text = useSyncExternalStore(draft.subscribe, () => draft.refusedValue(field))
-  if (text === undefined) return null
-  return (
-    <Alert
-      role="alert"
-      title={`Another window changed the ${field} first`}
-      classNames={{
-        root: '!bg-background-secondary',
-        title: '!text-foreground',
-        message: '!text-foreground'
-      }}
-    >
-      <Text size="sm" className="max-h-40 overflow-auto whitespace-pre-wrap">
-        {field === 'description' ? plainText(text) : text}
-      </Text>
-      <Group gap="xs" mt="xs">
-        <Button
-          size="xs"
-          className={secondaryClass}
-          onClick={() => {
-            draft.setValue(field, text, workItem[field])
-            draft.dismissRefused(field)
-          }}
-        >
-          Use my text
-        </Button>
-        <Button size="xs" className={secondaryClass} onClick={() => draft.dismissRefused(field)}>
-          Discard my text
-        </Button>
-      </Group>
-    </Alert>
-  )
-}
-
 /** What needs the user's attention about the draft: refused text and failed local storage. */
 export function WorkItemDraftNotices({
   workItem,
@@ -160,8 +113,14 @@ export function WorkItemDraftNotices({
   const error = useSyncExternalStore(draft.subscribe, draft.error)
   return (
     <>
-      <RefusedText draft={draft} field="name" workItem={workItem} />
-      <RefusedText draft={draft} field="description" workItem={workItem} />
+      <RefusedDraftText draft={draft} field="name" label="name" saved={workItem.name} />
+      <RefusedDraftText
+        draft={draft}
+        field="description"
+        label="description"
+        saved={workItem.description}
+        rich
+      />
       {error && <Text role="alert">{error}</Text>}
     </>
   )

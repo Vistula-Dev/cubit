@@ -161,7 +161,8 @@ test('a Project creates a Conversation and reopens its tab from the sidebar', as
   await expect(page.getByRole('tablist', { name: 'Workspace tabs' }).getByRole('tab')).toHaveCount(
     3
   )
-  await expect(editor).toBeEmpty()
+  // Every view of a Conversation shows its one unsent message.
+  await expect(editor).toHaveText('Draft retained while arranging tabs')
   const copy = page.getByRole('tab', { name: 'Retained route history', exact: true }).first()
   const copiedPane = page.getByRole('tabpanel', { name: 'Retained route history', exact: true })
   const paneBox = await copiedPane.boundingBox()
@@ -209,7 +210,9 @@ test('a Project creates a Conversation and reopens its tab from the sidebar', as
   const secondPane = page
     .getByRole('tabpanel', { name: 'Retained route history', exact: true })
     .last()
-  await expect(secondPane.getByRole('textbox', { name: 'Message', exact: true })).toBeEmpty()
+  await expect(secondPane.getByRole('textbox', { name: 'Message', exact: true })).toHaveText(
+    'Draft retained while arranging tabs'
+  )
   await secondPane
     .getByRole('textbox', { name: 'Message', exact: true })
     .fill('Shared conversation update')
@@ -545,15 +548,17 @@ test('closing six tabs asks about each draft and uploads or sends nothing', asyn
   const submit = dialog.getByRole('button', { name: 'Close tabs', exact: true })
 
   await closeAll()
-  await expect(dialog).toContainText('6 tabs closing. 5 drafts need a decision.')
+  await expect(dialog).toContainText('6 tabs closing. 4 drafts need a decision.')
   await expect(dialog).not.toContainText('Inbox')
+  // The unsent message of the Idea stays in its Conversation.
+  await expect(dialog).not.toContainText('Passkeys')
   await expect(submit).toBeDisabled()
   await expect(draft('Sign out').getByRole('radio', { name: 'Save', exact: true })).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Save all locally', exact: true }).click()
   const counts = dialog.getByRole('status').locator(':scope > *')
   await expect(counts).toHaveText([
     '1 to save',
-    '4 to keep as drafts',
+    '3 to keep as drafts',
     '0 to discard',
     '0 to upload'
   ])
@@ -573,29 +578,28 @@ test('closing six tabs asks about each draft and uploads or sends nothing', asyn
   await closeAll()
   await choose('Sign in', 'Save')
   await choose('Sign out', 'Discard')
-  await choose('Imported task', 'Keep draft')
+  await choose('Imported task', 'Keep open')
   await choose('E2E project', 'Keep draft')
-  await choose('Passkeys', 'Keep open')
   await expect(counts).toHaveText([
     '1 to save',
-    '2 to keep as drafts',
+    '1 to keep as draft',
     '1 to discard',
     '0 to upload',
     '1 to keep open'
   ])
   await submit.click()
   await expect(dialog).toHaveCount(0)
-  await expect(tabs.getByRole('tab')).toHaveText(['E2E project', 'Passkeys'])
+  await expect(tabs.getByRole('tab')).toHaveText(['E2E project', 'Imported task'])
   expect(await workItems()).toEqual(['Imported task', 'Sign in with a passkey', 'Sign out'])
 
   // The shortcut asks the same question, and the keyboard alone can answer it.
-  const message = page.getByRole('textbox', { name: 'Message', exact: true })
-  await expect(message).toHaveText('Compare the options')
-  await message.focus()
+  const name = page.getByRole('textbox', { name: 'Name', exact: true })
+  await expect(name).toHaveValue('Reworded task')
+  await name.focus()
   await page.keyboard.press('Control+Shift+K')
   await page.keyboard.press('w')
   await expect(dialog).toContainText('1 tab closing. 1 draft needs a decision.')
-  await draft('Passkeys').getByRole('radio', { name: 'Keep draft', exact: true }).focus()
+  await draft('Imported task').getByRole('radio', { name: 'Keep draft', exact: true }).focus()
   await page.keyboard.press('Space')
   await page.keyboard.press('Enter')
   await expect(tabs.getByRole('tab')).toHaveText(['E2E project'])
@@ -603,11 +607,11 @@ test('closing six tabs asks about each draft and uploads or sends nothing', asyn
 
   await app!.close()
   await launchApp()
-  const name = page.getByRole('textbox', { name: 'Name', exact: true })
   const project = page.getByRole('tab', { name: 'E2E project', exact: true })
   await project.click()
   await page.getByRole('button', { name: 'Edit project', exact: true }).click()
-  await expect(name).toHaveValue('')
+  const restoredName = page.getByRole('textbox', { name: 'Name', exact: true })
+  await expect(restoredName).toHaveValue('')
   await page
     .getByRole('region', { name: 'Ideas', exact: true })
     .getByRole('button', { name: /Passkeys/ })
@@ -620,10 +624,10 @@ test('closing six tabs asks about each draft and uploads or sends nothing', asyn
   )
   await project.click()
   await page.getByRole('main').getByText('Imported task', { exact: true }).click()
-  await expect(name).toHaveValue('Reworded task')
+  await expect(restoredName).toHaveValue('Reworded task')
   await project.click()
   await page.getByRole('main').getByText('Sign out', { exact: true }).click()
-  await expect(name).toHaveValue('Sign out')
+  await expect(restoredName).toHaveValue('Sign out')
 })
 
 test('Idea sidebar follows the focused inner editor and survives joining', async () => {
