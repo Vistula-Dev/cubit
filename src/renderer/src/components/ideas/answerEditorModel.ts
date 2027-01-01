@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { Conversation } from '../../../../shared/conversations.ts'
+import type { Conversation, ConversationMessage } from '../../../../shared/conversations.ts'
 import { ideaSourceSchema } from '../../../../shared/ideas/ideaEvidence.ts'
 import type { Idea, IdeaSource } from '../../../../shared/ideas/ideas.ts'
 
@@ -144,6 +144,16 @@ export interface QuotedSourceMessage {
   content: string
 }
 
+export function findSourceMessage(
+  { conversationId, turnId, messageId }: IdeaSource,
+  conversations: readonly Conversation[]
+): ConversationMessage | undefined {
+  return conversations
+    .find(({ id }) => id === conversationId)
+    ?.turns.find(({ id }) => id === turnId)
+    ?.messages.find(({ id }) => id === messageId)
+}
+
 export function quotedMessagesForSources(
   sources: readonly IdeaSource[],
   conversations: readonly Conversation[]
@@ -151,9 +161,7 @@ export function quotedMessagesForSources(
   const quotes: QuotedSourceMessage[] = []
   for (const source of sources) {
     const conversation = conversations.find((record) => record.id === source.conversationId)
-    const message = conversation?.turns
-      .find((turn) => turn.id === source.turnId)
-      ?.messages.find((item) => item.id === source.messageId)
+    const message = findSourceMessage(source, conversations)
     if (!message) continue
     quotes.push({
       source,

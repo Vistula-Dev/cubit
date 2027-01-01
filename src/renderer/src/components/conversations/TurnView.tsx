@@ -317,11 +317,11 @@ function TurnResponse({
   conversationId,
   streamRevision,
   onOpenDiff,
-  message,
+  ideaMessage,
   versions,
   goBack
 }: TurnVersionsProps & {
-  message?: IdeaMessage
+  ideaMessage?: IdeaMessage
   turn: ConversationTurn
   purpose?: Conversation['purpose']
   hasWorkItem: boolean
@@ -339,7 +339,10 @@ function TurnResponse({
       : streamedText
   return (
     <>
-      <IdeaMessageText message={assistantText ? message : undefined} label="Message of the agent">
+      <IdeaMessageText
+        message={assistantText ? ideaMessage : undefined}
+        label="Message of the agent"
+      >
         <TurnAssistantContent active={active} assistantText={assistantText} turn={turn} />
       </IdeaMessageText>
       {!active && <TurnEnding turn={turn} />}
@@ -352,7 +355,7 @@ function TurnResponse({
             content={assistantText}
             label="agent"
             time={turn.updatedAt}
-            message={message}
+            ideaMessage={ideaMessage}
           />
         )}
       </TurnFooter>
@@ -417,7 +420,7 @@ export const TurnView = memo(function TurnView({
     kind: 'message',
     ...sourceOf(readOnly ? '' : messageId)
   })
-  const ideaMessage = (messageId?: string): IdeaMessage | undefined =>
+  const ideaMessageOf = (messageId?: string): IdeaMessage | undefined =>
     messageId && !active && !readOnly
       ? { source: sourceOf(messageId), recordable: turn.status === 'completed' }
       : undefined
@@ -428,7 +431,7 @@ export const TurnView = memo(function TurnView({
     <Stack gap="md">
       <UserMessage
         bubble={prompt}
-        message={ideaMessage(userMessage?.id)}
+        ideaMessage={ideaMessageOf(userMessage?.id)}
         content={turn.prompt}
         context={userMessage?.context}
         attachmentNames={turn.attachmentNames}
@@ -443,7 +446,7 @@ export const TurnView = memo(function TurnView({
           key={message.id}
           message={message}
           place={placeOf(message.id)}
-          ideaMessage={ideaMessage(message.id)}
+          ideaMessage={ideaMessageOf(message.id)}
           onOpenAttachment={onOpenAttachment}
         />
       ))}
@@ -459,7 +462,9 @@ export const TurnView = memo(function TurnView({
           conversationId={conversationId}
         />
         <TurnResponse
-          message={ideaMessage(turn.messages.findLast(({ role }) => role === 'assistant')?.id)}
+          ideaMessage={ideaMessageOf(
+            turn.messages.findLast(({ role }) => role === 'assistant')?.id
+          )}
           turn={turn}
           purpose={purpose}
           hasWorkItem={hasWorkItem}

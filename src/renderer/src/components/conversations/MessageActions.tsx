@@ -10,13 +10,13 @@ export function MessageActions({
   time,
   label,
   align = 'flex-start',
-  message
+  ideaMessage
 }: {
   content: string
   time?: string
   label: 'user' | 'agent'
   align?: 'flex-start' | 'flex-end'
-  message?: IdeaMessage
+  ideaMessage?: IdeaMessage
 }): React.JSX.Element {
   return (
     <Group
@@ -25,7 +25,7 @@ export function MessageActions({
       mt="xs"
     >
       {time && <Text size="xs">{formatMessageTimestamp(time)}</Text>}
-      <IdeaMessageActions message={message}>
+      <IdeaMessageActions message={ideaMessage}>
         <ActionIcon
           aria-label={`Copy ${label} message as Markdown`}
           className="!text-foreground"

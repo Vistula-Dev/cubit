@@ -84,7 +84,7 @@ export function UserMessage({
   time,
   injected = false,
   bubble,
-  message,
+  ideaMessage,
   onOpenAttachment
 }: {
   content: string
@@ -95,7 +95,7 @@ export function UserMessage({
   /** Cubit wrote the message, not the user. */
   injected?: boolean
   bubble?: Ref<HTMLDivElement>
-  message?: IdeaMessage
+  ideaMessage?: IdeaMessage
   /** Missing until the attachments are saved. */
   onOpenAttachment?: (index: number, name: string) => void
 }): React.JSX.Element {
@@ -105,7 +105,7 @@ export function UserMessage({
         {injected ? (
           <InjectedPrompt content={content} />
         ) : (
-          <IdeaMessageText message={message} label="Your message">
+          <IdeaMessageText message={ideaMessage} label="Your message">
             <AssistantMarkdown className="chat-content" content={content} />
           </IdeaMessageText>
         )}
@@ -123,7 +123,7 @@ export function UserMessage({
           align="flex-end"
           content={content}
           label="user"
-          message={message}
+          ideaMessage={ideaMessage}
           time={time}
         />
       )}

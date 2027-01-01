@@ -478,7 +478,7 @@ test('Idea discussion controls select uniquely named chats and save a finding fr
   const messages = page.getByRole('region', { name: 'Conversation messages' })
   await expect(messages).toContainText('Retained response')
   await messages.getByText('Retained response', { exact: true }).hover()
-  const finding = messages.getByRole('button', { name: 'Save finding', exact: true })
+  const finding = messages.getByRole('button', { name: 'Save finding', exact: true }).last()
   await expect(finding).toBeVisible()
   await finding.click()
   await expect(page.getByRole('dialog', { name: 'Save a finding', exact: true })).toBeVisible()
@@ -1678,7 +1678,10 @@ const agentAnswer = [
   '| Level | Days |',
   '| --- | --- |',
   '| Error | 90 |',
-  '| Debug | 7 |'
+  '| Debug | 7 |',
+  '| Trace | 1 |',
+  '',
+  'Ask before\nkeeping more.'
 ].join('\n')
 
 /** Discusses log retention until the agent answered with two sentences and a table. */
@@ -1734,6 +1737,10 @@ async function savedIdea(): Promise<Idea> {
     return state.ideas[0]
   })
 }
+
+/** The lines of copied Markdown without the padding of table cells. */
+const readClipboardRows = async (): Promise<string[]> =>
+  (await readClipboard()).split('\n').map((row) => row.replace(/[\s-]+/g, ''))
 
 const readClipboard = (): Promise<string> => app!.evaluate(({ clipboard }) => clipboard.readText())
 
@@ -1843,9 +1850,15 @@ test('selected text of an Idea message becomes a decision or Markdown', async ()
   const table = answer.getByRole('table')
   await selectText(table, 'Error', table, '7')
   await toolbar.getByRole('button', { name: 'Copy as Markdown', exact: true }).click()
-  await expect
-    .poll(async () => (await readClipboard()).split('\n').map((row) => row.replace(/[\s-]+/g, '')))
-    .toEqual(['|Level|Days|', '|||', '|Error|90|', '|Debug|7|'])
+  await expect.poll(readClipboardRows).toEqual(['|Level|Days|', '|||', '|Error|90|', '|Debug|7|'])
+
+  await selectText(table, 'Debug', table, '7')
+  await toolbar.getByRole('button', { name: 'Copy as Markdown', exact: true }).click()
+  await expect.poll(readClipboardRows).toEqual(['|Level|Days|', '|||', '|Debug|7|'])
+
+  await selectText(table, 'Error', table, '90')
+  await toolbar.getByRole('button', { name: 'Copy as Markdown', exact: true }).click()
+  await expect.poll(readClipboardRows).toEqual(['|Level|Days|', '|||', '|Error|90|'])
 
   await selectText(table, 'Error')
   await toolbar.getByRole('button', { name: 'Copy as Markdown', exact: true }).click()
@@ -1860,7 +1873,10 @@ test('selected text of an Idea message becomes a decision or Markdown', async ()
   await expect(toolbar).toContainText('Select text in one message')
   for (const name of ['Record decision', 'Save finding', 'Track question', 'Copy link to message'])
     await expect(toolbar.getByRole('button', { name, exact: true })).toBeDisabled()
-  await toolbar.getByRole('button', { name: 'Copy', exact: true }).click()
+  await answer.focus()
+  await page.keyboard.press('Tab')
+  await expect(toolbar.getByRole('button', { name: 'Copy', exact: true })).toBeFocused()
+  await page.keyboard.press('Enter')
   await expect.poll(readClipboard).toMatch(/^Delete older logs[\s\S]*Keep logs for 30 days\.$/)
   expect(await readClipboard()).not.toContain('Turn completed')
 })
@@ -1876,6 +1892,9 @@ test('a sentence of an Idea message is selected and recorded with the keyboard o
     if (await answer.evaluate((element) => element === document.activeElement)) break
   }
   await expect(answer).toBeFocused()
+  await page.keyboard.press('ArrowLeft')
+  await expect.poll(selected).toBe('Ask before keeping more.')
+  await page.keyboard.press('Escape')
   await page.keyboard.press('ArrowRight')
   await expect.poll(selected).toBe('Keep logs for 30 days.')
   await page.keyboard.press('ArrowRight')

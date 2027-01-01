@@ -166,25 +166,11 @@ function edit(command: IdeaEdit, idea: Idea, state: PersistedAppState): void {
       attachProject(command.projectId, idea, state)
       break
     case 'propose':
-      validateEvidence(command.sources, idea, state)
-      idea.findings.push({
-        id: randomUUID(),
-        text: command.text,
-        sources: command.sources,
-        passage: command.passage,
-        status: 'proposed'
-      })
+      addFinding(command, 'proposed', idea, state)
       settleIdeaSuggestion(idea, 'finding', command.suggestionId)
       break
     case 'recordDecision':
-      validateEvidence(command.sources, idea, state)
-      idea.findings.push({
-        id: randomUUID(),
-        text: command.text,
-        sources: command.sources,
-        passage: command.passage,
-        status: 'adopted'
-      })
+      addFinding(command, 'adopted', idea, state)
       settleIdeaSuggestion(idea)
       break
     case 'decide': {
@@ -261,6 +247,16 @@ function edit(command: IdeaEdit, idea: Idea, state: PersistedAppState): void {
       reviewRevision(command.revisionId, idea)
       break
   }
+}
+
+function addFinding(
+  { text, sources, passage }: Edit<'propose' | 'recordDecision'>,
+  status: Idea['findings'][number]['status'],
+  idea: Idea,
+  state: PersistedAppState
+): void {
+  validateEvidence(sources, idea, state)
+  idea.findings.push({ id: randomUUID(), text, sources, passage, status })
 }
 
 function questionToAnswer(questionId: string, idea: Idea): Idea['questions'][number] {

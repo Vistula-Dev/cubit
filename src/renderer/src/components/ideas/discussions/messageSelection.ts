@@ -79,7 +79,7 @@ function reduceTable(table: HTMLTableElement, kept: Set<Node>, withHeader: boole
     table.replaceWith(...cells.flatMap((cell) => [...cell.childNodes]))
     return
   }
-  for (const row of table.rows) {
+  for (const row of [...table.rows]) {
     if (withHeader && row.parentElement?.matches('thead'))
       for (const leaf of leaves(row)) kept.add(leaf)
     else if (!holdsAny(row, kept)) row.remove()
@@ -157,7 +157,8 @@ function sentenceRanges(element: HTMLElement): Range[] {
     const text = nodes.map(({ data }) => data).join('')
     const sentences = block.matches('pre')
       ? [{ segment: text, index: 0 }]
-      : [...segmenter.segment(text)]
+      : // A line break in Markdown is drawn as a space, but would end the sentence here.
+        [...segmenter.segment(text.replace(/\s/g, ' '))]
     return sentences.flatMap(({ segment, index }) => {
       if (!segment.trim()) return []
       const range = document.createRange()

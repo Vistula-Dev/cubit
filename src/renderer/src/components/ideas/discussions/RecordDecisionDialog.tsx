@@ -1,8 +1,8 @@
 import { Button, Checkbox, Stack, Text, Textarea } from '@mantine/core'
 import { useState, type FormEvent, type ReactNode } from 'react'
-import type { Conversation, ConversationMessage } from '../../../../../shared/conversations'
 import type { IdeaSource } from '../../../../../shared/ideas/ideas'
 import { buttonClass, checkboxClasses, inputClasses } from '../../controlClasses'
+import { findSourceMessage } from '../answerEditorModel'
 import { SourceLinks } from '../IdeaSources'
 import type { IdeaWorkspaceProps } from '../ideaViewProps'
 import type { MessageEvidence } from './ideaMessageContext'
@@ -14,16 +14,6 @@ export interface RecordFormProps extends Pick<
   evidence: MessageEvidence
   onSource: (source: IdeaSource) => void
   onSaved: () => void
-}
-
-function findMessage(
-  { conversationId, turnId, messageId }: IdeaSource,
-  conversations: Conversation[]
-): ConversationMessage | undefined {
-  return conversations
-    .find(({ id }) => id === conversationId)
-    ?.turns.find(({ id }) => id === turnId)
-    ?.messages.find(({ id }) => id === messageId)
 }
 
 /** The text to record, whose message it is, and a link to that message. */
@@ -46,7 +36,7 @@ function RecordForm({
   onSubmit: (data: FormData) => Promise<void>
 }): React.JSX.Element {
   const [saving, setSaving] = useState(false)
-  const message = findMessage(source, conversations)
+  const message = findSourceMessage(source, conversations)
   const save = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
     setSaving(true)
@@ -97,6 +87,29 @@ export function RecordDecisionForm({
       onSubmit={async (data) => {
         const saved = await state.request({
           action: 'recordDecision',
+          ideaId: idea.id,
+          text: String(data.get('text')),
+          sources: [evidence.source],
+          passage: evidence.passage
+        })
+        if (saved) onSaved()
+      }}
+    />
+  )
+}
+
+/** Saves a finding from a message without adopting it. */
+export function SaveFindingForm({ state, onSaved, ...props }: RecordFormProps): React.JSX.Element {
+  const { idea, evidence } = props
+  return (
+    <RecordForm
+      {...props}
+      label="Proposed finding"
+      submit="Save finding"
+      proposal="From a message of the agent. Adopt it as a decision only when you agree with it."
+      onSubmit={async (data) => {
+        const saved = await state.request({
+          action: 'propose',
           ideaId: idea.id,
           text: String(data.get('text')),
           sources: [evidence.source],

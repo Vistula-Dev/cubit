@@ -90,19 +90,20 @@ async function copyMarkdown(messages: SelectedMessage[]): Promise<void> {
   await navigator.clipboard.writeText(parts.join('\n\n'))
 }
 
-/** Why a selection cannot be recorded, or null if it can. */
-function recordObstacle(messages: SelectedMessage[]): string | null {
-  if (messages.length > 1) return 'Select text in one message to record it or copy its link.'
-  return messages[0].message.recordable
-    ? null
-    : 'Only messages of a completed Turn can be recorded.'
+/** Why some of the actions cannot be used on a selection, or null if all can. */
+function selectionObstacle(messages: SelectedMessage[], canRecord: boolean): string | null {
+  if (messages.length > 1)
+    return `Select text in one message to ${canRecord ? 'record it or ' : ''}copy its link.`
+  return canRecord && !messages[0].message.recordable
+    ? 'Only messages of a completed Turn can be recorded.'
+    : null
 }
 
 function SelectionButtons({ messages }: { messages: SelectedMessage[] }): React.JSX.Element {
   const record = useContext(IdeaMessageContext)?.record
   const [first] = messages
   const single = messages.length === 1
-  const obstacle = recordObstacle(messages)
+  const obstacle = selectionObstacle(messages, !!record)
   return (
     <>
       <Group gap={4} wrap="nowrap">
@@ -131,9 +132,9 @@ function SelectionButtons({ messages }: { messages: SelectedMessage[] }): React.
         />
         <CopyMessageLink source={single ? first.message.source : undefined} />
       </Group>
-      {obstacle && (record || !single) && (
+      {obstacle && (
         <Text size="xs" className="!text-foreground-secondary" mt={4}>
-          {record ? obstacle : 'Select text in one message to copy its link.'}
+          {obstacle}
         </Text>
       )}
     </>
@@ -174,12 +175,13 @@ export function SelectionActions({ children }: { children: ReactNode }): React.J
     const toolbar = area.current?.querySelector<HTMLElement>(`[${toolbarAttribute}]`)
     if (!toolbar) return
     const inToolbar = toolbar.contains(event.target as Node)
-    const [selected] = readSelectedMessages(area.current!)
-    if (!selected || (!inToolbar && !selected.element.contains(event.target as Node))) return
+    const selected = readSelectedMessages(area.current!)
+    const focused = selected.find(({ element }) => element.contains(event.target as Node))
+    if (!inToolbar && !focused) return
     if (event.key === 'Escape') {
       event.preventDefault()
       window.getSelection()?.removeAllRanges()
-      selected.element.focus({ preventScroll: true })
+      ;(focused ?? selected.at(0))?.element.focus({ preventScroll: true })
     } else if (event.key === 'Tab' && !event.shiftKey && !inToolbar) {
       event.preventDefault()
       toolbar.querySelector<HTMLElement>('button:not(:disabled)')?.focus()

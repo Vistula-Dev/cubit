@@ -27,7 +27,7 @@ export function SteeredMessage({
       </Text>
       <UserMessage
         bubble={bubble}
-        message={ideaMessage}
+        ideaMessage={ideaMessage}
         content={content}
         context={context}
         attachmentNames={attachmentNames}

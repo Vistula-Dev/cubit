@@ -2,13 +2,16 @@ import { Button, Modal, Select, Stack, Text, Textarea } from '@mantine/core'
 import { useState } from 'react'
 import type { IdeaDiscussionState } from './useIdeaDiscussion'
 import type { IdeaSource } from '../../../../shared/ideas/ideas'
-import { ideaSourceKey } from '../../../../shared/ideas/ideaEvidence'
 import { readSources } from './ideaForms'
 import type { IdeaDialogKind, IdeaWorkspaceProps } from './ideaViewProps'
 import type { MessageEvidence, RecordKind } from './discussions/ideaMessageContext'
-import { RecordDecisionForm, TrackQuestionForm } from './discussions/RecordDecisionDialog'
+import {
+  RecordDecisionForm,
+  SaveFindingForm,
+  TrackQuestionForm
+} from './discussions/RecordDecisionDialog'
 import { IdeaForm, QuestionForm } from './IdeaForm'
-import { SourceLinks, SourceSelect } from './IdeaSources'
+import { SourceSelect } from './IdeaSources'
 import { SuggestionModelLabel } from './SuggestionStatus'
 import { buttonClass, inputClasses } from '../controlClasses'
 
@@ -23,87 +26,48 @@ interface IdeaDialogsProps extends IdeaWorkspaceProps {
   onRecorded: (kind: RecordKind) => void
 }
 
-function FindingFields({
-  idea,
-  conversations,
-  evidence,
-  onSource
-}: Pick<IdeaDialogsProps, 'idea' | 'conversations' | 'evidence' | 'onSource'>): React.JSX.Element {
-  const source = evidence?.source
-  return (
-    <Stack gap="sm">
-      <Text size="sm">
-        Edit the text if needed, then save. Adopt it as a decision only when you agree with it.
-      </Text>
-      <Textarea
-        classNames={inputClasses}
-        name="finding"
-        label="Proposed finding"
-        defaultValue={
-          evidence?.passage ??
-          conversations
-            .find((conversation) => conversation.id === source?.conversationId)
-            ?.turns.find((turn) => turn.id === source?.turnId)
-            ?.messages.find((message) => message.id === source?.messageId)?.content
-        }
-        required
-        autosize
-        minRows={3}
-        maxRows={12}
-        data-autofocus
-      />
-      {source ? (
-        <>
-          <input type="hidden" name="findingSources" value={ideaSourceKey(source)} />
-          <Text size="sm">Source message</Text>
-          <SourceLinks sources={[source]} conversations={conversations} onSource={onSource} />
-        </>
-      ) : (
-        <SourceSelect
-          name="findingSources"
-          label="Finding source messages"
-          conversations={conversations}
-        />
-      )}
-      <Button className={buttonClass} type="submit" disabled={idea.archived}>
-        Save finding
-      </Button>
-    </Stack>
-  )
-}
-
+/** Saves a finding whose source messages the user picks. */
 function FindingForm({
   idea,
   state,
   conversations,
-  evidence,
-  onClose,
-  onSource,
-  onRecorded
-}: Pick<
-  IdeaDialogsProps,
-  'idea' | 'state' | 'conversations' | 'evidence' | 'onClose' | 'onSource' | 'onRecorded'
->): React.JSX.Element {
+  onSaved
+}: Pick<IdeaDialogsProps, 'idea' | 'state' | 'conversations'> & {
+  onSaved: () => void
+}): React.JSX.Element {
   return (
     <form
       onSubmit={async (event) => {
         event.preventDefault()
         const data = new FormData(event.currentTarget)
-        if (
-          await state.request({
-            action: 'propose',
-            ideaId: idea.id,
-            text: String(data.get('finding')),
-            sources: readSources(data, 'findingSources'),
-            passage: evidence?.passage
-          })
-        ) {
-          onClose()
-          onRecorded('finding')
-        }
+        const saved = await state.request({
+          action: 'propose',
+          ideaId: idea.id,
+          text: String(data.get('finding')),
+          sources: readSources(data, 'findingSources')
+        })
+        if (saved) onSaved()
       }}
     >
-      <FindingFields {...{ idea, conversations, evidence, onSource }} />
+      <Stack gap="sm">
+        <Textarea
+          classNames={inputClasses}
+          name="finding"
+          label="Proposed finding"
+          required
+          autosize
+          minRows={3}
+          data-autofocus
+        />
+        <SourceSelect
+          name="findingSources"
+          label="Finding source messages"
+          conversations={conversations}
+        />
+        <Button className={buttonClass} type="submit" disabled={idea.archived}>
+          Save finding
+        </Button>
+      </Stack>
     </form>
   )
 }
@@ -216,7 +180,11 @@ function DialogContent({
         <QuestionForm idea={idea} state={state} onSaved={onClose} />
       )
     case 'finding':
-      return <FindingForm {...form} {...{ evidence, onClose, onRecorded }} />
+      return evidence ? (
+        <SaveFindingForm {...form} evidence={evidence} onSaved={() => onSaved('finding')} />
+      ) : (
+        <FindingForm {...form} onSaved={() => onSaved('finding')} />
+      )
     default:
       return null
   }
