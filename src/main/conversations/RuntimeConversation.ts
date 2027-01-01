@@ -927,7 +927,9 @@ export class RuntimeConversation {
   private retainedTurns(): ConversationTurnRecord[] {
     const { turns } = this.record
     const run = turns.at(-1)?.runId
-    const retained = continuationTurns(turns).slice(0, -1)
+    const retained = continuationTurns(turns)
+      .slice(0, -1)
+      .filter(({ excludedFromSession }) => !excludedFromSession)
     return run ? retained.filter(({ runId }) => run === runId) : retained
   }
 

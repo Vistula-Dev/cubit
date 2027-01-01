@@ -1,3 +1,8 @@
+import {
+  discussionContextOf,
+  isNarrowerContext,
+  type DiscussionContext
+} from '../../shared/ideas/discussionContext.ts'
 import { elapsedWork } from '../../shared/turnTiming.ts'
 import {
   isConversationTurnActive,
@@ -102,6 +107,25 @@ export function withoutProviderSession(
   }
 }
 
+/**
+ * A discussion with another context. A session that knows more than the new context permits, or that
+ * works in another directory, is replaced. A narrower one gets the earlier messages only if asked.
+ */
+export function withDiscussionContext(
+  record: ConversationRecord,
+  context: DiscussionContext,
+  keepMessages: boolean
+): ConversationRecord {
+  const previous = discussionContextOf(record)
+  const changed = { ...record, discussionContext: context }
+  const narrower = isNarrowerContext(context, previous)
+  if (!narrower && context.project === previous.project) return changed
+  const renewed = withoutProviderSession(changed, true)
+  return narrower && !keepMessages
+    ? { ...renewed, turns: renewed.turns.map((turn) => ({ ...turn, excludedFromSession: true })) }
+    : renewed
+}
+
 /** The Turn or steered message with this id, in the active Turns or an earlier attempt. */
 export function findAttachmentOwner(
   { turns, earlierAttempts }: Pick<Conversation, 'turns' | 'earlierAttempts'>,
@@ -145,6 +169,7 @@ function toTurnRecord(turn: ConversationTurn): ConversationTurnRecord {
     runId: turn.runId,
     ...(turn.startsContext ? { startsContext: true } : {}),
     ...(turn.excludedFromContinuation ? { excludedFromContinuation: true } : {}),
+    ...(turn.excludedFromSession ? { excludedFromSession: true } : {}),
     status: turn.status,
     error: turn.error,
     ...(turn.implementationPlan ? { implementationPlan: turn.implementationPlan } : {}),

@@ -14,6 +14,11 @@ import {
   type ConversationRequest,
   type QueuedMessage
 } from '../../shared/conversations.ts'
+import {
+  discussionContextOf,
+  discussionProjectId,
+  type DiscussionContext
+} from '../../shared/ideas/discussionContext.ts'
 import type { Idea } from '../../shared/ideas/ideas.ts'
 import type { Run } from '../../shared/workItems/runs.ts'
 import { canContinuePlanning } from '../../shared/workItems/planning.ts'
@@ -25,7 +30,7 @@ import {
   type SkillMethod
 } from '../../shared/skillMethods.ts'
 import { observeResearch } from '../ideas/researchBaseline.ts'
-import { ideaConversationContext } from './prompts/ideaConversationPrompt.ts'
+import { ideaConversationContext, permittedRecords } from './prompts/ideaConversationPrompt.ts'
 import type { ConversationMethods } from './ConversationMethods.ts'
 import { continuationTurns } from './continuationRecords.ts'
 import { implementationConversationInstructions } from './prompts/implementationConversationPrompt.ts'
@@ -627,10 +632,9 @@ export class ConversationTurns {
     const conversation = session.projection()
     const { run, item } = subject
     sessions.add(session)
-    const research =
-      subject.kind === 'idea' && subject.idea.projectId
-        ? await observeResearch(subject.idea.projectId, cwd)
-        : null
+    const researched =
+      subject.kind === 'idea' ? discussionProjectId(subject.idea, conversation) : null
+    const research = researched ? await observeResearch(researched, cwd) : null
     const turn: Parameters<typeof session.send>[0] = {
       prompt: request.prompt,
       cwd,
@@ -696,12 +700,16 @@ export class ConversationTurns {
       }
     if (subject.kind !== 'idea') return {}
     const { idea } = subject
-    const related = idea.conversationIds.flatMap((id) =>
-      id === conversation.id ? [] : (this.context.sessions.get(id)?.projection() ?? [])
-    )
+    const context = discussionContextOf(conversation)
+    const related =
+      context.mode === 'shared'
+        ? idea.conversationIds.flatMap((id) =>
+            id === conversation.id ? [] : (this.context.sessions.get(id)?.projection() ?? [])
+          )
+        : []
     return {
       ...ideaConversationContext(idea, conversation, related, contextTokens),
-      validateContext: () => this.assertUnchanged(idea, conversation.id, related)
+      validateContext: () => this.assertUnchanged(idea, conversation.id, context, related)
     }
   }
 
@@ -709,12 +717,13 @@ export class ConversationTurns {
   private async assertUnchanged(
     idea: Idea,
     conversationId: string,
+    context: DiscussionContext,
     related: readonly Conversation[]
   ): Promise<void> {
     const current = await this.context.directories.ideaFor(conversationId)
     if (
       !current ||
-      agreedContext(current) !== agreedContext(idea) ||
+      agreedContext(current, context) !== agreedContext(idea, context) ||
       related.some(({ id, turns }) => {
         const source = this.context.sessions.get(id)?.projection()
         return (
@@ -736,16 +745,9 @@ function retainedDiscussionVersion(turns: Conversation['turns']): string {
   )
 }
 
-function agreedContext({
-  title,
-  objective,
-  projectId,
-  archived,
-  findings,
-  questions
-}: Idea): string {
-  const adopted = findings.filter(({ status }) => status === 'adopted')
-  return JSON.stringify([title, objective, projectId, archived, adopted, questions])
+function agreedContext(idea: Idea, context: DiscussionContext): string {
+  const projectId = discussionProjectId(idea, { discussionContext: context })
+  return JSON.stringify([projectId, idea.archived, permittedRecords(idea, context)])
 }
 
 /** Discovery and Planning never write; a Run writes unless the user asks to confirm changes. */
@@ -765,6 +767,8 @@ function turnPermission(
 /** The method accepted when the attempt began, which later messages keep using. */
 function pinnedMethod(subject: TurnSubject, conversation: Conversation): SkillMethod | undefined {
   if (subject.kind === 'chat') return undefined
+  // The method of an earlier message can belong to the Project, which is no longer read.
+  if (subject.kind === 'idea' && !discussionProjectId(subject.idea, conversation)) return undefined
   if (subject.kind === 'run')
     return (
       subject.run.executionInput?.methods.implementation ??

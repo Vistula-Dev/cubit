@@ -133,9 +133,19 @@ serveFakeCodex({
     waiting.set(requestId, turn)
     // Establish the streamed Turn so the request exercises a known-Turn denial.
     turn.delta(answer)
+    if (turn.prompt === 'WRITE_ATTEMPT') {
+      turn.ask(requestId, 'item/commandExecution/requestApproval', {
+        itemId: 'write',
+        command: 'touch notes.md',
+        commandActions: []
+      })
+      return
+    }
     turn.ask(requestId, 'item/tool/requestUserInput', { itemId: 'external', questions: [] })
   },
-  answered(id) {
+  answered(id, result) {
+    if (waiting.get(id)?.prompt === 'WRITE_ATTEMPT' && result.decision !== 'decline')
+      throw new Error('Allowed a write')
     waiting.get(id)?.finish()
     waiting.delete(id)
   }

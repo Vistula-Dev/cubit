@@ -31,6 +31,14 @@ A human's early objective, explored in one or more Conversations before any Work
 collects findings, questions, and decisions, and may be personal or attached to a Project.
 _Avoid_: Work Item, draft ticket, backlog entry
 
+**Discussion Context**:
+What one Conversation of an Idea may know of it, saved on that Conversation. Shared Idea context adds
+the other discussions, adopted decisions, and questions to the objective. Decisions only adds the
+adopted decisions and, if wanted, the questions. Independent assessment adds nothing. Each may read the
+attached Project while it is selected, and none may write. Changing to a narrower context replaces the
+Agent Session, and leaves out the earlier messages of that Conversation unless the human keeps them.
+_Avoid_: Permission, Specification sources
+
 **Research Baseline**:
 The Project, repository, branch, commit, and uncommitted files that one Turn of an Idea read, saved on
 that Turn. A finding takes it from its source Turn. It is marked as changed during research if the

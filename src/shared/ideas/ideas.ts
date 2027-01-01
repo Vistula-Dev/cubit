@@ -2,6 +2,7 @@ import { conversationModelTargetSchema } from '../modelTargets.ts'
 import { replySchemaFor, type ActionReply, type ReplyContract } from '../actionReply.ts'
 import { z } from 'zod'
 import { breakdownContentSchema, breakdownRevisionSchema } from './ideaDelivery.ts'
+import { discussionContextSchema } from './discussionContext.ts'
 import { researchBaselineSchema } from './researchBaseline.ts'
 import { skillMethodSchema } from '../skillMethods.ts'
 import {
@@ -257,7 +258,18 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
       action: z.literal('startDiscussion'),
       ideaId: id,
       title: ideaSchema.shape.title.optional(),
-      target: conversationModelTargetSchema.optional()
+      target: conversationModelTargetSchema.optional(),
+      context: discussionContextSchema.optional()
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('changeContext'),
+      ideaId: id,
+      conversationId: id,
+      context: discussionContextSchema,
+      /** Whether a new session that a narrower context needs still receives the earlier messages. */
+      keepMessages: z.boolean()
     })
     .strict(),
   z

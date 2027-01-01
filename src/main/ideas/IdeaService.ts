@@ -44,7 +44,10 @@ type DiscoveryRequest =
   | IdeaEdit
   | Extract<
       IdeaRequest,
-      { action: 'state' | 'create' | 'startDiscussion' | 'allocateSpecificationIds' }
+      {
+        action:
+          'state' | 'create' | 'startDiscussion' | 'changeContext' | 'allocateSpecificationIds'
+      }
     >
 
 const busyMessage = 'Stop active Idea Turns before changing Project context.'
@@ -266,6 +269,7 @@ export class IdeaService {
       if (command.action === 'create') added = { ideaId: await this.create(command) }
       else if (command.action === 'startDiscussion')
         added = { conversationId: await this.startDiscussion(command) }
+      else if (command.action === 'changeContext') await this.changeContext(command)
       else await this.edit(command)
       return { ok: true, ...added }
     } catch (error) {
@@ -347,11 +351,31 @@ export class IdeaService {
   ): Promise<string> {
     const idea = await this.idea(command.ideaId)
     const { conversations } = await this.store.state()
-    const title = researchTitle(discussionTitles(idea, conversations), command.title)
-    const record = this.conversations.newDiscussion(title, command.target)
+    const title = discussionTitle(
+      discussionTitles(idea, conversations),
+      command.title ??
+        (command.context?.mode === 'independent' ? 'Independent assessment' : undefined)
+    )
+    const record: ConversationRecord = {
+      ...this.conversations.newDiscussion(title, command.target),
+      ...(command.context ? { discussionContext: command.context } : {})
+    }
     await this.store.update((state) => addDiscussion(idea.id, record, state))
     await this.conversations.open(record)
     return record.id
+  }
+
+  private async changeContext({
+    ideaId,
+    conversationId,
+    context,
+    keepMessages
+  }: Extract<IdeaRequest, { action: 'changeContext' }>): Promise<void> {
+    const idea = await this.idea(ideaId)
+    if (idea.archived) throw new UserFacingError('Reopen the Idea before editing it.')
+    if (!idea.conversationIds.includes(conversationId))
+      throw new UserFacingError('The discussion was not found in this Idea.')
+    await this.conversations.changeDiscussionContext(conversationId, context, keepMessages)
   }
 
   private async idea(id: string): Promise<Idea> {
@@ -369,7 +393,7 @@ function discussionTitles(idea: Idea, conversations: ConversationRecord[]): Set<
 }
 
 /** The preferred title or a general one, numbered if it is already taken. */
-function researchTitle(taken: Set<string>, preferred?: string): string {
+function discussionTitle(taken: Set<string>, preferred?: string): string {
   const base = preferred ?? 'Research chat'
   let title = preferred ?? ''
   for (let index = 1; !title || taken.has(title); index++) {

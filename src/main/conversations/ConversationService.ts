@@ -14,6 +14,7 @@ import {
   type OpenConversationReply,
   type TurnEnd
 } from '../../shared/conversations.ts'
+import type { DiscussionContext } from '../../shared/ideas/discussionContext.ts'
 import type { PersistedAppState, PersistenceResult } from '../persistence/PersistenceService.ts'
 import { UserFacingError, reportUnexpectedError, userMessage } from '../UserFacingError.ts'
 import { RestoreVersion } from '../workItems/restoreVersion.ts'
@@ -30,6 +31,7 @@ import {
   findAttachmentOwner,
   isPlanningConversation,
   recoverRecord,
+  withDiscussionContext,
   withoutProviderSession
 } from './conversationRecords.ts'
 import { ConversationSessions } from './ConversationSessions.ts'
@@ -417,17 +419,49 @@ export class ConversationService {
     change: (state: PersistedAppState) => PersistedAppState,
     retainHistory?: (state: PersistedAppState) => boolean
   ): Promise<void> {
+    await this.changeIdle(ids, busyMessage, (state) => {
+      const keepHistory = retainHistory?.(state) ?? false
+      const next = change(state)
+      return {
+        ...next,
+        conversations: next.conversations.map((record) =>
+          ids.includes(record.id) ? withoutProviderSession(record, keepHistory) : record
+        )
+      }
+    })
+  }
+
+  /** Changes what an idle discussion may know from its next message on. */
+  async changeDiscussionContext(
+    id: string,
+    context: DiscussionContext,
+    keepMessages: boolean
+  ): Promise<void> {
+    await this.changeIdle(
+      [id],
+      'Wait for the current reply before changing the context.',
+      (state) => ({
+        ...state,
+        conversations: state.conversations.map((record) =>
+          record.id === id ? withDiscussionContext(record, context, keepMessages) : record
+        )
+      })
+    )
+  }
+
+  /** Saves a change of idle Conversations and opens them again from their changed records. */
+  private async changeIdle(
+    ids: string[],
+    busyMessage: string,
+    change: (state: PersistedAppState) => PersistedAppState
+  ): Promise<void> {
     const { sessions, store } = this.context
     await sessions.whileIdle(ids, busyMessage, async () => {
       let reopened: ConversationRecord[] = []
       await store.update((state) => {
-        const keepHistory = retainHistory?.(state) ?? false
         const next = change(state)
-        const conversations = next.conversations.map((record) =>
-          ids.includes(record.id) ? withoutProviderSession(record, keepHistory) : record
-        )
-        reopened = conversations.filter(({ id }) => ids.includes(id))
-        return { ...next, conversations }
+        reopened = next.conversations.filter(({ id }) => ids.includes(id))
+        return next
       })
       for (const record of reopened) await this.open(record)
     })

@@ -534,4 +534,23 @@ test('an Idea keeps every agreement and leaves whole older messages readable', (
     evidence?.conversations.map(({ id, turns }) => [id, turns.length]),
     [[source.conversationId, 30]]
   )
+
+  // The narrow contexts must not mention or write what they leave out.
+  const unimportant = { id: randomUUID(), text: '漢'.repeat(30_000), blocking: false, answer: null }
+  const narrow = ideaConversationContext(
+    { ...idea, questions: [unimportant] },
+    { ...own, discussionContext: { mode: 'decisionsOnly', project: true, questions: true } },
+    related
+  )
+  assert.deepEqual(narrow.evidence, { questions: [unimportant], conversations: [] })
+  const independent = ideaConversationContext(
+    idea,
+    { ...own, discussionContext: { mode: 'independent', project: true } },
+    related
+  )
+  assert.equal(independent.evidence, undefined)
+  assert.doesNotMatch(
+    independent.developerInstructions ?? '',
+    /left out|Offline mode|Related|encrypt|cipher/
+  )
 })
