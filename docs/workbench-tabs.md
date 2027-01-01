@@ -22,7 +22,7 @@ The main process owns the draft in [LiveDrafts](../src/main/drafts/LiveDrafts.ts
 
 Views of a Conversation share its unsent message: the text with its skill mentions, the chosen branch and the files. Typing in one view keeps the cursor, selection and focus of the others. Closing a view leaves the message in the Conversation, so Cubit does not ask about it. The model is saved with the Conversation itself.
 
-Sending takes the text and the files out of the draft in the main process, so only one view can send them, and every view shows that the message is being sent. If sending fails, the message returns to all views once, before anything typed in the meantime. Edits that did not know the returned text get it added instead of being refused. A window that is sending closes only once the message is sent or has returned.
+Sending takes the text and the files out of the draft in the main process, so only one view can send them, and every view shows that the message is being sent. If sending fails, the message returns to all views once, before anything typed in the meantime. Edits that did not know the returned text get it added instead of being refused. A window that is sending closes only once the message is sent or has returned. If it reloads or crashes before that, a message that fails does not return, because Cubit cannot tell whether it was sent.
 
 The chosen branch holds until a Turn that began after the choice ends. It stays if that Turn fails.
 

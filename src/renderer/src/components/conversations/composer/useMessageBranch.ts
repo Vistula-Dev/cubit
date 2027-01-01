@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { z } from 'zod'
 import {
   isConversationTurnActive,
@@ -6,14 +6,13 @@ import {
   type ConversationTurn
 } from '../../../../../shared/conversations'
 import { useTabValue } from '../../workbench/tabContext'
-import { sharedDraft } from '../../workbench/useSharedDraft'
+import { messageDraft, useDraftSnapshot } from '../../workbench/useSharedDraft'
 
 const choiceSchema = z.object({ branch: z.string(), chosenAt: z.iso.datetime() }).strict()
 type BranchChoice = z.infer<typeof choiceSchema>
 
 const savedChoiceSchema = choiceSchema.nullable()
 const branchField = 'branch'
-const unchanging = (): (() => void) => () => {}
 
 export interface MessageBranch {
   context: ConversationGitContext | null
@@ -31,10 +30,8 @@ function useBranchChoice(
   conversationId: string | undefined
 ): [BranchChoice | null, (choice: BranchChoice | null) => void] {
   const [own, setOwn] = useTabValue('message-branch', savedChoiceSchema, null)
-  const draft = conversationId ? sharedDraft({ kind: 'message', id: conversationId }) : null
-  const shared = useSyncExternalStore(draft?.subscribe ?? unchanging, () =>
-    draft?.read(branchField)
-  )
+  const draft = messageDraft(conversationId)
+  const shared = useDraftSnapshot(draft, (draft) => draft?.read(branchField))
   useEffect(() => {
     if (!draft || !own) return
     if (draft.read(branchField) === undefined) draft.setValue(branchField, own, null)

@@ -252,12 +252,12 @@ export class LiveDrafts {
   }
 
   private putBack(draft: OpenDraft, field: string, text: string): void {
-    const after = draft.changed.get(field) ?? 0
+    const previousRevision = draft.changed.get(field) ?? 0
     const current = draft.fields[field]
     const newer = typeof current?.value === 'string' ? current.value : ''
     this.touch(draft, [field])
     draft.fields[field] = { value: text + newer, base: current?.base ?? '' }
-    draft.returned[field] = { text, revision: draft.revision, after }
+    draft.returned[field] = { text, revision: draft.revision, previousRevision }
   }
 
   private clear(draft: OpenDraft, fields: string[]): void {

@@ -23,7 +23,7 @@ export class SharedAttachmentList implements AttachmentList {
   }
 
   read = (): ListedAttachment[] => {
-    const fields = this.draft.fields()
+    const fields = this.draft.fields().filter((field) => attachmentIdOf(field) !== undefined)
     const values = fields.map((field) => this.draft.read(field))
     if (
       values.length === this.values.length &&

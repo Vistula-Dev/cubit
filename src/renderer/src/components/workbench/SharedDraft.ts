@@ -6,6 +6,7 @@ import type {
   LiveDraftReply,
   LiveDraftsAPI
 } from '../../../../shared/liveDrafts.ts'
+import { sameValue } from '../../../../shared/sameValue.ts'
 import { SettleTimer } from './SettleTimer.ts'
 
 /** Text the main process has not confirmed yet. */
@@ -54,7 +55,7 @@ export class SharedDraft {
   private current: LiveDraft
   private loadState: 'loading' | 'loaded' | 'failed' = 'loading'
   private failure: string | null = null
-  private sending: Promise<void> | undefined
+  private flushing: Promise<void> | undefined
   private saving: Promise<string | null> | undefined
 
   constructor(document: LiveDraftDocument, send: LiveDraftsAPI['request']) {
@@ -132,16 +133,29 @@ export class SharedDraft {
     if (draft.revision <= this.current.revision) return !loaded
     // Typing so far does not know the newer draft.
     this.readQueued()
-    this.current = draft
+    this.current = { ...draft, fields: this.keepValues(draft.fields) }
     this.followReturned()
     return true
   }
 
+  /** Keeps the identity of unchanged values, so that only readers of a changed field redraw. */
+  private keepValues(fields: LiveDraft['fields']): LiveDraft['fields'] {
+    return Object.fromEntries(
+      Object.entries(fields).map(([field, next]) => {
+        const previous = this.current.fields[field]
+        const same = previous && sameValue(previous.value, next.value)
+        return [field, same ? { ...next, value: previous.value } : next]
+      })
+    )
+  }
+
   /** Adds text that was put back to the edits that did not know it, which are otherwise refused. */
   private followReturned(): void {
-    for (const [field, { text, revision, after }] of Object.entries(this.current.returned)) {
+    for (const [field, { text, revision, previousRevision }] of Object.entries(
+      this.current.returned
+    )) {
       const local = this.local.get(field)
-      if (!local || local.revision < after || local.revision >= revision) continue
+      if (!local || local.revision < previousRevision || local.revision >= revision) continue
       const { value, base } = local.edit ?? { value: '', base: '' }
       if (typeof value === 'string')
         this.local.set(field, { edit: { value: text + value, base }, revision })
@@ -179,10 +193,10 @@ export class SharedDraft {
   flush = (): Promise<void> => {
     this.readQueued()
     this.timer.cancel()
-    this.sending ??= this.sendEdits().finally(() => {
-      this.sending = undefined
+    this.flushing ??= this.sendEdits().finally(() => {
+      this.flushing = undefined
     })
-    return this.sending
+    return this.flushing
   }
 
   /** Runs one save at a time, so that a later save compares with what the earlier one stored. */
@@ -315,6 +329,8 @@ export class SharedDraft {
         edit,
         revision
       })
+      // Typing since the request is not in the draft yet, and the reply may show another text.
+      this.readQueued()
       const { draft } = reply
       if (!draft) return this.setFailure(reply)
       this.adopt(draft)

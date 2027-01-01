@@ -38,7 +38,7 @@ const returnedTextSchema = z
     /** The revision that put it back. */
     revision: revisionSchema,
     /** The revision that last changed the field before. Edits based on it only need the text added. */
-    after: revisionSchema
+    previousRevision: revisionSchema
   })
   .strict()
 export type ReturnedText = z.infer<typeof returnedTextSchema>

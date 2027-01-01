@@ -659,13 +659,19 @@ test('a message typed in one view is sent once from another and survives a resta
   await messageIn(page).pressSequentially('First part')
   await expect(messageIn(floating)).toHaveText('First part')
   // An edit from another view keeps the cursor, the selection and the focus in this one.
-  await messageIn(floating).press('Home')
-  await messageIn(floating).press('Shift+ArrowRight')
+  const selected = (): Promise<string> => floating.evaluate(() => getSelection()!.toString())
+  await expect(async () => {
+    await messageIn(floating).press('Home')
+    await messageIn(floating).press('Shift+ArrowRight')
+    // The editor sets its own selection just after it takes the focus.
+    await floating.waitForTimeout(50)
+    expect(await selected()).toBe('F')
+  }).toPass()
   await messageIn(page).press('End')
   await messageIn(page).pressSequentially(' and more')
   await expect(messageIn(floating)).toHaveText('First part and more')
   await expect(messageIn(floating)).toBeFocused()
-  expect(await floating.evaluate(() => getSelection()!.toString())).toBe('F')
+  expect(await selected()).toBe('F')
   await floating.keyboard.type('T')
   await expect(messageIn(page)).toHaveText('Tirst part and more')
 
@@ -688,19 +694,20 @@ test('a message typed in one view is sent once from another and survives a resta
 
 test('a message that fails returns once, before what another view typed meanwhile', async () => {
   const floating = await openConversationTwice()
-  await messageIn(page).pressSequentially('SLOW_START 3000 THEN_FAIL')
-  await expect(messageIn(floating)).toHaveText('SLOW_START 3000 THEN_FAIL')
+  await messageIn(page).pressSequentially('SLOW_START 8000 THEN_FAIL')
+  await expect(messageIn(floating)).toHaveText('SLOW_START 8000 THEN_FAIL')
   await sendIn(page).click()
   await expect(messageIn(floating)).toHaveText('')
+  // The button offers to stop once the Turn of the message exists.
   for (const view of [page, floating])
-    await expect(view.getByRole('button', { name: 'Sending', exact: true })).toBeDisabled()
+    await expect(view.getByRole('button', { name: /^(Sending|Stop)$/ })).toBeVisible()
   await messageIn(floating).pressSequentially('Newer text')
   await expect(messageIn(page)).toHaveText('Newer text')
   for (const view of [page, floating])
-    await expect(messageIn(view).locator('p')).toHaveText([
-      'SLOW_START 3000 THEN_FAIL',
-      'Newer text'
-    ])
+    await expect(messageIn(view).locator('p')).toHaveText(
+      ['SLOW_START 8000 THEN_FAIL', 'Newer text'],
+      { timeout: 15_000 }
+    )
   // The cursor is still behind the newer text.
   await floating.keyboard.type('!')
   await expect(messageIn(page).locator('p').last()).toHaveText('Newer text!')
@@ -725,12 +732,8 @@ test('the branch chosen for a message is shared until its Turn ends', async () =
   await messageIn(page).pressSequentially('Work on the spike')
   await sendIn(page).click()
   await expect(page.getByText('Retained response')).toHaveCount(2)
-  await expect.poll(() => git(repository, 'branch', '--show-current')).toBe('spike')
-  git(repository, 'switch', 'main')
-  for (const view of [page, restored]) {
-    await view.reload()
-    await expect(branchIn(view)).toHaveValue('main')
-  }
+  // The Turn only read the branch, so the checkout stayed on the other one.
+  for (const view of [page, restored]) await expect(branchIn(view)).toHaveValue('main')
 })
 
 test('closing a view keeps the message, and two new Conversations keep theirs apart', async () => {

@@ -113,11 +113,12 @@ test('a message and a specification kept from a closed floating window open in t
       .close()
   )
   const dialog = floating.getByRole('dialog', { name: 'Unsaved changes', exact: true })
-  await expect(dialog).toContainText('1 tab closing. 2 drafts need a decision.')
+  // The message stays in its Conversation, so only the specification needs a decision.
+  await expect(dialog).toContainText('1 tab closing. 1 draft needs a decision.')
   await dialog.getByRole('button', { name: 'Save all locally', exact: true }).click()
   await expect(dialog.getByRole('status').locator(':scope > *')).toHaveText([
     '0 to save',
-    '2 to keep as drafts',
+    '1 to keep as draft',
     '0 to discard',
     '0 to upload'
   ])

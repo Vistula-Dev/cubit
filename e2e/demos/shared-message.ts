@@ -22,14 +22,14 @@ export async function openDemo(): Promise<void> {
   const floating = await opened
   const floatingMessage = floating.getByRole('textbox', { name: 'Message', exact: true })
   await expect(floatingMessage).toBeVisible()
-  // The fake Codex takes three seconds to refuse this message.
-  await message.pressSequentially('SLOW_START 3000 THEN_FAIL')
-  await expect(floatingMessage).toHaveText('SLOW_START 3000 THEN_FAIL')
+  // The fake Codex takes eight seconds to refuse this message.
+  await message.pressSequentially('SLOW_START 8000 THEN_FAIL')
+  await expect(floatingMessage).toHaveText('SLOW_START 8000 THEN_FAIL')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(floatingMessage).toHaveText('')
   await floatingMessage.pressSequentially('Typed while sending')
   for (const window of [page, floating])
     await expect(
       window.getByRole('textbox', { name: 'Message', exact: true }).locator('p')
-    ).toHaveText(['SLOW_START 3000 THEN_FAIL', 'Typed while sending'])
+    ).toHaveText(['SLOW_START 8000 THEN_FAIL', 'Typed while sending'], { timeout: 15_000 })
 }

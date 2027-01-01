@@ -55,15 +55,16 @@ export function useMessageSending({
   // A second shortcut press can arrive before the sending state is drawn.
   const inFlight = useRef(false)
   const [sending, setSending] = useState(false)
+  // Whether the message had no Conversation when it left, even if it has one now.
+  const [sendingOwn, setSendingOwn] = useState(false)
   const [refusal, setRefusal] = useState<SendRefusal | null>(null)
   const sharedSending = useSyncExternalStore(draft.subscribe, draft.isSending)
   const unowned = git?.unowned ?? null
 
-  // Closing the tab now would lose the message if it cannot be sent. A shared message returns to its
-  // Conversation instead.
-  const losable = sending && !files.shared
+  // Closing the window now would lose the message if it cannot be sent. The main process holds back
+  // a window that sends a shared message, but does not know this one.
   useTabGuard('message-sending', {
-    dirty: losable,
+    dirty: sendingOwn,
     describe: () => ({
       id: 'message-sending',
       name: '',
@@ -71,7 +72,7 @@ export function useMessageSending({
       changes: [],
       discardNote: 'Closing its tab loses the message if it cannot be sent.'
     }),
-    transferError: losable
+    transferError: sendingOwn
       ? 'Wait for the agent to start before opening a floating window.'
       : undefined,
     discard: () => {}
@@ -115,6 +116,7 @@ export function useMessageSending({
     if (unavailable || files.pending || draft.isSending() || inFlight.current) return
     inFlight.current = true
     setSending(true)
+    setSendingOwn(!draft.shared)
     setRefusal(null)
     try {
       const written = await convertComposerHtml(draft.getHtml())
@@ -143,6 +145,7 @@ export function useMessageSending({
     } finally {
       inFlight.current = false
       setSending(false)
+      setSendingOwn(false)
     }
   }
   const attach = (added: Iterable<File>): void => {

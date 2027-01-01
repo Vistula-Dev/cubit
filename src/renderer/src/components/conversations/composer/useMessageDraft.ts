@@ -1,9 +1,9 @@
 import type { Editor } from '@tiptap/react'
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { hasText } from '../../../utils/hasText'
-import { TabContext, type TabGuard } from '../../workbench/tabContext'
+import { TabContext, type DraftDescription, type TabGuard } from '../../workbench/tabContext'
 import type { SharedDraft } from '../../workbench/SharedDraft'
-import { sharedDraft } from '../../workbench/useSharedDraft'
+import { messageDraft } from '../../workbench/useSharedDraft'
 import { MessageEditor } from './MessageEditor'
 import type { DraftShapeStore } from './sendButtonGuard'
 import { messageTextField, SharedMessage } from './SharedMessage'
@@ -31,6 +31,13 @@ export interface MessageDraft {
   finish: (returned: TakenMessage | null) => Promise<void>
 }
 
+const describeMessage = (): DraftDescription => ({
+  id: 'message-draft',
+  name: '',
+  type: 'Unsent message',
+  changes: []
+})
+
 /** Asks before closing the only view of a message that has no Conversation yet. */
 function makeMessageGuard(
   { queue, items, pending, transferError }: MessageAttachments,
@@ -39,7 +46,7 @@ function makeMessageGuard(
 ): TabGuard {
   return {
     transferError,
-    describe: () => ({ id: 'message-draft', name: '', type: 'Unsent message', changes: [] }),
+    describe: describeMessage,
     // The text and the files are already stored with the tab, unless files are still being read. A
     // close dialog holds its guard in the meantime, so this looks at the files as they are now.
     keep: () =>
@@ -64,7 +71,7 @@ function makeMessageGuard(
 function makeSharedGuard({ transferError }: MessageAttachments, draft: SharedDraft): TabGuard {
   return {
     transferError,
-    describe: () => ({ id: 'message-draft', name: '', type: 'Unsent message', changes: [] }),
+    describe: describeMessage,
     get dirty() {
       return draft.refusedValue(messageTextField) !== undefined
     },
@@ -79,7 +86,7 @@ export function useMessageDraft(
 ): MessageDraft {
   const tab = useContext(TabContext)
   const [own] = useState(() => new TabMessage(tab))
-  const draft = conversationId ? sharedDraft({ kind: 'message', id: conversationId }) : null
+  const draft = messageDraft(conversationId)
   const shared = useMemo(() => draft && new SharedMessage(draft), [draft])
   const message = shared ?? own
   const [initialHtml] = useState(message.getHtml)

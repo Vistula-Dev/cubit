@@ -46,6 +46,10 @@ interface Harness {
   deliver: () => void
   deleteRecord: () => Promise<void>
   failWrites: (fail: boolean) => void
+  /** Holds back replies, but not changes, until the returned function runs. */
+  holdReplies: () => () => void
+  /** Resolves once the main process has handled the requests so far. */
+  handled: () => Promise<void>
 }
 
 async function withDrafts(
@@ -58,6 +62,7 @@ async function withDrafts(
   let recordExists = true
   let failing = false
   let lastWindow = 0
+  let held = Promise.resolve()
   const ids = new Map<SharedDraft, number>()
   let store: DraftStore
   const start = (): LiveDrafts => {
@@ -81,9 +86,11 @@ async function withDrafts(
     await run({
       openWindow: () => {
         const id = ++lastWindow
-        const window = new SharedDraft(document, (request): Promise<LiveDraftReply> =>
-          main.request(request, id)
-        )
+        const window = new SharedDraft(document, async (request): Promise<LiveDraftReply> => {
+          const reply = await main.request(request, id)
+          await held
+          return reply
+        })
         windows.push(window)
         ids.set(window, id)
         return window
@@ -107,6 +114,15 @@ async function withDrafts(
       },
       failWrites: (fail) => {
         failing = fail
+      },
+      holdReplies: () => {
+        const { promise, resolve } = Promise.withResolvers<void>()
+        held = promise
+        return resolve
+      },
+      handled: async () => {
+        await new Promise((resolve) => setImmediate(resolve))
+        await main.flush()
       }
     })
     await main.flush()
@@ -570,5 +586,63 @@ test('typing is read once it settles, and before anything else uses the text', a
     text = '<p>Hey you</p>'
     typing.queueValue('text', read, '')
     assert.deepEqual(await typing.takeToSend(['text']), { text: '<p>Hey you</p>' })
+  }, conversation)
+})
+
+test('typing continues when a newer change arrives before the reply to an earlier edit', async () => {
+  await withDrafts(async ({ openWindow, deliver, holdReplies, handled }) => {
+    const sender = openWindow()
+    const typing = openWindow()
+    await write(sender, deliver, '<p>Failed</p>')
+    await sender.takeToSend(['text'])
+    deliver()
+    // Like an editor, this shows every text of the draft that it did not write itself.
+    let editor = ''
+    let known = ''
+    const read = (): string => (known = editor)
+    typing.subscribe(() => {
+      const text = (typing.read('text') ?? '') as string
+      if (text !== known) editor = known = text
+    })
+    editor = '<p>new</p>'
+    typing.queueValue('text', read, '')
+    const release = holdReplies()
+    const sent = typing.flush()
+    const returned = sender.putBack('text', '<p>Failed</p>')
+    await handled()
+    deliver()
+    editor = editor.replace('new', 'newx')
+    typing.queueValue('text', read, '')
+    release()
+    await Promise.all([sent, returned])
+    await typing.flush()
+    deliver()
+    assert.equal(editor, '<p>Failed</p><p>newx</p>')
+    assert.equal(sender.read('text'), '<p>Failed</p><p>newx</p>')
+  }, conversation)
+})
+
+test('a change of one field keeps the values of the others, so that only its readers redraw', async () => {
+  await withDrafts(async ({ openWindow, deliver }) => {
+    const left = openWindow()
+    const right = openWindow()
+    left.setValue('branch', { branch: 'spike' }, null)
+    await left.flush()
+    deliver()
+    const branch = right.read('branch')
+    left.setValue('text', '<p>Hello</p>', '')
+    await left.flush()
+    // Each update arrives in the window as a copy.
+    right.receive({
+      document: conversation,
+      revision: 99,
+      fields: {
+        branch: { value: { branch: 'spike' }, base: null },
+        text: { value: '<p>Hello</p>', base: '' }
+      },
+      sending: false,
+      returned: {}
+    })
+    assert.equal(right.read('branch'), branch)
   }, conversation)
 })
