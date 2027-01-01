@@ -30,11 +30,11 @@ Closing several tabs or a floating window opens one dialog that lists each draft
 
 ## Unsent messages
 
-Closing or replacing a view keeps its unsent message in the same way, but without a question and never sending it. This includes the text with its skill mentions, the files and the composer choices that are not saved with the Conversation. Its sidebar row shows **Draft** while any open or closed view in any window holds an unsent message. Opening the row brings a closed message back. If the Conversation is already open with an empty composer, the message returns there. Sending or clearing it removes the mark.
+Closing or replacing a view keeps its unsent message in the same way, but without a question and never sending it. This includes the text with its skill mentions, the files and the composer choices that are not saved with the Conversation. The branch choice still starts again with the current Git state. Its sidebar row shows **Draft** while any open or closed view in any window holds an unsent message. Opening the row brings a closed message back. If the Conversation is already open with an empty composer, the message returns there. Sending or clearing it removes the mark.
 
-A new Conversation has no row yet. **Reopen Closed Tab** brings back its message, and never the message of another new Conversation.
+A new Conversation has no row yet. **Reopen Closed Tab** brings back its message, and never the message of another new Conversation. Opening a new Conversation for the same Project continues the message that was closed last.
 
-A file that is still being read, or that could not be read or stored, would be lost. Closing then names the file and offers to wait, retry or remove it. An editor opts in to this by listing such parts in the `unkept` field of its guard. A message that is being sent still blocks closing until the agent has started.
+A file that is still being read, or that could not be read or stored, would be lost. Closing then names the file and offers to wait, retry or remove it. An editor opts in to this by listing such parts in the `unkept` field of its guard. A message that is being sent still blocks closing until the agent has started. Joining a split view asks before it discards the message of the second view.
 
 Views that are open at the same time keep separate messages.
 

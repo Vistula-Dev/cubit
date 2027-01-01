@@ -95,6 +95,8 @@ export function useMessageDraft(files: MessageAttachments): MessageDraft {
     pendingDraft.current = false
     tab?.setDraft('')
     queue.clear()
+    // A file that could not be restored is not in the queue, but still counts as unsent.
+    tab?.setValue(attachmentValueKey, [])
   }
   const take = (): (() => void) => {
     const html = getHtml()

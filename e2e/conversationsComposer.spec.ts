@@ -8,7 +8,7 @@ import { contextChipMarkerPrefix, contextChipMaxBytes } from '../src/shared/cont
 import { restoreProjectConversation } from './support/restoreProjectConversation'
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
 import { createRepository } from './support/repository'
-import { createProject } from './support/steps'
+import { createProject, sendMessage } from './support/steps'
 
 test('chat composer stays at the panel bottom while messages scroll and the terminal opens', async () => {
   await createProject()
@@ -1084,8 +1084,7 @@ async function startConversation(): Promise<void> {
   await createProject(await createRepository())
   await page.getByRole('button', { name: 'Recent conversations', exact: true }).click()
   await openNewConversation()
-  await messageBox().fill('Explain the sign-in')
-  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await sendMessage('Explain the sign-in')
   await expect(page.getByText('Retained response')).toHaveCount(1, { timeout: 15_000 })
 }
 
@@ -1184,7 +1183,7 @@ test('closing warns about a file that is still being read and continues once it 
     }
   })
   await attachNotes()
-  const dialog = page.getByRole('dialog', { name: 'Unsent message not stored yet', exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Unsent message', exact: true })
   const keep = dialog.getByRole('button', { name: 'Keep draft and close', exact: true })
   await closeConversation()
   await expect(dialog).toContainText('notes.txt is still being read.')
@@ -1216,7 +1215,7 @@ test('a file that cannot be stored can be retried or removed while closing', asy
   })
   await attachNotes()
   await expect(page.getByText(/Could not save attachments/)).toBeVisible()
-  const dialog = page.getByRole('dialog', { name: 'Unsent message not stored yet', exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Unsent message', exact: true })
   const keep = dialog.getByRole('button', { name: 'Keep draft and close', exact: true })
   await closeConversation()
   await expect(dialog).toContainText('notes.txt could not be stored.')
@@ -1229,4 +1228,44 @@ test('a file that cannot be stored can be retried or removed while closing', asy
   await conversationRow().click()
   await expect(messageBox()).toHaveText('Store this')
   await expect(page.getByText('notes.txt', { exact: true })).toBeVisible()
+})
+
+test('joining a split view offers only to discard the message of its second view', async () => {
+  await startConversation()
+  await page.keyboard.press('Control+Shift+k')
+  await page.keyboard.press('Control+Shift+Backslash')
+  await expect(messageBox()).toHaveCount(2)
+  await messageBox().last().fill('Only in the second view')
+  const join = async (): Promise<void> => {
+    await page.keyboard.press('Control+Shift+k')
+    await page.keyboard.press('Control+Shift+Backslash')
+  }
+  await join()
+  const dialog = page.getByRole('dialog', { name: 'Unsaved changes', exact: true })
+  await expect(dialog.getByRole('button')).toHaveText(['', 'Cancel', 'Discard'])
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(messageBox().last()).toHaveText('Only in the second view')
+})
+
+test('opening the row again keeps a file that the open view is still reading', async () => {
+  await startConversation()
+  const tab = page.getByRole('tab', { name: 'Explain the sign-in', exact: true })
+  await tab.click({ button: 'right' })
+  const opened = app!.waitForEvent('window')
+  await page.getByRole('menuitem', { name: 'Copy into New Window', exact: true }).click()
+  const floating = await opened
+  await messageBox(floating).fill('Kept elsewhere')
+  await closeConversation(floating)
+  await expect(messageBox(floating)).toHaveCount(0)
+  await expect(draftMark()).toBeVisible()
+  await page.evaluate(() => {
+    FileReader.prototype.readAsDataURL = () => undefined
+  })
+  await attachNotes()
+  await conversationRow().click()
+  await expect(page.getByText('notes.txt', { exact: true })).toBeVisible()
+  await expect(messageBox()).toHaveText('')
+  await page.getByRole('button', { name: 'Remove notes.txt', exact: true }).click()
+  await conversationRow().click()
+  await expect(messageBox()).toHaveText('Kept elsewhere')
 })

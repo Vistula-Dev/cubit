@@ -2,7 +2,6 @@ import { Button, Group, Modal, Stack, Text } from '@mantine/core'
 import { useState, useSyncExternalStore } from 'react'
 import { buttonClass, secondaryClass } from '../controlClasses'
 import { unsavedDialogProps } from './autosave'
-import { isUnkeptDraft } from './isUnkeptDraft'
 import type { UnkeptParts } from './tabContext'
 import { UnkeptPartList } from './UnkeptPartList'
 import type { PendingTabAction } from './useTabGuards'
@@ -16,6 +15,37 @@ function useUnkeptCount(all: UnkeptParts[]): number {
       return () => stops.forEach((stop) => stop())
     },
     () => all.reduce((count, parts) => count + parts.getSnapshot().length, 0)
+  )
+}
+
+function UnkeptDraftActions({
+  busy,
+  stored,
+  onCancel,
+  onFinish
+}: {
+  busy: boolean
+  stored: boolean
+  onCancel: () => void
+  onFinish: (discard: boolean) => void
+}): React.JSX.Element {
+  return (
+    <Group justify="flex-end">
+      <Button className={secondaryClass} disabled={busy} onClick={onCancel}>
+        Cancel
+      </Button>
+      <Button className={secondaryClass} disabled={busy} onClick={() => onFinish(true)}>
+        Discard message
+      </Button>
+      <Button
+        className={buttonClass}
+        disabled={!stored}
+        loading={busy}
+        onClick={() => onFinish(false)}
+      >
+        Keep draft and close
+      </Button>
+    </Group>
   )
 }
 
@@ -37,9 +67,7 @@ function UnkeptDraftForm({
     onBusy(true)
     setError(null)
     if (discard) for (const guard of pending.guards) await guard.discard()
-    const issue = await pending
-      .proceed()
-      .catch(() => 'The draft could not be stored. Keep its tab open and retry.')
+    const issue = await pending.proceed()
     onBusy(false)
     if (issue) setError(issue)
     else onResolve()
@@ -57,22 +85,12 @@ function UnkeptDraftForm({
         <UnkeptPartList key={index} parts={parts} disabled={busy} />
       ))}
       {error && <Text role="alert">{error}</Text>}
-      <Group justify="flex-end">
-        <Button className={secondaryClass} disabled={busy} onClick={onResolve}>
-          Cancel
-        </Button>
-        <Button className={secondaryClass} disabled={busy} onClick={() => void finish(true)}>
-          Discard message
-        </Button>
-        <Button
-          className={buttonClass}
-          disabled={unkeptCount > 0}
-          loading={busy}
-          onClick={() => void finish(false)}
-        >
-          Keep draft and close
-        </Button>
-      </Group>
+      <UnkeptDraftActions
+        busy={busy}
+        stored={!unkeptCount}
+        onCancel={onResolve}
+        onFinish={(discard) => void finish(discard)}
+      />
     </Stack>
   )
 }
@@ -80,12 +98,12 @@ function UnkeptDraftForm({
 /** Warns when closing a view would lose a part of an unsent message that is not stored yet. */
 export function UnkeptDraftModal({ tabs }: { tabs: WorkbenchTabs }): React.JSX.Element {
   const [busy, setBusy] = useState(false)
-  const pending = isUnkeptDraft(tabs.pending) ? tabs.pending : null
+  const pending = tabs.pending?.keeps ? tabs.pending : null
   return (
     <Modal
       {...unsavedDialogProps}
       centered
-      title="Unsent message not stored yet"
+      title="Unsent message"
       // The form leaves with the pending close, so there is nothing to fade out.
       transitionProps={{ duration: 0 }}
       opened={!!pending}

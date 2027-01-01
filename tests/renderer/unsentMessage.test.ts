@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   holdsMessage,
-  hasSameMessageOpen,
+  needsKeeping,
   showInOpenTab
 } from '../../src/renderer/src/components/workbench/unsentMessage.ts'
 import {
@@ -31,9 +31,12 @@ test('a closing copy is stored only if no view that stays open holds the same me
   const message = { 'message-html': '<p>Hello</p>', 'message-attachments': ['file'] }
   const first = tab('a', { ...message, scrollTop: 1 })
   const tabs = [first, tab('b', message), tab('c', { ...message, 'message-html': '<p>Other</p>' })]
-  assert.ok(hasSameMessageOpen(first, tabs, new Set(['a'])))
-  assert.ok(!hasSameMessageOpen(first, tabs, new Set(['a', 'b'])))
-  assert.ok(!hasSameMessageOpen(tabs[2], tabs, new Set(['c'])))
+  assert.ok(!needsKeeping(first, tabs, new Set(['a'])))
+  assert.ok(needsKeeping(first, tabs, new Set(['a', 'b'])))
+  assert.ok(needsKeeping(tabs[2], tabs, new Set(['c'])))
+  assert.ok(!needsKeeping(tab('d', { scrollTop: 1 }), tabs, new Set(['d'])))
+  const draft = { ...first, content: { ...content, entityId: null } }
+  assert.ok(needsKeeping(draft, [draft, { ...draft, id: 'e' }], new Set(['a'])))
 })
 
 test('a kept message replaces the empty view of its Conversation in place', () => {

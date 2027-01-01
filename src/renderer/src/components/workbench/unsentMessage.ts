@@ -19,16 +19,23 @@ export function tabHoldsMessage({ values, innerView }: WorkbenchTab): boolean {
   return holdsMessage(values) || holdsMessage(innerView?.values ?? {})
 }
 
-/** Whether a view that stays open already holds the message, as after splitting a view. */
-export function hasSameMessageOpen(
-  { content, values, innerView }: WorkbenchTab,
+/**
+ * Whether closing the view would lose something. A Conversation without a message has nothing to
+ * keep, and neither has one whose message is also in a view that stays open, as after splitting.
+ */
+export function needsKeeping(
+  closed: WorkbenchTab,
   tabs: WorkbenchTab[],
   closing: ReadonlySet<string>
 ): boolean {
-  if (content.kind !== 'conversation' || innerView) return false
+  const { content, values, innerView } = closed
+  if (content.kind !== 'conversation') return true
+  if (!tabHoldsMessage(closed)) return false
+  // Views of a new Conversation also keep their own model and permission.
+  if (innerView || !content.entityId) return true
   const message = (view: Record<string, unknown>): string =>
     JSON.stringify([view[messageValueKey] ?? '', view[attachmentValueKey] ?? []])
-  return tabs.some(
+  return !tabs.some(
     (tab) =>
       !closing.has(tab.id) &&
       contentKey(tab.content) === contentKey(content) &&

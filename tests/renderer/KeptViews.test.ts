@@ -94,6 +94,15 @@ test('text typed while a view is being stored is stored too', async () => {
   assert.deepEqual([...drafts.saved.values()][0].value, { values: { text: 'Hello' } })
 })
 
+test('a view whose message was sent while it was being stored leaves no draft', async () => {
+  const drafts = new FakeDrafts()
+  let latest = [{ tab: tab('a', { text: 'Hello' }), title: '' }]
+  const keeping = new KeptViews(drafts.api).keep(() => latest)
+  latest = []
+  assert.equal(await keeping, null)
+  assert.equal(drafts.saved.size, 0)
+})
+
 test('a closed new Conversation reopens without the draft of another one', async () => {
   const views = new KeptViews(new FakeDrafts().api)
   await keep(views, [{ tab: tab('a', { text: 'first' }), title: '' }])

@@ -29,7 +29,7 @@ export async function openDemo(): Promise<void> {
     buffer: Buffer.from('Sign-in failed\n')
   })
   await page.getByRole('button', { name: 'Close Explain the sign-in', exact: true }).click()
-  await expect(
-    page.getByRole('dialog', { name: 'Unsent message not stored yet', exact: true })
-  ).toContainText('recording.log is still being read.')
+  await expect(page.getByRole('dialog', { name: 'Unsent message', exact: true })).toContainText(
+    'recording.log is still being read.'
+  )
 }

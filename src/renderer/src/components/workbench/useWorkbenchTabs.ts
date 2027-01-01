@@ -20,7 +20,7 @@ import { useTabDetach, type TabDetach } from './useTabDetach'
 import { useTabGuards, type TabGuards } from './useTabGuards'
 import type { KeptTab } from './closeDrafts'
 import { KeptViews, showKeptView } from './KeptViews'
-import { hasSameMessageOpen, showInOpenTab, tabHoldsMessage } from './unsentMessage'
+import { needsKeeping, showInOpenTab, tabHoldsMessage } from './unsentMessage'
 import { useWindowClose } from './useWindowClose'
 import { useWorkbenchSession } from './useWorkbenchSession'
 import { recordRecentTabContent } from '../sidebar/search/useRecentItems'
@@ -90,12 +90,15 @@ export function useWorkbenchTabs(): WorkbenchTabs {
       const { tabs } = getSession()
       return kept.flatMap(({ tabId, title }) =>
         tabs
-          .filter((tab) => tab.id === tabId && !hasSameMessageOpen(tab, tabs, closing))
+          .filter((tab) => tab.id === tabId && needsKeeping(tab, tabs, closing))
           .map((tab) => ({ tab, title }))
       )
     })
   }
-  const guards = useTabGuards(keepViews)
+  const guards = useTabGuards({
+    keep: keepViews,
+    forget: (ids) => keptViews.forget(getSession().tabs.filter(({ id }) => ids.includes(id)))
+  })
   const { protect, cancelPreview, pending, resolve, registerGuard } = guards
   const [actionError, setActionError] = useState<string | null>(null)
   const detaching = useTabDetach({
@@ -133,7 +136,8 @@ export function useWorkbenchTabs(): WorkbenchTabs {
     const session = getSession()
     const tab = session.tabs.find(({ id }) => id === activeTabId(session))
     if (!tab || contentKey(tab.content) !== contentKey(content)) return
-    if (transferring.has(tab.id) || tabHoldsMessage(tab)) return
+    // Showing the message mounts the editor again, which would lose files and messages on their way.
+    if (transferring.has(tab.id) || tabHoldsMessage(tab) || guards.isDirty(tab)) return
     const kept = keptViews.find(content)
     if (!kept) return
     setSession((current) => showInOpenTab(current, tab.id, crypto.randomUUID(), kept.view))
