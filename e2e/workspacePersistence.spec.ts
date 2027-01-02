@@ -334,6 +334,32 @@ async function moveIntoNewWindow(name: string): Promise<void> {
   await page.getByRole('menuitem', { name: 'Move into New Window', exact: true }).click()
 }
 
+test('returning selected copies keeps separate tabs for the same records', async () => {
+  await createWorkItem('Copied item')
+  await page.getByRole('tab', { name: 'Copied item', exact: true }).dblclick()
+  await openInboxMenu()
+  const tabs = page.getByRole('tablist', { name: 'Workspace tabs' }).getByRole('tab')
+  await expect(tabs).toHaveCount(3)
+  const order = await tabs.allTextContents()
+  await page.getByRole('button', { name: 'Arrange tabs', exact: true }).click()
+  const opened = app!.waitForEvent('window')
+  await page.getByRole('menuitem', { name: 'Copy Group into New Window', exact: true }).click()
+  const floating = await opened
+  const copies = floating.getByRole('tablist', { name: 'Workspace tabs' }).getByRole('tab')
+  await copies.first().click()
+  await copies.last().click({ modifiers: ['Control'] })
+  await copies.first().click({ button: 'right' })
+  await floating.getByRole('menuitem', { name: 'Return to Main Window' }).click()
+  await expect(copies).toHaveText([order[1]])
+  await expect(tabs).toHaveText([...order, order[0], order[2]])
+  await floating.getByRole('button', { name: 'Application menu', exact: true }).click()
+  await floating.getByRole('menuitem', { name: 'File', exact: true }).hover()
+  await expect(floating.getByRole('menuitem', { name: 'Close Window', exact: true })).toBeVisible()
+  await floating.getByRole('menuitem', { name: 'Return to Main Window' }).click()
+  await expect(tabs).toHaveText([...order, order[0], order[2], order[1]])
+  await expect.poll(openWindowCount).toBe(1)
+})
+
 test('a moved group keeps its tab order and active tab', async () => {
   await createWorkItem('Grouped item')
   const tabs = page.getByRole('tablist', { name: 'Workspace tabs' }).getByRole('tab')

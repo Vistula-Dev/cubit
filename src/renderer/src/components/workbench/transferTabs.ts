@@ -55,7 +55,7 @@ function removeTabs(session: WorkbenchSession, ids: string[]): WorkbenchSession 
 }
 
 /**
- * Opens a new window with the tabs. Moved originals leave only once that window shows their latest
+ * Transfers tabs to a new floating window or the main window. Moved originals leave only once that window shows their latest
  * version, so that no edit is lost. Rejects with every original in place.
  */
 export async function transferTabs(
@@ -131,15 +131,14 @@ export async function transferTabs(
     }
     const before = getSession()
     // Nothing may run between the comparison above and the removal, or it could miss an edit.
-    if (!copy) setSession((current) => removeTabs(current, ids))
+    const remaining = copy ? before : removeTabs(before, ids)
+    if (!copy) setSession(remaining)
     onCommitted()
     try {
       transferIdOf(await workspace.transfer({ action: 'complete', transferId }))
     } catch (error) {
       if (!copy)
-        setSession((current) =>
-          toMain && !current.tabs.length ? before : returnTabs(current, sent)
-        )
+        setSession((current) => (current === remaining ? before : returnTabs(current, sent)))
       throw error
     }
   } catch (error) {

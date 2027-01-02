@@ -1,4 +1,5 @@
-import { workbenchSessionId } from './useWorkbenchSession'
+import { getCommandDefinition } from './workbenchCommandDefinitions'
+import { isFloatingWindow } from './useWorkbenchSession'
 import { Menu } from '@mantine/core'
 import type { SplitSide, WorkbenchTab } from '../../models/workbenchTabs'
 import type { WorkbenchTabs } from './useWorkbenchTabs'
@@ -139,12 +140,12 @@ function TabWindowActions({
   const ids = tabs.session.selectedIds?.includes(tab.id) ? tabs.session.selectedIds : [tab.id]
   return (
     <>
-      {workbenchSessionId() !== 'current' && (
+      {isFloatingWindow() && (
         <WorkbenchMenuItem
           disabled={ids.some((id) => tabs.transferring.has(id))}
           onClick={() => tabs.returnToMain(ids)}
         >
-          Return to Main Window
+          {getCommandDefinition('file.returnMain').label}
         </WorkbenchMenuItem>
       )}
       <WorkbenchMenuItem disabled={transferring} onClick={() => tabs.detach([tab.id])}>

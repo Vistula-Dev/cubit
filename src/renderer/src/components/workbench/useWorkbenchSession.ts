@@ -10,6 +10,10 @@ export function workbenchSessionId(): string {
   return match?.[1] ?? 'current'
 }
 
+export function isFloatingWindow(): boolean {
+  return workbenchSessionId() !== 'current'
+}
+
 async function changeSessions(change: (sessions: IDBObjectStore) => void): Promise<void> {
   const database = await openWorkbenchDatabase()
   try {

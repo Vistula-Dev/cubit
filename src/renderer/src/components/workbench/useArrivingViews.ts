@@ -1,22 +1,23 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   focusTab,
   pruneWorkbench,
   restoreWorkbench,
   unlockedGroup
 } from '../../models/workbenchTabs'
-import { workbenchSessionId, type useWorkbenchSession } from './useWorkbenchSession'
+import type { useWorkbenchSession } from './useWorkbenchSession'
 
 /** Receives views that another window transfers here, and confirms each version once it shows. */
 export function useArrivingViews(
   ready: boolean,
   {
+    session,
     getSession,
     setSession
-  }: Pick<ReturnType<typeof useWorkbenchSession>, 'getSession' | 'setSession'>
+  }: Pick<ReturnType<typeof useWorkbenchSession>, 'session' | 'getSession' | 'setSession'>
 ): number {
   const [revision, setRevision] = useState(0)
-  const main = workbenchSessionId() === 'current'
+  const confirmations = useRef(new Map<string, number>())
   useEffect(() => {
     if (!ready) return
     const unsubscribe = window.api.workspace.onViewsUpdated(
@@ -35,15 +36,21 @@ export function useArrivingViews(
           return focusTab({ ...current, layout, tabs }, activeId)
         })
         if (discard) return
-        if (!main) setRevision(revision)
-        else
-          void window.api.workspace
-            .confirmViews({ transferId, revision, views: getSession().tabs.map((tab) => tab.id) })
-            .catch(() => undefined)
+        if (transferId) confirmations.current.set(transferId, revision)
+        else setRevision(revision)
       }
     )
     return unsubscribe
-  }, [ready, setSession, getSession, main])
+  }, [ready, setSession])
+  // A single render can show returns from several floating windows.
+  useEffect(() => {
+    for (const [transferId, revision] of confirmations.current) {
+      void window.api.workspace
+        .confirmViews({ transferId, revision, views: session.tabs.map((tab) => tab.id) })
+        .catch(() => undefined)
+    }
+    confirmations.current.clear()
+  }, [session])
   useEffect(() => {
     if (!ready) return
     const views = getSession().tabs.map(({ id }) => id)

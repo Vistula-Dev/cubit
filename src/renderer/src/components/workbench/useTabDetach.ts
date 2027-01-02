@@ -3,7 +3,7 @@ import type { TabGuards } from './useTabGuards'
 import type { useWorkbenchSession } from './useWorkbenchSession'
 import { transferFailure, transferTabs, type TabTransferRequest } from './transferTabs'
 
-/** Tabs on their way to a new window, or ones that could not get there. */
+/** Tabs on their way to another window, or ones that could not get there. */
 export interface TabTransfer extends TabTransferRequest {
   id: string
   error: string | null
@@ -21,7 +21,7 @@ export interface TabDetach {
   retryTransfer: (transfer: TabTransfer) => void
 }
 
-/** Moves or copies tabs into a floating window. */
+/** Moves or copies tabs between windows. */
 export function useTabDetach({
   getSession,
   setSession,
@@ -38,12 +38,7 @@ export function useTabDetach({
   )
   const remove = (id: string): void =>
     setTransfers((current) => current.filter((transfer) => transfer.id !== id))
-  const start = (
-    requested: string[],
-    copy = false,
-    position?: TabTransferRequest['position'],
-    toMain = false
-  ): void => {
+  const start = ({ ids: requested, copy, position, toMain }: TabTransferRequest): void => {
     if (guards.isWaiting() || requested.some((id) => transferring.has(id))) return
     const source = getSession().tabs.filter((tab) => requested.includes(tab.id))
     if (!source.length) return
@@ -76,8 +71,8 @@ export function useTabDetach({
     })
   }
   return {
-    detach: start,
-    returnToMain: (ids) => start(ids, false, undefined, true),
+    detach: (ids, copy = false, position) => start({ ids, copy, position }),
+    returnToMain: (ids) => start({ ids, copy: false, toMain: true }),
     transfers,
     transferring,
     endTransfer: ({ id, controller }) => {
@@ -86,7 +81,7 @@ export function useTabDetach({
     },
     retryTransfer: ({ id, ids, copy, position, toMain }) => {
       remove(id)
-      start(ids, copy, position, toMain)
+      start({ ids, copy, position, toMain })
     }
   }
 }

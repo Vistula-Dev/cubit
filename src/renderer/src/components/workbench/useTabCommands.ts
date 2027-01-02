@@ -1,4 +1,5 @@
-import { workbenchSessionId } from './useWorkbenchSession'
+import { MAIN_WINDOW_ID } from '../../../../shared/workbenchWindows'
+import { isFloatingWindow } from './useWorkbenchSession'
 import { activeTabId } from '../../models/workbenchTabs'
 import { adjacentGroup, type WorkbenchPreset } from './workbenchActions'
 import type { WorkbenchTabs } from './useWorkbenchTabs'
@@ -30,7 +31,7 @@ export function useTabCommands(tabs: WorkbenchTabs): void {
       {
         id: 'file.openMain',
         run: () => {
-          void window.api.workspace.focus('main')
+          void window.api.workspace.focus(MAIN_WINDOW_ID)
         }
       },
       {
@@ -40,7 +41,7 @@ export function useTabCommands(tabs: WorkbenchTabs): void {
       },
       { id: 'file.closeWindow', run: () => window.close() }
     ],
-    workbenchSessionId() !== 'current'
+    isFloatingWindow()
   )
   useWorkbenchCommands([
     { id: 'file.close', ...tabAction(tabs.close) },

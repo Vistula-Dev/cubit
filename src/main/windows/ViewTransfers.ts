@@ -25,6 +25,7 @@ interface PendingTransfer extends ViewTransfer {
   shown: PromiseWithResolvers<void>
   confirmed: boolean
   failure?: UserFacingError
+  unsubscribe?: () => void
   timer?: ReturnType<typeof setTimeout>
 }
 
@@ -55,20 +56,32 @@ export class ViewTransfers {
     this.transfers.set(id, pending)
     this.restartTimer(id, pending)
     const { source, destination } = transfer
-    destination.webContents.on(
-      'did-fail-load',
-      (_event, _code, _description, _url, isMainFrame) => {
-        if (isMainFrame) this.fail(id, 'The new window could not load.')
-      }
-    )
-    destination.webContents.on('render-process-gone', () =>
-      this.fail(id, 'The new window stopped unexpectedly.')
-    )
-    destination.on('closed', () => this.fail(id, 'The new window was closed.'))
-    source.once('closed', () => {
+    const contents = destination.webContents
+    const loadFailed = (
+      _event: Electron.Event,
+      _code: number,
+      _description: string,
+      _url: string,
+      isMainFrame: boolean
+    ): void => {
+      if (isMainFrame) this.fail(id, 'The new window could not load.')
+    }
+    const gone = (): void => this.fail(id, 'The new window stopped unexpectedly.')
+    const closed = (): void => this.fail(id, 'The new window was closed.')
+    const sourceClosed = (): void => {
       this.fail(id, 'The original window was closed.')
       this.transfers.delete(id)
-    })
+    }
+    contents.on('did-fail-load', loadFailed)
+    contents.on('render-process-gone', gone)
+    destination.on('closed', closed)
+    source.once('closed', sourceClosed)
+    pending.unsubscribe = () => {
+      contents.off('did-fail-load', loadFailed)
+      contents.off('render-process-gone', gone)
+      destination.off('closed', closed)
+      source.off('closed', sourceClosed)
+    }
     return id
   }
 
@@ -114,13 +127,14 @@ export class ViewTransfers {
     if (!transfer.confirmed)
       throw new UserFacingError('The new window does not show the views yet.')
     clearTimeout(transfer.timer)
+    transfer.unsubscribe?.()
     // The source may close from here on without taking the views along.
     this.transfers.delete(id)
     transfer.finish()
   }
 
   cancel(id: string, source: BrowserWindow): void {
-    this.find(id, source)
+    this.find(id, source).unsubscribe?.()
     this.fail(id, 'The transfer was canceled.')
     this.transfers.delete(id)
   }
