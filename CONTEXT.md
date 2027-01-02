@@ -39,7 +39,8 @@ _Avoid_: Copy on the finding, Workspace base commit
 
 **Specification**:
 The problem, intended behavior, and testable requirements of an Idea, saved as numbered revisions.
-Only a revision that a human reviewed can be broken down into work.
+Only a revision that a human reviewed can be broken down into work. A draft may also hold text
+awaiting organization, which is never an agreed requirement and is left out of every revision.
 _Avoid_: Implementation Plan, prompt, Conversation summary
 
 **Breakdown**:

@@ -1,16 +1,22 @@
 import { execFileSync } from 'node:child_process'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { expect } from '@playwright/test'
+import { expect, type Locator } from '@playwright/test'
+import { promptTasks } from '../src/main/conversations/prompts/promptTasks'
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
 import {
+  adoptDecisions,
   createAndOpenProject,
   createIdea,
   createProject,
   editIdeaSpecification,
+  exceedDiscussionLimit,
+  generateIdeaSpecification,
   openIdeaSpecification,
   openRevisionComparison,
-  showSpecificationView
+  sendMessage,
+  showSpecificationView,
+  waitForDiscussion
 } from './support/steps'
 
 async function specificationMenuAction(name: string): Promise<void> {
@@ -81,7 +87,7 @@ test('specification saves require changes and reverting edits restores the uncha
   await createIdea('Avoid duplicate specifications')
   await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Use indigo')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
-  await openIdeaSpecification()
+  await generateIdeaSpecification()
   const save = page.getByRole('button', { name: 'Save specification draft', exact: true })
   await expect(save).toBeEnabled()
   await save.click()
@@ -144,60 +150,172 @@ test('specification saves require changes and reverting edits restores the uncha
   expect(reply.ideas[0].revisions[1].questions[1].answer).toBe('#4338CA')
 })
 
-test('an unedited Idea proposal follows new choices in the discussion', async () => {
+/** What the fake Codex was last asked. Null while it was never asked anything. */
+async function lastProviderRequest(): Promise<string | null> {
+  return readFile(join(userData, 'last-turn-input.json'), 'utf8').catch(() => null)
+}
+
+test('a specification can be written without a discussion or a provider request', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
-  await createIdea('Choose an action color')
-  const message = page.getByRole('textbox', { name: 'Message', exact: true })
-  await message.fill('Compare possible primary colors')
-  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await createIdea('Open any file with one shortcut')
   await openIdeaSpecification()
-  const specification = page.getByRole('region', { name: 'Idea specification editor' })
-  await expect(specification).toContainText('Compare possible primary colors')
-  await page.getByRole('button', { name: 'Back to discussion', exact: true }).click()
-  await message.fill('I choose indigo for primary actions')
-  await page.getByRole('button', { name: 'Send', exact: true }).click()
-  await openIdeaSpecification()
-  await expect(specification).toContainText('I choose indigo for primary actions')
-  await editIdeaSpecification()
-  const problem = page.getByRole('textbox', { name: 'Problem', exact: true })
-  await problem.fill('Keep this manual correction')
-  await page.getByRole('button', { name: 'Back to discussion', exact: true }).click()
-  await message.fill('Use indigo for focus indicators too')
-  await page.getByRole('button', { name: 'Send', exact: true }).click()
-  await openIdeaSpecification()
-  await expect(problem).toHaveValue('Keep this manual correction')
-  await expect(specification).toContainText('New discussion is available. Your edits are retained.')
+  const start = page.getByRole('region', { name: 'Start a specification', exact: true })
+  await expect(start.getByRole('button', { name: 'Generate with AI', exact: true })).toBeDisabled()
+  await expect(
+    start.getByText('Needs a discussion. Send a message first.', { exact: true })
+  ).toBeVisible()
+  await start.getByRole('button', { name: 'Write manually', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'Problem', exact: true })).toBeFocused()
+  const requirement = page.getByRole('textbox', { name: /^Requirement R-/ })
+  await expect(requirement).toHaveCount(1)
+  await requirement.fill('Ctrl+K opens the file search')
+  await showSpecificationView('Document')
+  await expect(
+    page.getByRole('article', { name: 'Specification document', exact: true })
+  ).toContainText('R-001 · Ctrl+K opens the file search')
+  expect(await lastProviderRequest()).toBeNull()
+
+  // Discarding the only draft leads back to the choices.
   await specificationMenuAction('Discard edits')
-  await expect(problem).toHaveValue('Choose an action color')
-  await expect(page.getByRole('textbox', { name: 'Requirement R-003', exact: true })).toHaveValue(
-    'Use indigo for focus indicators too'
-  )
+  await expect(start).toBeVisible()
+})
+
+test('an outline holds every decision with its source and keeps unsorted text out of revisions', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await createIdea('Open any file with one shortcut', 'Shortcut')
+  await sendMessage('Use Ctrl+K and keep the index on this computer')
+  await waitForDiscussion()
+  await adoptDecisions([
+    'Decision: Ctrl+K opens the file search',
+    'Recent files come first\n\n## Open risks\nLarge folders may be slow',
+    'Constraint: The index stays on this computer'
+  ])
+  await openIdeaSpecification()
+  await page.getByRole('button', { name: 'Start from decisions', exact: true }).click()
+  const document = page.getByRole('article', { name: 'Specification document', exact: true })
+  await expect(document).toContainText('Open any file with one shortcut')
+  await expect(document).toContainText('R-001 · Ctrl+K opens the file search')
+  await expect(document).toContainText('R-002 · Recent files come first')
+  await expect(document).toContainText('The index stays on this computer')
+  // The decision itself is shown in full, but its heading does not become a section.
+  const risks = { name: 'Open risks', exact: true }
+  await expect(document.getByRole('heading', risks)).toHaveCount(1)
+  await expect(document.getByRole('listitem').getByRole('heading', risks)).toHaveCount(1)
+  const source = 'Shortcut: Use Ctrl+K and keep the index on this computer'
+  await expect(document.getByRole('button', { name: source, exact: true })).toBeVisible()
+  // A function, because the restarted app has another page.
+  const awaiting = (): Locator =>
+    page.getByRole('region', { name: 'Awaiting organization', exact: true })
+  await expect(awaiting()).toContainText('Large folders may be slow')
+  await expect(awaiting().getByRole('button', { name: source, exact: true })).toBeVisible()
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/specification-outline.png')
+  })
+  expect(await lastProviderRequest()).not.toContain(promptTasks.specification)
+
+  await editIdeaSpecification()
+  await expect(
+    page
+      .getByRole('group', { name: 'R-001', exact: true })
+      .getByText('Decision: Ctrl+K opens the file search', { exact: true })
+      .first()
+  ).toBeVisible()
+  await page.getByRole('textbox', { name: 'Intended behavior', exact: true }).fill('Find files')
+  const criteria = page.getByRole('textbox', { name: /^Criterion AC-/ })
+  await expect(criteria).toHaveCount(2)
+  for (const criterion of await criteria.all()) {
+    await expect(criterion).toHaveValue('')
+    await criterion.fill('The search opens')
+  }
   await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
-  await specificationMenuAction('Draft from discussion')
   await expect(page.getByRole('status', { name: 'Specification status', exact: true })).toHaveText(
     'Revision 1 · Draft'
   )
-  await expect(
-    page.getByRole('button', { name: 'Save specification draft', exact: true })
-  ).toBeDisabled()
-  await page.getByRole('button', { name: 'Back to discussion', exact: true }).click()
-  await message.fill('Use indigo #4338CA')
-  await page.getByRole('button', { name: 'Send', exact: true }).click()
-  await openIdeaSpecification()
-  await expect(specification).toContainText('Use indigo #4338CA')
   const saved = await page.evaluate(() => window.api.ideas.request({ action: 'state' }))
   if (!saved.ok) throw new Error(saved.error)
-  expect(saved.ideas[0].revisions).toHaveLength(1)
-  expect(saved.ideas[0].revisions[0].content.requirements[0].text).toBe(
-    'Use indigo for focus indicators too'
-  )
-  await page.getByRole('button', { name: 'Back to discussion', exact: true }).click()
-  await message.fill('FAIL_SPECIFICATION')
-  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  expect(JSON.stringify(saved.ideas[0].revisions[0].content)).not.toContain('Large folders')
+  await expect(page.getByRole('button', { name: 'Review revision 1', exact: true })).toBeEnabled()
+
+  await closeApp()
+  await launchApp()
+  await page.getByRole('tab', { name: 'Shortcut', exact: true }).click()
   await openIdeaSpecification()
+  await expect(awaiting()).toContainText('Large folders may be slow')
+  await awaiting().getByRole('button', { name: 'Remove from draft', exact: true }).click()
+  await expect(awaiting()).toHaveCount(0)
+})
+
+test('opening a specification never generates one', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await createIdea('Choose an action color')
+  await sendMessage('Compare possible primary colors')
+  await waitForDiscussion()
+  await sendMessage('I choose indigo for primary actions')
+  await expect(page.getByText('Retained response', { exact: true })).toHaveCount(2)
+  await waitForDiscussion()
+  await openIdeaSpecification()
+  const generate = page.getByRole('button', { name: 'Generate with AI', exact: true })
+  await expect(generate).toBeEnabled()
+  // A request on opening would reach the fake Codex well within this time.
+  await page.waitForTimeout(1500)
+  await expect(generate).toBeVisible()
+  expect(await lastProviderRequest()).not.toContain(promptTasks.specification)
+
+  await generate.click()
+  const specification = page.getByRole('region', { name: 'Idea specification editor' })
+  await expect(specification).toContainText('I choose indigo for primary actions')
+  await page.getByRole('button', { name: 'Back to discussion', exact: true }).click()
+  await sendMessage('Use indigo for focus indicators too')
+  await waitForDiscussion()
+  await openIdeaSpecification()
+  await expect(specification).toContainText('New discussion is available. Your draft is retained.')
+  await page.waitForTimeout(1500)
+  await expect(specification).not.toContainText('Use indigo for focus indicators too')
+})
+
+test('failed generation offers writing manually in place of the start page and of a revision', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await createIdea('Choose an action color')
+  await sendMessage('FAIL_SPECIFICATION')
+  await waitForDiscussion()
+  await generateIdeaSpecification()
+  const specification = page.getByRole('region', { name: 'Idea specification editor' })
   await expect(specification.getByRole('alert')).toContainText('invalid content')
-  await expect(specification).toContainText('Use indigo #4338CA')
-  await expect(page.getByRole('button', { name: 'Review revision 1', exact: true })).toBeDisabled()
+  await specification.getByRole('button', { name: 'Write manually', exact: true }).click()
+  await expect(specification.getByRole('alert')).toHaveCount(0)
+  await page.getByRole('textbox', { name: 'Problem', exact: true }).fill('Colors differ')
+  await page.getByRole('textbox', { name: 'Intended behavior', exact: true }).fill('One color')
+  await page.getByRole('textbox', { name: 'Requirement R-001', exact: true }).fill('Use indigo')
+  await page.getByRole('textbox', { name: 'Criterion AC-001', exact: true }).fill('It is indigo')
+  await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
+  const status = page.getByRole('status', { name: 'Specification status', exact: true })
+  await expect(status).toHaveText('Revision 1 · Draft')
+
+  await specificationMenuAction('Draft from discussion')
+  await expect(specification.getByRole('alert')).toContainText('invalid content')
+  await expect(specification).toContainText('Use indigo')
+  await expect(status).toHaveText('Revision 1 · Draft')
+  await specification.getByRole('button', { name: 'Write manually', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'Problem', exact: true })).toHaveValue(
+    'Colors differ'
+  )
+})
+
+test('a discussion above the limit blocks only generation', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await createIdea('Summarize a long discussion')
+  await exceedDiscussionLimit()
+  await openIdeaSpecification()
+  await expect(page.getByRole('button', { name: 'Generate with AI', exact: true })).toBeDisabled()
+  await expect(
+    page.getByText('This discussion exceeds the 100 KB limit for AI drafts.', { exact: true })
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Write manually', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Requirement R-001', exact: true }).fill('Summarize')
+  await showSpecificationView('Document')
+  await expect(
+    page.getByRole('article', { name: 'Specification document', exact: true })
+  ).toContainText('Summarize')
 })
 
 test('Idea specification drafts directly from discussion without manually saving findings', async () => {
@@ -210,7 +328,7 @@ test('Idea specification drafts directly from discussion without manually saving
   await expect(page.getByRole('region', { name: 'Conversation messages' })).toContainText(
     'Retained response'
   )
-  await openIdeaSpecification()
+  await generateIdeaSpecification()
   await expect(page.getByText('Drafting from discussion…', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Close Discussed color', exact: true }).click()
   const pendingDialog = page.getByRole('dialog', { name: 'Unsaved changes', exact: true })
@@ -372,7 +490,7 @@ test('Idea discovery retains personal history, focused decisions and exact revie
     .getByRole('dialog', { name: 'Add question', exact: true })
     .getByRole('button', { name: 'Add question', exact: true })
     .click()
-  await openIdeaSpecification(true)
+  await generateIdeaSpecification(true)
   await page.getByRole('textbox', { name: 'Problem', exact: true }).fill('Evidence gets lost')
   await page
     .getByRole('textbox', { name: 'Intended behavior', exact: true })
@@ -681,7 +799,7 @@ test('requirements and multiline criteria keep stable numbers and links across r
   await right.getByRole('button', { name: 'Adopt decision', exact: true }).click()
   await right.getByRole('tab', { name: 'Idea', exact: true }).click()
   await right.getByRole('button', { name: 'Track question', exact: true }).click()
-  await openIdeaSpecification(true)
+  await generateIdeaSpecification(true)
 
   const gwt =
     'Given a saved specification\nWhen Cubit restarts\nThen the criterion keeps three lines'
@@ -746,7 +864,7 @@ test('an unfinished specification draft keeps its text in both views and names w
   await createIdea('Accept unfinished text')
   await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Keep half sentences')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
-  await openIdeaSpecification(true)
+  await generateIdeaSpecification(true)
   const problem = page.getByRole('textbox', { name: 'Problem', exact: true })
   const criterion = page.getByRole('textbox', { name: 'Criterion AC-001', exact: true })
   const save = page.getByRole('button', { name: 'Save specification draft', exact: true })

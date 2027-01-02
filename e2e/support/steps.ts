@@ -39,7 +39,14 @@ export async function editIdeaSpecification(window: Page = page): Promise<void> 
 export async function openIdeaSpecification(edit = false): Promise<void> {
   const sidebar = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
   await sidebar.getByRole('tab', { name: 'Idea', exact: true }).click()
-  await sidebar.getByRole('button', { name: /^(Draft|Open) specification$/ }).click()
+  await sidebar.getByRole('button', { name: 'Open specification', exact: true }).click()
+  if (edit) await editIdeaSpecification()
+}
+
+/** Opens the start page of an Idea without a Specification and drafts one from its discussion. */
+export async function generateIdeaSpecification(edit = false): Promise<void> {
+  await openIdeaSpecification()
+  await page.getByRole('button', { name: 'Generate with AI', exact: true }).click()
   if (edit) await editIdeaSpecification()
 }
 
@@ -123,6 +130,72 @@ export async function saveLatestFinding(text: string): Promise<void> {
   await expect(dialog).toBeHidden()
 }
 
+/** Waits until the open Idea has a completed Turn and none that is running. */
+export async function waitForDiscussion(): Promise<void> {
+  await expect(
+    page.getByText('Turn this discussion into a specification to review', { exact: true })
+  ).toBeVisible()
+}
+
+/** Adopts decisions with these texts, whose source is the first message of the only Idea. */
+export async function adoptDecisions(texts: string[]): Promise<void> {
+  await page.evaluate(async (texts) => {
+    const state = await window.api.ideas.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const { id: ideaId, conversationIds } = state.ideas[0]
+    const read = await window.api.conversations.request({
+      action: 'read',
+      conversationId: conversationIds[0]
+    })
+    if (!read.ok) throw new Error(read.error)
+    const turn = read.conversation!.turns[0]
+    const source = {
+      conversationId: conversationIds[0],
+      turnId: turn.id,
+      messageId: turn.messages[0].id
+    }
+    for (const text of texts) {
+      const proposed = await window.api.ideas.request({
+        action: 'propose',
+        ideaId,
+        text,
+        sources: [source]
+      })
+      if (!proposed.ok) throw new Error(proposed.error)
+    }
+    const updated = await window.api.ideas.request({ action: 'state' })
+    if (!updated.ok) throw new Error(updated.error)
+    for (const { id: findingId } of updated.ideas[0].findings) {
+      const decided = await window.api.ideas.request({
+        action: 'decide',
+        ideaId,
+        findingId,
+        status: 'adopted'
+      })
+      if (!decided.ok) throw new Error(decided.error)
+    }
+  }, texts)
+}
+
+/** Discusses more than the limit for AI drafts. Typing it into the message box takes too long. */
+export async function exceedDiscussionLimit(): Promise<void> {
+  for (let answers = 1; answers <= 2; answers++) {
+    await page.evaluate(async () => {
+      const state = await window.api.ideas.request({ action: 'state' })
+      if (!state.ok) throw new Error(state.error)
+      const sent = await window.api.conversations.request({
+        action: 'send',
+        conversationId: state.ideas[0].conversationIds[0],
+        prompt: 'Long notes. '.repeat(5000),
+        permission: 'restricted'
+      })
+      if (!sent.ok) throw new Error(sent.error)
+    })
+    await expect(page.getByText('Retained response', { exact: true })).toHaveCount(answers)
+    await waitForDiscussion()
+  }
+}
+
 /** Attaches the Project that `createProject` made to the open Idea. */
 export async function attachProjectToIdea(): Promise<void> {
   const sidebar = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
@@ -144,9 +217,7 @@ export async function openRevisionComparison(): Promise<void> {
   await createIdea('Decide what to keep', 'Log retention')
   await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Keep logs for 30 days')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
-  await expect(
-    page.getByRole('group', { name: 'Idea specification actions', exact: true })
-  ).toBeVisible()
+  await waitForDiscussion()
   await page.evaluate(async () => {
     const readIdea = async (): Promise<Idea> => {
       const state = await window.api.ideas.request({ action: 'state' })

@@ -17,6 +17,18 @@ export interface SpecificationReadiness {
 
 type Context = Pick<Idea, 'questions' | 'findings'>
 
+export function openQuestionCondition({
+  id,
+  text,
+  blocking
+}: Pick<Idea['questions'][number], 'id' | 'text' | 'blocking'>): ReviewCondition {
+  return {
+    kind: blocking ? 'blocker' : 'optional',
+    subjectId: id,
+    message: blocking ? `Answer blocking question “${text}”` : `Optional question “${text}”`
+  }
+}
+
 export function specificationReadiness(
   idea: Context,
   revision: SpecificationRevision,
@@ -31,16 +43,13 @@ export function specificationReadiness(
 
   const savedQuestions = new Map(revision.questions.map((q) => [q.id, q]))
   let newBlocker = false
-  for (const { id, text, answer, blocking } of idea.questions) {
+  for (const question of idea.questions) {
+    const { id, text, answer, blocking } = question
     const saved = savedQuestions.get(id)
     savedQuestions.delete(id)
     if (!answer) {
       if (blocking && (!saved?.blocking || saved.answer)) newBlocker = true
-      conditions.push({
-        kind: blocking ? 'blocker' : 'optional',
-        subjectId: id,
-        message: blocking ? `Answer blocking question “${text}”` : `Optional question “${text}”`
-      })
+      conditions.push(openQuestionCondition(question))
     }
     if ((saved?.answer || null) !== (answer || null))
       conditions.push({

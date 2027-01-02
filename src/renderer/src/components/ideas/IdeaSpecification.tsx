@@ -1,9 +1,11 @@
-import { Button, Stack, Text, Title } from '@mantine/core'
+import { Button, Group, Stack, Text, Title } from '@mantine/core'
 import { useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
+import { emptySpecificationDraft } from '../../../../shared/ideas/specificationDraft'
 import { ideaDiscussionBytes } from '../../../../shared/ideas/ideaDiscussionSize'
 import type { Idea } from '../../../../shared/ideas/ideas'
-import { buttonClass } from '../controlClasses'
+import { buttonClass, secondaryClass } from '../controlClasses'
+import { AwaitingOrganization } from './AwaitingOrganization'
 import { IdeaDiscussionLimitNotice } from './IdeaDiscussionLimitNotice'
 import { SpecificationComparison } from './SpecificationComparison'
 import { SpecificationDocument } from './SpecificationDocument'
@@ -11,6 +13,7 @@ import { SpecificationDraftActions, SpecificationProblems } from './Specificatio
 import { SpecificationEditor } from './SpecificationEditor'
 import { SpecificationHeader } from './SpecificationHeader'
 import { SpecificationReview } from './SpecificationReview'
+import { SpecificationStart } from './SpecificationStart'
 import {
   useSpecificationDraft,
   type SpecificationDraftControls,
@@ -28,7 +31,7 @@ function SpecificationStaleNotice({
   if (draft.discussionChanged)
     return (
       <Text size="sm" mt="sm">
-        New discussion is available. Your edits are retained. Save or discard them before drafting
+        New discussion is available. Your draft is retained. Save or discard them before drafting
         from the latest discussion.
       </Text>
     )
@@ -93,15 +96,44 @@ function SpecificationDraftBody({
             store={draft.store}
             idea={props.idea}
             conversations={props.conversations}
-            pending={draft.pending || draft.autoDrafting}
+            pending={draft.pending}
           />
         </fieldset>
       )}
+      <AwaitingOrganization
+        items={draft.awaiting}
+        conversations={props.conversations}
+        disabled={draft.pending || props.idea.archived}
+        onSource={props.onSource}
+        onChange={draft.setAwaiting}
+      />
     </>
   )
 }
 
+/** Says why a draft could not be generated, with the way on that needs no provider. */
+function GenerationError({
+  error,
+  onManual
+}: {
+  error: string
+  /** Absent where writing manually is already offered. */
+  onManual?: () => void
+}): React.JSX.Element {
+  return (
+    <Group mt="sm">
+      <Text role="alert">{error}</Text>
+      {onManual && (
+        <Button className={secondaryClass} size="xs" onClick={onManual}>
+          Write manually
+        </Button>
+      )}
+    </Group>
+  )
+}
+
 function SpecificationDraft(props: SpecificationDraftProps): React.JSX.Element {
+  const { idea, conversations } = props
   const root = useRef<HTMLDivElement>(null)
   const draft = useSpecificationDraft(props)
   const focusField = (field: string): void => {
@@ -109,19 +141,41 @@ function SpecificationDraft(props: SpecificationDraftProps): React.JSX.Element {
     flushSync(() => draft.setView('structured'))
     root.current?.querySelector<HTMLElement>(`[data-specification-field="${field}"]`)?.focus()
   }
+  const startManually = (): void => {
+    flushSync(() => draft.begin(emptySpecificationDraft, [], 'structured'))
+    focusField('problem')
+  }
+  const choosing = !draft.started && !draft.pending
   return (
     <div ref={root}>
-      <SpecificationHeader draft={draft} idea={props.idea} />
-      <IdeaDiscussionLimitNotice bytes={ideaDiscussionBytes(props.conversations)} />
-      <SpecificationDraftBody {...props} draft={draft} />
-      <SpecificationStaleNotice idea={props.idea} draft={draft} />
-      {draft.error && (
-        <Text role="alert" mt="sm">
-          {draft.error}
-        </Text>
+      <SpecificationHeader draft={draft} idea={idea} />
+      {choosing ? (
+        <SpecificationStart
+          idea={idea}
+          unavailable={draft.unavailable}
+          onGenerate={() => void draft.generate()}
+          onManual={startManually}
+          onOutline={(content, awaiting) => draft.begin(content, awaiting, 'document')}
+        />
+      ) : (
+        <>
+          <IdeaDiscussionLimitNotice bytes={ideaDiscussionBytes(conversations)} />
+          <SpecificationDraftBody {...props} draft={draft} />
+          <SpecificationStaleNotice idea={idea} draft={draft} />
+        </>
       )}
-      <SpecificationProblems problems={draft.problems} onField={focusField} />
-      <SpecificationDraftActions archived={props.idea.archived} draft={draft} />
+      {draft.error && (
+        <GenerationError
+          error={draft.error}
+          onManual={choosing ? undefined : () => focusField('problem')}
+        />
+      )}
+      {!choosing && (
+        <>
+          <SpecificationProblems problems={draft.problems} onField={focusField} />
+          <SpecificationDraftActions archived={idea.archived} draft={draft} />
+        </>
+      )}
     </div>
   )
 }

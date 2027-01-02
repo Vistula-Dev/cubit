@@ -1,7 +1,6 @@
 import { Button, Stack, Text } from '@mantine/core'
 import { ArrowRightIcon, FileTextIcon } from '@phosphor-icons/react'
 import type { IdeaWorkspaceProps } from './ideaViewProps'
-import { exceedsIdeaDiscussionLimit } from '../../../../shared/ideas/ideaDiscussionSize'
 import { ConversationActionGroup } from '../conversations/stages/ConversationActionGroup'
 import { buttonClass } from '../controlClasses'
 
@@ -16,27 +15,28 @@ export function IdeaSpecificationActions({
   const completed = conversations.some((conversation) =>
     conversation.turns.some((turn) => turn.status === 'completed')
   )
-  if (!revision && (!completed || idea.archived)) return null
+  if (!revision && idea.archived) return null
   return (
     <Stack align="center" gap={4} className="py-2">
-      <Text size="xs" className="!text-foreground-secondary">
-        {revision
-          ? `Specification · revision ${revision.number} · ${revision.reviewedAt ? 'Reviewed' : 'Draft'}`
-          : 'Turn this discussion into a specification to review'}
-      </Text>
+      {(revision || completed) && (
+        <Text size="xs" className="!text-foreground-secondary">
+          {revision
+            ? `Specification · revision ${revision.number} · ${revision.reviewedAt ? 'Reviewed' : 'Draft'}`
+            : 'Turn this discussion into a specification to review'}
+        </Text>
+      )}
       <ConversationActionGroup label="Idea specification actions">
         <Button
           radius="xl"
           className={
-            revision
+            revision || !completed
               ? '!bg-background-secondary !text-foreground hover:!bg-foreground/10'
               : buttonClass
           }
           leftSection={<FileTextIcon aria-hidden size={16} />}
-          disabled={!revision && exceedsIdeaDiscussionLimit(conversations)}
           onClick={onOpen}
         >
-          {revision ? 'Open specification' : 'Draft specification'}
+          Open specification
         </Button>
         {revision && !revision.reviewedAt && !idea.archived && (
           <Button

@@ -444,7 +444,6 @@ export default function IdeaView(props: IdeaViewProps): React.JSX.Element {
               })
             }}
             {...{ idea, state, conversations, conversationId, onSource }}
-            active={workspace.mode === 'specification'}
           />
         }
         discussion={
