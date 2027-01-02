@@ -82,13 +82,20 @@ export function GitHubBranchRow({
   const name = publication?.branch ?? (reply?.ok ? reply.branch : reply?.pullRequest?.headBranch)
   return (
     <>
-      <GitHubStatusRow
-        icon={<GitBranchIcon size={18} />}
-        name={name || 'No branch created'}
-        badge={name ? <GitHubBranchStatusBadge publication={publication} /> : undefined}
-        refreshLabel="Refresh branch status"
-        onRefresh={refresh}
-      />
+      <Stack gap={4}>
+        <GitHubStatusRow
+          icon={<GitBranchIcon size={18} />}
+          name={name || 'No branch created'}
+          badge={name ? <GitHubBranchStatusBadge publication={publication} /> : undefined}
+          refreshLabel="Refresh branch status"
+          onRefresh={refresh}
+        />
+        {publication?.state === 'unpublished' && publication.branch && (
+          <Text size="xs" className="!text-foreground-secondary">
+            {publication.message}
+          </Text>
+        )}
+      </Stack>
       <UnacceptedWorkLine scope={scope} publication={publication} />
     </>
   )
@@ -212,30 +219,12 @@ function PublicationFeedback({
   )
 }
 
-function ReviewOverrideAction({
-  published,
-  onClick
-}: {
-  published: boolean
-  onClick: () => void
-}): React.JSX.Element {
-  return (
-    <Stack gap={4}>
-      <Button className={secondaryClass} disabled={!published} onClick={onClick}>
-        Open PR without review
-      </Button>
-      {!published && (
-        <Text size="xs">Publish the Work Item branch before opening a PR without review.</Text>
-      )}
-    </Stack>
-  )
-}
-
 interface PublicationActionsProps extends PublicationProps {
   published: boolean
   blocker: string | null
   reviewRequired: boolean
   onPublish: () => void
+  onCreate: () => void
   onOverride: () => void
 }
 
@@ -249,13 +238,14 @@ function PublicationActions({
   blocker,
   reviewRequired,
   onPublish,
+  onCreate,
   onOverride
 }: PublicationActionsProps): React.JSX.Element {
   const pr = reply?.pullRequest
   return (
     <>
       {detailed && reply?.ok && reply.connected && !pr && (
-        <GitHubPullRequestPicker {...scope} onLinked={() => void refresh()} onCreate={onPublish} />
+        <GitHubPullRequestPicker {...scope} onLinked={() => void refresh()} onCreate={onCreate} />
       )}
       <SummaryActions
         details={details}
@@ -267,7 +257,11 @@ function PublicationActions({
       {reply?.ok && pr && reply.merge && (
         <GitHubMergeControls scope={scope} pr={pr} options={reply.merge} refresh={refresh} />
       )}
-      {reviewRequired && !pr && <ReviewOverrideAction published={published} onClick={onOverride} />}
+      {reviewRequired && !pr && (
+        <Button className={secondaryClass} onClick={onOverride}>
+          Open PR without review
+        </Button>
+      )}
       {detailed && pr && (
         <Button className={secondaryClass} disabled={Boolean(blocker)} onClick={onPublish}>
           Review and push changes
@@ -297,6 +291,7 @@ export function GitHubPublicationControls(props: PublicationProps): React.JSX.El
         blocker={blocker}
         reviewRequired={readiness.reviewRequired}
         onPublish={() => setMode(published && !reply?.pullRequest ? 'pull-request' : 'publish')}
+        onCreate={() => setMode('pull-request')}
         onOverride={() => setMode('confirm-review-override')}
       />
       <PublicationFeedback

@@ -97,11 +97,7 @@ function NewPullRequest({
 }): React.JSX.Element {
   return (
     <>
-      {empty && (
-        <Text size="sm">
-          No pull requests in this repository yet. Publish the task branch, then create a new PR.
-        </Text>
-      )}
+      {empty && <Text size="sm">No pull requests in this repository yet.</Text>}
       <Button className={secondaryClass} disabled={busy} onClick={onCreate}>
         Create a new PR for this task
       </Button>

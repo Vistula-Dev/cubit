@@ -273,6 +273,7 @@ function askSupervisedCommand(turn: FakeTurn): void {
 /** Ordinary prompts answer after the Turn started, as a model would. */
 function answerLater(turn: FakeTurn): void {
   const { prompt } = turn
+  if (prompt.includes('Inspect diagram') && turn.number === 1) return turn.finish('failed')
   if (prompt === 'malformed') return turn.delta(42)
   if (prompt === 'oversized') return oversized(turn)
   if (prompt === 'stop') return turn.delta('Partial')

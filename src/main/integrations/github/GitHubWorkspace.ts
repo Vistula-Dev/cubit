@@ -92,39 +92,18 @@ export class GitHubWorkspace {
     return { head, hasCommit: await descendsFrom(cwd, commit, head) }
   }
 
-  /** How many commits `commit` adds to `since`. */
-  async countCommits(cwd: string, since: string, commit: string): Promise<number> {
-    return Number(await this.git(cwd, ['rev-list', '--count', `${since}..${commit}`]))
-  }
-
-  async createBranch(
+  /**
+   * How many commits pushing `commit` adds to GitHub. For a new branch, without a remote head, these
+   * are the commits that no branch of the remote had when it was last fetched.
+   */
+  async countNewCommits(
     cwd: string,
-    target: string,
-    branch: string,
-    baseCommit: string,
-    timeoutMinutes = DEFAULT_GITHUB_PUSH_TIMEOUT_MINUTES
-  ): Promise<void> {
-    try {
-      await this.pushGit(
-        cwd,
-        [
-          'push',
-          '--porcelain',
-          `--force-with-lease=refs/heads/${branch}:`,
-          '--',
-          target,
-          `${baseCommit}:refs/heads/${branch}`
-        ],
-        timeoutMinutes
-      )
-    } catch (cause) {
-      if (cause instanceof PushTimeoutError) throw this.timeoutError(timeoutMinutes, cause)
-      throw new GitHubError(
-        'Branch publication did not complete. Check Git credentials, push hooks, network, and whether this branch already exists. For HTTPS credentials, run gh auth setup-git. Local work is preserved.',
-        'failed',
-        { cause }
-      )
-    }
+    commit: string,
+    remoteHead: string | null,
+    remote: string
+  ): Promise<number> {
+    const known = remoteHead ?? `--remotes=${remote}`
+    return Number(await this.git(cwd, ['rev-list', '--count', commit, '--not', known]))
   }
 
   async git(cwd: string, args: string[], maxBuffer = 2_000_000): Promise<string> {

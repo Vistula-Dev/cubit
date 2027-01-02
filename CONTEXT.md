@@ -234,7 +234,7 @@ choice determines whether Work Items complete on GitHub PR merge or through huma
 merges the verified commit into the Work Item's clean source branch in the primary checkout.
 Unresolved actionable findings can generate an editable implementation change prompt. Sending that
 prompt resumes the existing Implementation Conversation; generating it alone does not start changes.
-An accepted implementation on a published branch may open a PR without a successful Review after
+An accepted implementation may open a PR without a successful Review after
 explicit human confirmation. This override preserves the acceptance and publication checks.
 _Avoid_: Treating agent completion as human acceptance
 

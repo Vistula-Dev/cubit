@@ -36,6 +36,7 @@ export interface SessionHooks {
 /** Owns the open Conversations: their identity, saved records, events and exclusive changes. */
 export class ConversationSessions {
   private readonly sessions = new Map<string, RuntimeConversation>()
+  private readonly retries = new Map<string, string>()
   private readonly changing = new Set<string>()
   private readonly dependencies: SessionDependencies
   private readonly store: SavedState
@@ -173,6 +174,9 @@ export class ConversationSessions {
 
   /** Adds the current Run and method state, which are stored with the Work Item. */
   async describe(conversation: Conversation): Promise<Conversation> {
+    const retryingTurnId = this.retries.get(conversation.id)
+    if (retryingTurnId && conversation.turns.at(-1)?.id === retryingTurnId)
+      return { ...conversation, retryingTurnId }
     const { workItemId, purpose } = conversation
     if (!workItemId || purpose === 'general') return conversation
     const state = await this.store.state()
@@ -311,6 +315,24 @@ export class ConversationSessions {
 
   endChange(id: string): void {
     this.changing.delete(id)
+  }
+
+  /** Broadcast the reservation while the original files and checkout are being checked. */
+  async retry<T>(
+    session: RuntimeConversation,
+    turnId: string,
+    operation: () => Promise<T>
+  ): Promise<T> {
+    return this.change(session.id, 'This Conversation is already changing.', async () => {
+      this.retries.set(session.id, turnId)
+      try {
+        await this.announce(session)
+        return await operation()
+      } finally {
+        this.retries.delete(session.id)
+        if (session.projection().turns.at(-1)?.id === turnId) await this.announce(session)
+      }
+    })
   }
 
   /** Runs an operation that must not overlap another change of the same Conversation. */

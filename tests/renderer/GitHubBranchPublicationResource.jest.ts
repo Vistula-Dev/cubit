@@ -1,6 +1,5 @@
 import { GitHubBranchPublicationResource } from '../../src/renderer/src/integrations/github/GitHubBranchPublicationResource'
 import type { GitHubBranchPublicationStatus } from '../../src/shared/integrations/github/contracts'
-import { defaultSettings, settingsPatchSchema } from '../../src/shared/settings'
 
 const request = jest.fn()
 let pushEnded: () => void
@@ -115,12 +114,5 @@ test('an unavailable status becomes unknown, and cannot be mistaken for an unpub
   expect(resource.getSnapshot()).toMatchObject({
     publication: { state: 'unknown', branch: 'cubit/task' },
     error: expect.stringContaining('Refresh')
-  })
-})
-
-test('automatic branch publication defaults on and can be disabled through the shared preference', () => {
-  expect(defaultSettings['github.autoPublishBranches']).toBe(true)
-  expect(settingsPatchSchema.parse({ 'github.autoPublishBranches': false })).toEqual({
-    'github.autoPublishBranches': false
   })
 })

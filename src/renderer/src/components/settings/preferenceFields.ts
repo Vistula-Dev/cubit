@@ -34,12 +34,6 @@ export const preferenceFields: PreferenceField[] = [
     ]
   },
   {
-    key: 'github.autoPublishBranches',
-    label: 'Automatically publish new task branches',
-    description:
-      'Publish the starting commit when a task branch is created. Later changes and pull requests are published manually.'
-  },
-  {
     key: 'implementation.target',
     label: 'Implementation model',
     description: 'Default model target and reasoning effort for implementation conversations.'

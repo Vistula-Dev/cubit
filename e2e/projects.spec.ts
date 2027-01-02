@@ -407,3 +407,44 @@ test('import starts unselected and recognizes both projects on reopening', async
   await page.getByRole('dialog', { name: 'New Project' }).getByText('Import projects').click()
   await expect(dialog.getByText('Already in Cubit')).toHaveCount(2)
 })
+
+test('the Project summary model saves independently of a draft and can follow Settings again', async () => {
+  await createAndOpenProject(process.cwd())
+  const setGeneralModel = async (modelId: string): Promise<void> => {
+    const reply = await page.evaluate(
+      (modelId) =>
+        window.api.settings.request({
+          action: 'patch',
+          patch: { 'git.pullRequestSummaryTarget': { providerId: 'codex', modelId, effort: null } }
+        }),
+      modelId
+    )
+    expect(reply.ok).toBe(true)
+  }
+  await setGeneralModel('text-model')
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  await openProjectSection('Delivery and GitHub')
+  const section = page.getByRole('region', { name: 'Delivery and GitHub' })
+  const model = section.getByRole('combobox', { name: 'Model Target' })
+  await expect(section.getByText('Same as in Settings')).toBeVisible()
+  await expect(model).toContainText('Text Only')
+  await model.click()
+  await page.getByRole('option', { name: /Text Only/ }).click()
+  await expect(section.getByText('Only for E2E project')).toBeVisible()
+  await setGeneralModel('fake-model')
+  await expect(model).toContainText('Text Only')
+  await page.setViewportSize({ width: 1280, height: 940 })
+  await section.evaluate((el) => el.scrollIntoView())
+  await page.screenshot({ path: join(process.cwd(), 'output/playwright/override-after.png') })
+  const name = page.getByRole('textbox', { name: 'Name', exact: true })
+  await name.fill('')
+  await section.getByRole('button', { name: 'Use the review or implementation model' }).click()
+  await expect(model).toContainText('Select a model target')
+  await expect(section.getByText('Only for E2E project')).toBeVisible()
+  await section.getByRole('button', { name: 'Use the value from Settings' }).click()
+  await expect(section.getByText('Same as in Settings')).toBeVisible()
+  await expect(model).toContainText('Fake Model')
+  await setGeneralModel('text-model')
+  await expect(model).toContainText('Text Only')
+  await expect(name).toHaveValue('')
+})

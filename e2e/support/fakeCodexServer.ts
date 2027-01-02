@@ -58,6 +58,8 @@ function acceptTurn({ prompt, params }: FakeTurn): void {
   const slowStart = /^SLOW_START (\d+)/.exec(prompt)
   // Blocking keeps the client waiting for the answer to its request.
   if (slowStart) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(slowStart[1]))
+  if (prompt === 'FAIL_TURN' && existsSync(join(home, 'refuse-retry')))
+    throw new FakeRefusal('Turn refused')
   const firstLine = prompt.split('\n', 1)[0]
   if (prompt === 'FAIL_START' || prompt.endsWith('THEN_FAIL') || firstLine.endsWith('THEN_FAIL'))
     throw new FakeRefusal('Turn refused')
@@ -356,6 +358,13 @@ function runTurn(turn: FakeTurn): void {
       }, 100)
     ]
     running.set(turn.id, { turn, timers })
+    return
+  }
+  if (prompt === 'Add a README and a changelog' && !existsSync(join(workspace, 'CHANGELOG.md'))) {
+    writeFileSync(join(workspace, 'README.md'), '# Example')
+    writeFileSync(join(workspace, 'CHANGELOG.md'), '# Changes')
+    turn.delta('I added both files.')
+    turn.finish('failed')
     return
   }
   if (prompt === 'CHANGE_AND_WAIT') {

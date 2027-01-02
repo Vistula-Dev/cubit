@@ -29,22 +29,19 @@ and every action that publishes, merges, or changes a connection, asks GitHub CL
 
 ## Work Item publication
 
-Implementation creates a dedicated Work Item branch and worktree. **Automatically publish new task
-branches** is enabled by default under Settings → GitHub (`github.autoPublishBranches`). When a
-new workspace is recorded, Cubit starts publishing only its starting commit in the background.
-The Project must have a configured GitHub repository and usable Git credentials. A failure
-preserves the workspace and implementation can continue; both the task details and right sidebar
-show the failure with **Try again**. Disabling the setting affects future workspace creation;
-existing unpublished branches can be published explicitly with **Publish branch**.
+Implementation creates a dedicated Work Item branch and worktree on this computer. Cubit pushes only
+after a click: starting work, saving a version, and accepting work push nothing. Until the first push
+the GitHub section says **This branch exists only on this computer**, which is a normal state. The
+first push creates the branch on GitHub. It includes every commit of the branch that GitHub does not
+have, also commits from before the Work Item that were never pushed.
 
 The main window and sidebar share the same branch-publication snapshot. Status distinguishes
 **Unpublished**, **Publishing**, **Published**, **Changes not pushed**, **Publish failed**, and
 **Status unavailable**. Remote existence is verified with Git; network/authentication errors never
-prove a branch is unpublished. New-branch publishing is create-only, guarded by an empty expected
-remote-ref lease so a concurrent existing branch cannot be overwritten. It runs normal Git push
+prove a branch is unpublished. A push never overwrites commits on GitHub. It runs normal Git push
 hooks and credentials, and does not upload later unaccepted changes.
 
-Every push, clicked or automatic, is one saved operation. Cubit saves it before it starts and shows
+Every push is one saved operation. Cubit saves it before it starts and shows
 **Checking**, **Pushing**, and **Confirming on GitHub** in every window. Closing the dialog does not
 stop the push. Pushing the same Work Item twice joins the running push; different Work Items push at
 the same time. A push ends in one of three ways:
@@ -60,18 +57,20 @@ These records say what Cubit did. Git and GitHub stay authoritative for the stat
 After accepting implementation, open **Publish branch**, review the repository, branch, accepted
 commit, and expandable commit/file statistics, then explicitly **Push changes**. This dialog only
 pushes changes and runs Git hooks. Use **Create pull request…** afterward to open the separate PR
-creation dialog, edit its title and description, choose a target branch, and create a draft or open PR.
+creation dialog. **Open PR without review** and **Create a new PR for this task** open it for a branch
+that is not on GitHub yet, and creating the PR pushes the branch first. In the dialog, edit its title
+and description, choose a target branch, and create a draft or open PR.
 The target defaults to the Project's configured target. In Settings, the GitHub preference
 **Default pull request target** can instead preselect the Work Item's recorded source branch;
 Work Items without a recorded source branch fall back to the Project default. When only one target is available it is shown as text. Selecting
 a PR target does not change the Project binding. Existing PRs retain **Review and push changes** for
-later accepted changes. Initial branch publication never creates a PR. Implementation acceptance,
+later accepted changes. Pushing a branch never creates a PR. Implementation acceptance,
 branch publication, and code review/PR approval remain separate. Existing PRs
 can be found through **Link existing pull request**, which searches the 100 most recently updated
 open, closed, and merged PRs of the current Project repository by number, title, or branch. The PR
 of the task branch is always included, however old it is. Refresh and retry are available. Any listed PR can be opened on GitHub; linking requires
-its source repository and branch to match the Work Item. An empty list is valid: publish the
-task branch and create a new PR instead. Searching never creates a PR or changes a branch.
+its source repository and branch to match the Work Item. An empty list is valid: create a
+new PR instead. Searching never creates a PR or changes a branch.
 
 Pushing implementation changes requires a clean workspace on its recorded branch at the latest accepted SHA.
 Git pushes that SHA to the selected remote, without force, using normal Git credentials and

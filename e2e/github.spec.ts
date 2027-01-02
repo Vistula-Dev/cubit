@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { writeFile } from 'node:fs/promises'
+import { access, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, type Locator } from '@playwright/test'
 import type {
@@ -10,9 +10,15 @@ import type {
 import type { TerminalRequest } from '../src/shared/terminal'
 import { PersistenceService } from '../src/main/persistence/PersistenceService'
 import { ProjectService } from '../src/main/projects/ProjectService'
+import { implementationPlanSections } from '../src/shared/workItems/implementationPlan'
 import { createWorkItemTimelineEntry } from '../src/shared/workItems/workItemTimeline'
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
-import { changeFakeGitHub, installFakeGitHub, type FakeGitHubState } from './support/fakeGitHub'
+import {
+  changeFakeGitHub,
+  installFakeGitHub,
+  readFakeGitHub,
+  type FakeGitHubState
+} from './support/fakeGitHub'
 import {
   connectGitHubRemote,
   createRepository,
@@ -1246,6 +1252,34 @@ test('a merge on GitHub completes the Work Item with only the board open', async
   await expect.poll(completions, { timeout: 15_000 }).toBe(1)
 })
 
+/** Connects the only Project to the fake GitHub repository. */
+async function bindRepository(): Promise<void> {
+  await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const bound = await window.api.integrations.github.request({
+      action: 'bind',
+      projectId: state.projects[0].id,
+      remote: 'origin',
+      baseBranch: 'dev',
+      mergeMethod: 'squash',
+      autoMerge: false,
+      pushTimeoutMinutes: 2
+    })
+    if (!bound.ok) throw new Error(bound.error)
+  })
+}
+
+/** What the user accepted last in the only Work Item. */
+async function acceptedCommit(): Promise<{ commit: string; branch: string }> {
+  const state = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+  if (!state.ok) throw new Error(state.error)
+  const { timeline, workspace } = state.workItems[0]
+  const accepted = timeline.findLast(({ type }) => type === 'implementation_accepted')
+  if (accepted?.type !== 'implementation_accepted') throw new Error('Nothing was accepted.')
+  return { commit: accepted.payload!.commit, branch: workspace!.branch }
+}
+
 /** Restarts with accepted work in a connected Project, ready to be pushed. */
 async function acceptedWork(name: string): Promise<{
   repository: string
@@ -1261,20 +1295,7 @@ async function acceptedWork(name: string): Promise<{
   const workspace = await prepareWorkspace()
   await launchApp()
   await installFakeGitHub(app!, { ...emptyGitHub, bare })
-  await page.evaluate(async () => {
-    const state = await window.api.projects.request({ action: 'state' })
-    if (!state.ok) throw new Error(state.error)
-    const bound = await window.api.integrations.github.request({
-      action: 'bind',
-      projectId: state.projects[0].id,
-      remote: 'origin',
-      baseBranch: 'dev',
-      mergeMethod: 'squash',
-      autoMerge: false,
-      pushTimeoutMinutes: 2
-    })
-    if (!bound.ok) throw new Error(bound.error)
-  })
+  await bindRepository()
   return { repository, bare, commit, workspace }
 }
 
@@ -1406,6 +1427,120 @@ test('a failed push keeps its reason after a restart and can be tried again', as
   expect(await pushedCommits()).toEqual([commit])
 })
 
+/** Plans and implements the only Work Item, whose tab is open, until its changes can be accepted. */
+async function implementWithPlan(): Promise<void> {
+  // Planning starts only after a difficulty estimate, which the fake Codex gives only when asked.
+  await writeFile(join(userData, 'answer-estimates'), '')
+  await page.getByRole('switch', { name: 'Assistance mode' }).check()
+  await page.getByRole('button', { name: 'Start planning', exact: true }).click()
+  await page
+    .getByRole('dialog', { name: 'Start planning', exact: true })
+    .getByRole('button', { name: 'Start planning', exact: true })
+    .click()
+  // A message sent before the first answer ends would steer that Turn instead.
+  await expect(page.getByText('Retained response', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0)
+  const plan = implementationPlanSections
+    .map((heading) => `## ${heading}\n\n1. Add the example.`)
+    .join('\n\n')
+  // The message box would reformat the headings of the plan.
+  await page.evaluate(async (prompt) => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const projectId = state.projects[0].id
+    const list = await window.api.conversations.request({ action: 'list', projectId })
+    if (!list.ok) throw new Error(list.error)
+    const conversationId = list.conversations[0].id
+    const sent = await window.api.conversations.request({ action: 'send', conversationId, prompt })
+    if (!sent.ok) throw new Error(sent.error)
+  }, `PLAN_RESPONSE:${plan}`)
+  await page.getByRole('button', { name: 'Accept implementation plan', exact: true }).click()
+  await page
+    .getByRole('dialog', { name: 'Start implementation', exact: true })
+    .getByRole('button', { name: 'Accept plan and implement', exact: true })
+    .click()
+  await expect(
+    page.getByRole('button', { name: 'Accept implementation', exact: true })
+  ).toBeVisible()
+}
+
+test('starting and accepting work pushes nothing until a pull request is created', async () => {
+  test.setTimeout(90_000)
+  // The fake Codex lists files for its estimate but reads none, so the repository has none.
+  const repository = await createRepository()
+  const bare = connectGitHubRemote(repository, 'octocat/repo', ['main', 'dev'])
+  for (const message of ['First private commit', 'Second private commit'])
+    git(repository, 'commit', '--allow-empty', '-m', message)
+  const pushed = join(userData, 'pushed')
+  await writePrePushHook(repository, `: > "${pushed.replaceAll('\\', '/')}"`)
+  await installFakeGitHub(app!, { ...emptyGitHub, bare })
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 1000))
+  await createWorkItem('Private work', repository)
+  await bindRepository()
+  await implementWithPlan()
+
+  await page.getByRole('tab', { name: 'Private work', exact: true }).first().click()
+  const { main, sidebar } = await branchViews()
+  for (const view of [main, sidebar])
+    await expect(view.getByLabel('Branch status', { exact: true })).not.toHaveText(
+      'Checking publication...'
+    )
+  await page.screenshot({ path: join(process.cwd(), 'output/playwright/started-work.png') })
+  for (const view of [main, sidebar])
+    await expect(view).toContainText('This branch exists only on this computer.')
+  const expectNothingPushed = async (): Promise<void> => {
+    expect(git(bare, 'for-each-ref', '--format=%(refname:short)').split('\n')).toEqual([
+      'dev',
+      'main'
+    ])
+    await expect(access(pushed)).rejects.toThrow()
+  }
+  await expectNothingPushed()
+
+  await page.getByRole('tab', { name: 'Private work - Implementation', exact: true }).click()
+  await page.getByRole('button', { name: 'Accept implementation', exact: true }).click()
+  await page
+    .getByRole('dialog', { name: 'Start review', exact: true })
+    .getByRole('button', { name: 'Accept and review', exact: true })
+    .click()
+  await page.getByRole('tab', { name: 'Private work', exact: true }).first().click()
+  await main.scrollIntoViewIfNeeded()
+  const create = main.getByRole('button', { name: 'Open PR without review', exact: true })
+  await expect(async () => {
+    await main.getByRole('button', { name: 'Refresh PR status', exact: true }).click()
+    await expect(create).toBeEnabled({ timeout: 2_000 })
+  }).toPass({ timeout: 30_000 })
+  await expectNothingPushed()
+
+  await create.click()
+  await page.getByRole('button', { name: 'Continue without review', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Create Pull Request', exact: true })
+  await dialog
+    .getByRole('button', { name: 'Push changes and create pull request', exact: true })
+    .click()
+  await expect(main).toContainText('#42', { timeout: 15_000 })
+  const { commit, branch } = await acceptedCommit()
+  expect(git(bare, 'rev-parse', `refs/heads/${branch}`)).toBe(commit)
+  expect((await readFakeGitHub()).pullRequests).toHaveLength(1)
+})
+
+test('a new pull request pushes an accepted branch that is not on GitHub yet', async () => {
+  test.setTimeout(60_000)
+  const { bare, commit, workspace } = await acceptedWork('Unpublished pull request')
+  const { sidebar } = await branchViews()
+  await expect(sidebar).toContainText('This branch exists only on this computer.')
+  await sidebar.getByRole('button', { name: 'Link existing pull request', exact: true }).click()
+  await page.getByRole('button', { name: 'Create a new PR for this task', exact: true }).click()
+  await page
+    .getByRole('dialog', { name: 'Create Pull Request', exact: true })
+    .getByRole('button', { name: 'Push changes and create pull request', exact: true })
+    .click()
+  await expect(sidebar).toContainText('#42', { timeout: 15_000 })
+  const branch = git(workspace, 'branch', '--show-current')
+  expect(git(bare, 'rev-parse', `refs/heads/${branch}`)).toBe(commit)
+  expect((await readFakeGitHub()).pullRequests).toHaveLength(1)
+})
+
 test('GitHub hidden task views stop background requests and visible views poll at most twice a minute', async () => {
   await app!.evaluate(({ ipcMain, BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0].setSize(1600, 1000)
@@ -1473,33 +1608,6 @@ async function saveGitHubPreference(settings: Locator): Promise<void> {
   await page.keyboard.press('Escape')
   await expect(settings).toBeHidden()
 }
-
-test('GitHub automatic branch publication preference is enabled by default and can be disabled', async () => {
-  await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
-  await settings
-    .getByRole('textbox', { name: 'Search settings' })
-    .fill('Automatically publish new task branches')
-  const toggle = settings.getByRole('switch', {
-    name: 'Automatically publish new task branches',
-    exact: true
-  })
-  await expect(toggle).toBeChecked()
-  await toggle.uncheck()
-  await saveGitHubPreference(settings)
-  const saved = await page.evaluate(
-    async () =>
-      (await window.api.settings.request({ action: 'state' })).settings[
-        'github.autoPublishBranches'
-      ]
-  )
-  expect(saved).toBe(false)
-  await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  await settings
-    .getByRole('textbox', { name: 'Search settings' })
-    .fill('Automatically publish new task branches')
-  await expect(toggle).not.toBeChecked()
-})
 
 test('GitHub pull request target preference defaults to Project and persists source selection', async () => {
   await page.getByRole('button', { name: 'Settings', exact: true }).click()

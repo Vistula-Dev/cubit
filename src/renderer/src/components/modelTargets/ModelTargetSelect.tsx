@@ -19,6 +19,7 @@ interface ModelTargetSelectProps {
   onSelect: (target: ConversationModelTarget) => void
   selected: ConversationModelTarget | null | undefined
   targets: AvailableModelTarget[]
+  onReselect?: () => void
   triggerRef?: React.Ref<HTMLButtonElement>
 }
 
@@ -88,6 +89,7 @@ export function ModelTargetSelect({
   showHarness = false,
   showLabels = true,
   onSelect,
+  onReselect,
   selected,
   targets,
   triggerRef
@@ -113,6 +115,7 @@ export function ModelTargetSelect({
       selected={selected}
       targets={targets}
       onSelect={selectModel}
+      onReselect={onReselect}
       triggerRef={triggerRef}
     />
   )

@@ -158,12 +158,15 @@ export const queuedMessageRecordSchema = z
   })
   .strict()
 export type QueuedMessage = z.infer<typeof queuedMessageRecordSchema>
-const sendOptions = {
+const turnOptions = {
   permission: conversationPermissionSchema.optional(),
   branch: z.string().min(1).max(4096).optional(),
   confirmUnownedBranch: z.boolean().optional(),
   /** The branch that the sender saw checked out, empty for none. A Turn that writes asks if it changed. */
-  checkoutBranch: z.string().max(4096).optional(),
+  checkoutBranch: z.string().max(4096).optional()
+}
+const sendOptions = {
+  ...turnOptions,
   attachments: z.array(conversationAttachmentSchema).max(attachmentMaxFiles).optional(),
   context: z.array(contextChipSchema).max(contextChipMaxCount).optional()
 }
@@ -178,6 +181,8 @@ export const conversationTurnRecordSchema = z
     messages: z.array(conversationMessageSchema).max(10_000),
     citations: z.array(conversationCitationSchema).max(1000).optional(),
     activities: z.array(conversationActivitySchema).max(10_000).default([]),
+    retryOf: id.optional(),
+    notStarted: z.literal(true).optional(),
     promptOrigin: z.enum(['user', 'injected']).default('user'),
     permission: conversationPermissionSchema.optional(),
     attachmentNames: z.array(z.string().min(1).max(255)).default([]),
@@ -293,6 +298,7 @@ export const conversationSchema = conversationRecordSchema
   .extend({
     turns: z.array(conversationTurnSchema).max(10_000),
     earlierAttempts: z.array(conversationEarlierAttemptSchema).max(1_000).default([]),
+    retryingTurnId: id.optional(),
     streamRevision: z.number().int().nonnegative().optional(),
     implementationRun: runSchema.nullable().optional(),
     reviewRun: runSchema.nullable().optional(),
@@ -300,6 +306,23 @@ export const conversationSchema = conversationRecordSchema
   })
   .strict()
 export type Conversation = z.infer<typeof conversationSchema>
+
+/** Only a failed user message at the end of a Project or Idea discussion can be resent. */
+export function retryableTurn(conversation: Conversation): ConversationTurn | undefined {
+  const turn = conversation.turns.at(-1)
+  if (
+    conversation.purpose !== 'general' ||
+    conversation.workItemId ||
+    conversation.sourceIdeaId ||
+    turn?.status !== 'failed' ||
+    turn.endedBy === 'user' ||
+    turn.notStarted ||
+    turn.promptOrigin !== 'user' ||
+    turn.runId
+  )
+    return undefined
+  return turn
+}
 
 export const conversationSummarySchema = conversationRecordSchema
   .pick({
@@ -467,6 +490,15 @@ export const conversationRequestSchema = z.union([
           .strict()
       ])
     ),
+  z
+    .object({
+      action: z.literal('retryTurn'),
+      conversationId: id,
+      turnId: id,
+      ...turnOptions,
+      confirmChanges: z.enum(['changed', 'unknown']).optional()
+    })
+    .strict(),
   z.object({ action: z.literal('stop'), conversationId: id }).strict(),
   z
     .object({
@@ -727,6 +759,7 @@ const conversationReplies = {
     completeReview: openConversation,
     retryReview: openConversation,
     restartMethod: openConversation,
+    retryTurn: openConversation,
     send: openConversation,
     rename: openConversation,
     archive: openConversation,

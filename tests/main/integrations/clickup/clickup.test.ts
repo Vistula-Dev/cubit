@@ -99,6 +99,7 @@ async function fixture(): Promise<{
           checks: [],
           commitInstructions: '',
           branchInstructions: '',
+          overrides: {},
           taskSource: {
             vendor: 'clickup',
             accountId: 7,
