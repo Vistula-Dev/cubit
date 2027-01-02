@@ -32,33 +32,58 @@ type SectionKind = SpecificationTextField | 'lead' | 'decision' | 'other'
 interface Section {
   kind: SectionKind
   heading: string
+  /** The depth of its Markdown heading. None for a label or the text before any heading. */
+  level?: number
   lines: string[]
 }
 
 const kindsByName: Array<[RegExp, SectionKind]> = [
-  [/^(problem|objective|goal)$/, 'problem'],
+  [/^(problem|objective|goals?)$/, 'problem'],
   [/^intended behaviou?r$/, 'intendedBehavior'],
-  [/^constraints?$/, 'constraints'],
+  [/^(key )?constraints?$/, 'constraints'],
   [/^(non-?\s?goals?|out of scope)$/, 'nonGoals'],
-  [/^(decisions?|requirements?)$/, 'decision']
+  [/^(decisions?( \d+)?|requirements?)$/, 'decision']
 ]
 
 function kindOf(name: string): SectionKind | undefined {
   return kindsByName.find(([pattern]) => pattern.test(name.trim().toLowerCase()))?.[1]
 }
 
-/** Reads `## Name`, `Name:` and `Name: text`. Only a Markdown heading may have an unknown name. */
-function readHeading(
-  line: string
-): { kind: SectionKind; heading: string; text: string } | undefined {
-  const markdown = line.match(/^ {0,3}#{1,6}\s+(.+?)[\s#]*$/)
-  if (markdown) {
-    const heading = markdown[1].replace(/\*\*/g, '').replace(/:$/, '').trim()
-    return { kind: kindOf(heading) ?? 'other', heading, text: '' }
-  }
-  const label = line.match(/^\s*(?:[-*]\s+)?(?:\*\*)?([A-Za-z -]+?)(?:\*\*)?\s*:(?:\*\*)?\s*(.*)$/)
+interface Heading extends Pick<Section, 'kind' | 'heading' | 'level'> {
+  /** What follows the name on the same line. */
+  text: string
+}
+
+/** Reads `Name:` and `Name: text` if the name is known. */
+function readLabel(line: string): Heading | undefined {
+  const label = line.match(
+    /^\s*(?:[-*]\s+)?(?:\*\*)?([A-Za-z][A-Za-z0-9 -]*?)(?:\*\*)?\s*:(?:\*\*)?\s*(.*)$/
+  )
   const kind = label && kindOf(label[1])
   return kind ? { kind, heading: label[1].trim(), text: label[2] } : undefined
+}
+
+/** Also reads a Markdown heading, which may have any name. */
+function readHeading(line: string): Heading | undefined {
+  const markdown = line.match(/^ {0,3}(#{1,6})\s+(.+?)[\s#]*$/)
+  if (!markdown) return readLabel(line)
+  const level = markdown[1].length
+  const heading = markdown[2].replace(/\*\*/g, '').replace(/:$/, '').trim()
+  const known = readLabel(heading)
+  return known
+    ? { ...known, level }
+    : { kind: kindOf(heading) ?? 'other', heading, level, text: '' }
+}
+
+/** Whether a heading only divides the known section that it stands in. */
+function isSubheading(heading: Heading, section: Section): boolean {
+  return (
+    heading.kind === 'other' &&
+    section.kind !== 'other' &&
+    section.level !== undefined &&
+    heading.level !== undefined &&
+    heading.level > section.level
+  )
 }
 
 function splitSections(text: string): Section[] {
@@ -70,11 +95,13 @@ function splitSections(text: string): Section[] {
     if (/^\s*(```|~~~)/.test(line)) fenced = !fenced
     const heading = fenced ? undefined : readHeading(line)
     const current = sections[sections.length - 1]
-    if (heading) {
-      interrupted = heading.text ? (interrupted ?? current) : undefined
+    if (heading && !isSubheading(heading, current)) {
+      // Text goes on after a labelled line, but not after a Markdown heading.
+      interrupted = heading.text && !heading.level ? (interrupted ?? current) : undefined
       sections.push({
         kind: heading.kind,
         heading: heading.heading,
+        level: heading.level,
         lines: heading.text ? [heading.text] : []
       })
     } else if (interrupted && !line.trim()) {
@@ -101,13 +128,12 @@ function joinSections(sections: Section[], kinds: SectionKind[]): string {
     .join('\n\n')
 }
 
-/** An objective that only has a title of its own states the problem below it. */
-function objectiveSections(objective: string): Section[] {
-  const sections = splitSections(objective)
-  if (joinSections(sections, ['lead', 'problem'])) return sections
+/** Text that only has a title of its own belongs, with that title, to the section it is meant for. */
+function withOwnTitle(sections: Section[], meant: SectionKind, filled: SectionKind[]): Section[] {
+  if (joinSections(sections, filled)) return sections
   const titled = sections.find(({ kind }) => kind === 'other')
   return sections.map((section) =>
-    section === titled ? { ...section, kind: 'problem', lines: [withHeading(section)] } : section
+    section === titled ? { ...section, kind: meant, lines: [withHeading(section)] } : section
   )
 }
 
@@ -130,10 +156,19 @@ function awaitingTexts(
 export function specificationOutline(
   idea: Pick<Idea, 'objective' | 'findings'>
 ): SpecificationOutline {
-  const objective = objectiveSections(idea.objective)
+  const objective = withOwnTitle(splitSections(idea.objective), 'problem', ['lead', 'problem'])
   const decisions = idea.findings
     .filter(({ status }) => status === 'adopted')
-    .map(({ id, text, sources }) => ({ id, sources, sections: splitSections(text) }))
+    .map(({ id, text, sources }) => ({
+      id,
+      sources,
+      sections: withOwnTitle(splitSections(text), 'decision', [
+        'lead',
+        'decision',
+        'constraints',
+        'nonGoals'
+      ])
+    }))
   const agreed = (kind: 'constraints' | 'nonGoals'): string =>
     [objective, ...decisions.map(({ sections }) => sections)]
       .map((sections) => joinSections(sections, [kind]))

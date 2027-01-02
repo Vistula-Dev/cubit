@@ -135,3 +135,25 @@ test('the draft gives each requirement one empty criterion and leaves out what a
     ]
   })
 })
+
+test('headings below a known section stay in it', () => {
+  const outline = specificationOutline(
+    idea('Sync notes\n\n## Key constraints\n### Privacy\nNo cloud\n\n## Competitors\nTwo apps')
+  )
+  assert.equal(outline.constraints, '### Privacy\nNo cloud')
+  assert.deepEqual(outline.awaiting, [{ text: 'Competitors\nTwo apps', sources: [] }])
+})
+
+test('a decision under its own title is a requirement', () => {
+  const outline = specificationOutline(
+    idea('Sync notes', [
+      finding('a', '## Storage\nUse SQLite'),
+      finding('b', '### Decision 2: Keep one file')
+    ])
+  )
+  assert.deepEqual(
+    outline.requirements.map(({ text }) => text),
+    ['Storage\nUse SQLite', 'Keep one file']
+  )
+  assert.deepEqual(outline.awaiting, [])
+})

@@ -1,18 +1,18 @@
 import { Button, Stack, Text } from '@mantine/core'
 import { ListChecksIcon, PencilSimpleIcon, SparkleIcon } from '@phosphor-icons/react'
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { Idea } from '../../../../shared/ideas/ideas'
 import type { SpecificationDraft } from '../../../../shared/ideas/specificationDraft'
-import type { SpecificationRecordId } from '../../../../shared/ideas/specificationIds'
+import {
+  specificationIdsPerRequest,
+  type SpecificationRecordId
+} from '../../../../shared/ideas/specificationIds'
 import {
   outlineDraft,
   specificationOutline,
   type AwaitingText
 } from '../../../../shared/ideas/specificationOutline'
 import { buttonClass, secondaryClass } from '../controlClasses'
-
-/** The most records that one allocation request may ask for. */
-const allocationLimit = 100
 
 interface StartChoiceProps {
   label: string
@@ -61,7 +61,7 @@ async function allocateRecords(
   const requirements: SpecificationRecordId[] = []
   const criteria: SpecificationRecordId[] = []
   while (requirements.length < count) {
-    const size = Math.min(allocationLimit, count - requirements.length)
+    const size = Math.min(specificationIdsPerRequest, count - requirements.length)
     const reply = await window.api.ideas.request({
       action: 'allocateSpecificationIds',
       ideaId,
@@ -73,6 +73,36 @@ async function allocateRecords(
     criteria.push(...reply.criteria)
   }
   return { requirements, criteria }
+}
+
+type OutlineHandler = (content: SpecificationDraft, awaiting: AwaitingText[]) => void
+
+function useOutline(
+  idea: Idea,
+  onOutline: OutlineHandler
+): { outlining: boolean; error: string | null; startOutline: () => Promise<void> } {
+  const [outlining, setOutlining] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  // The start page closes when another view saves a revision, which the outline must not cover.
+  const open = useRef(false)
+  useEffect(() => {
+    open.current = true
+    return () => {
+      open.current = false
+    }
+  }, [])
+  const startOutline = async (): Promise<void> => {
+    setOutlining(true)
+    setError(null)
+    const outline = specificationOutline(idea)
+    await allocateRecords(idea.id, outline.requirements.length)
+      .then(({ requirements, criteria }) => {
+        if (open.current) onOutline(outlineDraft(outline, requirements, criteria), outline.awaiting)
+      })
+      .catch(() => setError('The outline could not be created.'))
+      .finally(() => setOutlining(false))
+  }
+  return { outlining, error, startOutline }
 }
 
 /** The choices for an Idea without a Specification. Only the first one contacts a provider. */
@@ -88,22 +118,10 @@ export function SpecificationStart({
   unavailable: string | null
   onGenerate: () => void
   onManual: () => void
-  onOutline: (content: SpecificationDraft, awaiting: AwaitingText[]) => void
+  onOutline: OutlineHandler
 }): React.JSX.Element {
-  const [outlining, setOutlining] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const { outlining, error, startOutline } = useOutline(idea, onOutline)
   const disabled = idea.archived || outlining
-  const startOutline = async (): Promise<void> => {
-    setOutlining(true)
-    setError(null)
-    const outline = specificationOutline(idea)
-    await allocateRecords(idea.id, outline.requirements.length)
-      .then(({ requirements, criteria }) =>
-        onOutline(outlineDraft(outline, requirements, criteria), outline.awaiting)
-      )
-      .catch(() => setError('The outline could not be created.'))
-      .finally(() => setOutlining(false))
-  }
   return (
     <Stack component="section" aria-label="Start a specification" gap="lg" maw={420} mx="auto">
       <StartChoice

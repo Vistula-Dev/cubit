@@ -1,5 +1,8 @@
 import { z } from 'zod'
 
+/** The most requirements, and the most criteria, that one request may allocate. */
+export const specificationIdsPerRequest = 100
+
 export const specificationCountersSchema = z
   .object({
     requirement: z.number().int().nonnegative(),

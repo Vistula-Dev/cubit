@@ -1,7 +1,6 @@
 import { Button, Group, Stack, Text, Title } from '@mantine/core'
 import { useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { emptySpecificationDraft } from '../../../../shared/ideas/specificationDraft'
 import { ideaDiscussionBytes } from '../../../../shared/ideas/ideaDiscussionSize'
 import type { Idea } from '../../../../shared/ideas/ideas'
 import { buttonClass, secondaryClass } from '../controlClasses'
@@ -31,8 +30,8 @@ function SpecificationStaleNotice({
   if (draft.discussionChanged)
     return (
       <Text size="sm" mt="sm">
-        New discussion is available. Your draft is retained. Save or discard them before drafting
-        from the latest discussion.
+        New discussion is available. Your draft is retained. Save or discard it before drafting from
+        the latest discussion.
       </Text>
     )
   if ((idea.revisions.at(-1)?.id ?? null) === (draft.revision?.id ?? null)) return null
@@ -102,6 +101,7 @@ function SpecificationDraftBody({
       )}
       <AwaitingOrganization
         items={draft.awaiting}
+        failed={draft.awaitingFailed}
         conversations={props.conversations}
         disabled={draft.pending || props.idea.archived}
         onSource={props.onSource}
@@ -142,7 +142,7 @@ function SpecificationDraft(props: SpecificationDraftProps): React.JSX.Element {
     root.current?.querySelector<HTMLElement>(`[data-specification-field="${field}"]`)?.focus()
   }
   const startManually = (): void => {
-    flushSync(() => draft.begin(emptySpecificationDraft, [], 'structured'))
+    flushSync(() => draft.beginEmpty())
     focusField('problem')
   }
   const choosing = !draft.started && !draft.pending
@@ -155,7 +155,7 @@ function SpecificationDraft(props: SpecificationDraftProps): React.JSX.Element {
           unavailable={draft.unavailable}
           onGenerate={() => void draft.generate()}
           onManual={startManually}
-          onOutline={(content, awaiting) => draft.begin(content, awaiting, 'document')}
+          onOutline={draft.beginOutline}
         />
       ) : (
         <>

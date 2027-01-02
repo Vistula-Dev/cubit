@@ -48,10 +48,13 @@ function AwaitingItem({
 /** The texts of a draft that fit no section. They are never requirements. */
 export function AwaitingOrganization({
   items,
+  failed,
   onChange,
   ...props
 }: IdeaSourceProps & {
   items: AwaitingText[]
+  /** Whether the last change was not saved. */
+  failed: boolean
   disabled: boolean
   onChange: (items: AwaitingText[]) => void
 }): React.JSX.Element | null {
@@ -62,8 +65,13 @@ export function AwaitingOrganization({
         Awaiting organization
       </Title>
       <Text size="sm" className="!text-foreground-secondary">
-        Copy what you need into the sections above. Revisions leave this text out.
+        Copy what you need into the Structured view. Revisions leave this text out.
       </Text>
+      {failed && (
+        <Text size="sm" role="alert">
+          This text could not be saved and may be lost when you close the Idea.
+        </Text>
+      )}
       <Stack component="ul" gap="xs" className="m-0 list-none p-0">
         {items.map((item, index) => (
           <AwaitingItem

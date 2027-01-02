@@ -11,6 +11,7 @@ import {
   specificationTextChanged
 } from '../../../../shared/ideas/specificationChanges'
 import {
+  emptySpecificationDraft,
   specificationDraftIsBlank,
   specificationProblems,
   withIdeaContext,
@@ -56,6 +57,8 @@ interface SpecificationProposal {
   content: SpecificationDraft
   /** The discussion that a generated draft was made from. Null for a draft made without AI. */
   discussionKey: string | null
+  /** Whether discarding the draft also discards the texts that await organization. */
+  ownsAwaiting: boolean
 }
 
 export interface SpecificationDraftControls extends SpecificationGeneration {
@@ -66,6 +69,7 @@ export interface SpecificationDraftControls extends SpecificationGeneration {
   /** Texts of the draft that fit no section. They stay when a revision is saved. */
   awaiting: AwaitingText[]
   setAwaiting: (awaiting: AwaitingText[]) => void
+  awaitingFailed: boolean
   revision?: SpecificationRevision
   /** What the document shows, as of the last pause in typing. Undefined while nothing is written. */
   content?: SpecificationDraft
@@ -74,8 +78,10 @@ export interface SpecificationDraftControls extends SpecificationGeneration {
   /** What the last refused save still misses. */
   problems: SpecificationProblem[]
   setView: (view: SpecificationView) => void
-  /** Starts a draft of an Idea that has neither a draft nor a revision. */
-  begin: (content: SpecificationDraft, awaiting: AwaitingText[], view: SpecificationView) => void
+  /** Starts an empty draft of an Idea that has neither a draft nor a revision. */
+  beginEmpty: () => void
+  /** Starts such a draft from an outline, with the texts that fit no section. */
+  beginOutline: (content: SpecificationDraft, awaiting: AwaitingText[]) => void
   reload: () => void
   save: () => Promise<string | null>
 }
@@ -135,24 +141,33 @@ export function useSpecificationDraft({
   const latest = idea.revisions.at(-1)
   const [revision, setRevision] = useState(() => (initial ? initial.revision : latest))
   const [proposal, setProposal] = useState<SpecificationProposal | null>(
-    () => initial && { id: 'kept', content: initial.content, discussionKey: null }
+    () =>
+      initial && {
+        id: 'kept',
+        content: initial.content,
+        discussionKey: null,
+        ownsAwaiting: !initial.revision
+      }
   )
   const [resetKey, setResetKey] = useState(0)
   const [view, setView] = useState<SpecificationView>('document')
   const [refused, setRefused] = useState<SpecificationDraftStore | null>(null)
   const awaiting = useAwaitingTexts(idea)
-  const propose = (content: SpecificationDraft, discussionKey: string | null): void =>
-    setProposal({ id: crypto.randomUUID(), content, discussionKey })
+  const propose = (draft: Omit<SpecificationProposal, 'id'>): void =>
+    setProposal({ id: crypto.randomUUID(), ...draft })
   const { clearError, ...generation } = useSpecificationGeneration({
     idea,
     conversations,
     conversationId,
     baseRevisionId: revision?.id ?? null,
-    onGenerated: (content, discussionKey) => {
-      // Texts that wait beside a revision still do. Others are left over from a lost draft.
-      if (!revision) void awaiting.clear()
-      propose(content, discussionKey)
-    }
+    onGenerated: (content, discussionKey) =>
+      // A draft that replaces an outline keeps the texts that came with it.
+      setProposal((replaced) => ({
+        id: crypto.randomUUID(),
+        content,
+        discussionKey,
+        ownsAwaiting: replaced?.ownsAwaiting ?? false
+      }))
   })
   const { pending } = generation
   // Another view saved the first revision while this one had nothing to lose.
@@ -186,7 +201,8 @@ export function useSpecificationDraft({
     clearKept()
   }
   const reload = (): void => {
-    if (!revision) void awaiting.clear()
+    // The texts are shared by all views, and beside a revision they stay.
+    if (proposal?.ownsAwaiting && !latest) void awaiting.clear()
     reset(latest)
   }
   const keep = (): string | null => {
@@ -258,6 +274,7 @@ export function useSpecificationDraft({
     discussionChanged: discussionKey !== null && discussionKey !== discussionKeyOf(conversations),
     awaiting: started ? awaiting.value : [],
     setAwaiting: awaiting.setValue,
+    awaitingFailed: awaiting.state === 'failed',
     revision,
     content: specificationDraftIsBlank(shown) ? undefined : shown,
     dirty,
@@ -267,12 +284,16 @@ export function useSpecificationDraft({
       store.settle()
       setView(next)
     },
-    begin: (content, texts, nextView) => {
+    beginEmpty: () => {
       clearError()
-      if (texts.length) awaiting.setValue(texts)
-      else void awaiting.clear()
-      propose(content, null)
-      setView(nextView)
+      propose({ content: emptySpecificationDraft, discussionKey: null, ownsAwaiting: false })
+      setView('structured')
+    },
+    beginOutline: (content, texts) => {
+      clearError()
+      awaiting.setValue(texts)
+      propose({ content, discussionKey: null, ownsAwaiting: true })
+      setView('document')
     },
     save,
     reload
