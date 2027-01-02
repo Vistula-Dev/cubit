@@ -6,7 +6,8 @@ import {
   collectCloseDrafts,
   countChoices,
   groupCloseDrafts,
-  saveAllLocally,
+  localSaveChoices,
+  saveLocalDrafts,
   type CloseDraft,
   type GuardedTab
 } from '../../src/renderer/src/components/workbench/closeDrafts.ts'
@@ -110,7 +111,7 @@ test('saving all locally keeps unfinished work and never uploads, sends or creat
       guarded('sending', 'Go', 'Message being sent', { save: undefined, keep: undefined })
     ])
   ]
-  const choices = saveAllLocally(drafts)
+  const choices = localSaveChoices(drafts)
   assert.deepEqual(
     drafts.map(({ key }) => choices[key]),
     ['save', 'keep', 'save', 'keep', 'keep', 'keep', 'open']
@@ -177,7 +178,7 @@ test('a breakdown is saved before the Specification revision that replaces its e
     guarded('idea', 'Spec', 'Specification'),
     guarded('idea', 'Tickets', 'Task breakdown')
   ])
-  await applyCloseChoices(drafts, saveAllLocally(drafts), keepViews)
+  await applyCloseChoices(drafts, localSaveChoices(drafts), keepViews)
   assert.deepEqual(calls, ['save Tickets', 'save Spec'])
 })
 
@@ -200,4 +201,21 @@ test('a failure names its record, discards nothing and does not repeat finished 
   assert.equal(result.error, 'Imported: ClickUp could not be reached')
   assert.deepEqual([...result.settled], [save])
   assert.deepEqual(calls, ['save Sign in'])
+})
+
+test('Save All saves only complete local edits and names every skipped draft', async () => {
+  calls.length = 0
+  const message = await saveLocalDrafts(fiveDrafts())
+  assert.deepEqual(calls, ['save Sign in', 'save Sign out'])
+  assert.equal(message, 'Not saved: Fix it · Cubit: Project name is required · Imported · Search')
+})
+
+test('Save All keeps an incomplete breakdown before a new specification rebuilds its editor', async () => {
+  calls.length = 0
+  const drafts = collectCloseDrafts([
+    guarded('idea', 'Spec', 'Specification'),
+    guarded('idea', 'Tickets', 'Task breakdown', { saveIssue: () => 'Incomplete' })
+  ])
+  assert.equal(await saveLocalDrafts(drafts), 'Not saved: Tickets: Incomplete')
+  assert.deepEqual(calls, ['keep Tickets', 'save Spec'])
 })

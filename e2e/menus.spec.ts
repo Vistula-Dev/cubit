@@ -1,3 +1,5 @@
+import { openSixTabs } from './support/openSixTabs'
+import { readFakeClickUpUpdates } from './support/fakeClickUp'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { join } from 'node:path'
@@ -1139,4 +1141,54 @@ test('Window menu lists all windows, focuses and restores them, tracks renames a
   )
   expect(restoredBounds.x).toBeGreaterThanOrEqual(workArea.x)
   expect(restoredBounds.y).toBeGreaterThanOrEqual(workArea.y)
+})
+
+async function fileAction(window: Page, action: string): Promise<void> {
+  const file = window.getByRole('button', { name: 'File', exact: true })
+  if (await file.isVisible()) await file.click()
+  else {
+    await window.getByRole('button', { name: 'Application menu', exact: true }).click()
+    await window.getByRole('menuitem', { name: 'File', exact: true }).hover()
+  }
+  await window.getByRole('menuitem', { name: action, exact: true }).click()
+}
+
+test('Save All saves complete local edits and leaves ClickUp and invalid drafts open', async () => {
+  test.setTimeout(90000)
+  await openSixTabs()
+  await fileAction(page, 'Save All')
+  const notice = page.getByText(/^Not saved:/)
+  await expect(notice).toContainText('Sign out')
+  await expect(notice).toContainText('Imported task')
+  const names = await page.evaluate(async () => {
+    const reply = await window.api.projects.request({ action: 'state' })
+    if (!reply.ok) throw new Error(reply.error)
+    return reply.workItems.map(({ name }) => name).sort()
+  })
+  expect(names).toEqual(['Imported task', 'Sign in with a passkey', 'Sign out'])
+  expect(await readFakeClickUpUpdates(app!)).toEqual([])
+  for (const [item, value] of [
+    ['Sign out', ''],
+    ['Imported task', 'Reworded task']
+  ]) {
+    await page.getByRole('tab', { name: item, exact: true }).click()
+    await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(value)
+  }
+})
+
+test('Close Window protects edits shared with the main window', async () => {
+  await createWorkItem('Shared login')
+  const opened = app!.waitForEvent('window')
+  await fileAction(page, 'Copy into New Window')
+  const floating = await opened
+  const name = { name: 'Name', exact: true }
+  await floating.getByRole('textbox', name).fill('')
+  await expect(page.getByRole('textbox', name)).toHaveValue('')
+  await fileAction(floating, 'Close Window')
+  const dialog = floating.getByRole('dialog', { name: 'Unsaved changes' })
+  await expect(dialog).toContainText('Shared login')
+  await dialog.getByRole('radio', { name: 'Keep draft', exact: true }).check()
+  await dialog.getByRole('button', { name: 'Close window', exact: true }).click()
+  await expect.poll(() => floating.isClosed()).toBe(true)
+  await expect(page.getByRole('textbox', name)).toHaveValue('')
 })

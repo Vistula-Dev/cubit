@@ -4,6 +4,7 @@ import {
   closeEverything,
   collectCloseDrafts,
   savesLocally,
+  saveLocalDrafts,
   type CloseDraft,
   type CloseOutcome,
   type GuardedTab
@@ -40,6 +41,7 @@ export interface TabGuards {
   pending: PendingTabAction | null
   resolve: () => void
   registerGuard: (id: string, key: string, guard: TabGuard) => () => void
+  saveAll: (tabs: WorkbenchTab[]) => Promise<string | null>
   isWaiting: () => boolean
   /** Forgets a preview that would have replaced a tab with unsaved changes. */
   cancelPreview: () => void
@@ -113,6 +115,14 @@ export function useTabGuards(): TabGuards {
       setPending(null)
     },
     registerGuard,
+    saveAll: async (tabs) => {
+      if (waiting.current) return null
+      const drafts = collectCloseDrafts(guardsOf(tabs).filter(({ guard }) => guard.dirty))
+      waiting.current = true
+      return saveLocalDrafts(drafts).finally(() => {
+        waiting.current = false
+      })
+    },
     isWaiting: () => waiting.current,
     cancelPreview: () => {
       if (!previewPrompt.current) return

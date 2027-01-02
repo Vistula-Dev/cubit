@@ -89,7 +89,7 @@ function MenuContents({
   return (
     <>
       {[...sections].map(([section, entries], index) =>
-        section === 'Editor Layout' ? (
+        section === 'Editor Layout' || section === 'Focus Group' ? (
           <MenuBranch key={section} name={section}>
             {entries.map((definition) => (
               <CommandItem key={definition.id} definition={definition} />

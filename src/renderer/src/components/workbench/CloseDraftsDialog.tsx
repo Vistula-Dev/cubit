@@ -16,7 +16,7 @@ import {
   applyCloseChoices,
   countChoices,
   groupCloseDrafts,
-  saveAllLocally,
+  localSaveChoices,
   type CloseDraft,
   type CloseDraftGroup,
   type DraftChoice,
@@ -208,7 +208,7 @@ function useCloseForm(
     busy,
     error,
     choose,
-    saveAll: () => setChoices(saveAllLocally(drafts)),
+    saveAll: () => setChoices(localSaveChoices(drafts)),
     apply
   }
 }

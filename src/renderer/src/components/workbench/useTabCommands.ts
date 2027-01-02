@@ -25,6 +25,22 @@ export function useTabCommands(tabs: WorkbenchTabs): void {
     'grid'
   ] as const satisfies readonly WorkbenchPreset[]
   useWorkbenchCommands([
+    {
+      id: 'file.saveAll',
+      enabled: !tabs.pending && !tabs.transferring.size && tabs.session.tabs.length > 0,
+      run: tabs.saveAll
+    },
+    {
+      id: 'file.closeWindow',
+      enabled: !tabs.pending && !tabs.transferring.size,
+      run: () => void window.api.workspace.requestClose()
+    },
+    {
+      id: 'view.keepOpen',
+      ...tabAction(tabs.promote),
+      enabled: !!tab?.temporary && !tabs.pending && !tabs.transferring.has(tab.id)
+    },
+    { id: 'view.moveTabToWindow', ...tabAction((id) => tabs.detach([id])) },
     { id: 'file.close', ...tabAction(tabs.close) },
     {
       id: 'file.closeOthers',

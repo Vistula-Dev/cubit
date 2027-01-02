@@ -28,10 +28,18 @@ export function adjacentGroup(session: WorkbenchSession, side: SplitSide): strin
   const candidates = groups
     .map(({ node, bounds }) => {
       const [nextX, nextY] = center(bounds)
-      const axis = horizontal ? nextX - x : nextY - y
-      return { id: node.id, axis, distance: (nextX - x) ** 2 + (nextY - y) ** 2 }
+      const dx = nextX - x
+      const dy = nextY - y
+      const halfWidth = (active.bounds.width + bounds.width) / 2
+      const halfHeight = (active.bounds.height + bounds.height) / 2
+      const gap = horizontal
+        ? (side === 'left' ? -dx : dx) - halfWidth
+        : (side === 'top' ? -dy : dy) - halfHeight
+      const overlap = horizontal ? halfHeight - Math.abs(dy) : halfWidth - Math.abs(dx)
+      return { id: node.id, gap, overlap, distance: dx ** 2 + dy ** 2 }
     })
-    .filter(({ axis }) => (side === 'left' || side === 'top' ? axis < -1 : axis > 1))
+    // Only groups sharing an edge are neighbors. Allow for fractional split positions.
+    .filter(({ gap, overlap }) => Math.abs(gap) < 1e-8 && overlap > 1e-8)
   return candidates.sort((first, second) => first.distance - second.distance)[0]?.id
 }
 
@@ -201,4 +209,21 @@ export function toggleGroupLock(session: WorkbenchSession, id: string): Workbenc
       node.kind === 'group' ? { ...node, locked: !node.locked } : node
     )
   }
+}
+
+/** Exchange layout positions without changing either group's tabs or selection. */
+export function moveGroup(session: WorkbenchSession, side: SplitSide): WorkbenchSession {
+  const target = adjacentGroup(session, side)
+  if (!target) return session
+  const groups = workbenchGroups(session.layout)
+  const source = groups.find((group) => group.id === session.activeGroupId)
+  const destination = groups.find((group) => group.id === target)
+  if (!source || !destination) return session
+  const swap = (node: TabLayout): TabLayout => {
+    if (node.kind === 'split')
+      return { ...node, first: swap(node.first), second: swap(node.second) }
+    if (node.id === source.id) return destination
+    return node.id === destination.id ? source : node
+  }
+  return { ...session, layout: swap(session.layout) }
 }
