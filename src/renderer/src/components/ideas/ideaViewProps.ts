@@ -5,11 +5,13 @@ import type { IdeaState } from './useIdeas'
 import type { IdeaDiscussionState } from './useIdeaDiscussion'
 import type { CreateProject } from '../projects/NewProjectModal'
 
-/** The tab values that hold which discussion, view, and suggestion review state of an Idea are open. */
+/** The tab values that hold which discussion, view, panels, and suggestion review state of an Idea are open. */
 export const ideaTabKeys = {
   conversation: 'idea-conversation',
   view: 'idea-view',
   focusComposer: 'idea-focus-composer',
+  outline: 'idea-specification-outline',
+  requirementDetails: 'idea-requirement-details',
   selectedSuggestion: 'idea-selected-suggestion',
   suggestionEditPrefix: 'idea-suggestion-edit:'
 }

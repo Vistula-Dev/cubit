@@ -2,7 +2,8 @@ import { Button, Stack, Text, Title } from '@mantine/core'
 import { useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { ideaDiscussionBytes } from '../../../../shared/ideas/ideaDiscussionSize'
-import type { Idea } from '../../../../shared/ideas/ideas'
+import type { IdeaRequirement } from '../../../../shared/ideas/ideaEvidence'
+import type { Idea, IdeaSource } from '../../../../shared/ideas/ideas'
 import { buttonClass } from '../controlClasses'
 import { IdeaDiscussionLimitNotice } from './IdeaDiscussionLimitNotice'
 import { SpecificationComparison } from './SpecificationComparison'
@@ -10,13 +11,25 @@ import { SpecificationDocument } from './SpecificationDocument'
 import { SpecificationDraftActions, SpecificationProblems } from './SpecificationDraftActions'
 import { SpecificationEditor } from './SpecificationEditor'
 import { SpecificationHeader } from './SpecificationHeader'
+import type { RequirementContext } from './RequirementDetails'
 import { SpecificationReview } from './SpecificationReview'
+import { SpecificationWorkspace } from './SpecificationWorkspace'
 import {
   useSpecificationDraft,
   type SpecificationDraftControls,
   type SpecificationDraftProps,
   type SpecificationProps
 } from './useSpecificationDraft'
+
+interface IdeaSpecificationProps
+  extends
+    Omit<SpecificationProps, 'onSource'>,
+    Pick<RequirementContext, 'workItems' | 'onQuestion' | 'onOpenWorkItem'> {
+  /** Names the requirement whose evidence is opened, so that the discussion can lead back to it. */
+  onSource: (source: IdeaSource, requirement?: IdeaRequirement) => void
+}
+
+type DraftProps = IdeaSpecificationProps & SpecificationDraftProps
 
 function SpecificationStaleNotice({
   idea,
@@ -56,21 +69,24 @@ function DraftDocument({
   draft,
   idea,
   conversations,
-  onSource
-}: SpecificationDraftProps & { draft: SpecificationDraftControls }): React.JSX.Element {
+  workItems,
+  onSource,
+  onQuestion,
+  onOpenWorkItem
+}: DraftProps & { draft: SpecificationDraftControls }): React.JSX.Element {
   const { content, dirty, revision } = draft
   const decisions = (
     dirty
       ? idea.findings.filter((finding) => finding.status === 'adopted')
       : (revision?.decisions ?? [])
   ).filter((decision) => content?.decisionIds.includes(decision.id))
+  const questions = dirty ? idea.questions : (revision?.questions ?? idea.questions)
+  const document = { questions, decisions, conversations, onSource }
+  if (!content) return <SpecificationDocument {...document} />
   return (
-    <SpecificationDocument
-      content={content}
-      questions={dirty ? idea.questions : (revision?.questions ?? idea.questions)}
-      decisions={decisions}
-      conversations={conversations}
-      onSource={onSource}
+    <SpecificationWorkspace
+      {...document}
+      {...{ content, idea, workItems, onQuestion, onOpenWorkItem }}
     />
   )
 }
@@ -78,7 +94,7 @@ function DraftDocument({
 function SpecificationDraftBody({
   draft,
   ...props
-}: SpecificationDraftProps & { draft: SpecificationDraftControls }): React.JSX.Element {
+}: DraftProps & { draft: SpecificationDraftControls }): React.JSX.Element {
   const structured = draft.view === 'structured'
   return (
     <>
@@ -101,7 +117,7 @@ function SpecificationDraftBody({
   )
 }
 
-function SpecificationDraft(props: SpecificationDraftProps): React.JSX.Element {
+function SpecificationDraft(props: DraftProps): React.JSX.Element {
   const root = useRef<HTMLDivElement>(null)
   const draft = useSpecificationDraft(props)
   const focusField = (field: string): void => {
@@ -126,9 +142,7 @@ function SpecificationDraft(props: SpecificationDraftProps): React.JSX.Element {
   )
 }
 
-export function IdeaSpecification(
-  props: SpecificationProps & { onQuestion: (id: string) => void }
-): React.JSX.Element {
+export function IdeaSpecification(props: IdeaSpecificationProps): React.JSX.Element {
   const [dirty, setDirty] = useState(false)
   const [revisionId, setRevisionId] = useState<string | null>(
     () => props.idea.revisions.at(-1)?.id ?? null
