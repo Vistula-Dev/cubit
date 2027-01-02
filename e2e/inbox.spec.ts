@@ -1,38 +1,14 @@
 import { expect } from '@playwright/test'
 import { app, page, test } from './support/app'
-import { createRepository } from './support/repository'
-import { createAndOpenProject, createWorkItem, openInboxMenu } from './support/steps'
+import {
+  createAndOpenProject,
+  createWorkItem,
+  openInboxMenu,
+  startPermissionConversation
+} from './support/steps'
 
 const inboxShortcutKey = process.platform === 'darwin' ? 'Meta+Shift+Y' : 'Control+Shift+Y'
 const inboxShortcutLabel = process.platform === 'darwin' ? '⇧⌘Y' : 'Ctrl+Shift+Y'
-
-/** Only one Conversation at a time may write in a checkout, so each one gets its own Project. */
-async function startPermissionConversation(number: number): Promise<void> {
-  const name = `E2E project ${number}`
-  const repositoryLocation = await createRepository({}, `repository-${number}`)
-  await page.evaluate(
-    async (project) => {
-      const created = await window.api.projects.request({
-        action: 'create',
-        description: '',
-        color: 'var(--color-project-1)',
-        ...project
-      })
-      if (!created.ok) throw new Error(created.error)
-      const state = await window.api.projects.request({ action: 'state' })
-      if (!state.ok) throw new Error(state.error)
-      const reply = await window.api.conversations.request({
-        action: 'send',
-        projectId: state.projects.find(({ name }) => name === project.name)!.id,
-        newConversationId: crypto.randomUUID(),
-        prompt: 'PERMISSION_STREAM',
-        permission: 'alwaysAsk'
-      })
-      if (!reply.ok) throw new Error(reply.error)
-    },
-    { name, repositoryLocation }
-  )
-}
 
 test('bell opens empty popover with shortcut tooltip, opens full Inbox via shortcut or menu, and keeps Account accessible', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 800))

@@ -59,8 +59,8 @@ export function buildWindowViews(workbench: Workbench): WorkbenchWindowView[] {
     const title = tabTitle(tab, workbench).trim() || 'Untitled'
     const active = tab.id === activeId
     const { content } = tab
-    if (content.kind === 'inbox') {
-      return { kind: 'inbox', entityId: null, title, ...(active ? { active: true } : {}) }
+    if (content.kind === 'inbox' || content.kind === 'dailyBriefing') {
+      return { kind: content.kind, entityId: null, title, ...(active ? { active: true } : {}) }
     }
     if (content.kind === 'conversation') {
       return {

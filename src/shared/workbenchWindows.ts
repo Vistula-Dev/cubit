@@ -23,6 +23,7 @@ export type WorkbenchWindowRequest = z.infer<typeof workbenchWindowRequestSchema
 
 export const workbenchWindowRecordKindSchema = z.enum([
   'inbox',
+  'dailyBriefing',
   'idea',
   'ideas',
   'project',

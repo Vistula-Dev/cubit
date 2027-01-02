@@ -174,7 +174,9 @@ function ArchiveMenuItem({
   onRestore
 }: Pick<ConversationMenuProps, 'conversation' | 'onArchive' | 'onRestore'>): React.JSX.Element {
   // An estimate or a check works before or after a Turn, so the status does not show it.
-  const working = useActiveWork().some(({ conversationId }) => conversationId === conversation.id)
+  const working = useActiveWork().work.some(
+    ({ conversationId }) => conversationId === conversation.id
+  )
   if (conversation.archivedAt)
     return (
       <Menu.Item className="sidebar-button" onClick={() => onRestore(conversation)}>

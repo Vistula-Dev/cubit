@@ -121,7 +121,8 @@ test('a Project check finds merges with one request for all open PRs and records
   expect(await f.service.request(request)).toEqual({ ok: true })
   expect((await f.store.read()).workItems[f.workItemId].cached?.state).toBe('closed')
 
-  f.setPr({ ...f.remotePr(), draft: false, state: 'closed', merged_at: new Date().toISOString() })
+  const mergedAt = '2026-06-10T20:00:00Z'
+  f.setPr({ ...f.remotePr(), draft: false, state: 'closed', merged_at: mergedAt })
   await Promise.all([f.service.request(request), f.service.request(request)])
   await f.service.request(request)
   const state = await f.persistence.load()
@@ -129,6 +130,9 @@ test('a Project check finds merges with one request for all open PRs and records
   const { timeline } = state.value.workItems.find(({ id }) => id === f.workItemId)!
   expect(getWorkItemLifecycle(timeline)).toBe('completed')
   expect(timeline.filter(({ type }) => type === 'task_completed')).toHaveLength(1)
+  expect(timeline.find(({ type }) => type === 'pull_request_merged')).toMatchObject({
+    payload: { mergedAt }
+  })
 })
 
 test('a Project check uses a partial answer and says when recording a merge failed', async () => {

@@ -14,6 +14,7 @@ import { useTabActive } from '../components/workbench/tabContext'
 import { sameWorkbenchTabContent } from './sameWorkbenchTabContent'
 
 const ConversationView = lazy(() => import('../views/ConversationView'))
+const DailyBriefingView = lazy(() => import('../views/DailyBriefingView'))
 const IdeasView = lazy(() => import('../views/IdeasView'))
 const IdeaView = lazy(() => import('../views/IdeaView'))
 const KanbanView = lazy(() => import('../views/KanbanView'))
@@ -202,6 +203,16 @@ function TabContentView({
       return null
     case 'inbox':
       return <InboxTab />
+    case 'dailyBriefing':
+      return (
+        <DailyBriefingView
+          projects={workbench.projects.projects}
+          workItems={workbench.projects.workItems}
+          ideas={workbench.ideas.ideas}
+          conversations={workbench.conversations.conversations}
+          onOpenTab={(target) => openFrom(props, target, true)}
+        />
+      )
     case 'ideas':
       return (
         <IdeasView

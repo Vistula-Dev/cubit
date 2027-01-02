@@ -1,6 +1,7 @@
 import { expect, type Page } from '@playwright/test'
 import type { Idea } from '../../src/shared/ideas/ideas'
 import { page } from './app'
+import { createRepository } from './repository'
 
 export async function openProjectSection(title: string): Promise<void> {
   await page.getByRole('region', { name: title, exact: true }).locator('summary').click()
@@ -21,7 +22,8 @@ export async function showSpecificationView(
     .click()
 }
 
-export async function openInboxMenu(): Promise<void> {
+/** Uses the Go menu, which is inside the application menu in a narrow window. */
+async function goMenuAction(action: string): Promise<void> {
   const go = page.getByRole('button', { name: 'Go', exact: true })
   if (await go.isVisible()) {
     await go.click()
@@ -29,7 +31,24 @@ export async function openInboxMenu(): Promise<void> {
     await page.getByRole('button', { name: 'Application menu', exact: true }).click()
     await page.getByRole('menuitem', { name: 'Go', exact: true }).hover()
   }
-  await page.getByRole('menuitem', { name: 'Inbox', exact: true }).click()
+  await page.getByRole('menuitem', { name: action, exact: true }).click()
+}
+
+export async function openInboxMenu(): Promise<void> {
+  await goMenuAction('Inbox')
+}
+
+export async function openBriefingMenu(): Promise<void> {
+  await goMenuAction('Daily briefing')
+}
+
+/** Moves only the clock of the window to noon of the next day, as if the app ran overnight. */
+export async function continueTomorrow(): Promise<void> {
+  const tomorrow = new Date()
+  tomorrow.setDate(tomorrow.getDate() + 1)
+  tomorrow.setHours(12, 0, 0, 0)
+  await page.clock.setFixedTime(tomorrow)
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
 }
 
 export async function editIdeaSpecification(window: Page = page): Promise<void> {
@@ -226,4 +245,32 @@ export async function openRevisionComparison(): Promise<void> {
   const summary = page.locator('summary').filter({ hasText: 'Compare saved revisions' })
   await summary.click()
   await summary.evaluate((element) => element.scrollIntoView({ block: 'start' }))
+}
+
+/** Only one Conversation at a time may write in a checkout, so each one gets its own Project. */
+export async function startPermissionConversation(number: number): Promise<void> {
+  const name = `E2E project ${number}`
+  const repositoryLocation = await createRepository({}, `repository-${number}`)
+  await page.evaluate(
+    async (project) => {
+      const created = await window.api.projects.request({
+        action: 'create',
+        description: '',
+        color: 'var(--color-project-1)',
+        ...project
+      })
+      if (!created.ok) throw new Error(created.error)
+      const state = await window.api.projects.request({ action: 'state' })
+      if (!state.ok) throw new Error(state.error)
+      const reply = await window.api.conversations.request({
+        action: 'send',
+        projectId: state.projects.find(({ name }) => name === project.name)!.id,
+        newConversationId: crypto.randomUUID(),
+        prompt: 'PERMISSION_STREAM',
+        permission: 'alwaysAsk'
+      })
+      if (!reply.ok) throw new Error(reply.error)
+    },
+    { name, repositoryLocation }
+  )
 }

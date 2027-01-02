@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ConversationSummary } from '../../../shared/conversations'
 import type { Project } from '../../../shared/projects'
-import { activeTabId, pruneWorkbench, type WorkbenchTab } from '../models/workbenchTabs'
+import {
+  activeTabId,
+  pruneWorkbench,
+  workbenchGroups,
+  type WorkbenchTab
+} from '../models/workbenchTabs'
 import {
   conversationPurposeColor,
   workItemConversationPurpose
@@ -45,6 +50,7 @@ function tabExists(
     case 'supporting':
       return false
     case 'inbox':
+    case 'dailyBriefing':
     case 'ideas':
     case 'idea':
       return true
@@ -116,11 +122,13 @@ export function activeContext(workbench: Workbench): ActiveContext {
   }
 }
 
-/** The Projects that any open tab belongs to, each once. */
+/** The Projects that any open tab belongs to, each once. A visible Daily briefing shows all. */
 export function openProjectIds(workbench: Workbench): string[] {
-  const ids = workbench.tabs.session.tabs.flatMap(
-    (tab) => tabContext(tab, workbench).project?.id ?? []
-  )
+  const { tabs, layout } = workbench.tabs.session
+  const visible = new Set(workbenchGroups(layout).map(({ activeId }) => activeId))
+  if (tabs.some(({ id, content }) => content.kind === 'dailyBriefing' && visible.has(id)))
+    return workbench.projects.projects.map(({ id }) => id)
+  const ids = tabs.flatMap((tab) => tabContext(tab, workbench).project?.id ?? [])
   return [...new Set(ids)]
 }
 
@@ -135,6 +143,8 @@ export function tabTitle({ content }: WorkbenchTab, workbench: Workbench): strin
       return 'Supporting panel'
     case 'inbox':
       return 'Inbox'
+    case 'dailyBriefing':
+      return 'Daily briefing'
     case 'projectEditor':
       return `Edit ${projects.find(({ id }) => id === content.entityId)?.name ?? 'Project'}`
     case 'project':

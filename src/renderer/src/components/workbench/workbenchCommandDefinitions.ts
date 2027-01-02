@@ -163,6 +163,7 @@ export const commandDefinitions = [
   { id: 'go.search', label: 'Search…', category: 'Go', menu: 'Go' },
   { id: 'go.ideas', label: 'Ideas', category: 'Go', menu: 'Go' },
   { id: 'go.inbox', label: 'Inbox', category: 'Go', menu: 'Go' },
+  { id: 'go.dailyBriefing', label: 'Daily briefing', category: 'Go', menu: 'Go' },
   { id: 'go.project', label: 'Current Project', category: 'Go', menu: 'Go' },
   {
     id: 'go.previousTab',

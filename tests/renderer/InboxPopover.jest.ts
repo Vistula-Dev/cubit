@@ -60,7 +60,8 @@ test('shows the empty message when no entries exist and the list was read', () =
       incomplete: false,
       opened: true,
       onOpenEntry: () => {},
-      onOpenInbox: () => {}
+      onOpenInbox: () => {},
+      onOpenBriefing: () => {}
     })
   )
   expect(html).toContain('Nothing needs you right now')
@@ -75,7 +76,8 @@ test('says the list could not be read when empty and incomplete', () => {
       incomplete: true,
       opened: true,
       onOpenEntry: () => {},
-      onOpenInbox: () => {}
+      onOpenInbox: () => {},
+      onOpenBriefing: () => {}
     })
   )
   expect(html).toContain('Could not read Inbox entries.')
@@ -90,7 +92,8 @@ test('shows at most five entries, project and work item names, overflow count an
       incomplete: true,
       opened: true,
       onOpenEntry: () => {},
-      onOpenInbox: () => {}
+      onOpenInbox: () => {},
+      onOpenBriefing: () => {}
     })
   )
   expect(html).toContain('7 open')
