@@ -135,6 +135,16 @@ export class ProjectService {
           created: await makeFirstCommit(directory, command.message, command.files)
         }
       }
+      case 'setOverride': {
+        const { projectId, key, override } = command
+        await this.updateProject(projectId, (project) => {
+          const overrides = { ...project.overrides }
+          if (override === null) delete overrides[key]
+          else overrides[key] = override
+          return { ...project, overrides }
+        })
+        return { ok: true }
+      }
       case 'edit': {
         const { action: _action, projectId, base, ...changes } = command
         void _action
@@ -169,6 +179,7 @@ export class ProjectService {
       description: command.description,
       color: command.color,
       repositoryLocation,
+      overrides: {},
       checks: [],
       standardsFiles: await discoverProjectStandards(repositoryLocation),
       commitInstructions: '',
@@ -196,10 +207,7 @@ export class ProjectService {
     await Promise.all(
       (changes.standardsFiles ?? []).map((path) => resolveStandardFile(repositoryLocation, path))
     )
-    let edited: Project | undefined
-    await this.store.update((state) => {
-      const project = state.projects.find(({ id }) => id === projectId)
-      if (!project) throw new UserFacingError('Project was not found.')
+    return this.updateProject(projectId, (project) => {
       // A Project without its own list is edited as one with an empty list.
       const { name, description, color, checks, commitInstructions, branchInstructions, delivery } =
         project
@@ -218,7 +226,19 @@ export class ProjectService {
         changes,
         base
       )
-      edited = { ...project, ...changes }
+      return { ...project, ...changes }
+    })
+  }
+
+  private async updateProject(
+    projectId: string,
+    change: (project: Project) => Project
+  ): Promise<Project> {
+    let edited: Project | undefined
+    await this.store.update((state) => {
+      const project = state.projects.find(({ id }) => id === projectId)
+      if (!project) throw new UserFacingError('Project was not found.')
+      edited = change(project)
       const replacement = edited
       return {
         ...state,

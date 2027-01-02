@@ -477,3 +477,48 @@ test('archive preserves completed work across restart, excludes it from ordering
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+test('setOverride saves only validated entries for one Project and null removes the entry', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-overrides-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const projects = new ProjectService(new PersistenceService(directory))
+  const create = async (name: string): Promise<Project> => {
+    const repositoryLocation = join(directory, name)
+    await execute('git', ['init', repositoryLocation])
+    const created = await projects.request({
+      action: 'create',
+      name,
+      description: '',
+      color: 'var(--color-project-1)',
+      repositoryLocation
+    })
+    assert.ok(created.ok)
+    assert.deepEqual(created.project.overrides, {})
+    return created.project
+  }
+  const { id: projectId } = await create('Daily Briefing')
+  await create('Other')
+  const key = 'git.pullRequestSummaryTarget'
+  const command = { action: 'setOverride', projectId, key } as const
+  const read = async (): Promise<Project['overrides'][]> => {
+    const state = await new ProjectService(new PersistenceService(directory)).request({
+      action: 'state'
+    })
+    assert.ok(state.ok)
+    return state.projects.map((project) => project.overrides)
+  }
+  const override = { value: { providerId: 'codex', modelId: 'summary', effort: null } } as const
+  assert.ok((await projects.request({ ...command, override })).ok)
+  for (const invalid of [
+    { key: 'git.commitMessageTarget', override },
+    { override: { value: 42 } },
+    { override: {} }
+  ]) {
+    assert.equal((await projects.request({ ...command, ...invalid })).ok, false)
+  }
+  assert.deepEqual(await read(), [{ [key]: override }, {}])
+  assert.ok((await projects.request({ ...command, override: { value: null } })).ok)
+  assert.deepEqual(await read(), [{ [key]: { value: null } }, {}])
+  assert.ok((await projects.request({ ...command, override: null })).ok)
+  assert.deepEqual(await read(), [{}, {}])
+})

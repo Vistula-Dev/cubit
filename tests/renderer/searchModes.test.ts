@@ -25,6 +25,7 @@ const project = (id: string, name: string, description = ''): Project => ({
   repositoryLocation: '/tmp/repo',
   commitInstructions: '',
   branchInstructions: '',
+  overrides: {},
   checks: []
 })
 
