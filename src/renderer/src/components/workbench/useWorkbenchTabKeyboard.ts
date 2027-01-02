@@ -1,26 +1,18 @@
-import { adjacentGroup } from './workbenchActions'
+import { adjacentGroup, moveGroup } from './workbenchActions'
 import { activeTabId, moveTab, workbenchGroups, type SplitSide } from '../../models/workbenchTabs'
 import { useWorkbenchCommands } from './useWorkbenchCommands'
-import type { WorkbenchCommand, WorkbenchCommandId } from './workbenchCommandDefinitions'
+import {
+  groupFocusCommands,
+  type WorkbenchCommand,
+  type WorkbenchCommandId
+} from './workbenchCommandDefinitions'
 import type { WorkbenchTabs } from './useWorkbenchTabs'
 
-const groupFocusCommands = [
-  'go.focusGroup1',
-  'go.focusGroup2',
-  'go.focusGroup3',
-  'go.focusGroup4',
-  'go.focusGroup5',
-  'go.focusGroup6',
-  'go.focusGroup7',
-  'go.focusGroup8',
-  'go.focusGroup9'
-] as const satisfies readonly WorkbenchCommandId[]
-
-const moveGroupCommands: readonly [WorkbenchCommandId, SplitSide][] = [
-  ['view.moveTabToGroupLeft', 'left'],
-  ['view.moveTabToGroupRight', 'right'],
-  ['view.moveTabToGroupUp', 'top'],
-  ['view.moveTabToGroupDown', 'bottom']
+const directionCommands: readonly [SplitSide, WorkbenchCommandId, WorkbenchCommandId][] = [
+  ['left', 'view.moveTabToGroupLeft', 'view.moveGroupLeft'],
+  ['right', 'view.moveTabToGroupRight', 'view.moveGroupRight'],
+  ['top', 'view.moveTabToGroupUp', 'view.moveGroupUp'],
+  ['bottom', 'view.moveTabToGroupDown', 'view.moveGroupDown']
 ]
 
 /** Moves the active tab one place within its group. */
@@ -47,6 +39,11 @@ export function useWorkbenchTabKeyboard(tabs: WorkbenchTabs): void {
   const hasTab = !!id && !tabs.pending && !tabs.transferring.has(id)
 
   const commands: WorkbenchCommand[] = [
+    ...directionCommands.map(([side, , commandId]): WorkbenchCommand => ({
+      id: commandId,
+      enabled: !tabs.pending && !!adjacentGroup(session, side),
+      run: () => tabs.setSession((current) => moveGroup(current, side))
+    })),
     {
       id: 'file.closeGroup',
       enabled: hasTab,
@@ -68,7 +65,7 @@ export function useWorkbenchTabKeyboard(tabs: WorkbenchTabs): void {
         if (id) reorder(tabs, id, 1)
       }
     },
-    ...moveGroupCommands.map(([commandId, side]): WorkbenchCommand => {
+    ...directionCommands.map(([side, commandId]): WorkbenchCommand => {
       const target = id ? adjacentGroup(session, side) : undefined
       return {
         id: commandId,
@@ -80,6 +77,7 @@ export function useWorkbenchTabKeyboard(tabs: WorkbenchTabs): void {
     }),
     {
       id: 'view.pinTab',
+      label: session.tabs.find((tab) => tab.id === id)?.pinned ? 'Unpin Tab' : 'Pin Tab',
       enabled: hasTab,
       run: () => {
         if (id) tabs.pin(id)
@@ -102,7 +100,7 @@ export function useWorkbenchTabKeyboard(tabs: WorkbenchTabs): void {
       enabled: !tabs.pending && !!adjacentGroup(session, 'bottom'),
       run: () => tabs.focusGroup('bottom')
     },
-    ...groupFocusCommands.map((commandId, index): WorkbenchCommand => ({
+    ...groupFocusCommands.map(({ id: commandId }, index): WorkbenchCommand => ({
       id: commandId,
       enabled: !tabs.pending && !!groups[index],
       run: () => focusNumberedGroup(tabs, index)

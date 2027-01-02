@@ -7,6 +7,7 @@ import {
   countChoices,
   groupCloseDrafts,
   saveAllLocally,
+  saveLocalDrafts,
   type CloseDraft,
   type GuardedTab
 } from '../../src/renderer/src/components/workbench/closeDrafts.ts'
@@ -200,4 +201,11 @@ test('a failure names its record, discards nothing and does not repeat finished 
   assert.equal(result.error, 'Imported: ClickUp could not be reached')
   assert.deepEqual([...result.settled], [save])
   assert.deepEqual(calls, ['save Sign in'])
+})
+
+test('Save All saves only complete local edits and names every skipped draft', async () => {
+  calls.length = 0
+  const message = await saveLocalDrafts(fiveDrafts())
+  assert.deepEqual(calls, ['save Sign in', 'save Sign out'])
+  assert.equal(message, 'Not saved: Fix it · Cubit: Project name is required · Imported · Search')
 })

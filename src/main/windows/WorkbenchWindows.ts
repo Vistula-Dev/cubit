@@ -117,6 +117,8 @@ export class WorkbenchWindows {
   }
 
   async initialize(): Promise<void> {
+    // Ask Electron to follow the same close path as the native window button.
+    this.ipc.handle('workspace:request-close', (_input, window) => window.close())
     this.ipc.handle('workspace:close-window', (_input, window) =>
       reply('Could not close the floating window.', () => this.close(window))
     )

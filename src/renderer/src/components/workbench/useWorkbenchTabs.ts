@@ -55,6 +55,7 @@ export interface WorkbenchTabs
   loaded: boolean
   error: string | null
   open: (content: TabContent, permanent?: boolean, sourceId?: string) => void
+  saveAll: () => void
   close: (id: string, scope?: TabCloseScope) => void
   focus: (id: string, mode?: 'single' | 'toggle' | 'range') => void
   adjacent: (step: number) => void
@@ -254,6 +255,10 @@ export function useWorkbenchTabs(): WorkbenchTabs {
   )
   return {
     ...storage,
+    saveAll: () => {
+      setActionError(null)
+      void guards.saveAll(getSession().tabs).then(setActionError)
+    },
     keepViews,
     open,
     close,

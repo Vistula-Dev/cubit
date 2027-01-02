@@ -202,3 +202,20 @@ export function toggleGroupLock(session: WorkbenchSession, id: string): Workbenc
     )
   }
 }
+
+/** Exchange layout positions without changing either group's tabs or selection. */
+export function moveGroup(session: WorkbenchSession, side: SplitSide): WorkbenchSession {
+  const target = adjacentGroup(session, side)
+  if (!target) return session
+  const groups = workbenchGroups(session.layout)
+  const source = groups.find((group) => group.id === session.activeGroupId)
+  const destination = groups.find((group) => group.id === target)
+  if (!source || !destination) return session
+  const swap = (node: TabLayout): TabLayout => {
+    if (node.kind === 'split')
+      return { ...node, first: swap(node.first), second: swap(node.second) }
+    if (node.id === source.id) return destination
+    return node.id === destination.id ? source : node
+  }
+  return { ...session, layout: swap(session.layout) }
+}

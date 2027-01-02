@@ -80,6 +80,7 @@ const api: AppApi = {
     transfer: (request) => ipcRenderer.invoke('workspace:transfer', request),
     confirmViews: (shown) => ipcRenderer.invoke('workspace:views-shown', shown),
     onViewsUpdated: (listener) => listen('workspace:views-updated', listener),
+    requestClose: () => ipcRenderer.invoke('workspace:request-close'),
     close: () => ipcRenderer.invoke('workspace:close-window'),
     list: () => ipcRenderer.invoke('workspace:list-windows'),
     focus: (id) => ipcRenderer.invoke('workspace:focus-window', id),

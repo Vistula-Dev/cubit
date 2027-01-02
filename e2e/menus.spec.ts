@@ -1140,3 +1140,39 @@ test('Window menu lists all windows, focuses and restores them, tracks renames a
   expect(restoredBounds.x).toBeGreaterThanOrEqual(workArea.x)
   expect(restoredBounds.y).toBeGreaterThanOrEqual(workArea.y)
 })
+
+async function fileAction(window: Page, action: string): Promise<void> {
+  const file = window.getByRole('button', { name: 'File', exact: true })
+  if (await file.isVisible()) await file.click()
+  else {
+    await window.getByRole('button', { name: 'Application menu', exact: true }).click()
+    await window.getByRole('menuitem', { name: 'File', exact: true }).hover()
+  }
+  await window.getByRole('menuitem', { name: action, exact: true }).click()
+}
+
+test('Save All leaves an incomplete Work Item open and names it', async () => {
+  await createWorkItem('Fix login')
+  const name = page.getByRole('textbox', { name: 'Name', exact: true })
+  await name.fill('')
+  await fileAction(page, 'Save All')
+  await expect(page.getByText(/Not saved: Fix login/)).toBeVisible()
+  await expect(name).toHaveValue('')
+})
+
+test('Close Window protects edits shared with the main window', async () => {
+  await createWorkItem('Shared login')
+  const opened = app!.waitForEvent('window')
+  await fileAction(page, 'Copy into New Window')
+  const floating = await opened
+  const name = { name: 'Name', exact: true }
+  await floating.getByRole('textbox', name).fill('')
+  await expect(page.getByRole('textbox', name)).toHaveValue('')
+  await fileAction(floating, 'Close Window')
+  const dialog = floating.getByRole('dialog', { name: 'Unsaved changes' })
+  await expect(dialog).toContainText('Shared login')
+  await dialog.getByRole('radio', { name: 'Keep draft', exact: true }).check()
+  await dialog.getByRole('button', { name: 'Close window', exact: true }).click()
+  await expect.poll(() => floating.isClosed()).toBe(true)
+  await expect(page.getByRole('textbox', name)).toHaveValue('')
+})

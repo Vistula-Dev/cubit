@@ -120,6 +120,27 @@ function failure({ name, type }: DraftDescription, issue: string): string {
   return `${name || type}: ${issue}`
 }
 
+/** Save independent local edits even if another draft fails validation or storage. */
+export async function saveLocalDrafts(drafts: CloseDraft[]): Promise<string | null> {
+  const skipped: string[] = []
+  for (const draft of drafts.sort((a, b) => savingOrder(a) - savingOrder(b))) {
+    const { guard, description, saveIssue } = draft
+    if (!draft.choices.includes('save') || !guard.save) {
+      skipped.push(
+        saveIssue ? failure(description, saveIssue) : description.name || description.type
+      )
+      continue
+    }
+    try {
+      const issue = await guard.save()
+      if (issue) skipped.push(failure(description, issue))
+    } catch {
+      skipped.push(failure(description, 'Could not save changes.'))
+    }
+  }
+  return skipped.length ? 'Not saved: ' + skipped.join(' · ') : null
+}
+
 /** Applies the choices and stops at the first failure, before discarding what it can. */
 export async function applyCloseChoices(
   drafts: CloseDraft[],

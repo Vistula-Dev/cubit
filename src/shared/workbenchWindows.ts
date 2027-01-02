@@ -140,6 +140,7 @@ export interface WorkbenchWindowAPI {
   transfer: (request: ViewTransferRequest) => Promise<ViewTransferReply>
   confirmViews: (shown: ShownViews) => Promise<WorkbenchWindowReply>
   onViewsUpdated: (listener: (update: ViewsUpdate) => void) => () => void
+  requestClose: () => Promise<void>
   close: () => Promise<WorkbenchWindowReply>
   list: () => Promise<WorkbenchWindowListReply>
   focus: (id: WorkbenchWindowId) => Promise<WorkbenchWindowReply>

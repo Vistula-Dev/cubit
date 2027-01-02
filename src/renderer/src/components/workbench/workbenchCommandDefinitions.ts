@@ -14,6 +14,17 @@ interface CommandDefinition {
   repeatable?: boolean
 }
 
+export const groupFocusCommands = ([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map(
+  (number) =>
+    ({
+      id: `go.focusGroup${number}`,
+      label: `Focus Editor Group ${number}`,
+      category: 'Go',
+      menu: 'Go',
+      section: 'Focus Group'
+    }) as const
+)
+
 export const commandDefinitions = [
   {
     id: 'terminal.copy',
@@ -40,6 +51,7 @@ export const commandDefinitions = [
   { id: 'file.newIdea', label: 'New Idea…', category: 'File', menu: 'File' },
   { id: 'file.newConversation', label: 'New Conversation', category: 'File', menu: 'File' },
   { id: 'file.newWorkItem', label: 'New Work Item…', category: 'File', menu: 'File' },
+  { id: 'file.saveAll', label: 'Save All', category: 'File', menu: 'File', section: 'Save' },
   { id: 'file.close', label: 'Close Tab', category: 'File', menu: 'File', section: 'Tabs' },
   {
     id: 'file.closeOthers',
@@ -57,7 +69,9 @@ export const commandDefinitions = [
   },
   {
     id: 'file.closeGroup',
-    label: 'Close Unpinned Tabs in Group',
+    label: 'Close Group Tabs',
+    menu: 'File',
+    section: 'Tabs',
     category: 'File'
   },
   {
@@ -158,8 +172,58 @@ export const commandDefinitions = [
   { id: 'view.moveTabToGroupRight', label: 'Move Tab to Group Right', category: 'View' },
   { id: 'view.moveTabToGroupUp', label: 'Move Tab to Group Above', category: 'View' },
   { id: 'view.moveTabToGroupDown', label: 'Move Tab to Group Below', category: 'View' },
-  { id: 'view.pinTab', label: 'Toggle Pin Tab', category: 'View' },
-  { id: 'view.copyTabToWindow', label: 'Copy Tab into New Window', category: 'View' },
+  {
+    id: 'view.moveGroupLeft',
+    label: 'Move Group Left',
+    category: 'View',
+    menu: 'View',
+    section: 'Editor Layout'
+  },
+  {
+    id: 'view.moveGroupRight',
+    label: 'Move Group Right',
+    category: 'View',
+    menu: 'View',
+    section: 'Editor Layout'
+  },
+  {
+    id: 'view.moveGroupUp',
+    label: 'Move Group Up',
+    category: 'View',
+    menu: 'View',
+    section: 'Editor Layout'
+  },
+  {
+    id: 'view.moveGroupDown',
+    label: 'Move Group Down',
+    category: 'View',
+    menu: 'View',
+    section: 'Editor Layout'
+  },
+  { id: 'view.pinTab', label: 'Pin Tab', category: 'View', menu: 'View', section: 'Editor' },
+  { id: 'view.keepOpen', label: 'Keep Open', category: 'View', menu: 'View', section: 'Editor' },
+  {
+    id: 'view.copyTabToWindow',
+    label: 'Copy into New Window',
+    category: 'File',
+    menu: 'File',
+    section: 'Windows'
+  },
+  {
+    id: 'view.moveTabToWindow',
+    label: 'Move into New Window',
+    category: 'File',
+    menu: 'File',
+    section: 'Windows'
+  },
+  {
+    id: 'file.closeWindow',
+    label: 'Close Window',
+    category: 'File',
+    menu: 'File',
+    section: 'Windows'
+  },
+
   { id: 'go.search', label: 'Search…', category: 'Go', menu: 'Go' },
   { id: 'go.ideas', label: 'Ideas', category: 'Go', menu: 'Go' },
   { id: 'go.inbox', label: 'Inbox', category: 'Go', menu: 'Go' },
@@ -196,17 +260,23 @@ export const commandDefinitions = [
     section: 'Editors',
     repeatable: true
   },
-  { id: 'go.groupUp', label: 'Focus Group Above', category: 'Go', repeatable: true },
-  { id: 'go.groupDown', label: 'Focus Group Below', category: 'Go', repeatable: true },
-  { id: 'go.focusGroup1', label: 'Focus Editor Group 1', category: 'Go' },
-  { id: 'go.focusGroup2', label: 'Focus Editor Group 2', category: 'Go' },
-  { id: 'go.focusGroup3', label: 'Focus Editor Group 3', category: 'Go' },
-  { id: 'go.focusGroup4', label: 'Focus Editor Group 4', category: 'Go' },
-  { id: 'go.focusGroup5', label: 'Focus Editor Group 5', category: 'Go' },
-  { id: 'go.focusGroup6', label: 'Focus Editor Group 6', category: 'Go' },
-  { id: 'go.focusGroup7', label: 'Focus Editor Group 7', category: 'Go' },
-  { id: 'go.focusGroup8', label: 'Focus Editor Group 8', category: 'Go' },
-  { id: 'go.focusGroup9', label: 'Focus Editor Group 9', category: 'Go' },
+  {
+    id: 'go.groupUp',
+    label: 'Focus Group Above',
+    menu: 'Go',
+    section: 'Editors',
+    category: 'Go',
+    repeatable: true
+  },
+  {
+    id: 'go.groupDown',
+    label: 'Focus Group Below',
+    menu: 'Go',
+    section: 'Editors',
+    category: 'Go',
+    repeatable: true
+  },
+  ...groupFocusCommands,
   { id: 'go.focusPrimaryPane', label: 'Focus First In-Tab View', category: 'Go' },
   { id: 'go.focusSecondaryPane', label: 'Focus Second In-Tab View', category: 'Go' },
   { id: 'run.stop', label: 'Stop', category: 'Run', menu: 'Run' },

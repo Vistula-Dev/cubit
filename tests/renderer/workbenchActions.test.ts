@@ -10,6 +10,7 @@ import {
 import {
   applyPreset,
   adjacentGroup,
+  moveGroup,
   closeCandidates,
   closeWorkbenchTabs,
   pinTab,
@@ -220,4 +221,17 @@ test('supporting tabs share opening and closing rules without reopening duplicat
   assert.equal(activeTabId(current), 'new-changes')
   assert.equal(current.closedTabs?.length, 0)
   assert.equal(restoreWorkbench(current).tabs[0].content.kind, 'supporting')
+})
+
+test('moving a group right carries its ordered tabs and active editor', () => {
+  const original = applyPreset(selectTab(session(), 'w', 'single'), 'columns')
+  const moved = moveGroup(original, 'right')
+  const [, right] = workbenchGroups(moved.layout)
+  assert.equal(right.id, moved.activeGroupId)
+  assert.deepEqual(
+    moved.tabs.filter((tab) => tab.groupId === right.id).map((tab) => tab.id),
+    ['p', 'w', 'i']
+  )
+  assert.equal(activeTabId(moved), 'w')
+  assert.equal(moveGroup(moved, 'right'), moved)
 })
