@@ -7,6 +7,7 @@ import { appUpdateRequestSchema, type AppUpdateReply } from '../shared/appUpdate
 import { activeWorkRequestSchema, type ActiveWorkReply } from '../shared/activeWork.ts'
 import { attentionRequestSchema, type AttentionReply } from '../shared/attention.ts'
 import { editingRequestSchema } from '../shared/editing.ts'
+import type { LiveDraftDocument } from '../shared/liveDrafts.ts'
 import { ActiveWorkRegistry } from './activeWork/ActiveWorkRegistry.ts'
 import { AgentRunSlot } from './AgentRunSlot.ts'
 import { AppLifecycle } from './AppLifecycle.ts'
@@ -118,19 +119,31 @@ function createLiveDrafts(
 ): LiveDrafts {
   const liveDrafts = new LiveDrafts(
     drafts,
-    async ({ id }) => {
+    async ({ kind, id }) => {
+      if (kind === 'message') {
+        const title = await persistence.loadConversationTitle(id)
+        if (!title.ok) throw persistenceFailure(title.error)
+        return title.value ?? null
+      }
       const item = await persistence.loadItem(id)
       if (!item.ok) throw persistenceFailure(item.error)
       return item.value?.name ?? null
     },
     (draft) => ipc.broadcast('live-drafts:changed', draft)
   )
-  persistence.onSaved(({ workItems }, previous) => {
-    if (workItems === previous.workItems) return
-    const kept = new Set(workItems.map(({ id }) => id))
-    for (const { id } of previous.workItems)
-      if (!kept.has(id))
-        void liveDrafts.remove({ kind: 'workItem', id }).catch(reportUnexpectedError)
+  const removeDeleted = (
+    kind: LiveDraftDocument['kind'],
+    records: { id: string }[],
+    previous: { id: string }[]
+  ): void => {
+    if (records === previous) return
+    const kept = new Set(records.map(({ id }) => id))
+    for (const { id } of previous)
+      if (!kept.has(id)) void liveDrafts.remove({ kind, id }).catch(reportUnexpectedError)
+  }
+  persistence.onSaved(({ workItems, conversations }, previous) => {
+    removeDeleted('workItem', workItems, previous.workItems)
+    removeDeleted('message', conversations, previous.conversations)
   })
   return liveDrafts
 }
@@ -312,7 +325,7 @@ async function start(): Promise<void> {
   registerDiagnostics(ipc, diagnostics)
   registerOperations(ipc, operations)
   registerDrafts(ipc, drafts)
-  registerLiveDrafts(ipc, liveDrafts)
+  registerLiveDrafts(ipc, liveDrafts, () => lifecycle?.closing ?? false)
   registerPerformance(ipc, performanceTracker)
   registerSettings(ipc, settings, () => lifecycle!.reset())
   registerWorkspaceRequests(ipc, projects, terminals, updater, attention)

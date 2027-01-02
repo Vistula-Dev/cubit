@@ -6,16 +6,20 @@ import type { AttachmentQueue, QueuedAttachment } from './AttachmentQueue'
 import { formatFileSize } from '../../../utils/formatFileSize'
 import { attachmentIssue, type AttachmentPolicy } from '../../../../../shared/attachmentPolicy'
 
-function FileThumbnail({ file }: { file: File }): React.JSX.Element {
+function FileThumbnail({
+  item: { file, name, mimeType }
+}: {
+  item: QueuedAttachment
+}): React.JSX.Element {
   const image = useRef<HTMLImageElement>(null)
   useEffect(() => {
-    if (!file.type.startsWith('image/')) return
+    if (!file?.type.startsWith('image/')) return
     const next = URL.createObjectURL(file)
     if (image.current) image.current.src = next
     return () => URL.revokeObjectURL(next)
   }, [file])
-  return file.type.startsWith('image/') ? (
-    <img alt={file.name} className="size-8 rounded object-cover" ref={image} />
+  return file && mimeType.startsWith('image/') ? (
+    <img alt={name} className="size-8 rounded object-cover" ref={image} />
   ) : (
     <FileIcon aria-hidden className="size-8 text-foreground-secondary" />
   )
@@ -45,7 +49,7 @@ function AttachmentStatus({
       </Text>
       {item.status === 'reading' && (
         <Progress
-          aria-label={`Reading ${item.file.name}`}
+          aria-label={`Reading ${item.name}`}
           value={item.progress}
           classNames={{ root: '!bg-background-secondary', section: '!bg-foreground' }}
         />
@@ -63,15 +67,13 @@ function AttachmentDetails({
 }): React.JSX.Element {
   return (
     <Stack className="min-w-0 flex-1" gap={2}>
-      <Text size="sm" truncate title={item.file.name}>
-        {item.file.name}
+      <Text size="sm" truncate title={item.name}>
+        {item.name}
       </Text>
       <Text size="xs" truncate className="!text-foreground-secondary">
-        {item.file.type ||
-          (item.file.name.includes('.')
-            ? item.file.name.split('.').at(-1)?.toUpperCase()
-            : 'File')}{' '}
-        · {formatFileSize(item.file.size)}
+        {item.mimeType ||
+          (item.name.includes('.') ? item.name.split('.').at(-1)?.toUpperCase() : 'File')}{' '}
+        · {formatFileSize(item.size)}
       </Text>
       <AttachmentStatus item={item} issue={issue} />
     </Stack>
@@ -91,8 +93,8 @@ function AttachmentActions({
     <>
       {item.status === 'failed' && (
         <ActionIcon
-          aria-label={`Retry ${item.file.name}`}
-          disabled={disabled}
+          aria-label={`Retry ${item.name}`}
+          disabled={disabled || !item.retryable}
           onClick={() => queue.retry(item.id)}
           className="!bg-background-secondary !text-foreground"
         >
@@ -100,9 +102,9 @@ function AttachmentActions({
         </ActionIcon>
       )}
       <ActionIcon
-        aria-label={`Remove ${item.file.name}`}
+        aria-label={`Remove ${item.name}`}
         disabled={disabled}
-        onClick={() => queue.remove(item.id)}
+        onClick={() => void queue.remove(item.id)}
         className="!bg-background-secondary !text-foreground"
       >
         <XIcon />
@@ -131,20 +133,14 @@ function AttachmentCard({
       wrap="nowrap"
     >
       <Button
-        aria-label={`Preview ${item.file.name}`}
+        aria-label={`Preview ${item.name}`}
         disabled={!item.attachment || disabled}
         onClick={() => item.attachment && onPreview(item.attachment)}
         className="!h-auto !shrink-0 !bg-transparent !p-0 !text-foreground disabled:!opacity-60"
       >
-        <FileThumbnail file={item.file} />
+        <FileThumbnail item={item} />
       </Button>
-      <AttachmentDetails
-        item={item}
-        issue={attachmentIssue(
-          { name: item.file.name, mimeType: item.file.type, size: item.file.size },
-          policy
-        )}
-      />
+      <AttachmentDetails item={item} issue={attachmentIssue(item, policy)} />
       <AttachmentActions item={item} queue={queue} disabled={disabled} />
     </Group>
   )

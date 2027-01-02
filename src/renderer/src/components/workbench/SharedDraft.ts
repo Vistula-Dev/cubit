@@ -29,7 +29,10 @@ export class SharedDraft {
   private readonly listeners = new Set<() => void>()
   private readonly local = new Map<string, LocalEdit>()
   private readonly refused = new Map<string, string>()
+  /** Fields that left the draft here, although the main process has not confirmed it yet. */
+  private readonly taking = new Set<string>()
   private current: LiveDraft
+  private loadState: 'loading' | 'loaded' | 'failed' = 'loading'
   private failure: string | null = null
   private sending: Promise<void> | undefined
   private saving: Promise<string | null> | undefined
@@ -47,6 +50,7 @@ export class SharedDraft {
 
   /** The unsaved value of a field, or undefined when the field has none. */
   read(field: string): JsonValue | undefined {
+    if (this.taking.has(field)) return undefined
     const local = this.local.get(field)
     return local ? local.edit?.value : this.current.fields[field]?.value
   }
@@ -56,6 +60,15 @@ export class SharedDraft {
     const local = this.local.get(field)
     return local ? local.edit?.base : this.current.fields[field]?.base
   }
+
+  /** The fields that have an unsaved value. */
+  fields(): string[] {
+    const fields = new Set([...Object.keys(this.current.fields), ...this.local.keys()])
+    return [...fields].filter((field) => this.read(field) !== undefined)
+  }
+
+  /** Whether the draft was read from the main process. Until then, its fields may be missing. */
+  getLoadState = (): 'loading' | 'loaded' | 'failed' => this.loadState
 
   error = (): string | null => this.failure
 
@@ -74,14 +87,23 @@ export class SharedDraft {
 
   async load(): Promise<void> {
     const reply = await this.request({ action: 'read', document: this.document })
-    if (reply.draft) this.receive(reply.draft)
+    if (reply.draft) this.adopt(reply.draft)
+    else this.loadState = 'failed'
+    this.notify()
   }
 
   /** Applies a draft from the main process. Text still being typed here stays on top of it. */
   receive(draft: LiveDraft): void {
-    if (draft.revision <= this.current.revision) return
+    if (this.adopt(draft)) this.notify()
+  }
+
+  /** Keeps the newer of two drafts, and tells whether that changed anything. */
+  private adopt(draft: LiveDraft): boolean {
+    const loaded = this.loadState === 'loaded'
+    this.loadState = 'loaded'
+    if (draft.revision <= this.current.revision) return !loaded
     this.current = draft
-    this.notify()
+    return true
   }
 
   /** Shows the value at once and sends it after typing settles. */
@@ -125,6 +147,27 @@ export class SharedDraft {
     this.setFailure(reply)
   }
 
+  /**
+   * Removes the fields from every view, and resolves with the ones that this call removed. A field
+   * that another window takes at the same time goes to only one of them.
+   */
+  async take(fields: string[]): Promise<string[]> {
+    const wanted = fields.filter((field) => this.read(field) !== undefined)
+    if (!wanted.length) return []
+    wanted.forEach((field) => this.taking.add(field))
+    this.notify()
+    await this.flush()
+    const reply = await this.request({ action: 'take', document: this.document, fields: wanted })
+    for (const field of wanted) {
+      this.taking.delete(field)
+      if (reply.draft) this.local.delete(field)
+    }
+    if (reply.draft) this.adopt(reply.draft)
+    this.failure = reply.ok ? null : reply.error
+    this.notify()
+    return reply.taken ?? []
+  }
+
   async discard(): Promise<void> {
     this.timer.cancel()
     this.local.clear()
@@ -163,7 +206,7 @@ export class SharedDraft {
         else if (latest) latest.revision = draft.revision
         this.failure = reply.ok ? null : reply.error
       }
-      if (draft.revision > this.current.revision) this.current = draft
+      this.adopt(draft)
       this.notify()
     }
   }

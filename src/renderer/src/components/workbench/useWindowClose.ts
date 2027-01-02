@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { finishSharedAttachments } from '../conversations/composer/sharedAttachments'
 import { closeWorkbenchTabs } from './workbenchActions'
 import type { TabDetach } from './useTabDetach'
 import type { TabGuards } from './useTabGuards'
@@ -45,7 +46,8 @@ export function useWindowClose({
   useEffect(() => {
     if (!closing || saving.current) return
     saving.current = true
-    void saveWorkbenchSession(workbenchSessionId(), getSession())
+    void finishSharedAttachments()
+      .then(() => saveWorkbenchSession(workbenchSessionId(), getSession()))
       .then(() => window.api.workspace.close())
       .then((reply) => {
         if (!reply.ok) onError(reply.error)

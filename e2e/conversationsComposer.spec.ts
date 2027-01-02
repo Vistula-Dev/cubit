@@ -488,6 +488,159 @@ test('app attachment limits apply without provider limits and accepted files sur
   })
 })
 
+const messageIn = (window: Page): Locator =>
+  window.getByRole('textbox', { name: 'Message', exact: true })
+const removeIn = (window: Page, name: string): Locator =>
+  window.getByRole('button', { name: `Remove ${name}`, exact: true })
+
+async function attach(window: Page, name: string): Promise<void> {
+  await window
+    .locator('input[type="file"]')
+    .setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from(`Content of ${name}`) })
+}
+
+/** Starts a Conversation and copies its tab, so that two windows show it. */
+async function openConversationTwice(): Promise<Page> {
+  await createProject()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await restoreProjectConversation(page)
+  await messageIn(page).fill('Fix login')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByText('Retained response')).toBeVisible({ timeout: 15000 })
+  await expect(page.getByText(/^Could not restore attachments/)).toHaveCount(0)
+  await page.getByRole('tab', { selected: true }).first().click({ button: 'right' })
+  const opened = app!.waitForEvent('window')
+  await page.getByRole('menuitem', { name: 'Copy into New Window', exact: true }).click()
+  const floating = await opened
+  await expect(messageIn(floating)).toBeVisible()
+  return floating
+}
+
+/** Holds back the content of files until `finishReading` runs in the window. */
+async function pauseReading(window: Page): Promise<void> {
+  await window.evaluate(() => {
+    const read = FileReader.prototype.readAsDataURL
+    FileReader.prototype.readAsDataURL = function (blob): void {
+      Object.assign(window, { finishReading: () => read.call(this, blob) })
+    }
+  })
+}
+
+async function finishReading(window: Page): Promise<void> {
+  await window.evaluate(() => (window as unknown as { finishReading: () => void }).finishReading())
+}
+
+async function requestClose(floating: boolean): Promise<void> {
+  await app!.evaluate(
+    ({ BrowserWindow }, floating) =>
+      BrowserWindow.getAllWindows()
+        .find((window) => window.webContents.getURL().includes('#workspace=') === floating)!
+        .close(),
+    floating
+  )
+}
+
+test('a file added in one view is sent once after the other view closed and Cubit restarted', async () => {
+  const floating = await openConversationTwice()
+  await attach(floating, 'notes.txt')
+  await messageIn(floating).pressSequentially('/ask-matt')
+  await expect(floating.getByRole('option', { name: /\$ask-matt/ })).toBeVisible()
+  await messageIn(floating).press('Enter')
+  await expect(page.getByText('Ready to send', { exact: true })).toBeVisible()
+  await page.getByRole('tab', { name: /Fix login/ }).hover()
+  await page.getByRole('button', { name: /^Close Fix login/ }).click()
+  await expect(page.getByRole('tab', { name: /Fix login/ })).toHaveCount(0)
+  // The other view still has the file, so nothing is lost.
+  await expect(page.getByRole('dialog', { name: 'Unsaved changes' })).toHaveCount(0)
+
+  await app!.close()
+  await launchApp()
+  await expect.poll(() => app!.windows().length).toBe(2)
+  const restored = app!.windows().find((window) => window.url().includes('#workspace='))!
+  await expect(removeIn(restored, 'notes.txt')).toBeVisible()
+  await expect(messageIn(restored).locator('[data-skill="ask-matt"]')).toBeVisible()
+  await restored.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(removeIn(restored, 'notes.txt')).toHaveCount(0)
+  const sentFiles = (): Promise<string[][]> =>
+    page.evaluate(async () => {
+      const state = await window.api.projects.request({ action: 'state' })
+      if (!state.ok) throw new Error(state.error)
+      const projectId = state.projects[0].id
+      const list = await window.api.conversations.request({ action: 'list', projectId })
+      if (!list.ok) throw new Error(list.error)
+      const conversationId = list.conversations[0].id
+      const detail = await window.api.conversations.request({ action: 'read', conversationId })
+      if (!detail.ok) throw new Error(detail.error)
+      return detail.conversation!.turns.map(({ attachmentNames }) => attachmentNames)
+    })
+  await expect.poll(sentFiles).toEqual([[], ['notes.txt']])
+})
+
+test('two views share files while they are read, removed and kept through a reload', async () => {
+  const floating = await openConversationTwice()
+  await attach(page, 'removed.txt')
+  await expect(floating.getByText('Ready to send', { exact: true })).toBeVisible()
+  await removeIn(floating, 'removed.txt').click()
+  await expect(removeIn(page, 'removed.txt')).toHaveCount(0)
+
+  await attach(floating, 'kept.txt')
+  await expect(page.getByText('Ready to send', { exact: true })).toBeVisible()
+  await page.reload()
+  await expect(removeIn(page, 'kept.txt')).toBeVisible()
+  await floating.reload()
+  await expect(floating.getByText('Ready to send', { exact: true })).toBeVisible()
+  await floating.getByRole('button', { name: 'Preview kept.txt', exact: true }).click()
+  await expect(floating.getByText('Content of kept.txt', { exact: true })).toBeVisible()
+
+  // The window that reads a large file stays until the file is stored.
+  await pauseReading(floating)
+  await attach(floating, 'large.txt')
+  await expect(page.getByText(/^Reading file/)).toBeVisible()
+  await requestClose(true)
+  await expect(page.getByText(/^Reading file/)).toBeVisible()
+  expect(app!.windows()).toHaveLength(2)
+  await finishReading(floating)
+  await expect.poll(() => app!.windows().length).toBe(1)
+  await expect(page.getByText('Ready to send', { exact: true })).toHaveCount(2)
+  await expect(page.getByRole('button', { name: 'Preview large.txt', exact: true })).toBeEnabled()
+})
+
+test('the main window closes once the file it reads is stored for the floating window', async () => {
+  const floating = await openConversationTwice()
+  await pauseReading(page)
+  await attach(page, 'large.txt')
+  await expect(floating.getByText(/^Reading file/)).toBeVisible()
+  await requestClose(false)
+  await expect(floating.getByText(/^Reading file/)).toBeVisible()
+  expect(app!.windows()).toHaveLength(2)
+  await finishReading(page)
+  await expect.poll(() => app!.windows().length).toBe(1)
+  await expect(floating.getByText('Ready to send', { exact: true })).toBeVisible()
+  await expect(
+    floating.getByRole('button', { name: 'Preview large.txt', exact: true })
+  ).toBeEnabled()
+})
+
+test('a file whose window reloads while reading it can only be removed', async () => {
+  const floating = await openConversationTwice()
+  await floating.evaluate(() => {
+    FileReader.prototype.readAsDataURL = () => {}
+  })
+  await attach(floating, 'lost.txt')
+  await expect(page.getByText(/^Reading file/)).toBeVisible()
+  await floating.reload()
+  const error = 'lost.txt was not read completely. Attach it again.'
+  for (const view of [page, floating]) {
+    await expect(view.getByText(error, { exact: true })).toBeVisible()
+    await expect(view.getByRole('button', { name: 'Retry lost.txt', exact: true })).toBeDisabled()
+  }
+  await removeIn(page, 'lost.txt').click()
+  await expect(removeIn(floating, 'lost.txt')).toHaveCount(0)
+})
+
 test('slash skills stay visible while typing a hyphenated name', async () => {
   await createProject()
   await page

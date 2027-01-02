@@ -200,7 +200,8 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
   const files = useMessageAttachments(
     targets.find(
       ({ providerId, modelId }) => providerId === target?.providerId && modelId === target?.modelId
-    )?.capabilities
+    )?.capabilities,
+    conversationId
   )
   const draft = useMessageDraft(files)
   const [draftShape] = useState(
@@ -283,7 +284,7 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
               whileActive={whileActive}
               sendWith={sendWith}
               draftShape={draftShape}
-              hasFiles={files.ready.length > 0}
+              hasFiles={files.items.length > 0}
               sending={message.sending}
               disabled={sendLocked || files.pending}
               onSend={message.send}
