@@ -298,6 +298,38 @@ test('undo during a save waits for it and leaves the older text unsaved', async 
   })
 })
 
+test('undo in one window is not lost when another window finishes saving', async () => {
+  await withDrafts(async ({ openWindow, deliver }) => {
+    const left = openWindow()
+    const right = openWindow()
+    left.setValue('name', 'New', 'Old')
+    await left.save(async () => {
+      await left.flush()
+      deliver()
+      await right.step('undo', () => ({ name: 'Old' }))
+      await left.saved({ name: 'New' })
+      return null
+    })
+    deliver()
+    for (const view of [left, right]) {
+      assert.equal(view.read('name'), 'Old')
+      assert.equal(view.base('name'), 'New')
+    }
+  })
+})
+
+test('text that was undone and redone is saved like any other edit', async () => {
+  await withDrafts(async ({ openWindow }) => {
+    const view = openWindow()
+    view.setValue('name', 'New', 'Old')
+    await view.step('undo', () => ({ name: 'Old' }))
+    await view.step('redo', () => ({ name: 'Old' }))
+    assert.equal(view.read('name'), 'New')
+    await view.saved({ name: 'New' })
+    assert.equal(view.read('name'), undefined)
+  })
+})
+
 test('discarding a draft leaves nothing to undo', async () => {
   await withDrafts(async ({ openWindow, deliver }) => {
     const left = openWindow()

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { DraftHistory } from '../../../src/main/drafts/DraftHistory.ts'
 import type { JsonValue } from '../../../src/shared/drafts.ts'
+import type { HistoryDirection } from '../../../src/shared/liveDrafts.ts'
 
 /** A draft whose fields change the way a user edits them. */
 class EditedDraft {
@@ -27,7 +28,7 @@ class EditedDraft {
     this.apply('redo')
   }
 
-  private apply(direction: 'undo' | 'redo'): void {
+  private apply(direction: HistoryDirection): void {
     const change = this.history.take(direction, this.values)
     if (change) this.values[change.field] = change.value
   }

@@ -24,6 +24,8 @@ interface OpenDraft {
   settled: Map<string, { revision: number; value: JsonValue }>
   /** Lasts until Cubit closes. Only the draft itself survives a restart. */
   history: DraftHistory
+  /** Fields that Undo or Redo returned to the saved value, which a running save can still replace. */
+  returned: Map<string, JsonValue>
   storedAt: string | null
   written: Promise<void>
 }
@@ -56,13 +58,10 @@ function baseOf(
 function recordEdit(
   { fields, history }: OpenDraft,
   field: string,
-  edit: LiveDraftField | null,
-  base: JsonValue | undefined
+  after: JsonValue,
+  base: JsonValue
 ): void {
-  const before = fields[field]?.value ?? base
-  const after = edit ? edit.value : base
-  if (before !== undefined && after !== undefined)
-    history.record({ field, before, after }, Date.now())
+  history.record({ field, before: fields[field]?.value ?? base, after }, Date.now())
 }
 
 /** Undoes or redoes one edit. The result is unsaved text like any other edit. */
@@ -79,8 +78,13 @@ function stepHistory(
   const { field, value } = change
   const base = fields[field]?.base ?? saved[field]
   draft.changed.set(field, draft.revision)
-  if (sameValue(value, base)) delete fields[field]
-  else fields[field] = { value, base }
+  if (sameValue(value, base)) {
+    delete fields[field]
+    draft.returned.set(field, value)
+  } else {
+    fields[field] = { value, base }
+    draft.returned.delete(field)
+  }
 }
 
 /** Holds the one draft of each document that every view in every window edits. */
@@ -120,13 +124,16 @@ export class LiveDrafts {
         }
       draft.revision++
       draft.changed.set(request.field, draft.revision)
-      const base = request.edit
-        ? baseOf(draft, request.field, request.edit, request.revision)
-        : draft.fields[request.field]?.base
-      recordEdit(draft, request.field, request.edit, base)
-      if (request.edit && base !== undefined)
+      draft.returned.delete(request.field)
+      if (request.edit) {
+        const base = baseOf(draft, request.field, request.edit, request.revision)
+        recordEdit(draft, request.field, request.edit.value, base)
         draft.fields[request.field] = { value: request.edit.value, base }
-      else delete draft.fields[request.field]
+      } else {
+        const base = draft.fields[request.field]?.base
+        if (base !== undefined) recordEdit(draft, request.field, base, base)
+        delete draft.fields[request.field]
+      }
     } else {
       draft.revision++
       if (request.action === 'saved') this.settle(draft, request.values)
@@ -135,6 +142,7 @@ export class LiveDrafts {
         for (const field of Object.keys(draft.fields)) draft.changed.set(field, draft.revision)
         draft.fields = {}
         draft.history.clear()
+        draft.returned.clear()
       }
     }
     // Later requests may change the draft during the write, so the reply is fixed first.
@@ -174,6 +182,9 @@ export class LiveDrafts {
     draft.history.endStep()
     for (const [field, value] of Object.entries(values)) {
       draft.settled.set(field, { revision: draft.revision, value })
+      const returned = draft.returned.get(field)
+      draft.returned.delete(field)
+      if (returned !== undefined) draft.fields[field] = { value: returned, base: value }
       const current = draft.fields[field]
       if (!current) continue
       if (sameValue(current.value, value)) delete draft.fields[field]
@@ -208,6 +219,7 @@ export class LiveDrafts {
       changed: new Map(Object.keys(fields).map((field) => [field, revision])),
       settled: new Map(),
       history: new DraftHistory(),
+      returned: new Map(),
       storedAt: stored?.updatedAt ?? null,
       written: Promise.resolve()
     }
