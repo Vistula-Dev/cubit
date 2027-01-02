@@ -26,6 +26,7 @@ type OpenConversationRequest = Extract<
     action:
       | 'read'
       | 'send'
+      | 'retryTurn'
       | 'stop'
       | 'selectPermission'
       | 'removeQueuedMessage'
@@ -44,7 +45,7 @@ export interface ConversationSelection {
   projectId: string | null
 }
 
-/** Why a message was not sent. The composer shows a refusal, and the Conversation any other error. */
+/** Why a message was not sent. The caller handles refusals and the Conversation shows other errors. */
 export interface SendFailure {
   error: string
   refusal?: SendRefusal
@@ -90,6 +91,9 @@ export interface ConversationController {
   respondToPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
   selectPermission: (permission: ConversationPermission) => Promise<void>
   selectTarget: (target: ConversationModelTarget) => Promise<void>
+  retryTurn: (
+    request: Extract<ConversationRequest, { action: 'retryTurn' }>
+  ) => Promise<SendFailure | null>
   send: SendMessage
   stop: () => Promise<void>
   removeQueuedMessage: (messageId: string) => Promise<void>
@@ -125,9 +129,12 @@ function startingTurn(
   }
 }
 
-/** The composer shows why its own message was refused. Any other request has no such place. */
-function isShownByComposer({ action }: OpenConversationRequest, { refusal }: SendFailure): boolean {
-  return action === 'send' && refusal !== undefined
+/** Sending and retrying both provide controls to resolve a checkout refusal. */
+function callerHandlesRefusal(
+  { action }: OpenConversationRequest,
+  { refusal }: SendFailure
+): boolean {
+  return (action === 'send' || action === 'retryTurn') && refusal !== undefined
 }
 
 /** The open Conversation, the requests it accepts, and why the last of them failed. */
@@ -168,7 +175,7 @@ export function useConversation(
       try {
         const reply = await window.api.conversations.request(input)
         if (!reply.ok) {
-          if (!isShownByComposer(input, reply)) reportError(reply.error)
+          if (!callerHandlesRefusal(input, reply)) reportError(reply.error)
           return reply
         }
         if (reply.conversation) {
@@ -238,6 +245,7 @@ export function useConversation(
         await request({ action: 'selectTarget', conversationId: conversation.id, target })
       else setDraftTarget(target)
     },
+    retryTurn: request,
     send: (prompt, { steer, ...options }) => {
       if (!projectId && !conversationId) {
         const error = 'Select a Project before sending a message.'

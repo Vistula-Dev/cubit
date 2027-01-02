@@ -14,6 +14,7 @@ import type { ConnectRuntime } from '../providers/RuntimeConnection.ts'
 
 /** One message to an agent and everything that decides how its Turn runs. */
 export interface TurnRequest {
+  retryOf?: string
   prompt: string
   cwd: string
   connect: ConnectRuntime

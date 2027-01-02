@@ -531,6 +531,8 @@ export class ConversationService {
         return this.review.retry(request.conversationId, request.expectedTurnId)
       case 'restartMethod':
         return this.restartMethod(request.conversationId, request.expectedTurnId)
+      case 'retryTurn':
+        return this.turns.retry(request)
       case 'send':
         return this.turns.send(request, (session, sendRequest, refused) =>
           this.queue.enqueue(session, sendRequest, refused)

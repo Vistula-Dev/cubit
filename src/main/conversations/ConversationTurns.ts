@@ -6,6 +6,7 @@ import {
   type AttachmentPolicy
 } from '../../shared/attachmentPolicy.ts'
 import {
+  retryableTurn,
   queueHoldMessages,
   type Conversation,
   type ConversationAttachment,
@@ -44,7 +45,7 @@ import type { ReviewWorkflow } from './workflows/ReviewWorkflow.ts'
 import { implementationContinuity, planningContinuity } from './workflows/stageContinuity.ts'
 import type { WorkflowContext } from './workflows/WorkflowContext.ts'
 
-type SendRequest = Extract<ConversationRequest, { action: 'send' }>
+type SendRequest = Extract<ConversationRequest, { action: 'send' }> & { retryOf?: string }
 
 /** What a message continues: an Idea, a Run, the plan of a Work Item, or a plain chat. */
 type TurnSubject =
@@ -125,6 +126,53 @@ export class ConversationTurns {
       return enqueue(session, request, outcome)
     }
     return this.dispatchTurn(session, request)
+  }
+
+  async retry({
+    conversationId,
+    turnId,
+    confirmChanges,
+    ...options
+  }: Extract<ConversationRequest, { action: 'retryTurn' }>): Promise<OpenConversationReply> {
+    const { sessions, diffs, dependencies } = this.context
+    const session = sessions.require(conversationId)
+    if (retryableTurn(session.projection())?.id !== turnId)
+      throw new UserFacingError('This Turn can no longer be retried.')
+    return sessions.retry(session, turnId, async () => {
+      await diffs.settled(conversationId)
+      const conversation = session.projection()
+      const turn = retryableTurn(conversation)
+      if (!turn || turn.id !== turnId || conversation.queuedMessages[0]?.holdReason === null)
+        throw new UserFacingError('This Turn can no longer be retried.')
+      if (turn.diff !== '' && confirmChanges !== (turn.diff === undefined ? 'unknown' : 'changed'))
+        throw new UserFacingError('Confirm the existing file changes before trying again.')
+      const attachments = await Promise.all(
+        turn.attachmentNames.map(async (name, index) => {
+          try {
+            const data = await dependencies.persistence.readAttachment(
+              conversationId,
+              turnId,
+              index
+            )
+            return { name, mimeType: turn.attachmentMimeTypes[index] ?? '', data }
+          } catch {
+            throw new UserFacingError(`Could not read ${name}. Nothing was sent.`)
+          }
+        })
+      )
+      const request: SendRequest = {
+        ...options,
+        action: 'send',
+        conversationId,
+        retryOf: turnId,
+        prompt: turn.prompt,
+        context: turn.messages[0]?.context,
+        attachments
+      }
+      const subject = await this.subject(conversation, request)
+      await this.sendTurn(session, request, subject, true)
+      return sessions.reply(session)
+    })
   }
 
   /** Offers a message to the running Turn, whose branch, access and method it uses. */
@@ -632,6 +680,7 @@ export class ConversationTurns {
         ? await observeResearch(subject.idea.projectId, cwd)
         : null
     const turn: Parameters<typeof session.send>[0] = {
+      retryOf: request.retryOf,
       prompt: request.prompt,
       cwd,
       connect: dependencies.connect,
@@ -658,7 +707,22 @@ export class ConversationTurns {
         runs.describe(id, () => session.work('implementing', profile.target.providerId))
         return session.send(turn)
       })
-    else await session.send(turn)
+    else {
+      try {
+        await session.send(turn)
+      } catch (error) {
+        // A retry has no draft to restore. Record its changes before the checkout can switch back.
+        if (
+          request.retryOf &&
+          before !== null &&
+          session.projection().turns.at(-1)?.retryOf === request.retryOf
+        ) {
+          diffs.track(session, cwd, before)
+          await diffs.diffSettled(session.id)
+        }
+        throw error
+      }
+    }
     const turnId = session.projection().turns.at(-1)!.id
     diffs.track(session, cwd, before, async () => {
       await discard()

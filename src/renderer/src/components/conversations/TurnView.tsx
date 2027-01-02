@@ -10,7 +10,7 @@ import {
 import type { SavedVersion } from '../../../../shared/workItems/savedVersions'
 import { getPlanningMessage } from '../../../../shared/workItems/planning'
 import { getReviewMessage } from '../../../../shared/workItems/review'
-import { splitGitDiffSections, summarizeGitDiff } from '../../utils/diffExpansion'
+import { changedFileSections, summarizeGitDiff } from '../../utils/diffExpansion'
 import { useStreamingText } from '../../utils/useStreamingText'
 import { AssistantMarkdown } from '../AssistantMarkdown'
 import { StreamingMarkdown } from '../StreamingMarkdown'
@@ -35,9 +35,10 @@ function TurnDiff({
   diff: string
   onOpen: (diff: string, file?: string) => void
 }): React.JSX.Element | null {
-  const files = splitGitDiffSections(diff)
-    .filter(({ section }) => section.startsWith('diff --git '))
-    .map(({ name, section }) => ({ name, ...summarizeGitDiff(section) }))
+  const files = changedFileSections(diff).map(({ name, section }) => ({
+    name,
+    ...summarizeGitDiff(section)
+  }))
   if (!files.length) return null
   const added = files.reduce((sum, file) => sum + file.added, 0)
   const removed = files.reduce((sum, file) => sum + file.removed, 0)
@@ -315,8 +316,10 @@ function TurnResponse({
   onOpenDiff,
   onSaveFinding,
   versions,
-  goBack
+  goBack,
+  errorAction
 }: TurnVersionsProps & {
+  errorAction?: ReactNode
   onSaveFinding?: (turn: ConversationTurn) => void
   turn: ConversationTurn
   purpose?: Conversation['purpose']
@@ -339,7 +342,12 @@ function TurnResponse({
       {!active && <TurnEnding turn={turn} />}
       {!active && turn.diff && <TurnDiff diff={turn.diff} onOpen={onOpenDiff} />}
       <ChangedDuringResearch baseline={turn.researchBaseline} />
-      {turn.error && <Text role="alert">{turn.error}</Text>}
+      {turn.error && (
+        <Text mt="md" role="alert">
+          {turn.error}
+        </Text>
+      )}
+      {errorAction}
       <TurnFooter versions={versions} goBack={goBack}>
         {!active && assistantText && (
           <MessageActions
@@ -393,8 +401,11 @@ export const TurnView = memo(function TurnView({
   onSaveFinding,
   versions,
   goBack,
+  errorAction,
   readOnly = false
 }: TurnVersionsProps & {
+  /** Offered directly below the error of a failed Turn. */
+  errorAction?: ReactNode
   onSaveFinding?: (turn: ConversationTurn) => void
   onPermission?: (activityId: string, decision: PermissionDecision) => Promise<void>
   onOpenDiff: (diff: string, file?: string) => void
@@ -451,6 +462,7 @@ export const TurnView = memo(function TurnView({
           onOpenDiff={onOpenDiff}
           versions={versions}
           goBack={goBack}
+          errorAction={errorAction}
         />
       </div>
     </Stack>

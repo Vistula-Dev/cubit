@@ -21,6 +21,7 @@ export interface ConversationAccess {
   displayedPermission: ConversationPermission
   /** Whether this Conversation is always read-only and hides the selector. */
   readOnly: boolean
+  writable: boolean
   /** Explanation shown on hover and keyboard focus for a Planning Read-only label. */
   readOnlyTooltip?: string
   /** Whether Restricted may be chosen in the selector. */
@@ -73,6 +74,7 @@ export function useConversationPermission({
   return {
     permission,
     displayedPermission,
+    writable: !readOnly && permission !== 'restricted',
     readOnly,
     readOnlyTooltip: planning ? planningReadOnlyTooltip : undefined,
     allowRestricted,
