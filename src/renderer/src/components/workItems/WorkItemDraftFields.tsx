@@ -7,10 +7,12 @@ import { SavedRecordComparison } from '../SavedRecordComparison'
 import { workItemStore } from '../workbench/entityStores'
 import { useEntity } from '../workbench/useEntityStore'
 import { saveOnBlur } from '../workbench/autosave'
+import { DraftHistoryScope } from '../workbench/DraftHistoryScope'
 import type { SharedDraft } from '../workbench/SharedDraft'
 import { useTabGuard } from '../workbench/tabContext'
 import { useSharedDraft } from '../workbench/useSharedDraft'
 import {
+  canEditAssistance,
   makeWorkItemGuard,
   unsavedChanges,
   useWorkItemUnsaved,
@@ -30,11 +32,13 @@ interface DraftFieldProps {
 export function WorkItemDraftName({ workItem, editor }: DraftFieldProps): React.JSX.Element {
   const [name, setName] = useSharedDraft(editor.draft, 'name', savedText, workItem.name)
   return (
-    <WorkItemNameInput
-      value={name}
-      onChange={setName}
-      onBlur={saveOnBlur(() => void editor.save())}
-    />
+    <DraftHistoryScope history={editor.history}>
+      <WorkItemNameInput
+        value={name}
+        onChange={setName}
+        onBlur={saveOnBlur(() => void editor.save())}
+      />
+    </DraftHistoryScope>
   )
 }
 
@@ -46,11 +50,14 @@ export function WorkItemDraftDescription({ workItem, editor }: DraftFieldProps):
     workItem.description
   )
   return (
-    <WorkItemDescriptionField
-      value={description}
-      onChange={setDescription}
-      onSave={() => void editor.save()}
-    />
+    <DraftHistoryScope history={editor.history}>
+      <WorkItemDescriptionField
+        value={description}
+        onChange={setDescription}
+        onSave={() => void editor.save()}
+        sharedHistory
+      />
+    </DraftHistoryScope>
   )
 }
 
@@ -62,14 +69,16 @@ export function WorkItemDraftAssistance({ workItem, editor }: DraftFieldProps): 
     workItem.assistanceMode
   )
   return (
-    <WorkItemAssistanceToggle
-      checked={checked}
-      disabled={workItem.lifecycleState !== 'draft'}
-      onChange={(assistanceMode) => {
-        setChecked(assistanceMode)
-        void editor.save()
-      }}
-    />
+    <DraftHistoryScope history={editor.history}>
+      <WorkItemAssistanceToggle
+        checked={checked}
+        disabled={!canEditAssistance(workItem)}
+        onChange={(assistanceMode) => {
+          setChecked(assistanceMode)
+          void editor.save()
+        }}
+      />
+    </DraftHistoryScope>
   )
 }
 

@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent } from 'react'
+import { stepFocusedDraft } from '../useWorkbenchEditing'
 import { workbenchCommands } from '../WorkbenchCommands'
 import { readDomWhenContext, resolveEventElement, type WhenContext } from './whenConditions'
 
@@ -26,7 +27,8 @@ export function useKeybindingDispatch(state: KeybindingDispatchState): void {
       runningAgent: state.runningAgent || workbenchCommands.isEnabled('run.stop')
     })
     const outcome = workbenchCommands.dispatchKey(event, context)
-    if (!outcome.handled) return
+    if (!outcome.handled && !stepFocusedDraft(outcome.command, resolveEventElement(event.target)))
+      return
     event.preventDefault()
     event.stopImmediatePropagation()
   })

@@ -28,8 +28,15 @@ export const liveDraftContentSchema = z
   })
   .strict()
 
+export const historyDirectionSchema = z.enum(['undo', 'redo'])
+export type HistoryDirection = z.infer<typeof historyDirectionSchema>
+
 export const liveDraftSchema = liveDraftContentSchema
-  .extend({ document: liveDraftDocumentSchema })
+  .extend({
+    document: liveDraftDocumentSchema,
+    /** The fields with an edit that Undo or Redo can change. */
+    history: z.record(historyDirectionSchema, z.array(fieldNameSchema))
+  })
   .strict()
 export type LiveDraft = z.infer<typeof liveDraftSchema>
 
@@ -54,6 +61,16 @@ export const liveDraftRequestSchema = z.discriminatedUnion('action', [
       action: z.literal('saved'),
       ...documentFields,
       values: z.record(fieldNameSchema, draftValueSchema)
+    })
+    .strict(),
+  /** Takes back the newest edit of any view, or brings it back. */
+  z
+    .object({
+      action: z.literal('history'),
+      ...documentFields,
+      direction: historyDirectionSchema,
+      /** The saved values of the fields that can be edited now. Other fields are left alone. */
+      saved: z.record(fieldNameSchema, draftValueSchema)
     })
     .strict(),
   z.object({ action: z.literal('discard'), ...documentFields }).strict()

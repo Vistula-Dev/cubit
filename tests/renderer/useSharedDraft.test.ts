@@ -234,6 +234,83 @@ test('returning to the saved value or discarding leaves no draft in any window',
   })
 })
 
+test('undo in one window takes back the edit of another window and redo returns it', async () => {
+  await withDrafts(async ({ openWindow, deliver }) => {
+    const left = openWindow()
+    const right = openWindow()
+    const saved = (): Record<string, string> => ({ name: 'Fix login', description: '' })
+    left.setValue('name', 'Fix sign-in', 'Fix login')
+    await left.flush()
+    deliver()
+    right.setValue('description', '<p>Steps</p>', '')
+    await right.flush()
+    deliver()
+    assert.equal(left.canStep('undo', ['description']), true)
+    await left.step('undo', saved)
+    deliver()
+    for (const view of [left, right]) {
+      assert.equal(view.read('name'), 'Fix sign-in')
+      assert.equal(view.read('description'), undefined)
+      assert.equal(view.canStep('redo', ['description']), true)
+    }
+    await right.step('redo', saved)
+    deliver()
+    for (const view of [left, right]) assert.equal(view.read('description'), '<p>Steps</p>')
+  })
+})
+
+test('undo includes typing that was not sent yet', async () => {
+  await withDrafts(async ({ openWindow }) => {
+    const view = openWindow()
+    assert.equal(view.canStep('undo', ['name']), false)
+    view.setValue('name', 'Typed', 'Fix login')
+    assert.equal(view.canStep('undo', ['name']), true)
+    await view.step('undo', () => ({ name: 'Fix login' }))
+    assert.equal(view.read('name'), undefined)
+    assert.equal(view.canStep('undo', ['name']), false)
+    assert.deepEqual(view.refusedFields(), [])
+  })
+})
+
+test('undo during a save waits for it and leaves the older text unsaved', async () => {
+  await withDrafts(async ({ openWindow, deliver }) => {
+    const left = openWindow()
+    const right = openWindow()
+    let record = 'Old'
+    left.setValue('name', 'New', record)
+    const saving = left.save(async () => {
+      await left.flush()
+      record = 'New'
+      await left.saved({ name: 'New' })
+      return null
+    })
+    await left.step('undo', () => ({ name: record }))
+    await saving
+    deliver()
+    for (const view of [left, right]) {
+      assert.equal(view.read('name'), 'Old')
+      assert.equal(view.base('name'), 'New')
+    }
+    assert.equal(record, 'New')
+    await right.step('redo', () => ({ name: record }))
+    deliver()
+    assert.equal(left.read('name'), undefined)
+  })
+})
+
+test('discarding a draft leaves nothing to undo', async () => {
+  await withDrafts(async ({ openWindow, deliver }) => {
+    const left = openWindow()
+    const right = openWindow()
+    left.setValue('name', 'Changed', 'Fix login')
+    await left.flush()
+    deliver()
+    await right.discard()
+    deliver()
+    for (const view of [left, right]) assert.equal(view.canStep('undo', ['name']), false)
+  })
+})
+
 test('a failed write reports the error and keeps the text in every window', async () => {
   await withDrafts(async ({ openWindow, deliver, failWrites }) => {
     const left = openWindow()

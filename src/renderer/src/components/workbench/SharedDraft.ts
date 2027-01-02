@@ -1,5 +1,6 @@
 import type { JsonValue } from '../../../../shared/drafts.ts'
 import type {
+  HistoryDirection,
   LiveDraft,
   LiveDraftDocument,
   LiveDraftField,
@@ -37,7 +38,7 @@ export class SharedDraft {
   constructor(document: LiveDraftDocument, send: LiveDraftsAPI['request']) {
     this.document = document
     this.send = send
-    this.current = { document, revision: 0, fields: {} }
+    this.current = { document, revision: 0, fields: {}, history: { undo: [], redo: [] } }
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -70,6 +71,35 @@ export class SharedDraft {
 
   dismissRefused(field: string): void {
     if (this.refused.delete(field)) this.notify()
+  }
+
+  /** Whether any view made an edit of these fields that Undo or Redo can change. */
+  canStep(direction: HistoryDirection, fields: string[]): boolean {
+    // Typing that is still here becomes the newest step, and leaves nothing to redo.
+    const typed = [...this.local.keys()]
+    if (direction === 'redo' && typed.length) return false
+    const steps = this.current.history[direction]
+    return fields.some((field) => steps.includes(field) || typed.includes(field))
+  }
+
+  /**
+   * Undoes or redoes the newest edit of any view. `saved` reads the saved values of the fields that
+   * can be edited now.
+   */
+  async step(direction: HistoryDirection, saved: () => Record<string, JsonValue>): Promise<void> {
+    // The older text is compared with what a running save stores.
+    await this.saving?.catch(() => null)
+    await this.flush()
+    // Typing that could not be sent is shown above the draft and would hide the change.
+    if (this.local.size) return
+    const reply = await this.request({
+      action: 'history',
+      document: this.document,
+      direction,
+      saved: saved()
+    })
+    if (reply.draft) this.receive(reply.draft)
+    this.setFailure(reply)
   }
 
   async load(): Promise<void> {
@@ -129,7 +159,7 @@ export class SharedDraft {
     this.timer.cancel()
     this.local.clear()
     this.refused.clear()
-    this.current = { ...this.current, fields: {} }
+    this.current = { ...this.current, fields: {}, history: { undo: [], redo: [] } }
     this.notify()
     const reply = await this.request({ action: 'discard', document: this.document })
     if (reply.draft) this.receive(reply.draft)
