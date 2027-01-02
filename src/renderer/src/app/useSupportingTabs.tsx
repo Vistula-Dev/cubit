@@ -4,7 +4,7 @@ import type {
   SupportingPanelContent,
   SupportingPanelSection
 } from '../components/workbench/supportingPanelContext'
-import { workbenchCommands } from '../components/workbench/WorkbenchCommands'
+import { returnFocus } from './useRegionFocus'
 import { SupportingPanelTabs } from './SupportingPanelTabs'
 import {
   activeTabId,
@@ -48,8 +48,7 @@ export function useSupportingTabs(
     const target = returning.current
     if (!target) return
     returning.current = null
-    target.focus({ preventScroll: true })
-    if (document.activeElement !== target) workbenchCommands.execute('go.focusEditor')
+    returnFocus(target)
   }, [current])
   const close: TabStripControls['close'] = (id, scope = 'tab') => {
     const ids = closeCandidates(current, id, scope).map((tab) => tab.id)

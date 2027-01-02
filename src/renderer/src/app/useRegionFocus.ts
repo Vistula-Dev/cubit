@@ -12,6 +12,12 @@ function root(region: Region): HTMLElement | null {
   return document.querySelector(`[data-window-region="${region}"]`)
 }
 
+export function returnFocus(trigger: Element | null): void {
+  if (trigger instanceof HTMLElement) trigger.focus({ preventScroll: true })
+  if (document.activeElement !== trigger || trigger === document.body)
+    workbenchCommands.execute('go.focusEditor')
+}
+
 // A conditionally mounted dialog can disappear before Mantine sees opened=false.
 function useDialogFocus(): void {
   useLayoutEffect(() => {
@@ -22,8 +28,7 @@ function useDialogFocus(): void {
         if (dialog.isConnected) continue
         dialogs.delete(dialog)
         if (document.activeElement !== document.body) continue
-        if (trigger instanceof HTMLElement) trigger.focus({ preventScroll: true })
-        if (document.activeElement === document.body) workbenchCommands.execute('go.focusEditor')
+        returnFocus(trigger)
       }
       if (!dialogs.size) observer.disconnect()
     })
@@ -92,6 +97,8 @@ export function useRegionFocus(
     }
     const destination = target ?? container
     destination.focus({ preventScroll: true })
+    if (document.activeElement !== destination && region === 'editor')
+      (pane ?? container).focus({ preventScroll: true })
   }
   useLayoutEffect(() => {
     const requested = pending.current

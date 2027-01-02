@@ -195,13 +195,22 @@ export function useTerminals(
     setLayout((current) => focusPane(current, instance.id))
     instance.terminal.focus()
   }
+  const requestedGroup = useRef<string | null>(null)
+  useEffect(() => {
+    if (!requestedGroup.current) return
+    if (open && group?.id === requestedGroup.current) active?.terminal.focus()
+    requestedGroup.current = null
+  }, [active, group?.id, open])
   const cycle = (step: number, panes = false): void => {
     if (panes) {
       const pane = cycleFrom(group?.panes ?? [], active?.id, step)
       if (pane) focus(pane)
     } else {
       const next = cycleFrom(projectGroups, group?.id, step)
-      if (next) select(next.id)
+      if (next) {
+        requestedGroup.current = next.id
+        select(next.id)
+      }
     }
   }
   const info = (instance: TerminalInstance): TerminalSessionInfo | undefined =>

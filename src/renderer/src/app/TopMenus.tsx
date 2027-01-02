@@ -32,7 +32,7 @@ function CommandItem({
   return (
     <Menu.Item
       className={itemClass}
-      data-command={definition.id}
+      data-toggle={command?.checked !== undefined || undefined}
       disabled={!command || command.enabled === false}
       leftSection={
         command?.checked === undefined ? undefined : command.checked ? (
@@ -269,13 +269,7 @@ export function TopMenus(): React.JSX.Element {
           priorFocus.current = from
       }}
       onClickCapture={(event) => {
-        const command = (event.target as Element).closest<HTMLElement>('[data-command]')?.dataset
-          .command
-        if (
-          command === 'view.navigation' ||
-          command === 'view.support' ||
-          command === 'view.terminal'
-        )
+        if ((event.target as Element).closest('[data-toggle]'))
           priorFocus.current?.focus({ preventScroll: true })
       }}
       data-application-menu

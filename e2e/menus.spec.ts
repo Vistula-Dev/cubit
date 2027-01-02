@@ -1,9 +1,10 @@
-import { createRepository } from './support/repository'
+import { unlink } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import type { Page } from '@playwright/test'
+import { createRepository } from './support/repository'
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
 import {
   createAndOpenProject,
@@ -1168,6 +1169,10 @@ test('focus commands cycle visible regions and hiding a focused sidebar returns 
   await expect.poll(focusedRegion).toBe('navigation')
   await page.keyboard.press('Shift+F6')
   await expect(page.locator('.xterm-helper-textarea')).toBeFocused()
+  await topMenuAction('Terminal', 'New Terminal')
+  await expect(page.locator('.xterm-helper-textarea')).toHaveCount(2)
+  await topMenuAction('Terminal', 'Previous Terminal')
+  await expect(page.locator('.xterm:visible .xterm-helper-textarea')).toBeFocused()
   await topMenuAction('Go', 'Focus Active Editor')
   await expect.poll(focusedRegion).toBe('editor')
   const divider = page.getByRole('separator', { name: 'Resize left side bar' })
@@ -1178,7 +1183,8 @@ test('focus commands cycle visible regions and hiding a focused sidebar returns 
 test('file previews return to their row and hiding the sidebar restores the message caret', async () => {
   test.setTimeout(90000)
   await page.setViewportSize({ width: 1870, height: 984 })
-  await createAndOpenProject(await createRepository({ 'note.txt': 'Example' }))
+  const repository = await createRepository({ 'note.txt': 'Example' })
+  await createAndOpenProject(repository)
   await topMenuAction('File', 'New Conversation')
   const message = page.getByRole('textbox', { name: 'Message', exact: true })
   const right = page.getByRole('complementary', { name: 'Supporting panel' })
@@ -1207,7 +1213,41 @@ test('file previews return to their row and hiding the sidebar restores the mess
   await page.keyboard.press('Control+j')
   await expect(message).toBeFocused()
   await topMenuAction('Go', 'Focus Right Sidebar')
-  await right.getByRole('button', { name: 'Close Files', exact: true }).click()
+  await unlink(join(repository, 'note.txt'))
+  await right.getByRole('tab', { name: 'Files', exact: true }).click()
+  await right.getByRole('button', { name: 'Refresh files' }).click()
+  await expect(right.getByText('This folder is empty.')).toBeVisible()
+  await right.getByRole('tab', { name: 'note.txt', exact: true }).click()
   await right.getByRole('button', { name: 'Close preview' }).click()
   await expect(message).toBeFocused()
+})
+
+test('agent updates, menu toggles and mouse resizing preserve a draft', async () => {
+  await page.setViewportSize({ width: 1400, height: 850 })
+  await createAndOpenProject(await createRepository())
+  await topMenuAction('File', 'New Conversation')
+  await page.getByRole('combobox', { name: 'Model Target' }).click()
+  await page.getByRole('option', { name: /Fake Model/ }).click()
+  const message = page.getByRole('textbox', { name: 'Message', exact: true })
+  await message.fill('MENU_WAIT')
+  await message.press('Enter')
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+  await message.fill('ac')
+  await message.press('End')
+  await message.press('ArrowLeft')
+  await expect(page.getByText('Retained response')).toBeVisible()
+  await expect(message).toBeFocused()
+  await topMenuAction('View', 'Right Sidebar')
+  await expect(message).toBeFocused()
+  await page.getByRole('button', { name: /Show right side bar/ }).click()
+  await expect(message).toBeFocused()
+  const handle = page.getByRole('separator', { name: 'Resize left side bar' })
+  await handle.hover()
+  await page.mouse.down()
+  const box = (await handle.boundingBox())!
+  await page.mouse.move(box.x + 40, box.y + 30)
+  await page.mouse.up()
+  await expect(message).toBeFocused()
+  await page.keyboard.type('b')
+  await expect(message).toContainText('abc')
 })
