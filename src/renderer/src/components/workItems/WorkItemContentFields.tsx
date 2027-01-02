@@ -53,11 +53,13 @@ function WorkItemStatus({
 export function WorkItemDescriptionField({
   value,
   onChange,
-  onSave
+  onSave,
+  sharedHistory
 }: {
   value: string
   onChange: (description: string) => void
   onSave?: () => void
+  sharedHistory?: boolean
 }): React.JSX.Element {
   const { reply } = useSettings()
   return (
@@ -65,6 +67,7 @@ export function WorkItemDescriptionField({
       <RichTextEditor
         description={value}
         onDescriptionChange={onChange}
+        sharedHistory={sharedHistory}
         hideLabel
         inline
         hideToolbar={!reply.settings['workItem.richTextControls']}

@@ -20,6 +20,8 @@ Every view of a Work Item edits one draft, including views in floating windows. 
 
 The main process owns the draft in [LiveDrafts](../src/main/drafts/LiveDrafts.ts) and stores it with the other drafts, so it survives a restart. If two windows change the same field at the same time, the later change is refused. Its view shows the newer text and keeps the refused text in a notice until it is used or discarded.
 
+The fields of a shared draft also share one undo history, in every view and window. Ctrl+Z, Ctrl+Shift+Z and the Edit menu take back or return the newest edit of any field, without moving the focus or scrolling. Quick typing in one field is one step. Undo after a save leaves the older text unsaved. Values from a save, an agent or another source are never undone. Discarding the draft or closing Cubit clears the history. [DraftHistory](../src/main/drafts/DraftHistory.ts) keeps it, and [DraftHistoryScope](../src/renderer/src/components/workbench/DraftHistoryScope.tsx) connects a field to it. All other fields keep their own history.
+
 To share a field of another record, add its kind to `liveDraftDocumentSchema` and read the field with [useSharedDraft](../src/renderer/src/components/workbench/useSharedDraft.ts).
 
 Closing or replacing a view with unsaved edits to one Work Item, Project, Specification, or task breakdown opens a dialog that names the record and its changed fields. **View changes** compares the saved and edited text.

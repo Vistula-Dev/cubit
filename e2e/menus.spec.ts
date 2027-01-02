@@ -330,6 +330,116 @@ test('top menus preserve focused text selection and rich editor history', async 
   await page.getByRole('menuitem', { name: 'Single Group', exact: true }).click()
 })
 
+/** Whether Undo and Redo can be chosen in the Edit menu. */
+async function historyInEditMenu(): Promise<{ undo: boolean; redo: boolean }> {
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const available = (name: string): Promise<boolean> =>
+    page.getByRole('menuitem', { name, exact: true }).isEnabled()
+  const result = { undo: await available('Undo'), redo: await available('Redo') }
+  await page.keyboard.press('Escape')
+  return result
+}
+
+test('undo and redo follow the shared draft of a Work Item in every view and window', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 800))
+  await createWorkItem('Fix login')
+  await page.getByRole('tab', { name: 'Fix login', exact: true }).dblclick()
+  const steps = Array.from({ length: 60 }, (_, index) => `Step ${index}`).join('\n')
+  await page.getByRole('textbox', { name: 'Description', exact: true }).fill(steps)
+  await page.keyboard.press('Control+Backslash')
+  const panes = page
+    .getByRole('tabpanel')
+    .filter({ has: page.getByRole('region', { name: 'Work item details', exact: true }) })
+  await expect(panes).toHaveCount(2)
+  const names = panes.getByRole('textbox', { name: 'Name', exact: true })
+  const descriptions = panes.getByRole('textbox', { name: 'Description', exact: true })
+  const scrolled = (): Promise<number[]> =>
+    panes.evaluateAll((elements) => elements.map((element) => element.scrollTop))
+
+  await names.nth(0).fill('Fix sign-in')
+  await panes.nth(1).hover()
+  await page.mouse.wheel(0, 400)
+  await expect.poll(async () => (await scrolled())[1]).toBeGreaterThan(100)
+  await descriptions.nth(1).getByText('Step 20', { exact: true }).click()
+  await page.keyboard.press('End')
+  await page.keyboard.type(' is wrong')
+  await expect(descriptions.nth(0)).toContainText('Step 20 is wrong')
+
+  await names.nth(0).click()
+  await expect(panes.getByText('· Unsaved changes', { exact: true })).toHaveCount(0)
+  const positions = await scrolled()
+  await page.keyboard.press('Control+z')
+  for (const index of [0, 1]) {
+    await expect(descriptions.nth(index)).toContainText('Step 20')
+    await expect(descriptions.nth(index)).not.toContainText('is wrong')
+    await expect(names.nth(index)).toHaveValue('Fix sign-in')
+  }
+  await expect(names.nth(0)).toBeFocused()
+  expect(await scrolled()).toEqual(positions)
+  await expect(panes.getByText('· Unsaved changes', { exact: true })).toHaveCount(2)
+
+  await descriptions.nth(1).getByText('Step 20', { exact: true }).click()
+  await page.keyboard.press('Control+Shift+z')
+  for (const index of [0, 1])
+    await expect(descriptions.nth(index)).toContainText('Step 20 is wrong')
+  expect(await historyInEditMenu()).toEqual({ undo: true, redo: false })
+
+  // The text context menu reaches the page through the same call.
+  await descriptions.nth(1).getByText('Step 21', { exact: true }).click()
+  await page.keyboard.press('End')
+  await page.keyboard.type(' too')
+  await expect(descriptions.nth(0)).toContainText('Step 21 too')
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.undo())
+  await expect(descriptions.nth(0)).not.toContainText('Step 21 too')
+  await expect(descriptions.nth(0)).toContainText('Step 20 is wrong')
+  await page.keyboard.press('Control+y')
+  await expect(descriptions.nth(0)).toContainText('Step 21 too')
+
+  await page
+    .getByRole('tab', { name: 'Fix sign-in', exact: true })
+    .first()
+    .click({ button: 'right' })
+  const opened = app!.waitForEvent('window')
+  await page.getByRole('menuitem', { name: 'Copy into New Window', exact: true }).click()
+  const floating = await opened
+  const floatingName = floating.getByRole('textbox', { name: 'Name', exact: true })
+  await expect(floatingName).toHaveValue('Fix sign-in')
+  await floatingName.click()
+  for (const text of ['Step 21 too', 'Step 20 is wrong']) {
+    await floating.keyboard.press('Control+z')
+    await expect(descriptions.nth(0)).not.toContainText(text)
+  }
+  await floating.keyboard.press('Control+z')
+  await expect(names.nth(0)).toHaveValue('Fix login')
+  await expect(floatingName).toBeFocused()
+})
+
+test('the Edit menu offers Undo in a shared draft only when a view has edited it', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 500))
+  await createWorkItem('Fix login')
+  const name = page.getByRole('textbox', { name: 'Name', exact: true })
+  const pane = page.getByRole('tabpanel', { name: 'Fix login', exact: true })
+  await name.click()
+  expect(await historyInEditMenu()).toEqual({ undo: false, redo: false })
+  await pane.hover()
+  await page.mouse.wheel(0, 300)
+  await page.mouse.wheel(0, -300)
+  await name.click()
+  expect(await historyInEditMenu()).toEqual({ undo: false, redo: false })
+
+  await name.click()
+  await page.keyboard.press('End')
+  await page.keyboard.type(' page')
+  await topMenuAction('Edit', 'Undo')
+  await expect(name).toHaveValue('Fix login')
+  await expect(name).toBeFocused()
+  expect(await historyInEditMenu()).toEqual({ undo: false, redo: true })
+  await name.click()
+  await topMenuAction('Edit', 'Redo')
+  await expect(name).toHaveValue('Fix login page')
+  expect(await historyInEditMenu()).toEqual({ undo: true, redo: false })
+})
+
 test('top menus run controls follow the focused pane and terminal actions use existing sessions', async () => {
   test.setTimeout(60_000)
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 900))

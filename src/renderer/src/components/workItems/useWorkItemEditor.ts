@@ -1,4 +1,4 @@
-import { useCallback, useState, useSyncExternalStore } from 'react'
+import { useCallback, useMemo, useState, useSyncExternalStore } from 'react'
 import type { JsonValue } from '../../../../shared/drafts'
 import type { ProjectReply, WorkItemChanges } from '../../../../shared/projects'
 import type { WorkItem } from '../../models/WorkItem'
@@ -8,6 +8,7 @@ import {
   type VersionComparison,
   type WriteResult
 } from '../useVersionComparison'
+import type { DraftFieldHistory } from '../workbench/draftHistory'
 import { projectStore, workItemStore } from '../workbench/entityStores'
 import type { DraftDescription, TabGuard } from '../workbench/tabContext'
 import type { SharedDraft } from '../workbench/SharedDraft'
@@ -26,6 +27,7 @@ export type EditWorkItem = (
 
 export interface WorkItemEditor {
   draft: SharedDraft
+  history: DraftFieldHistory
   comparison: VersionComparison
   error: string | null
   save: () => Promise<string | null>
@@ -35,6 +37,29 @@ export interface WorkItemEditor {
 /** The tracker owns the name and description of a linked Work Item. */
 function draftedFields(workItem: WorkItem): (keyof WorkItemDraft)[] {
   return workItem.externalTask ? ['assistanceMode'] : ['name', 'description', 'assistanceMode']
+}
+
+export function canEditAssistance({ lifecycleState }: WorkItem): boolean {
+  return lifecycleState === 'draft'
+}
+
+/** The saved values of the fields that can be edited now, which are the ones Undo may change. */
+function editableValues(workItemId: string): Partial<WorkItemDraft> {
+  const workItem = workItemStore.get(workItemId)
+  if (!workItem) return {}
+  return Object.fromEntries(
+    draftedFields(workItem)
+      .filter((field) => field !== 'assistanceMode' || canEditAssistance(workItem))
+      .map((field) => [field, workItem[field]])
+  )
+}
+
+function workItemHistory(draft: SharedDraft, workItemId: string): DraftFieldHistory {
+  return {
+    subscribe: draft.subscribe,
+    canStep: (direction) => draft.canStep(direction, Object.keys(editableValues(workItemId))),
+    step: (direction) => void draft.step(direction, () => ({ ...editableValues(workItemId) }))
+  }
 }
 
 /** The drafted values that differ from the saved Work Item, as a save stores them. */
@@ -133,6 +158,7 @@ export function useWorkItemUnsaved(draft: SharedDraft, workItem: WorkItem): bool
 /** Saves and discards the shared draft. It does not read the text, so typing never redraws it. */
 export function useWorkItemEditor(workItem: WorkItem, onEdit: EditWorkItem): WorkItemEditor {
   const draft = sharedDraft({ kind: 'workItem', id: workItem.id })
+  const history = useMemo(() => workItemHistory(draft, workItem.id), [draft, workItem.id])
   const [error, setError] = useState<string | null>(null)
   const comparison = useVersionComparison(async (resolution) => {
     const result: WriteResult = { error: null }
@@ -176,5 +202,5 @@ export function useWorkItemEditor(workItem: WorkItem, onEdit: EditWorkItem): Wor
     void draft.discard()
     setError(null)
   }, [draft])
-  return { draft, comparison, error, save, discard }
+  return { draft, history, comparison, error, save, discard }
 }

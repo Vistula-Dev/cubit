@@ -10,6 +10,7 @@ import {
 } from '../../shared/liveDrafts.ts'
 import { sameValue } from '../../shared/sameValue.ts'
 import { UserFacingError, userMessage } from '../UserFacingError.ts'
+import { DraftHistory } from './DraftHistory.ts'
 import type { DraftStore } from './DraftStore.ts'
 
 interface OpenDraft {
@@ -21,12 +22,21 @@ interface OpenDraft {
   changed: Map<string, number>
   /** The last value a save stored for each field, and the revision in which it did. */
   settled: Map<string, { revision: number; value: JsonValue }>
+  /** Lasts until Cubit closes. Only the draft itself survives a restart. */
+  history: DraftHistory
+  /** Fields that Undo or Redo returned to the saved value, which a running save can still replace. */
+  returned: Map<string, JsonValue>
   storedAt: string | null
   written: Promise<void>
 }
 
-function snapshot({ document, revision, fields }: OpenDraft): LiveDraft {
-  return { document, revision, fields: { ...fields } }
+function snapshot({ document, revision, fields, history }: OpenDraft): LiveDraft {
+  return {
+    document,
+    revision,
+    fields: { ...fields },
+    history: { undo: history.fields('undo'), redo: history.fields('redo') }
+  }
 }
 
 /**
@@ -42,6 +52,39 @@ function baseOf(
   const settled = draft.settled.get(field)
   if (settled && settled.revision > revision) return settled.value
   return (draft.fields[field] ?? edit).base
+}
+
+/** Records what an edit of the user changes. Must run before the edit is applied. */
+function recordEdit(
+  { fields, history }: OpenDraft,
+  field: string,
+  after: JsonValue,
+  base: JsonValue
+): void {
+  history.record({ field, before: fields[field]?.value ?? base, after }, Date.now())
+}
+
+/** Undoes or redoes one edit. The result is unsaved text like any other edit. */
+function stepHistory(
+  draft: OpenDraft,
+  { direction, saved }: Extract<LiveDraftRequest, { action: 'history' }>
+): void {
+  const { fields, history } = draft
+  const current = Object.fromEntries(
+    Object.entries(saved).map(([field, value]) => [field, fields[field]?.value ?? value])
+  )
+  const change = history.take(direction, current)
+  if (!change) return
+  const { field, value } = change
+  const base = fields[field]?.base ?? saved[field]
+  draft.changed.set(field, draft.revision)
+  if (sameValue(value, base)) {
+    delete fields[field]
+    draft.returned.set(field, value)
+  } else {
+    fields[field] = { value, base }
+    draft.returned.delete(field)
+  }
 }
 
 /** Holds the one draft of each document that every view in every window edits. */
@@ -81,18 +124,25 @@ export class LiveDrafts {
         }
       draft.revision++
       draft.changed.set(request.field, draft.revision)
-      if (request.edit)
-        draft.fields[request.field] = {
-          value: request.edit.value,
-          base: baseOf(draft, request.field, request.edit, request.revision)
-        }
-      else delete draft.fields[request.field]
+      draft.returned.delete(request.field)
+      if (request.edit) {
+        const base = baseOf(draft, request.field, request.edit, request.revision)
+        recordEdit(draft, request.field, request.edit.value, base)
+        draft.fields[request.field] = { value: request.edit.value, base }
+      } else {
+        const base = draft.fields[request.field]?.base
+        if (base !== undefined) recordEdit(draft, request.field, base, base)
+        delete draft.fields[request.field]
+      }
     } else {
       draft.revision++
       if (request.action === 'saved') this.settle(draft, request.values)
+      else if (request.action === 'history') stepHistory(draft, request)
       else {
         for (const field of Object.keys(draft.fields)) draft.changed.set(field, draft.revision)
         draft.fields = {}
+        draft.history.clear()
+        draft.returned.clear()
       }
     }
     // Later requests may change the draft during the write, so the reply is fixed first.
@@ -129,8 +179,12 @@ export class LiveDrafts {
 
   /** Clears the fields whose text was saved. Text that is newer than the save stays. */
   private settle(draft: OpenDraft, values: Record<string, JsonValue>): void {
+    draft.history.endStep()
     for (const [field, value] of Object.entries(values)) {
       draft.settled.set(field, { revision: draft.revision, value })
+      const returned = draft.returned.get(field)
+      draft.returned.delete(field)
+      if (returned !== undefined) draft.fields[field] = { value: returned, base: value }
       const current = draft.fields[field]
       if (!current) continue
       if (sameValue(current.value, value)) delete draft.fields[field]
@@ -164,6 +218,8 @@ export class LiveDrafts {
       fields,
       changed: new Map(Object.keys(fields).map((field) => [field, revision])),
       settled: new Map(),
+      history: new DraftHistory(),
+      returned: new Map(),
       storedAt: stored?.updatedAt ?? null,
       written: Promise.resolve()
     }

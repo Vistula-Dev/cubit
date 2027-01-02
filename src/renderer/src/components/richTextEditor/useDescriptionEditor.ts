@@ -35,6 +35,8 @@ export interface DescriptionEditorOptions {
   onDocumentChange?: (editor: Editor) => void
   /** Receives the editor once it holds the first description. */
   onReady?: (editor: Editor) => void
+  /** Whether a shared draft undoes the edits, so that the editor keeps no history of its own. */
+  sharedHistory?: boolean
   label?: string
   placeholder?: string
   /** `opposite` asks for the other way to send than the default one. */
@@ -84,6 +86,7 @@ export function useDescriptionEditor({
   onDescriptionChange,
   onDocumentChange,
   onReady,
+  sharedHistory = false,
   label,
   placeholder,
   onSendShortcut,
@@ -118,7 +121,8 @@ export function useDescriptionEditor({
     extensions: [
       StarterKit.configure({
         code: { HTMLAttributes: { spellcheck: 'false' } },
-        codeBlock: { HTMLAttributes: { spellcheck: 'false' } }
+        codeBlock: { HTMLAttributes: { spellcheck: 'false' } },
+        ...(sharedHistory ? { undoRedo: false as const } : {})
       }),
       ContextChip,
       ...(skillContext ? [SkillMention] : [])
