@@ -316,8 +316,10 @@ function TurnResponse({
   onOpenDiff,
   onSaveFinding,
   versions,
-  goBack
+  goBack,
+  errorAction
 }: TurnVersionsProps & {
+  errorAction?: ReactNode
   onSaveFinding?: (turn: ConversationTurn) => void
   turn: ConversationTurn
   purpose?: Conversation['purpose']
@@ -340,7 +342,12 @@ function TurnResponse({
       {!active && <TurnEnding turn={turn} />}
       {!active && turn.diff && <TurnDiff diff={turn.diff} onOpen={onOpenDiff} />}
       <ChangedDuringResearch baseline={turn.researchBaseline} />
-      {turn.error && <Text role="alert">{turn.error}</Text>}
+      {turn.error && (
+        <Text mt="md" role="alert">
+          {turn.error}
+        </Text>
+      )}
+      {errorAction}
       <TurnFooter versions={versions} goBack={goBack}>
         {!active && assistantText && (
           <MessageActions
@@ -394,8 +401,11 @@ export const TurnView = memo(function TurnView({
   onSaveFinding,
   versions,
   goBack,
+  errorAction,
   readOnly = false
 }: TurnVersionsProps & {
+  /** Offered directly below the error of a failed Turn. */
+  errorAction?: ReactNode
   onSaveFinding?: (turn: ConversationTurn) => void
   onPermission?: (activityId: string, decision: PermissionDecision) => Promise<void>
   onOpenDiff: (diff: string, file?: string) => void
@@ -452,6 +462,7 @@ export const TurnView = memo(function TurnView({
           onOpenDiff={onOpenDiff}
           versions={versions}
           goBack={goBack}
+          errorAction={errorAction}
         />
       </div>
     </Stack>

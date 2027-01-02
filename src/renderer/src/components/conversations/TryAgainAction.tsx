@@ -71,7 +71,7 @@ export function TryAgainAction(props: RetryProps): React.JSX.Element {
   const [confirming, setConfirming] = useState(false)
   const { sending, submit, refusal, cancel } = useRetry(props)
   return (
-    <div>
+    <div className="mt-2">
       <Button
         className={secondaryClass}
         size="xs"

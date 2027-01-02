@@ -221,8 +221,8 @@ function ConversationTurns({
               versions={goBack.controls.versionsByTurn.get(turn.id)}
               // Only Turns with versions are drawn again when going back changes.
               goBack={goBack.controls.versionsByTurn.has(turn.id) ? goBack.controls : undefined}
+              errorAction={index === turns.length - 1 ? retryAction : undefined}
             />
-            {index === turns.length - 1 && retryAction}
           </div>
           <EarlierAttemptList attempts={byAnchor.get(turn.id) ?? []} {...sharedAttemptProps} />
         </Fragment>
