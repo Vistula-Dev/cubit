@@ -102,3 +102,17 @@ test('shows at most five entries, project and work item names, overflow count an
   expect(html).not.toContain('Run check 6')
   expect(html).toContain('2 more in Inbox')
 })
+
+test('shows the note of an entry next to its reason', () => {
+  const html = renderToStaticMarkup(
+    createElement(InboxPopover, {
+      entries: [makeEntry(1, { note: 'Retry is running' })],
+      incomplete: false,
+      opened: true,
+      onOpenEntry: () => {},
+      onOpenInbox: () => {}
+    })
+  )
+  expect(html).toContain('Run check 1')
+  expect(html).toContain('Retry is running')
+})

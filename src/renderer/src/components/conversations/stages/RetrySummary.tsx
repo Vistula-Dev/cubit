@@ -6,6 +6,7 @@ import type {
   RetryActionMode,
   RetrySummary as RetrySummaryData
 } from '../../../../../shared/retrySummary'
+import { usePlaceTarget } from '../../navigation/usePlaceTarget'
 import { buttonClass, secondaryClass } from '../../controlClasses'
 import { useTabActive } from '../../workbench/tabContext'
 import { useWorkbenchCommands } from '../../workbench/useWorkbenchCommands'
@@ -139,6 +140,10 @@ export function RetrySummary({
 }: RetrySummaryProps): React.JSX.Element {
   const { summary, loading, error } = useRetrySummary(conversation, mode, modelBlocked)
   const [running, setRunning] = useState(false)
+  const target = usePlaceTarget<HTMLElement>({
+    kind: 'retry',
+    conversationId: registerRetryCommand ? conversation.id : ''
+  })
   const blockerReason = error ?? (summary && !summary.available ? summary.blockers.join(' ') : null)
   const actionDisabled = disabled || running || loading || !summary?.available
   const execute = async (): Promise<void> => {
@@ -155,6 +160,7 @@ export function RetrySummary({
   )
   return (
     <section
+      ref={target}
       aria-label={mode === 'restartMethod' ? 'Restart summary' : 'Resume summary'}
       className="my-1 w-full rounded-lg border border-foreground-secondary/20 bg-background-secondary px-3 py-2"
     >

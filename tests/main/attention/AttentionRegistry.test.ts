@@ -392,6 +392,7 @@ test('counts live permission requests and test failures, drops from 3 to 2 on an
     assert.equal(firstPermission.group, 'needsAttention')
     assert.equal(firstPermission.projectId, project.id)
     assert.equal(firstPermission.reason, 'Run pnpm test')
+    assert.equal(firstPermission.note, 'Asked by Codex')
     assert.equal(firstPermission.source.turnId, firstConv.turns[0].id)
 
     // A failed answer leaves the entry in the list and explains the failure.

@@ -177,6 +177,8 @@ export interface PendingPermission {
   projectId: string | null
   workItemId: string | null
   ideaId: string | undefined
+  /** The agent that asks, unless the Conversation has no Model Target. */
+  providerId: ProviderId | undefined
   title: string
   detail: string
   operation?: PermissionOperation
@@ -365,6 +367,7 @@ export class RuntimeConversation {
         projectId: this.record.projectId,
         workItemId: this.record.workItemId,
         ideaId: this.record.sourceIdeaId,
+        providerId: this.record.target?.providerId,
         title: activity.title,
         detail: activity.detail,
         ...(activity.permissionOperation ? { operation: activity.permissionOperation } : {}),

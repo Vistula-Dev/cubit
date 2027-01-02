@@ -11,6 +11,7 @@ import { ActiveWorkRegistry } from './activeWork/ActiveWorkRegistry.ts'
 import { AgentRunSlot } from './AgentRunSlot.ts'
 import { AppLifecycle } from './AppLifecycle.ts'
 import { AttentionRegistry } from './attention/AttentionRegistry.ts'
+import { conversationEntries } from './attention/conversationEntries.ts'
 import { permissionEntries } from './attention/permissionEntries.ts'
 import { AppWindows } from './windows/AppWindows.ts'
 import { registerConversations } from './conversations/registerConversations.ts'
@@ -237,6 +238,7 @@ async function start(): Promise<void> {
     integrations.verifyPullRequestConnection
   )
   attention.addSource(permissionEntries(conversations))
+  attention.addSource(conversationEntries(persistence))
   performanceTracker.markStartup('conversationsRegistered')
   const ideas = registerIdeas(services, conversations)
   providers.connect({

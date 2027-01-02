@@ -113,6 +113,16 @@ test('inboxEntryPlace maps permission, activity and check sources to exact place
     inboxEntryPlace(makeEntry({ kind: 'failedCheck', source: { workItemId, checkId } })),
     { kind: 'check', workItemId, checkId }
   )
+  const failedRun = { kind: 'failedRun', source: { workItemId, conversationId } }
+  assert.deepEqual(inboxEntryPlace(makeEntry(failedRun)), { kind: 'retry', conversationId })
+  assert.equal(inboxEntryPlace(makeEntry({ ...failedRun, note: 'Retry is running' })), null)
+  const messageId = randomUUID()
+  assert.deepEqual(
+    inboxEntryPlace(
+      makeEntry({ kind: 'failedTurn', source: { conversationId, turnId, messageId } })
+    ),
+    { kind: 'message', conversationId, turnId, messageId }
+  )
   assert.equal(inboxEntryPlace(makeEntry({ source: { conversationId } })), null)
   assert.equal(inboxEntryPlace(makeEntry({ source: { workItemId } })), null)
 })

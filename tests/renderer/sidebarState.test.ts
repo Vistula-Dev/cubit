@@ -30,6 +30,7 @@ function summary(overrides: Partial<ConversationSummary> = {}): ConversationSumm
     purpose: 'general',
     latestMessageId: '00000000-0000-4000-8000-000000000101',
     pendingPermission: false,
+    failed: overrides.status === 'failed',
     ...overrides
   }
 }

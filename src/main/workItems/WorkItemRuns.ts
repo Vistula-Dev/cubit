@@ -145,6 +145,21 @@ export class WorkItemRuns {
     }
   }
 
+  /** Ends a Run that the user stopped before its first Turn, which is not a failure. */
+  async cancel(workItemId: string, runId: string): Promise<void> {
+    try {
+      await this.store.updateItem(workItemId, (item) =>
+        changeRun(item, runId, (run) =>
+          run.finishedAt
+            ? run
+            : { ...run, status: 'cancelled', finishedAt: new Date().toISOString() }
+        )
+      )
+    } finally {
+      this.release(runId)
+    }
+  }
+
   /** Copies the state of a Turn to its Run. */
   async update(conversation: Conversation): Promise<void> {
     const turn = conversation.turns.at(-1)
@@ -244,30 +259,27 @@ export function recoverInterruptedWorkItem(
 ): WorkItemData {
   const wasInterrupted = (run: Run): boolean =>
     run.status === 'starting' || (run.status === 'active' && interruptedRunIds.has(run.id))
-  const hasInterruptedReview = item.reviewRuns.some(wasInterrupted)
-  const interruptedImplementation = item.implementationRuns.find(wasInterrupted)
-  if (!hasInterruptedReview && !interruptedImplementation) return item
+  const interrupted = [...item.implementationRuns, ...item.reviewRuns].filter(wasInterrupted)
+  if (!interrupted.length) return item
 
   const recover = (run: Run): Run =>
     wasInterrupted(run) ? { ...run, status: 'failed', finishedAt } : run
-  const recovered: WorkItemData = {
-    ...item,
-    reviewRuns: hasInterruptedReview ? item.reviewRuns.map(recover) : item.reviewRuns,
-    implementationRuns: interruptedImplementation
-      ? item.implementationRuns.map(recover)
-      : item.implementationRuns
-  }
-  return interruptedImplementation
-    ? appendToTimeline(recovered, {
-        agentRunId: interruptedImplementation.id,
-        type: 'implementation_error',
-        description: 'Run failed after application restart.',
-        payload: {
-          message: 'Run interrupted by application restart.',
-          terminal: true
-        }
-      })
-    : recovered
+  return appendToTimeline(
+    {
+      ...item,
+      reviewRuns: item.reviewRuns.map(recover),
+      implementationRuns: item.implementationRuns.map(recover)
+    },
+    ...interrupted.map((run): WorkItemTimelineEntryInput => ({
+      agentRunId: run.id,
+      type: 'implementation_error',
+      description: 'Run failed after application restart.',
+      payload: {
+        message: 'Run interrupted by application restart.',
+        terminal: true
+      }
+    }))
+  )
 }
 
 /** A Run that may write to the Work Item Workspace without asking. */

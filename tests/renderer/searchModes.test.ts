@@ -77,7 +77,8 @@ const conversation = (id: string, title: string): ConversationSummary => ({
   workItemId: null,
   purpose: 'general',
   latestMessageId: null,
-  pendingPermission: false
+  pendingPermission: false,
+  failed: false
 })
 
 const noop = (): void => undefined

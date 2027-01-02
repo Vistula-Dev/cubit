@@ -5,7 +5,11 @@ import { randomUUID } from 'node:crypto'
 import { after, test } from 'node:test'
 import type { PersistenceService } from '../../../src/main/persistence/PersistenceService.ts'
 import { SavedState } from '../../../src/main/persistence/SavedState.ts'
-import { newRun, WorkItemRuns } from '../../../src/main/workItems/WorkItemRuns.ts'
+import {
+  newRun,
+  recoverInterruptedWorkItem,
+  WorkItemRuns
+} from '../../../src/main/workItems/WorkItemRuns.ts'
 import { workItemSchema, type WorkItemData } from '../../../src/shared/projects.ts'
 import type { Run } from '../../../src/shared/workItems/runs.ts'
 import type { TurnEnd } from '../../../src/shared/conversations.ts'
@@ -185,4 +189,17 @@ test('finishing after a long wait does not expire the Run during its final save'
   await new Promise(setImmediate)
   assert.deepEqual(released, [])
   runs.release(run.id)
+})
+
+test('a Review that was starting when the application closed saves why it failed', async () => {
+  const { item } = await activeRun()
+  const review = newRun(randomUUID(), { providerId: 'codex', modelId: 'model', effort: null })
+  const recovered = recoverInterruptedWorkItem(
+    { ...(await item()), reviewRuns: [review] },
+    new Set()
+  )
+  assert.equal(recovered.reviewRuns[0].status, 'failed')
+  const saved = recovered.timeline.at(-1)
+  assert.equal(saved?.type, 'implementation_error')
+  assert.equal(saved?.agentRunId, review.id)
 })

@@ -86,6 +86,11 @@ export function InboxEntryRow({
           <Text className="line-clamp-2 text-foreground" size="xs">
             {entry.reason}
           </Text>
+          {entry.note && (
+            <Text className="text-foreground-secondary" size="xs">
+              {entry.note}
+            </Text>
+          )}
         </Stack>
       </Group>
     </UnstyledButton>

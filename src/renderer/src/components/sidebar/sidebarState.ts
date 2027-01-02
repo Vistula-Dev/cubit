@@ -58,7 +58,7 @@ export function getConversationState(
   const messageId = latestMessage(conversation)
   return {
     waitingForPermission: conversation.pendingPermission,
-    failed: conversation.status === 'failed',
+    failed: conversation.failed,
     working: conversation.status === 'active' || conversation.status === 'starting',
     unread: Boolean(messageId && messageId !== seenMessageId)
   }

@@ -25,6 +25,7 @@ const kindsWithTarget = new Set<Place['kind']>([
   'message',
   'activity',
   'request',
+  'retry',
   'setting',
   'projectSettings'
 ])

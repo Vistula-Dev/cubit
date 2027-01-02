@@ -45,6 +45,17 @@ test('finds messages and activities of a saved Conversation', async () => {
   ).resolves.toMatchObject({ content, exists: false })
 })
 
+test('finds the retry action of a saved Conversation', async () => {
+  const place = { kind: 'retry', conversationId: 'conversation' } as const
+  await expect(locatePlace(place)).resolves.toMatchObject({
+    content: { kind: 'conversation', entityId: 'conversation', projectId: 'project' },
+    exists: true,
+    conversation
+  })
+  request.mockResolvedValue({ ok: true, conversation: null })
+  await expect(locatePlace(place)).resolves.toEqual({ content: null, exists: false })
+})
+
 test('a Conversation of an Idea opens in the discussion of that Idea', async () => {
   ideaStore.replace([{ id: 'idea', conversationIds: ['conversation'] } as Idea])
   await expect(
