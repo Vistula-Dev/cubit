@@ -1,6 +1,7 @@
 import { useConversationDetails } from '../components/conversations/useConversationDetails'
 import { replyError } from '../../../shared/actionReply'
 import { IconButton } from '../components/IconButton'
+import { menuItemClass } from '../components/controlClasses'
 import { z } from 'zod'
 import { IdeaDelivery } from '../components/ideas/IdeaDelivery'
 import type { WorkItem } from '../models/WorkItem'
@@ -12,11 +13,18 @@ import {
   CaretDownIcon,
   InfoIcon,
   PencilSimpleIcon,
-  PlusIcon
+  PlusIcon,
+  ScalesIcon
 } from '@phosphor-icons/react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useIdeaDiscussion } from '../components/ideas/useIdeaDiscussion'
+import {
+  discussionContextNames,
+  discussionContextOf,
+  discussionProjectId,
+  type DiscussionContext
+} from '../../../shared/ideas/discussionContext'
 import type { Idea, IdeaSource } from '../../../shared/ideas/ideas'
 import type { Conversation, ConversationTurn } from '../../../shared/conversations'
 import type { SupportingPanelSection } from '../components/workbench/supportingPanelContext'
@@ -33,6 +41,7 @@ import { IdeaOverview, IdeaDecisions } from '../components/ideas/IdeaSidebar'
 import { IdeaDialogs } from '../components/ideas/IdeaDialogs'
 import { useTabValue } from '../components/workbench/tabContext'
 import { savedFlag } from '../utils/savedValues'
+import { ContextModeMenu } from '../components/ideas/discussions/ContextModeMenu'
 import { NextResearchBaseline } from '../components/ideas/ResearchBaseline'
 import { IdeaSpecification } from '../components/ideas/IdeaSpecification'
 import { IdeaSpecificationActions } from '../components/ideas/IdeaSpecificationActions'
@@ -70,13 +79,14 @@ function useIdeaPanels(onSections: IdeaViewProps['onSections']): HTMLDivElement[
   return elements
 }
 
-interface DiscussionProps extends Pick<IdeaWorkspaceProps, 'idea' | 'conversations'> {
+interface DiscussionProps extends Pick<IdeaWorkspaceProps, 'idea' | 'state' | 'conversations'> {
   conversationId: string
   focusComposer?: boolean
   onComposerFocused?: () => void
   onSelect: (id: string) => void
   onFinding: (turn: ConversationTurn) => void
   onResearch: () => void
+  onAssessment: () => void
   onSpecification: () => void
 }
 
@@ -145,6 +155,14 @@ function ResearchMenu(props: DiscussionProps): React.JSX.Element {
         >
           Start research chat
         </Menu.Item>
+        <Menu.Item
+          className={menuItemClass}
+          leftSection={<ScalesIcon aria-hidden size={16} />}
+          disabled={props.idea.archived}
+          onClick={props.onAssessment}
+        >
+          {discussionContextNames.independent}
+        </Menu.Item>
       </Menu.Dropdown>
     </Menu>
   )
@@ -194,23 +212,48 @@ function IdeaHeader({
   )
 }
 
+/** Selects a discussion and shows what its next message knows and reads. */
+function DiscussionControls({
+  conversation,
+  ...props
+}: DiscussionProps & { conversation: Conversation | undefined }): React.JSX.Element {
+  return (
+    <Group gap="xs">
+      <ResearchMenu {...props} />
+      {conversation && (
+        <ContextModeMenu
+          key={conversation.id}
+          idea={props.idea}
+          state={props.state}
+          conversation={conversation}
+        />
+      )}
+      {conversation && !props.idea.archived && (
+        <NextResearchBaseline
+          idea={{
+            id: props.idea.id,
+            projectId: discussionProjectId(props.idea, conversation)
+          }}
+          turn={conversation.turns.at(-1)}
+        />
+      )}
+    </Group>
+  )
+}
+
 function Discussion(props: DiscussionProps): React.JSX.Element {
   const conversation = props.conversations.find(
     (conversation) => conversation.id === props.conversationId
   )
   return (
     <section aria-label="Idea discovery" className="flex h-full min-h-0 flex-col gap-2">
-      <Group gap="xs">
-        <ResearchMenu {...props} />
-        {!props.idea.archived && (
-          <NextResearchBaseline idea={props.idea} turn={conversation?.turns.at(-1)} />
-        )}
-      </Group>
+      <DiscussionControls {...props} conversation={conversation} />
       {props.idea.archived && <Text>This Idea is archived. Reopen it to continue discussion.</Text>}
       {!conversation?.turns.length && (
         <Text size="sm" className="!text-foreground-secondary">
-          Describe what you want to change and explore it here. When you are ready, draft a
-          specification from this discussion. Saving individual findings is optional.
+          {conversation && discussionContextOf(conversation).mode === 'independent'
+            ? 'Ask for a second opinion. The agent knows the objective, but nothing from your other discussions, findings, questions or decisions.'
+            : 'Describe what you want to change and explore it here. When you are ready, draft a specification from this discussion. Saving individual findings is optional.'}
         </Text>
       )}
       <div className="min-h-0 flex-1">
@@ -289,6 +332,7 @@ interface IdeaWorkspace extends Pick<
   onSelect: (conversationId: string) => void
   onFinding: (turn: ConversationTurn) => void
   onResearch: (question?: Idea['questions'][number]) => void
+  onAssessment: () => void
   onDecisions: () => void
   onClose: () => void
   onOverview: () => void
@@ -341,7 +385,10 @@ function useIdeaWorkspace(props: IdeaViewProps): IdeaWorkspace {
     setSelected(id)
     setMode('discussion')
   }
-  const startResearch = async (question?: Idea['questions'][number]): Promise<void> => {
+  const startResearch = async (
+    question?: Idea['questions'][number],
+    context?: DiscussionContext
+  ): Promise<void> => {
     if (researchPending.current) return
     researchPending.current = true
     setResearchError(null)
@@ -349,6 +396,7 @@ function useIdeaWorkspace(props: IdeaViewProps): IdeaWorkspace {
       const reply = await props.state.request({
         action: 'startDiscussion',
         ideaId: props.idea.id,
+        context,
         ...(question
           ? {
               title: question.text.slice(0, 200),
@@ -395,6 +443,7 @@ function useIdeaWorkspace(props: IdeaViewProps): IdeaWorkspace {
     onSelect,
     onFinding,
     onResearch: (question) => void startResearch(question),
+    onAssessment: () => void startResearch(undefined, { mode: 'independent', project: true }),
     onDecisions: () => showPanel('idea-decisions', 'Decisions'),
     onClose: () => setDialog(null),
     onOverview: () => showPanel('idea-overview', 'Overview')
@@ -449,12 +498,13 @@ export default function IdeaView(props: IdeaViewProps): React.JSX.Element {
         }
         discussion={
           <Discussion
-            {...{ idea, conversations, conversationId, onSpecification }}
+            {...{ idea, state, conversations, conversationId, onSpecification }}
             focusComposer={focusComposer && workspace.mode === 'discussion'}
             onComposerFocused={() => setFocusComposer(false)}
             onSelect={workspace.onSelect}
             onFinding={workspace.onFinding}
             onResearch={() => workspace.onResearch()}
+            onAssessment={workspace.onAssessment}
           />
         }
       />

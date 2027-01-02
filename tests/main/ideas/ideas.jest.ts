@@ -17,8 +17,9 @@ import { RuntimeConversation } from '../../../src/main/conversations/RuntimeConv
 import type { ConversationService } from '../../../src/main/conversations/ConversationService.ts'
 import { createConversationService } from '../../support/conversationService.ts'
 import { IdeaService } from '../../../src/main/ideas/IdeaService.ts'
-import type { ConversationSkillsEvent } from '../../../src/shared/conversations.ts'
+import type { Conversation, ConversationSkillsEvent } from '../../../src/shared/conversations.ts'
 import { startFakeCodex } from '../../support/startFakeCodex.ts'
+import type { DiscussionContext } from '../../../src/shared/ideas/discussionContext.ts'
 import type { ResearchBaseline } from '../../../src/shared/ideas/researchBaseline.ts'
 import { waitFor } from '../../support/waitFor.ts'
 
@@ -874,6 +875,38 @@ test('Idea discovery dispatches and pins the Project method across preset change
     presetRevision: 1,
     dispatched: [skill.id]
   })
+
+  const methodWhile = async (project: boolean): Promise<unknown> => {
+    await command({
+      action: 'changeContext',
+      ideaId: idea.id,
+      conversationId,
+      context: { mode: 'shared', project },
+      keepMessages: true
+    })
+    await discuss(conversationId, 'Continue')
+    return (await savedDiscussion(conversationId)).turns.at(-1)?.method
+  }
+  expect(await methodWhile(false)).toBeUndefined()
+  expect(await methodWhile(true)).toMatchObject({ presetRevision: 1, dispatched: [skill.id] })
+})
+
+test('an Idea without a Project keeps the skill that a message named', async () => {
+  connectCodex()
+  const idea = await command({ action: 'create', objective: 'Keep user notes' })
+  const [conversationId] = idea.conversationIds
+  for (const root of [directory, join(directory, 'advisory', idea.id)]) {
+    await mkdir(join(root, 'method'), { recursive: true })
+    await writeFile(join(root, 'method/SKILL.md'), '# Discover')
+    await writeFile(join(root, 'method/cubit-skill.json'), JSON.stringify({ slots: ['discovery'] }))
+  }
+
+  await discuss(conversationId, '$spec-method Discover')
+  await discuss(conversationId, 'Continue')
+
+  const [first, second] = (await savedDiscussion(conversationId)).turns
+  expect(first.method?.selected).toHaveLength(1)
+  expect(second.method?.selected).toEqual(first.method?.selected)
 })
 
 test('automatic specification drafting uses the Project method with retained native dispatch history', async () => {
@@ -1996,3 +2029,241 @@ test.each(['Duplicate requirement', 'Duplicate criterion'])(
     ).toMatchObject({ ok: false, error: expect.stringContaining('invalid') })
   }
 )
+
+/** Connects the fake Codex, whose answers repeat what it received. */
+function connectCodex(): ProjectService {
+  runtime = startFakeCodex('ideas', directory)
+  const projects = new ProjectService(persistence)
+  conversations = createConversationService({
+    executionDirectory: (id) => projects.executionDirectory(id),
+    connect: async () => ({ process: runtime! }),
+    persistence
+  })
+  ideas = new IdeaService(persistence, projects, conversations)
+  return projects
+}
+
+interface ReceivedTurn {
+  cwd: string
+  instructions: string
+  prompt: string
+}
+
+async function discuss(conversationId: string, prompt: string): Promise<ReceivedTurn> {
+  expect(
+    await conversations.request({
+      action: 'send',
+      conversationId,
+      prompt,
+      permission: 'allowAll'
+    })
+  ).toMatchObject({ ok: true })
+  const received = JSON.parse(await waitForTurn(conversationId))
+  // A reply is still saved after it ends, which refuses messages that were built from it.
+  await conversations.settled(conversationId)
+  return received
+}
+
+async function savedDiscussion(conversationId: string): Promise<Conversation> {
+  const reply = await conversations.request({ action: 'read', conversationId })
+  if (!reply.ok || !reply.conversation) throw new Error('Discussion was not found.')
+  return reply.conversation
+}
+
+/** An Idea whose main discussion proposed SQLite, with a decision, a rejection and a question. */
+async function storageIdea(): Promise<Idea> {
+  const idea = await command({ action: 'create', title: 'Storage', objective: 'Keep user notes' })
+  const [main] = idea.conversationIds
+  await discuss(main, 'I propose SQLite')
+  const turn = (await savedDiscussion(main)).turns[0]
+  const sources = [{ conversationId: main, turnId: turn.id, messageId: turn.messages[0].id }]
+  for (const [text, status] of [
+    ['Notes stay on the device', 'adopted'],
+    ['Cloud storage', 'rejected'],
+    ['SQLite is fastest', 'proposed']
+  ] as const) {
+    const { findings } = await command({ action: 'propose', ideaId: idea.id, text, sources })
+    if (status !== 'proposed')
+      await command({
+        action: 'decide',
+        ideaId: idea.id,
+        findingId: findings.at(-1)!.id,
+        status
+      })
+  }
+  return command({
+    action: 'addQuestion',
+    ideaId: idea.id,
+    text: 'How large can notes get?',
+    blocking: true
+  })
+}
+
+async function startDiscussion(
+  ideaId: string,
+  options: Partial<Extract<IdeaRequest, { action: 'startDiscussion' }>> = {}
+): Promise<string> {
+  const reply = await ideas.request({ action: 'startDiscussion', ideaId, ...options })
+  if (!reply.ok) throw new Error(reply.error)
+  return reply.conversationId
+}
+
+test('an independent assessment receives the objective and nothing that other discussions produced', async () => {
+  connectCodex()
+  const idea = await storageIdea()
+  const id = await startDiscussion(idea.id, { context: { mode: 'independent', project: true } })
+
+  const { instructions, prompt } = await discuss(id, 'Assess storage')
+
+  expect(prompt).toBe('Assess storage')
+  expect(instructions).toContain('Keep user notes')
+  expect(instructions).not.toMatch(/SQLite|Cloud storage|on the device|How large/)
+  expect(instructions).not.toContain(idea.conversationIds[0])
+  expect((await savedDiscussion(id)).title).toBe('Independent assessment')
+})
+
+test('Decisions only holds the adopted decision, no other message, and the questions if wanted', async () => {
+  connectCodex()
+  const idea = await storageIdea()
+  const received = async (questions: boolean): Promise<string> => {
+    const context = { mode: 'decisionsOnly', project: true, questions } as const
+    return (await discuss(await startDiscussion(idea.id, { context }), 'Plan storage')).instructions
+  }
+
+  const [decisions, withQuestions] = [await received(false), await received(true)]
+
+  for (const instructions of [decisions, withQuestions]) {
+    expect(instructions).toContain('Notes stay on the device')
+    expect(instructions).not.toMatch(/SQLite|Cloud storage/)
+    expect(instructions).not.toContain(idea.conversationIds[0])
+  }
+  expect(decisions).not.toContain('How large can notes get?')
+  expect(withQuestions).toContain('How large can notes get?')
+})
+
+test.each([
+  ['leaves out its messages', false],
+  ['keeps its messages if the user includes them', true]
+])('a narrower context starts a new provider session and %s', async (_, keepMessages) => {
+  connectCodex()
+  const idea = await storageIdea()
+  const [main] = idea.conversationIds
+  const other = await startDiscussion(idea.id)
+  expect((await discuss(other, 'Compare DuckDB')).instructions).toContain('SQLite')
+  const before = (await savedDiscussion(other)).provider.threadId
+
+  await command({
+    action: 'changeContext',
+    ideaId: idea.id,
+    conversationId: other,
+    context: { mode: 'independent', project: true },
+    keepMessages
+  })
+  const { instructions, prompt } = await discuss(other, 'Assess storage')
+
+  const changed = await savedDiscussion(other)
+  expect(changed.provider.threadId).not.toBe(before)
+  expect(instructions).not.toMatch(/SQLite|DuckDB/)
+  expect(prompt.includes('Compare DuckDB')).toBe(keepMessages)
+  expect(changed.turns.map((turn) => turn.prompt)).toEqual(['Compare DuckDB', 'Assess storage'])
+  // What one discussion leaves out is still part of the shared context of the others.
+  expect((await discuss(main, 'Summarize')).instructions).toContain('Compare DuckDB')
+  const saved = await persistence.load()
+  expect(
+    saved.ok && saved.value?.conversations.find(({ id }) => id === other)?.discussionContext
+  ).toEqual({ mode: 'independent', project: true })
+})
+
+test('a wider context keeps the provider session and adds what was left out', async () => {
+  connectCodex()
+  const idea = await storageIdea()
+  const id = await startDiscussion(idea.id, { context: { mode: 'independent', project: true } })
+  await discuss(id, 'Assess storage')
+  const before = (await savedDiscussion(id)).provider.threadId
+
+  await command({
+    action: 'changeContext',
+    ideaId: idea.id,
+    conversationId: id,
+    context: { mode: 'shared', project: true },
+    keepMessages: false
+  })
+
+  expect((await discuss(id, 'Compare')).instructions).toContain('I propose SQLite')
+  expect((await savedDiscussion(id)).provider.threadId).toBe(before)
+})
+
+test('the context of an unknown discussion or an archived Idea cannot change', async () => {
+  const idea = await command({ action: 'create', objective: 'Keep user notes' })
+  const change = {
+    action: 'changeContext',
+    ideaId: idea.id,
+    conversationId: idea.conversationIds[0],
+    context: { mode: 'independent', project: true },
+    keepMessages: false
+  } as const
+  expect(await ideas.request({ ...change, conversationId: randomUUID() })).toMatchObject({
+    ok: false
+  })
+  await command({ action: 'archive', ideaId: idea.id, archived: true })
+  expect(await ideas.request(change)).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('Reopen')
+  })
+})
+
+test('a discussion reads the attached Project only while it is selected', async () => {
+  const projects = connectCodex()
+  await promisify(execFile)('git', ['init', directory], { windowsHide: true })
+  const project = await projects.request({
+    action: 'create',
+    name: 'Repo',
+    description: '',
+    color: 'theme',
+    repositoryLocation: directory
+  })
+  if (!project.ok) throw new Error(project.error)
+  const idea = await command({
+    action: 'create',
+    objective: 'Keep user notes',
+    projectId: project.project.id
+  })
+  const id = await startDiscussion(idea.id, { context: { mode: 'independent', project: true } })
+  const select = (selected: boolean): Promise<Idea> =>
+    command({
+      action: 'changeContext',
+      ideaId: idea.id,
+      conversationId: id,
+      context: { mode: 'independent', project: selected },
+      keepMessages: true
+    })
+
+  expect((await discuss(id, 'With the repository')).cwd).toBe(directory)
+  await select(false)
+  expect((await discuss(id, 'Without it')).cwd).toBe(join(directory, 'advisory', idea.id))
+  await select(true)
+  const again = await discuss(id, 'With it again')
+  expect(again.cwd).toBe(directory)
+  expect(again.prompt).toContain('Without it')
+  expect(
+    (await savedDiscussion(id)).turns.map(({ researchBaseline }) => researchBaseline !== null)
+  ).toEqual([true, false, true])
+})
+
+test.each<DiscussionContext>([
+  { mode: 'shared', project: true },
+  { mode: 'decisionsOnly', project: true, questions: true },
+  { mode: 'independent', project: true }
+])('a write attempt is declined in the $mode context', async (context) => {
+  connectCodex()
+  const idea = await command({ action: 'create', objective: 'Keep user notes' })
+  const id = await startDiscussion(idea.id, { context })
+
+  await discuss(id, 'WRITE_ATTEMPT')
+
+  const [turn] = (await savedDiscussion(id)).turns
+  expect(turn.permission).toBe('restricted')
+  expect(turn.activities).toEqual([
+    expect.objectContaining({ type: 'permission', status: 'declined' })
+  ])
+})

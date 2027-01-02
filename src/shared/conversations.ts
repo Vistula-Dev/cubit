@@ -3,6 +3,7 @@ import { conversationModelTargetSchema } from './modelTargets.ts'
 import { replySchemaFor, type ActionReply, type ReplyContract } from './actionReply.ts'
 import { z } from 'zod'
 import { changeSetSchema, changeStatusSchema } from './workItems/changeSet.ts'
+import { discussionContextSchema } from './ideas/discussionContext.ts'
 import { executionInputSchema } from './ideas/executionInput.ts'
 import { researchBaselineSchema } from './ideas/researchBaseline.ts'
 import {
@@ -199,7 +200,9 @@ export const conversationTurnRecordSchema = z
     runId: id.nullable().default(null),
     /** Set on a Turn that began a new context. A new session must not learn of earlier Turns. */
     startsContext: z.boolean().optional(),
-    excludedFromContinuation: z.boolean().optional()
+    excludedFromContinuation: z.boolean().optional(),
+    /** Left out when its discussion got a narrower context. Other discussions may still use it. */
+    excludedFromSession: z.boolean().optional()
   })
   .strict()
 export type ConversationTurnRecord = z.infer<typeof conversationTurnRecordSchema>
@@ -282,6 +285,8 @@ export const conversationRecordSchema = z
     workItemId: id.nullable().default(null),
     purpose: z.enum(['general', 'planning', 'implementation', 'review']).default('general'),
     permission: conversationPermissionSchema.optional(),
+    /** Only for a discussion of an Idea. Missing for the default. */
+    discussionContext: discussionContextSchema.optional(),
     queuedMessages: z.array(queuedMessageRecordSchema).max(queuedMessagesMax).default([]),
     /** Set while the Conversation is archived. The next Turn removes it. */
     archivedAt: timestamp.optional()

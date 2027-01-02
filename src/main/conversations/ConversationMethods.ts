@@ -1,5 +1,6 @@
 import { resolve } from 'node:path'
 import type { Conversation } from '../../shared/conversations.ts'
+import { discussionProjectId } from '../../shared/ideas/discussionContext.ts'
 import type { Project, WorkItemData } from '../../shared/projects.ts'
 import { getCurrentAcceptedPlan } from '../../shared/workItems/planning.ts'
 import {
@@ -241,9 +242,8 @@ export class ConversationMethods {
   ): Promise<SkillMethod | undefined> {
     if (!direct.length && !slot) return undefined
     const state = await this.store.state()
-    const projectId =
-      session.projectId ??
-      state.ideas.find(({ conversationIds }) => conversationIds.includes(session.id))?.projectId
+    const idea = state.ideas.find(({ conversationIds }) => conversationIds.includes(session.id))
+    const projectId = session.projectId ?? (idea && discussionProjectId(idea, session.projection()))
     const project = state.projects.find(({ id }) => id === projectId)
     const preset = project?.skillPreset
     if (!direct.length && !preset) return emptySkillMethod(slot)

@@ -18,7 +18,7 @@ const withoutRepository = 'Without repository'
 
 /** The repository state that the next message of an Idea will read, or null until it is known. */
 function useNextBaseline(
-  { id, projectId }: Idea,
+  { id, projectId }: Pick<Idea, 'id' | 'projectId'>,
   turn: ConversationTurn | undefined
 ): IdeaReply<'researchBaseline'> | null {
   const active = useTabActive()
@@ -64,7 +64,8 @@ export function NextResearchBaseline({
   idea,
   turn
 }: {
-  idea: Idea
+  /** Without a Project if the discussion does not read it. */
+  idea: Pick<Idea, 'id' | 'projectId'>
   /** The latest Turn. The repository is read again when it starts or ends. */
   turn: ConversationTurn | undefined
 }): React.JSX.Element {

@@ -14,6 +14,11 @@ import {
   type ConversationRequest,
   type QueuedMessage
 } from '../../shared/conversations.ts'
+import {
+  discussionContextOf,
+  discussionProjectId,
+  type DiscussionContext
+} from '../../shared/ideas/discussionContext.ts'
 import type { Idea } from '../../shared/ideas/ideas.ts'
 import type { Run } from '../../shared/workItems/runs.ts'
 import { canContinuePlanning } from '../../shared/workItems/planning.ts'
@@ -22,10 +27,11 @@ import type { WorkItemData } from '../../shared/projects.ts'
 import {
   emptySkillMethod,
   type InstalledSkill,
-  type SkillMethod
+  type SkillMethod,
+  type SkillSlot
 } from '../../shared/skillMethods.ts'
 import { observeResearch } from '../ideas/researchBaseline.ts'
-import { ideaConversationContext } from './prompts/ideaConversationPrompt.ts'
+import { ideaConversationContext, permittedRecords } from './prompts/ideaConversationPrompt.ts'
 import type { ConversationMethods } from './ConversationMethods.ts'
 import { continuationTurns } from './continuationRecords.ts'
 import { implementationConversationInstructions } from './prompts/implementationConversationPrompt.ts'
@@ -611,7 +617,7 @@ export class ConversationTurns {
       cwd,
       direct,
       readSkills,
-      slot: subject.kind === 'planning' ? 'planning' : subject.kind === 'idea' ? 'discovery' : null,
+      slot: methodSlot(subject, session.projection()),
       pinned: pinnedMethod(subject, session.projection())
     })
     return { direct, options: methods.turnOptions(session, method, readSkills) }
@@ -627,10 +633,9 @@ export class ConversationTurns {
     const conversation = session.projection()
     const { run, item } = subject
     sessions.add(session)
-    const research =
-      subject.kind === 'idea' && subject.idea.projectId
-        ? await observeResearch(subject.idea.projectId, cwd)
-        : null
+    const researched =
+      subject.kind === 'idea' ? discussionProjectId(subject.idea, conversation) : null
+    const research = researched ? await observeResearch(researched, cwd) : null
     const turn: Parameters<typeof session.send>[0] = {
       prompt: request.prompt,
       cwd,
@@ -696,12 +701,16 @@ export class ConversationTurns {
       }
     if (subject.kind !== 'idea') return {}
     const { idea } = subject
-    const related = idea.conversationIds.flatMap((id) =>
-      id === conversation.id ? [] : (this.context.sessions.get(id)?.projection() ?? [])
-    )
+    const context = discussionContextOf(conversation)
+    const related =
+      context.mode === 'shared'
+        ? idea.conversationIds.flatMap((id) =>
+            id === conversation.id ? [] : (this.context.sessions.get(id)?.projection() ?? [])
+          )
+        : []
     return {
       ...ideaConversationContext(idea, conversation, related, contextTokens),
-      validateContext: () => this.assertUnchanged(idea, conversation.id, related)
+      validateContext: () => this.assertUnchanged(idea, conversation.id, context, related)
     }
   }
 
@@ -709,12 +718,13 @@ export class ConversationTurns {
   private async assertUnchanged(
     idea: Idea,
     conversationId: string,
+    context: DiscussionContext,
     related: readonly Conversation[]
   ): Promise<void> {
     const current = await this.context.directories.ideaFor(conversationId)
     if (
       !current ||
-      agreedContext(current) !== agreedContext(idea) ||
+      agreedContext(current, context) !== agreedContext(idea, context) ||
       related.some(({ id, turns }) => {
         const source = this.context.sessions.get(id)?.projection()
         return (
@@ -736,16 +746,9 @@ function retainedDiscussionVersion(turns: Conversation['turns']): string {
   )
 }
 
-function agreedContext({
-  title,
-  objective,
-  projectId,
-  archived,
-  findings,
-  questions
-}: Idea): string {
-  const adopted = findings.filter(({ status }) => status === 'adopted')
-  return JSON.stringify([title, objective, projectId, archived, adopted, questions])
+function agreedContext(idea: Idea, context: DiscussionContext): string {
+  const projectId = discussionProjectId(idea, { discussionContext: context })
+  return JSON.stringify([projectId, idea.archived, permittedRecords(idea, context)])
 }
 
 /** Discovery and Planning never write; a Run writes unless the user asks to confirm changes. */
@@ -771,10 +774,23 @@ function pinnedMethod(subject: TurnSubject, conversation: Conversation): SkillMe
       subject.run.method ??
       emptySkillMethod('implementation')
     )
+  if (subject.kind === 'idea')
+    return methodSlot(subject, conversation)
+      ? conversation.turns.findLast((turn) => turn.method?.slot === 'discovery')?.method
+      : undefined
   return (
-    (subject.kind === 'planning' ? subject.item.executionInput?.methods.planning : undefined) ??
+    subject.item.executionInput?.methods.planning ??
     conversation.turns.findLast((turn) => turn.method)?.method
   )
+}
+
+/** The Stage whose method a message uses. */
+function methodSlot(subject: TurnSubject, conversation: Conversation): SkillSlot | null {
+  if (subject.kind === 'planning') return 'planning'
+  if (subject.kind !== 'idea') return null
+  // The pinned method can belong to the Project, so it waits until the Project is selected again.
+  const { projectId } = subject.idea
+  return projectId === discussionProjectId(subject.idea, conversation) ? 'discovery' : null
 }
 
 async function tryCurrentBranch(cwd: string): Promise<string | null> {

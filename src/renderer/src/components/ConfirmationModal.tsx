@@ -50,6 +50,8 @@ interface ConfirmationContentProps {
   destructive?: boolean
   onConfirm: () => void
   onCancel: () => void
+  /** A choice that belongs to the action. */
+  children?: ReactNode
 }
 
 export function ConfirmationContent({
@@ -57,11 +59,13 @@ export function ConfirmationContent({
   confirmLabel,
   destructive = false,
   onConfirm,
-  onCancel
+  onCancel,
+  children
 }: ConfirmationContentProps): React.JSX.Element {
   return (
     <Stack gap="xs">
       <Text>{text}</Text>
+      {children}
       <Group>
         <Button
           className={destructive ? '!bg-danger !text-on-accent hover:!bg-danger' : buttonClass}

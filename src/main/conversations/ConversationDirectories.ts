@@ -1,4 +1,5 @@
 import type { Conversation } from '../../shared/conversations.ts'
+import { discussionProjectId } from '../../shared/ideas/discussionContext.ts'
 import type { Idea } from '../../shared/ideas/ideas.ts'
 import { currentBranch } from '../repository/git.ts'
 import { UserFacingError } from '../UserFacingError.ts'
@@ -25,8 +26,9 @@ export class ConversationDirectories {
   async forConversation({
     id,
     projectId,
-    workItemId
-  }: Pick<Conversation, 'id' | 'projectId' | 'workItemId'>): Promise<string> {
+    workItemId,
+    discussionContext
+  }: Pick<Conversation, 'id' | 'projectId' | 'workItemId' | 'discussionContext'>): Promise<string> {
     if (workItemId) {
       const item = (await this.store.state()).workItems.find((item) => item.id === workItemId)
       if (item?.workspace) return this.dependencies.workItemDirectory(item.id)
@@ -34,7 +36,7 @@ export class ConversationDirectories {
     if (projectId) return this.dependencies.executionDirectory(projectId)
     const idea = await this.ideaFor(id)
     if (!idea) throw new UserFacingError('The Conversation has no Idea context.')
-    return this.forIdea(idea)
+    return this.forIdea({ ...idea, projectId: discussionProjectId(idea, { discussionContext }) })
   }
 
   /**
@@ -51,7 +53,7 @@ export class ConversationDirectories {
     return workItemDirectory(workItemId)
   }
 
-  async forIdea(idea: Idea): Promise<string> {
+  async forIdea(idea: Pick<Idea, 'id' | 'projectId'>): Promise<string> {
     return idea.projectId
       ? this.dependencies.executionDirectory(idea.projectId)
       : this.dependencies.persistence.advisoryDirectory(idea.id)

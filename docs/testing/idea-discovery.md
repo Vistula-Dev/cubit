@@ -88,6 +88,12 @@ Ticket/skill generation, multi-Project ownership, cloud collaboration, and destr
 - Extraction is a bounded read-only model call after completed Idea Turns. Its suggestions are temporary until confirmed; generation or extraction never approves decisions or reviews specifications.
 - Findings and specifications retain durable evidence. Question/answer suggestion source links are shown before confirmation; the existing question record stores the question/answer text, not durable question/answer citations.
 
+## Discussion context
+
+- Propose something in the main discussion, then choose **Independent assessment** in the menu of discussions. The agent must not know the proposal, its findings, questions, or decisions.
+- Beside the name of every discussion, **Change context** switches between **Shared Idea context**, **Decisions only**, and **Independent assessment**, and selects the attached Project and, for **Decisions only**, the tracked questions.
+- In a discussion with messages, a narrower context asks before it starts a new Agent Session. Earlier messages reach that session only if selected. A wider context changes without a question.
+
 ## Left sidebar navigation
 
 - **Ideas** is a labelled section below Projects and above the footer controls. Its heading opens the full Ideas list; **+ / New Idea** opens the creation form there.
