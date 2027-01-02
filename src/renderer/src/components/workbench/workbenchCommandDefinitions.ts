@@ -160,6 +160,48 @@ export const commandDefinitions = [
   { id: 'view.moveTabToGroupDown', label: 'Move Tab to Group Below', category: 'View' },
   { id: 'view.pinTab', label: 'Toggle Pin Tab', category: 'View' },
   { id: 'view.copyTabToWindow', label: 'Copy Tab into New Window', category: 'View' },
+  {
+    id: 'go.focusNavigation',
+    label: 'Focus Left Sidebar',
+    category: 'Go',
+    menu: 'Go',
+    section: 'Regions'
+  },
+  {
+    id: 'go.focusSupport',
+    label: 'Focus Right Sidebar',
+    category: 'Go',
+    menu: 'Go',
+    section: 'Regions'
+  },
+  {
+    id: 'go.focusTerminal',
+    label: 'Focus Terminal',
+    category: 'Go',
+    menu: 'Go',
+    section: 'Regions'
+  },
+  {
+    id: 'go.focusEditor',
+    label: 'Focus Active Editor',
+    category: 'Go',
+    menu: 'Go',
+    section: 'Regions'
+  },
+  {
+    id: 'go.focusNextRegion',
+    label: 'Focus Next Workspace Region',
+    category: 'Go',
+    menu: 'Go',
+    section: 'Regions'
+  },
+  {
+    id: 'go.focusPreviousRegion',
+    label: 'Focus Previous Workspace Region',
+    category: 'Go',
+    menu: 'Go',
+    section: 'Regions'
+  },
   { id: 'go.search', label: 'Search…', category: 'Go', menu: 'Go' },
   { id: 'go.ideas', label: 'Ideas', category: 'Go', menu: 'Go' },
   { id: 'go.inbox', label: 'Inbox', category: 'Go', menu: 'Go' },

@@ -1,8 +1,9 @@
+import { useRegionFocus } from './useRegionFocus'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTerminalShells } from '../components/terminal/useTerminalShells'
 import { useKeybindingDispatch } from '../components/workbench/keybindings/useKeybindingDispatch'
 import { useWorkbenchCommands } from '../components/workbench/useWorkbenchCommands'
-import type { WindowStateAccess } from '../components/workbench/useWorkbenchTabs'
+import type { WindowStateAccess, WorkbenchTabs } from '../components/workbench/useWorkbenchTabs'
 import type { TerminalScope } from '../../../shared/terminal'
 import {
   SupportingPanelContext,
@@ -45,7 +46,7 @@ interface WorkbenchLayoutProps {
   activeWorkItem?: boolean
   runningAgent?: boolean
   hasContent: boolean
-  windowState: WindowStateAccess
+  windowState: WindowStateAccess & Pick<WorkbenchTabs, 'getSession'>
   /** False while the saved panels of this window are still loading. */
   restored: boolean
 }
@@ -63,6 +64,7 @@ function SupportingPanel({
     <aside
       aria-label="Supporting panel"
       data-window-region="support"
+      tabIndex={-1}
       className="flex min-h-0 flex-col overflow-hidden rounded-sm border border-foreground-secondary/20 surface-secondary p-4"
       style={{ gridColumn: column, gridRow: '1 / -1', display: hidden ? 'none' : undefined }}
     >
@@ -96,6 +98,7 @@ function TerminalRow({
     <div
       className="min-h-0 overflow-hidden"
       data-window-region="terminal"
+      tabIndex={-1}
       style={{ gridColumn: column, gridRow: 2, display: terminal.open ? undefined : 'none' }}
     >
       {!started && <TerminalBootstrap scope={scope} onStart={start} />}
@@ -181,6 +184,7 @@ export function WorkbenchLayout({
   const { controls, tabs } = useSupportingTabs(supportingContextKey, supportingSections, () =>
     panels.support.setOpen(true)
   )
+  useRegionFocus(panels, windowState)
   const editorColumn = panels.navigation.open ? 2 : 1
 
   return (
@@ -195,12 +199,14 @@ export function WorkbenchLayout({
           <div
             className="row-span-2 flex min-h-0 [&>aside]:w-full"
             data-window-region="navigation"
+            tabIndex={-1}
             style={{ display: panels.navigation.open ? undefined : 'none' }}
           >
             {navigation}
           </div>
           <section
             data-window-region="editor"
+            tabIndex={-1}
             className={`row-start-1 flex min-h-0 flex-col overflow-hidden rounded-sm border ${hasContent ? 'border-foreground-secondary/20 surface-primary' : 'border-transparent'}`}
             style={{ gridColumn: editorColumn }}
           >

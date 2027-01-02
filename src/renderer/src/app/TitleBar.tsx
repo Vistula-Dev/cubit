@@ -40,7 +40,7 @@ function TitleBarControls({ navigation, support, terminal }: WorkbenchPanels): R
     'view.terminal'
   )
   return (
-    <Group className="[app-region:no-drag]" gap={2}>
+    <Group onMouseDown={(event) => event.preventDefault()} className="[app-region:no-drag]" gap={2}>
       <PanelToggle
         active={navigation.open}
         icon={<SidebarSimpleIcon aria-hidden size={18} />}

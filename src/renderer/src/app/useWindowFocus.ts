@@ -16,7 +16,7 @@ function controlName(element: HTMLElement): string {
 
 type SessionReader = Pick<WorkbenchTabs, 'getSession'>
 
-function activeEditor({ getSession }: SessionReader): HTMLElement | null {
+export function activeEditor({ getSession }: SessionReader): HTMLElement | null {
   const session = getSession()
   const id = activeTabId(session)
   return document.getElementById(`panel-${id}${session.innerFocusedId === id ? '-inner' : ''}`)
