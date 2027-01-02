@@ -13,11 +13,12 @@ interface TransferNoticeProps {
 }
 
 function TransferNotice({
-  transfer: { copy, error },
+  transfer: { copy, error, toMain },
   subject,
   onEnd,
   onRetry
 }: TransferNoticeProps): React.JSX.Element {
+  const destination = toMain ? 'the main window' : 'a new window'
   return (
     <GlobalNotice
       variant={error ? 'error' : 'info'}
@@ -28,8 +29,8 @@ function TransferNotice({
     >
       <Text size="sm">
         {error
-          ? `Could not ${copy ? 'copy' : 'move'} ${subject} to a new window. ${error}`
-          : `${copy ? 'Copying' : 'Moving'} ${subject} to a new window`}
+          ? `Could not ${copy ? 'copy' : 'move'} ${subject} to ${destination}. ${error}`
+          : `${copy ? 'Copying' : 'Moving'} ${subject} to ${destination}`}
       </Text>
     </GlobalNotice>
   )

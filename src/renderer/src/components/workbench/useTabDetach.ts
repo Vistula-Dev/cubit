@@ -12,6 +12,7 @@ export interface TabTransfer extends TabTransferRequest {
 
 export interface TabDetach {
   detach: (ids: string[], copy?: boolean, position?: { x: number; y: number }) => void
+  returnToMain: (ids: string[]) => void
   transfers: TabTransfer[]
   /** The tabs that must stay in place until their transfer ends. */
   transferring: ReadonlySet<string>
@@ -37,7 +38,12 @@ export function useTabDetach({
   )
   const remove = (id: string): void =>
     setTransfers((current) => current.filter((transfer) => transfer.id !== id))
-  const detach: TabDetach['detach'] = (requested, copy = false, position) => {
+  const start = (
+    requested: string[],
+    copy = false,
+    position?: TabTransferRequest['position'],
+    toMain = false
+  ): void => {
     if (guards.isWaiting() || requested.some((id) => transferring.has(id))) return
     const source = getSession().tabs.filter((tab) => requested.includes(tab.id))
     if (!source.length) return
@@ -50,6 +56,7 @@ export function useTabDetach({
       ids,
       copy,
       position,
+      toMain,
       error: null,
       controller: new AbortController()
     }
@@ -69,16 +76,17 @@ export function useTabDetach({
     })
   }
   return {
-    detach,
+    detach: start,
+    returnToMain: (ids) => start(ids, false, undefined, true),
     transfers,
     transferring,
     endTransfer: ({ id, controller }) => {
       controller.abort()
       remove(id)
     },
-    retryTransfer: ({ id, ids, copy, position }) => {
+    retryTransfer: ({ id, ids, copy, position, toMain }) => {
       remove(id)
-      detach(ids, copy, position)
+      start(ids, copy, position, toMain)
     }
   }
 }

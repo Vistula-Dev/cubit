@@ -17,6 +17,7 @@ import {
 
 export interface TabTransferRequest {
   ids: string[]
+  toMain?: boolean
   copy: boolean
   /** Where on the screen to open the new window. */
   position?: { x: number; y: number }
@@ -58,7 +59,7 @@ function removeTabs(session: WorkbenchSession, ids: string[]): WorkbenchSession 
  * version, so that no edit is lost. Rejects with every original in place.
  */
 export async function transferTabs(
-  { ids, copy, position }: TabTransferRequest,
+  { ids, copy, position, toMain }: TabTransferRequest,
   { getSession, setSession, transferError }: TransferSource,
   signal: AbortSignal,
   onCommitted: () => void
@@ -67,7 +68,7 @@ export async function transferTabs(
   const windowId = crypto.randomUUID()
   const groupId = crypto.randomUUID()
   const readTabs = (): WorkbenchTab[] => getSession().tabs.filter(({ id }) => ids.includes(id))
-  const arrivalIds = new Map(ids.map((id) => [id, copy ? crypto.randomUUID() : id]))
+  const arrivalIds = new Map(ids.map((id) => [id, copy || toMain ? crypto.randomUUID() : id]))
   const arriving = (tabs: WorkbenchTab[]): WorkbenchTab[] =>
     tabs.map((tab) => ({ ...tab, id: arrivalIds.get(tab.id)!, groupId, temporary: false }))
   let transferId: string | undefined
@@ -84,31 +85,35 @@ export async function transferTabs(
         sent.map(({ id }) => id)
       )
     )!
-    await saveWorkbenchSession(windowId, {
-      tabs: views,
-      layout: { kind: 'group', id: groupId, activeId },
-      activeGroupId: groupId,
-      windowState: floatingWindowState
-    })
-    signal.throwIfAborted()
-    transferId = transferIdOf(
-      await workspace.transfer({
-        action: 'start',
-        window: {
-          id: windowId,
-          ...(position && {
-            bounds: {
-              x: Math.round(position.x),
-              y: Math.round(position.y),
-              width: 900,
-              height: 670
-            }
-          })
-        },
-        views: views.map(({ id }) => id),
-        copy
+    if (toMain) {
+      transferId = transferIdOf(await workspace.transfer({ action: 'return', activeId, views }))
+    } else {
+      await saveWorkbenchSession(windowId, {
+        tabs: views,
+        layout: { kind: 'group', id: groupId, activeId },
+        activeGroupId: groupId,
+        windowState: floatingWindowState
       })
-    )
+      signal.throwIfAborted()
+      transferId = transferIdOf(
+        await workspace.transfer({
+          action: 'start',
+          window: {
+            id: windowId,
+            ...(position && {
+              bounds: {
+                x: Math.round(position.x),
+                y: Math.round(position.y),
+                width: 900,
+                height: 670
+              }
+            })
+          },
+          views: views.map(({ id }) => id),
+          copy
+        })
+      )
+    }
     signal.throwIfAborted()
     transferIdOf(await workspace.transfer({ action: 'wait', transferId }))
     for (;;) {
@@ -124,21 +129,26 @@ export async function transferTabs(
         await workspace.transfer({ action: 'update', transferId, views: arriving(latest) })
       )
     }
+    const before = getSession()
     // Nothing may run between the comparison above and the removal, or it could miss an edit.
     if (!copy) setSession((current) => removeTabs(current, ids))
     onCommitted()
     try {
       transferIdOf(await workspace.transfer({ action: 'complete', transferId }))
     } catch (error) {
-      if (!copy) setSession((current) => returnTabs(current, sent))
+      if (!copy)
+        setSession((current) =>
+          toMain && !current.tabs.length ? before : returnTabs(current, sent)
+        )
       throw error
     }
   } catch (error) {
     if (transferId)
       await workspace.transfer({ action: 'cancel', transferId }).catch(() => undefined)
-    await deleteWorkbenchSession(windowId).catch(() => undefined)
+    if (!toMain) await deleteWorkbenchSession(windowId).catch(() => undefined)
     throw error
   } finally {
     signal.removeEventListener('abort', cancel)
   }
+  if (toMain && !getSession().tabs.length) await workspace.close()
 }

@@ -12,6 +12,7 @@ export interface ViewTransfer {
   /** IDs of the views as the destination knows them. */
   views: string[]
   copy: boolean
+  activeId?: string
   /** Makes the destination permanent once the source has let the views go. */
   finish: () => void
   /** Undoes what the transfer did to the destination. */
@@ -83,13 +84,18 @@ export class ViewTransfers {
     transfer.confirmed = false
     transfer.shown = awaitDestination()
     this.restartTimer(id, transfer)
-    this.send(transfer.destination, { revision: transfer.revision, views })
+    this.send(transfer.destination, {
+      ...(transfer.activeId && { transferId: id, activeId: transfer.activeId }),
+      revision: transfer.revision,
+      views
+    })
     return transfer.shown.promise
   }
 
   /** Ignores windows without a transfer, such as restored ones, and outdated revisions. */
-  shown(destination: BrowserWindow, { revision, views }: ShownViews): void {
+  shown(destination: BrowserWindow, { transferId, revision, views }: ShownViews): void {
     for (const [id, transfer] of this.transfers) {
+      if ((transfer.activeId ? id : undefined) !== transferId) continue
       if (transfer.destination !== destination || transfer.revision !== revision) continue
       if (transfer.failure || transfer.confirmed) continue
       if (!transfer.views.every((view) => views.includes(view))) {

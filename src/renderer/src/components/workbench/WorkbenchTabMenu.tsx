@@ -1,3 +1,4 @@
+import { workbenchSessionId } from './useWorkbenchSession'
 import { Menu } from '@mantine/core'
 import type { SplitSide, WorkbenchTab } from '../../models/workbenchTabs'
 import type { WorkbenchTabs } from './useWorkbenchTabs'
@@ -135,8 +136,17 @@ function TabWindowActions({
   tabs: WorkbenchTabs
 }): React.JSX.Element {
   const transferring = tabs.transferring.has(tab.id)
+  const ids = tabs.session.selectedIds?.includes(tab.id) ? tabs.session.selectedIds : [tab.id]
   return (
     <>
+      {workbenchSessionId() !== 'current' && (
+        <WorkbenchMenuItem
+          disabled={ids.some((id) => tabs.transferring.has(id))}
+          onClick={() => tabs.returnToMain(ids)}
+        >
+          Return to Main Window
+        </WorkbenchMenuItem>
+      )}
       <WorkbenchMenuItem disabled={transferring} onClick={() => tabs.detach([tab.id])}>
         Move into New Window
       </WorkbenchMenuItem>
