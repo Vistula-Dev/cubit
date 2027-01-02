@@ -3,6 +3,7 @@ import { Badge, Button, Group, Stack, Text } from '@mantine/core'
 import type { Conversation } from '../../../../../shared/conversations'
 import type { WorkItemData } from '../../../../../shared/projects'
 import { getReviewChecks, reviewChangeRequestReasons } from '../../../../../shared/workItems/review'
+import { currentVerdict } from '../../../../../shared/workItems/reviewVerdict'
 import { getWorkItemLifecycle } from '../../../../../shared/workItems/workItemLifecycle'
 import { GitHubLookupError } from '../../../integrations/github/GitHubLookupError'
 import { GitHubPullRequestPanel } from '../../../integrations/github/GitHubWorkItem'
@@ -17,6 +18,7 @@ import { ConversationActionGroup } from './ConversationActionGroup'
 import { RetrySummary } from './RetrySummary'
 import { ReviewOptions } from './ReviewChangesModal'
 import { ReviewFinishButton } from './ReviewFinishButton'
+import { ReviewVerdictStatus } from './ReviewVerdictStatus'
 import { useChangeRequestStatus } from './useChangeRequestDraft'
 
 function useReviewCompletion(
@@ -283,11 +285,7 @@ function useReviewState({ conversation, workItem, action }: ReviewCompletionProp
     [conversation.id, workItem.projectId, workItem.id, workItem.name]
   )
   const status = useChangeRequestStatus(draftOwner)
-  const reasons = reviewChangeRequestReasons(
-    conversation,
-    workItem.timeline,
-    completion.pullRequestConflict
-  )
+  const reasons = reviewChangeRequestReasons(conversation, workItem, completion.pullRequestConflict)
   const retry = (expectedTurnId: string | null): Promise<unknown> =>
     action.run({ action: 'retryReview', conversationId: conversation.id, expectedTurnId })
   return { completion, draftOwner, status, reasons, retry }
@@ -302,6 +300,7 @@ function ReviewCompletion(props: ReviewCompletionProps): React.JSX.Element {
       {completion.remoteError && (
         <GitHubLookupError error={completion.remoteError} onRetry={completion.refresh} />
       )}
+      <ReviewVerdictStatus outcome={currentVerdict(workItem, conversation)?.outcome} />
       <DraftStatusIndicator hasDraft={status.hasDraft} drafting={status.drafting} />
       <ReviewActionButtons
         conversation={conversation}

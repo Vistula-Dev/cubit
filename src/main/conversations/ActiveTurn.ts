@@ -90,6 +90,7 @@ export class ActiveTurn {
   readonly record: ConversationTurnRecord
   readonly permission: ConversationPermission
   readonly directory: string
+  readonly concludeReview: TurnRequest['concludeReview']
   /** Resolves once the provider accepted the Turn, or failed to. */
   readonly ready = Promise.withResolvers<void>()
   readonly finished = Promise.withResolvers<void>()
@@ -136,6 +137,7 @@ export class ActiveTurn {
     const now = new Date().toISOString()
     this.permission = request.permission
     this.directory = request.cwd
+    this.concludeReview = request.concludeReview
     this.planningIsAbsurd = request.planningIsAbsurd ?? false
     this.record = {
       id: randomUUID(),

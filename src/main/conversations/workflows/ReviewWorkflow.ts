@@ -18,9 +18,11 @@ import { getCurrentAcceptedPlan } from '../../../shared/workItems/planning.ts'
 import type { Project, WorkItemData, WorkItemWorkspace } from '../../../shared/projects.ts'
 import {
   getReviewChecks,
+  getReviewMessage,
   reviewChangeRequestReasons,
   type ReviewChangeRequestReason
 } from '../../../shared/workItems/review.ts'
+import { readReviewVerdict, type ReviewVerdict } from '../../../shared/workItems/reviewVerdict.ts'
 import { getWorkItemLifecycle } from '../../../shared/workItems/workItemLifecycle.ts'
 import type { WorkItemTimelineEntryInput } from '../../../shared/workItems/workItemTimeline.ts'
 import {
@@ -226,7 +228,7 @@ export class ReviewWorkflow {
     const pullRequestConflict = (await dependencies.hasPullRequestConflict?.(review.item)) ?? false
     const reasons = reviewChangeRequestReasons(
       review.conversation,
-      review.item.timeline,
+      review.item,
       pullRequestConflict
     )
     if (reasons.length === 0)
@@ -336,7 +338,7 @@ export class ReviewWorkflow {
           assertDelivery
         )
       const acceptedAt = new Date().toISOString()
-      const output = review.conversation.turns.at(-1)!.assistantText
+      const output = getReviewMessage(review.conversation.turns.at(-1)!.assistantText)
       const entries: WorkItemTimelineEntryInput[] = [
         {
           type: 'review_prepared',
@@ -514,6 +516,7 @@ export class ReviewWorkflow {
         run: { id: run.id, target: run.profile.target },
         ...(request ? {} : { promptOrigin: 'injected' }),
         developerInstructions: reviewConversationInstructions,
+        concludeReview: (answer) => readVerdictOfWorktree(answer, cwd),
         validateContext: async () => {
           const current = await store.item(item.id)
           assertInReview(current, 'Accept implementation before reviewing.')
@@ -624,6 +627,17 @@ export class ReviewWorkflow {
     await store.updateItem(workItemId, (item) => appendToTimeline(item, entry))
     await sessions.announceWhere((conversation) => conversation.workItemId === workItemId)
   }
+}
+
+/** The verdict of an answer, with the state of the worktree that it was given for. */
+async function readVerdictOfWorktree(
+  answer: string,
+  cwd: string
+): Promise<ReviewVerdict | undefined> {
+  const outcome = readReviewVerdict(answer)
+  if (!outcome) return undefined
+  const [commit, tree] = await Promise.all([headCommit(cwd), snapshotTree(cwd)])
+  return { outcome, recordedAt: new Date().toISOString(), commit, tree }
 }
 
 function checkResults(item: WorkItemData): CheckResult[] {

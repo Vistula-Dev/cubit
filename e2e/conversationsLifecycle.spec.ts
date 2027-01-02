@@ -426,7 +426,16 @@ test('an accepted plan is implemented, reviewed with its checks and corrected in
     await page.getByRole('button', { name: 'Send', exact: true }).click()
     await reviewFinished(count)
   }
+  const verdict = (name: string): Locator => page.getByRole('status').filter({ hasText: name })
+  const verdictUpdate = page.getByText('Verdict updated after your message', { exact: true })
+  await expect(verdict('Changes needed')).toBeVisible()
+  await expect(verdictUpdate).toHaveCount(0)
   await updateReview('No implementation changes remain', 5)
+  await expect(verdict('No changes needed')).toBeVisible()
+  await expect(verdictUpdate).toHaveCount(1)
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'review-verdict.png')
+  })
   await expect(page.getByRole('button', { name: 'Request changes…', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Request changes…', exact: true }).click()
   const changeModal = page.getByRole('dialog', { name: 'Request changes', exact: true })
@@ -437,6 +446,8 @@ test('an accepted plan is implemented, reviewed with its checks and corrected in
   await expect(changeModal).toHaveCount(0)
 
   await updateReview('Reopen the selected finding', 6)
+  await expect(verdict('Changes needed')).toBeVisible()
+  await expect(verdictUpdate).toHaveCount(2)
   await page.getByRole('button', { name: 'Request changes…', exact: true }).click()
   await expect(changeDraft).toHaveValue('')
   await changeModal.getByRole('button', { name: 'Draft from findings', exact: true }).click()

@@ -1,5 +1,7 @@
 import type { Conversation } from '../conversations.ts'
+import type { WorkItemData } from '../projects.ts'
 import type { CheckResult, ProjectCheck } from './checks.ts'
+import { currentVerdict, reviewMarker, reviewMarkerName } from './reviewVerdict.ts'
 import type { WorkItemTimelineEntry } from './workItemTimeline.ts'
 
 export interface ReviewCheck {
@@ -33,57 +35,34 @@ export function getReviewChecks(timeline: readonly WorkItemTimelineEntry[]): Rev
   })
 }
 
-const reviewMarker = /<!--\s*cubit-review-changes:\s*(required|none)\s*-->/gi
-
-export function reviewNeedsImplementationChanges(
-  conversation: Pick<Conversation, 'purpose' | 'turns'>
-): boolean {
-  const turn = conversation.turns.at(-1)
-  if (conversation.purpose !== 'review' || turn?.status !== 'completed') return false
-  const status = [...turn.assistantText.matchAll(reviewMarker)].at(-1)?.[1]
-  if (status) return status.toLowerCase() === 'required'
-  return turn.assistantText
-    .split(/^#{1,6}[ \t]+/m)
-    .slice(1)
-    .some((section) => {
-      const newline = section.indexOf('\n')
-      if (newline < 0) return false
-      const heading = section.slice(0, newline).replaceAll('**', '').trim()
-      if (
-        !/^(?:must[ -]fix|required(?: implementation)? (?:changes|fixes)|action items|actionable findings)(?:\s*\(\d+\))?[\s:#]*$/i.test(
-          heading
-        )
-      )
-        return false
-      const content = section
-        .slice(newline + 1)
-        .trim()
-        .replace(/^(?:[-*]|\d+[.)])\s+/, '')
-        .replaceAll('**', '')
-      return (
-        Boolean(content) &&
-        !/^(?:none\b|nothing to (?:change|fix)\b|no (?:(?:actionable|required|implementation)\s+)*(?:changes|fixes|issues|findings|action items)\b)/i.test(
-          content
-        )
-      )
-    })
-}
-
 export type ReviewChangeRequestReason = 'findings' | 'failedChecks' | 'pullRequestConflict'
 
 export function reviewChangeRequestReasons(
-  conversation: Pick<Conversation, 'purpose' | 'turns'>,
-  timeline: readonly WorkItemTimelineEntry[],
+  conversation: Pick<Conversation, 'turns'>,
+  workItem: Pick<WorkItemData, 'reviewRuns' | 'timeline'>,
   pullRequestConflict = false
 ): ReviewChangeRequestReason[] {
   const reasons: ReviewChangeRequestReason[] = []
-  if (reviewNeedsImplementationChanges(conversation)) reasons.push('findings')
-  if (getReviewChecks(timeline).some((check) => check.status === 'failed'))
+  if (currentVerdict(workItem, conversation)?.outcome === 'changesNeeded') reasons.push('findings')
+  if (getReviewChecks(workItem.timeline).some((check) => check.status === 'failed'))
     reasons.push('failedChecks')
   if (pullRequestConflict) reasons.push('pullRequestConflict')
   return reasons
 }
 
+/** A Review answer without its hidden marker, also while the marker is still streaming. */
 export function getReviewMessage(text: string): string {
-  return text.replace(reviewMarker, '').trimEnd()
+  const message = text.replace(reviewMarker, '')
+  const start = message.lastIndexOf('<!--')
+  if (start < 0) return message.trimEnd()
+  const rest = message
+    .slice(start + 4)
+    .trimStart()
+    .toLowerCase()
+  // Only what can still become a marker is cut, so that report text after a mention stays.
+  const unfinished =
+    reviewMarkerName.startsWith(rest) ||
+    (rest.startsWith(reviewMarkerName) &&
+      /^(:\s*[a-z]*\s*-{0,2})?$/.test(rest.slice(reviewMarkerName.length)))
+  return (unfinished ? message.slice(0, start) : message).trimEnd()
 }

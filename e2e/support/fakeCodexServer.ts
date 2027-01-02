@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { promptTasks } from '../../src/main/conversations/prompts/promptTasks.ts'
 import { reviewConversationInstructions } from '../../src/main/conversations/prompts/reviewConversationPrompt.ts'
 import { FakeRefusal, serveFakeCodex, type FakeTurn } from '../../tests/support/fakeCodex.ts'
+import { implementationPlanSections } from '../../src/shared/workItems/implementationPlan.ts'
 import { difficultyProposal } from '../../tests/support/fakes/difficultyProposal.ts'
 import {
   draftBreakdown,
@@ -181,6 +182,12 @@ function reviewChangesEvidence(
   return JSON.parse(readFileSync(JSON.parse(match[1]) as string, 'utf8'))
 }
 
+const demoPlan = implementationPlanSections
+  .map(
+    (heading) => `## ${heading}\n\n${heading === 'Implementation steps' ? '1. ' : ''}Add due dates.`
+  )
+  .join('\n\n')
+
 function reply(prompt: string, model?: string): string {
   if (prompt === 'WEB_CITATIONS') return citationAnswer
   // The fence stays open, as it does while a code block is still streaming.
@@ -198,6 +205,8 @@ function reply(prompt: string, model?: string): string {
     return 'Drafted from review findings: fix the timezone conversion.'
   if (prompt.startsWith('Generate concise pull-request summaries'))
     return JSON.stringify({ implementation: 'Adds the example.', review: 'No Review ran.' })
+  // The planning request of the Review verdict demo, which names its Work Item.
+  if (!reviewing && prompt.includes('Demo the Review verdict')) return demoPlan
   if (!reviewing) return 'Retained response'
   const status = prompt.includes('No implementation changes remain') ? 'none' : 'required'
   return `Retained response\n\n<!-- cubit-review-changes: ${status} -->`

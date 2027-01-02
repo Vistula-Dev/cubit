@@ -8,6 +8,7 @@ import {
   type ConversationEarlierAttempt,
   type ConversationTurn
 } from '../../../shared/conversations'
+import { isVerdictUpdate } from '../../../shared/workItems/reviewVerdict'
 import { availableModelTargets } from '../../../shared/modelTargets'
 import { canContinuePlanning, isPlanningEstimatePending } from '../../../shared/workItems/planning'
 import type { Project } from '../../../shared/projects'
@@ -206,6 +207,7 @@ function ConversationTurns({
               onOpenAttachment={conversation?.turns.includes(turn) ? openAttachment : undefined}
               sentAt={index === turns.length - 1 ? sentAt : undefined}
               turn={turn}
+              verdictUpdated={isVerdictUpdate(turns, turn)}
               onSaveFinding={onSaveFinding}
               versions={goBack.controls.versionsByTurn.get(turn.id)}
               // Only Turns with versions are drawn again when going back changes.

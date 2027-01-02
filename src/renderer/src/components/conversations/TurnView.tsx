@@ -1,4 +1,5 @@
 import { Button, Group, Loader, Stack, Text } from '@mantine/core'
+import { ArrowsClockwiseIcon } from '@phosphor-icons/react'
 import { memo, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import {
   isConversationTurnActive,
@@ -306,6 +307,17 @@ function TurnFooter({
   )
 }
 
+function VerdictUpdate(): React.JSX.Element {
+  return (
+    <Group gap="xs" mt="xs">
+      <ArrowsClockwiseIcon aria-hidden className="text-foreground-secondary" />
+      <Text fw={600} size="sm">
+        Verdict updated after your message
+      </Text>
+    </Group>
+  )
+}
+
 function TurnResponse({
   turn,
   purpose,
@@ -315,8 +327,10 @@ function TurnResponse({
   onOpenDiff,
   onSaveFinding,
   versions,
-  goBack
+  goBack,
+  verdictUpdated
 }: TurnVersionsProps & {
+  verdictUpdated?: boolean
   onSaveFinding?: (turn: ConversationTurn) => void
   turn: ConversationTurn
   purpose?: Conversation['purpose']
@@ -336,6 +350,7 @@ function TurnResponse({
   return (
     <>
       <TurnAssistantContent active={active} assistantText={assistantText} turn={turn} />
+      {verdictUpdated && <VerdictUpdate />}
       {!active && <TurnEnding turn={turn} />}
       {!active && turn.diff && <TurnDiff diff={turn.diff} onOpen={onOpenDiff} />}
       <ChangedDuringResearch baseline={turn.researchBaseline} />
@@ -393,8 +408,11 @@ export const TurnView = memo(function TurnView({
   onSaveFinding,
   versions,
   goBack,
+  verdictUpdated,
   readOnly = false
 }: TurnVersionsProps & {
+  /** Whether this answer to a later message changed the Review verdict. */
+  verdictUpdated?: boolean
   onSaveFinding?: (turn: ConversationTurn) => void
   onPermission?: (activityId: string, decision: PermissionDecision) => Promise<void>
   onOpenDiff: (diff: string, file?: string) => void
@@ -451,6 +469,7 @@ export const TurnView = memo(function TurnView({
           onOpenDiff={onOpenDiff}
           versions={versions}
           goBack={goBack}
+          verdictUpdated={verdictUpdated}
         />
       </div>
     </Stack>

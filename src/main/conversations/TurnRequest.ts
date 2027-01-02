@@ -10,6 +10,7 @@ import type { ExecutionInput } from '../../shared/ideas/executionInput.ts'
 import type { ResearchBaseline } from '../../shared/ideas/researchBaseline.ts'
 import type { SkillMethod } from '../../shared/skillMethods.ts'
 import type { ContinuationEvidence } from './continuationRecords.ts'
+import type { ReviewVerdict } from '../../shared/workItems/reviewVerdict.ts'
 import type { ConnectRuntime } from '../providers/RuntimeConnection.ts'
 
 /** One message to an agent and everything that decides how its Turn runs. */
@@ -32,6 +33,8 @@ export interface TurnRequest {
    * behind this request changed or may no longer be used.
    */
   validateContext?: () => Promise<void>
+  /** Reads the verdict of a completed Review answer, saved in the same change as its end. */
+  concludeReview?: (answer: string) => Promise<ReviewVerdict | undefined>
   /**
    * The current state of the Stage as one line, for a session that replaces another one. Fails if
    * the Stage must not continue there.

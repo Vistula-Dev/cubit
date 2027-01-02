@@ -151,6 +151,7 @@ function toTurnRecord(turn: ConversationTurn): ConversationTurnRecord {
     ...(turn.method ? { method: turn.method } : {}),
     ...(turn.executionInput ? { executionInput: turn.executionInput } : {}),
     ...(turn.researchBaseline !== undefined ? { researchBaseline: turn.researchBaseline } : {}),
+    ...(turn.reviewVerdict ? { reviewVerdict: turn.reviewVerdict } : {}),
     ...(turn.endedBy ? { endedBy: turn.endedBy } : {}),
     ...(turn.diff !== undefined ? { diff: turn.diff } : {}),
     createdAt: turn.createdAt,
