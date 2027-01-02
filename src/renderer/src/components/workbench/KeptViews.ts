@@ -36,8 +36,16 @@ const storageError =
 
 const viewPrefix = 'view:'
 
+export function isKeptView({ key }: DraftSummary): boolean {
+  return key.startsWith(viewPrefix)
+}
+
 function keyPrefix(content: TabContent): string {
   return `${viewPrefix}${contentKey(content)}|`
+}
+
+function viewKey({ id, content }: Pick<WorkbenchTab, 'id' | 'content'>): string {
+  return `${keyPrefix(content)}${id}`
 }
 
 function toDraft({ id, content, values, innerView }: WorkbenchTab, title: string): Draft | null {
@@ -47,9 +55,11 @@ function toDraft({ id, content, values, innerView }: WorkbenchTab, title: string
     .flatMap((view) => view[attachmentValueKey] ?? [])
     .filter((item) => typeof item === 'string')
   return {
-    key: `${keyPrefix(content)}${id}`,
+    key: viewKey({ id, content }),
     kind: draftKinds[content.kind] ?? 'form',
     title: title.slice(0, 500),
+    ...(content.kind === 'conversation' &&
+      content.entityId && { conversationId: content.entityId }),
     ...(attachmentIds.length && { attachmentIds }),
     value: value as JsonValue,
     baseRevision: null,
@@ -67,6 +77,11 @@ export function showKeptView(
     ...session,
     tabs: session.tabs.map((tab) => (tab.id === id ? { ...tab, ...view, temporary: false } : tab))
   }
+}
+
+export interface ClosingView {
+  tab: WorkbenchTab
+  title: string
 }
 
 interface StoredView {
@@ -95,36 +110,60 @@ export class KeptViews {
     return disconnect
   }
 
-  /** The stored view for a new tab, preferring the one that was closed with this tab ID. */
-  find(content: TabContent, tabId?: string): { key: string; view: KeptView } | undefined {
+  /**
+   * The stored view for a new tab, or for reopening the tab that was closed with this ID. Another
+   * view of the same record can stand in for it, except for a new Conversation, because each of
+   * those is a different one.
+   */
+  find(content: TabContent, closedId?: string): { key: string; view: KeptView } | undefined {
     const prefix = keyPrefix(content)
+    const unrelated = !!closedId && content.kind === 'conversation' && !content.entityId
     const matches = [...this.views]
       .filter(([key]) => key.startsWith(prefix))
       .sort(([, first], [, second]) => second.updatedAt.localeCompare(first.updatedAt))
-    const match = matches.find(([key]) => key === `${prefix}${tabId}`) ?? matches[0]
+    const match =
+      matches.find(([key]) => key === `${prefix}${closedId}`) ??
+      (unrelated ? undefined : matches[0])
     return match && { key: match[0], view: match[1].view }
   }
 
-  /** Stores every view or none, and returns why it failed. */
-  async keep(tabs: { tab: WorkbenchTab; title: string }[]): Promise<string | null> {
-    const stored: string[] = []
-    let error: string | null = null
-    for (const { tab, title } of tabs) {
-      const draft = toDraft(tab, title)
-      if (!draft) error = 'A draft is too large to keep. Shorten it or keep its tab open.'
-      else {
-        const reply = await this.api
-          .request({ action: 'save', draft })
-          .catch(() => ({ ok: false as const, error: storageError }))
-        if (reply.ok) {
-          stored.push(draft.key)
-          this.add(draft)
-        } else error = reply.error
-      }
-      if (error) break
+  /**
+   * Stores every view or none, and returns why it failed. Typing can continue meanwhile and would
+   * be lost when the views close, so views that changed are stored again.
+   */
+  async keep(read: () => ClosingView[]): Promise<string | null> {
+    const stored = new Set<string>()
+    let views = read()
+    let changed = true
+    while (changed) {
+      const error = await this.store(views, stored)
+      const latest = error ? [] : read()
+      const current = new Set(latest.map(({ tab }) => viewKey(tab)))
+      for (const key of stored) if (!current.has(key)) await this.remove(key)
+      if (error) return error
+      changed = latest.some(({ tab }, index) => tab !== views[index]?.tab)
+      views = latest
     }
-    if (error) await Promise.all(stored.map((key) => this.remove(key)))
-    return error
+    return null
+  }
+
+  private async store(views: ClosingView[], stored: Set<string>): Promise<string | null> {
+    for (const { tab, title } of views) {
+      const draft = toDraft(tab, title)
+      if (!draft) return 'A draft is too large to keep. Shorten it or keep its tab open.'
+      const reply = await this.api
+        .request({ action: 'save', draft })
+        .catch(() => ({ ok: false as const, error: storageError }))
+      if (!reply.ok) return reply.error
+      stored.add(draft.key)
+      this.add(draft)
+    }
+    return null
+  }
+
+  /** Deletes the stored views of tabs that stay open after all. */
+  async forget(tabs: WorkbenchTab[]): Promise<void> {
+    await Promise.all(tabs.map((tab) => this.remove(viewKey(tab))))
   }
 
   async remove(key: string): Promise<void> {
@@ -141,8 +180,7 @@ export class KeptViews {
     const current = new Map(drafts.map(({ key, updatedAt }) => [key, updatedAt]))
     for (const key of this.views.keys()) if (!current.has(key)) this.views.delete(key)
     const missing = drafts.filter(
-      ({ key, updatedAt }) =>
-        key.startsWith(viewPrefix) && this.views.get(key)?.updatedAt !== updatedAt
+      (draft) => isKeptView(draft) && this.views.get(draft.key)?.updatedAt !== draft.updatedAt
     )
     await Promise.all(
       missing.map(async ({ key }) => {

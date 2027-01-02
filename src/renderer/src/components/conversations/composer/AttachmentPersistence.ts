@@ -1,7 +1,13 @@
 import type { StoredAttachment } from '../../workbench/workbenchStorage.ts'
 import type { AttachmentQueue } from './AttachmentQueue.ts'
 
-export type AttachmentSaveState = 'saved' | 'saving' | 'failed'
+/** The files that are not stored yet, by ID. */
+export interface AttachmentSaveState {
+  saving: string[]
+  failed: string[]
+}
+
+export const attachmentsSaved: AttachmentSaveState = { saving: [], failed: [] }
 
 export interface AttachmentPersistenceOptions {
   /** Ids of the queued attachments that were restored from storage. */
@@ -44,14 +50,25 @@ export class AttachmentPersistence {
 
   /** Saves the queue as it is now, also after following it has stopped. */
   persist = (): void => {
-    const records = this.queue
-      .getSnapshot()
-      .flatMap(({ id, attachment }) => (attachment ? [{ id, attachment }] : []))
+    const records = this.records()
     const ids = records.map(({ id }) => id)
     // Reading progress also notifies, and must not retry a failed write.
     if (ids.join() === this.ready.join()) return
     this.ready = ids
     this.updateReferences()
+    this.storeMissing(records)
+  }
+
+  /** Tries the failed writes again. */
+  retry = (): void => this.storeMissing(this.records())
+
+  private records(): StoredAttachment[] {
+    return this.queue
+      .getSnapshot()
+      .flatMap(({ id, attachment }) => (attachment ? [{ id, attachment }] : []))
+  }
+
+  private storeMissing(records: StoredAttachment[]): void {
     const unsaved = records.filter(({ id }) => !this.stored.has(id) && !this.writing.has(id))
     if (unsaved.length) void this.store(unsaved)
     this.report()
@@ -64,7 +81,7 @@ export class AttachmentPersistence {
       for (const { id } of records) this.stored.add(id)
       this.updateReferences()
     } catch {
-      // Reported as failed below, and retried when the queue next changes.
+      // Reported as failed below, and retried on request or when the queue next changes.
     }
     for (const { id } of records) this.writing.delete(id)
     this.report()
@@ -78,12 +95,10 @@ export class AttachmentPersistence {
   }
 
   private report(): void {
-    this.options.onState(
-      this.ready.every((id) => this.stored.has(id))
-        ? 'saved'
-        : this.ready.some((id) => this.writing.has(id))
-          ? 'saving'
-          : 'failed'
-    )
+    const unsaved = this.ready.filter((id) => !this.stored.has(id))
+    this.options.onState({
+      saving: unsaved.filter((id) => this.writing.has(id)),
+      failed: unsaved.filter((id) => !this.writing.has(id))
+    })
   }
 }

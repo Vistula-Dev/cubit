@@ -36,6 +36,7 @@ import {
 } from './sidebarState'
 import { useExpandedRows, type ExpandedRows } from './useExpandedRows'
 import { useSeenMessages } from './useSeenMessages'
+import { useUnsentConversations } from './useUnsentConversations'
 import { StatusDot } from '../StatusDot'
 import {
   conversationPurposeColor,
@@ -248,6 +249,7 @@ interface ConversationRowProps extends ConversationMenuProps {
   project?: Project
   selected: boolean
   seen?: string
+  unsent: boolean
 }
 
 const ConversationRow = memo(function ConversationRow({
@@ -257,6 +259,7 @@ const ConversationRow = memo(function ConversationRow({
   project,
   selected,
   seen,
+  unsent,
   ...menuActions
 }: ConversationRowProps): React.JSX.Element {
   const state = getConversationState(conversation, seen)
@@ -271,8 +274,9 @@ const ConversationRow = memo(function ConversationRow({
       }}
       depth={grouped ? 2 : 0}
       end={
-        hasStatus || purpose ? (
+        hasStatus || purpose || unsent ? (
           <>
+            {unsent && <span className="text-[10px] text-foreground-secondary">Draft</span>}
             <ConversationStatus state={state} />
             {purpose && (
               <StatusDot
@@ -516,6 +520,7 @@ export function SidebarConversations({
   const grouped = reply.settings['sidebar.groupByProject']
   const groups = useExpandedRows('sidebar-conversation-groups')
   const seen = useSeenMessages(conversations, currentConversationId)
+  const unsent = useUnsentConversations()
   const [filter, setFilter] = useState<ConversationFilter | null>(null)
   const [filteredCollapsed, setFilteredCollapsed] = useState<string[]>([])
   const sorted = useMemo(() => sortConversations(conversations), [conversations])
@@ -538,6 +543,7 @@ export function SidebarConversations({
       project={projectsById.get(conversation.projectId ?? '')}
       selected={currentConversationId === conversation.id}
       seen={seen[conversation.id]}
+      unsent={unsent.has(conversation.id)}
     />
   )
   return (

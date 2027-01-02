@@ -1,5 +1,6 @@
 import { SettleTimer } from './SettleTimer.ts'
 import { defaultWindowState, type WindowState } from '../../models/windowState.ts'
+import { messageValueKey } from './workbenchStorage.ts'
 import { emptyWorkbench, type WorkbenchSession } from '../../models/workbenchTabs.ts'
 
 type SessionChange = WorkbenchSession | ((current: WorkbenchSession) => WorkbenchSession)
@@ -94,7 +95,7 @@ export class WorkbenchSessionStore {
     const drafts = [...this.pendingDrafts.values()]
     this.pendingDrafts.clear()
     for (const { id, inner, key, value } of pending) this.setValue(id, inner, key, value)
-    for (const { id, inner, read } of drafts) this.setValue(id, inner, 'message-html', read())
+    for (const { id, inner, read } of drafts) this.setValue(id, inner, messageValueKey, read())
   }
   onChange = (listener: (structural: boolean) => void): (() => void) => {
     this.writers.add(listener)
@@ -122,7 +123,7 @@ export class WorkbenchSessionStore {
     const pending = this.pendingDrafts.get(JSON.stringify([id, inner]))
     if (pending) return pending.read()
     const tab = this.current.tabs.find((tab) => tab.id === id)
-    const value = (inner ? tab?.innerView?.values : tab?.values)?.['message-html']
+    const value = (inner ? tab?.innerView?.values : tab?.values)?.[messageValueKey]
     return typeof value === 'string' ? value : ''
   }
   queueDraft = (id: string, inner: boolean, read: () => string): void => {
@@ -131,7 +132,7 @@ export class WorkbenchSessionStore {
   }
   setDraft = (id: string, inner: boolean, html: string): void => {
     this.pendingDrafts.delete(JSON.stringify([id, inner]))
-    this.setValue(id, inner, 'message-html', html)
+    this.setValue(id, inner, messageValueKey, html)
   }
 
   private update(next: WorkbenchSession, render: boolean): void {

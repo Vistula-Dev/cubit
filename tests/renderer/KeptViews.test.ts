@@ -37,6 +37,12 @@ class FakeDrafts {
   }
 }
 
+/** Keeps views that nobody edits meanwhile. */
+const keep = (
+  views: KeptViews,
+  tabs: { tab: WorkbenchTab; title: string }[]
+): Promise<string | null> => views.keep(() => tabs)
+
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve))
 
 const content = { kind: 'conversation', entityId: null, projectId: 'p' } as const
@@ -52,7 +58,7 @@ test('a view kept in one window opens with its drafts in another, once', async (
   const main = new KeptViews(drafts.api)
   main.connect()
   const values = { 'message-html': '<p>Hello</p>', 'message-attachments': ['file'] }
-  assert.equal(await floating.keep([{ tab: tab('a', values), title: 'Hello' }]), null)
+  assert.equal(await keep(floating, [{ tab: tab('a', values), title: 'Hello' }]), null)
   assert.deepEqual([...drafts.saved.values()][0].attachmentIds, ['file'])
 
   await settle()
@@ -71,7 +77,7 @@ test('views of one record keep separate drafts, and reopening finds its own', as
   const drafts = new FakeDrafts()
   const views = new KeptViews(drafts.api)
   views.connect()
-  await views.keep([
+  await keep(views, [
     { tab: tab('a', { text: 'first' }), title: '' },
     { tab: tab('b', { text: 'second' }), title: '' }
   ])
@@ -79,12 +85,48 @@ test('views of one record keep separate drafts, and reopening finds its own', as
   assert.deepEqual(views.find(content, 'a')?.view.values, { text: 'first' })
 })
 
+test('text typed while a view is being stored is stored too', async () => {
+  const drafts = new FakeDrafts()
+  let latest = tab('a', { text: 'Hel' })
+  const keeping = new KeptViews(drafts.api).keep(() => [{ tab: latest, title: '' }])
+  latest = tab('a', { text: 'Hello' })
+  assert.equal(await keeping, null)
+  assert.deepEqual([...drafts.saved.values()][0].value, { values: { text: 'Hello' } })
+})
+
+test('a view whose message was sent while it was being stored leaves no draft', async () => {
+  const drafts = new FakeDrafts()
+  let latest = [{ tab: tab('a', { text: 'Hello' }), title: '' }]
+  const keeping = new KeptViews(drafts.api).keep(() => latest)
+  latest = []
+  assert.equal(await keeping, null)
+  assert.equal(drafts.saved.size, 0)
+})
+
+test('a closed new Conversation reopens without the draft of another one', async () => {
+  const views = new KeptViews(new FakeDrafts().api)
+  await keep(views, [{ tab: tab('a', { text: 'first' }), title: '' }])
+  assert.equal(views.find(content, 'b'), undefined)
+  assert.ok(views.find(content, 'a'))
+  // Opening a new Conversation from the Project continues the draft.
+  assert.ok(views.find(content))
+})
+
+test('the draft of a Conversation names it, so that the sidebar can mark it', async () => {
+  const drafts = new FakeDrafts()
+  const entityId = crypto.randomUUID()
+  await keep(new KeptViews(drafts.api), [
+    { tab: { ...tab('a', {}), content: { ...content, entityId } }, title: '' }
+  ])
+  assert.equal([...drafts.saved.values()][0].conversationId, entityId)
+})
+
 test('a view that cannot be stored keeps none of them', async () => {
   const drafts = new FakeDrafts()
   const views = new KeptViews(drafts.api)
   drafts.failKey = '|b'
   assert.equal(
-    await views.keep([
+    await keep(views, [
       { tab: tab('a', {}), title: '' },
       { tab: tab('b', {}), title: '' }
     ]),
@@ -92,7 +134,7 @@ test('a view that cannot be stored keeps none of them', async () => {
   )
   assert.equal(drafts.saved.size, 0)
   const large = { text: 'x'.repeat(2 * 1024 * 1024) }
-  assert.match((await views.keep([{ tab: tab('c', large), title: '' }])) ?? '', /too large/)
+  assert.match((await keep(views, [{ tab: tab('c', large), title: '' }])) ?? '', /too large/)
 })
 
 test('a closed tab whose view was stored does not bring back its old draft', () => {

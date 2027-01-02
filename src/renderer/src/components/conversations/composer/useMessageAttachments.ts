@@ -1,5 +1,5 @@
 import type { AvailableModelTarget } from '../../../../../shared/modelTargets'
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { z } from 'zod'
 import {
   attachmentsIssue,
@@ -13,8 +13,13 @@ import {
   readAttachments,
   writeAttachments
 } from '../../workbench/workbenchStorage'
-import { AttachmentPersistence, type AttachmentSaveState } from './AttachmentPersistence'
+import {
+  AttachmentPersistence,
+  attachmentsSaved,
+  type AttachmentSaveState
+} from './AttachmentPersistence'
 import { AttachmentQueue, type QueuedAttachment } from './AttachmentQueue'
+import { listUnkeptFiles, UnkeptFiles } from './UnkeptFiles'
 
 const savedAttachmentsSchema = z.array(z.string())
 
@@ -32,6 +37,8 @@ export interface MessageAttachments {
   restore: (items: QueuedAttachment[]) => void
   /** Why the files may not survive a restart. They can still be sent. */
   storageError: string | null
+  /** The files that closing the message now would lose. */
+  unkept: UnkeptFiles
   /** Why the message cannot move to another window yet. */
   transferError: string | undefined
 }
@@ -46,9 +53,9 @@ function transferIssue(
   items: QueuedAttachment[],
   saveState: AttachmentSaveState
 ): string | undefined {
-  if (loading || saveState === 'saving' || items.some(({ status }) => status !== 'ready'))
+  if (loading || saveState.saving.length || items.some(({ status }) => status !== 'ready'))
     return 'Wait for attachments to finish reading, or remove failed attachments before opening a floating window.'
-  if (saveState === 'failed')
+  if (saveState.failed.length)
     return 'Attachments could not be saved. Remove them before opening a floating window.'
   return undefined
 }
@@ -73,7 +80,8 @@ export function useMessageAttachments(
   const [saved, setSaved] = useTabValue(attachmentValueKey, savedAttachmentsSchema, [])
   const [queue] = useState(() => new AttachmentQueue())
   const [restore, setRestore] = useState<AttachmentRestore | null>(null)
-  const [saveState, setSaveState] = useState<AttachmentSaveState>('saved')
+  const [saveState, setSaveState] = useState<AttachmentSaveState>(attachmentsSaved)
+  const [unkept] = useState(() => new UnkeptFiles())
   const initial = useRef(saved)
   const save = useRef(setSaved)
   const persistence = useRef<AttachmentPersistence>(null)
@@ -109,6 +117,9 @@ export function useMessageAttachments(
     return () => current.stop()
   }, [queue, restore])
   useEffect(() => () => queue.clear(), [queue])
+  useLayoutEffect(() => {
+    unkept.set(listUnkeptFiles(items, saveState, queue, () => persistence.current?.retry()))
+  }, [unkept, items, saveState, queue])
   const policy = getAttachmentPolicy(capabilities)
   const issue = attachmentsIssue(
     items.map(({ file }) => ({ name: file.name, mimeType: file.type, size: file.size })),
@@ -119,11 +130,12 @@ export function useMessageAttachments(
     queue,
     items,
     storageError:
-      saveState === 'failed'
+      saveState.failed.length && !saveState.saving.length
         ? 'Could not save attachments. You can still send them, but they will be lost on restart.'
         : restore?.unread.length
           ? 'Could not restore attachments. Reload to retry.'
           : null,
+    unkept,
     transferError: transferIssue(loading, items, saveState),
     policy,
     available: !loading && acceptsFiles(policy),

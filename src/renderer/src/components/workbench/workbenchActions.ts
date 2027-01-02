@@ -56,18 +56,26 @@ export function closeCandidates(
   )
 }
 
+/** Lets closed tabs be reopened. Kept views are stored elsewhere, so their drafts are left out. */
+export function rememberClosedTabs(
+  session: WorkbenchSession,
+  closed: WorkbenchTab[],
+  kept: ReadonlySet<string>
+): WorkbenchSession {
+  const removed = closed.map((tab) =>
+    kept.has(tab.id) ? { ...tab, values: {}, innerView: undefined } : tab
+  )
+  return { ...session, closedTabs: [...(session.closedTabs ?? []), ...removed].slice(-20) }
+}
+
 export function closeWorkbenchTabs(
   session: WorkbenchSession,
   ids: string[],
   { open, kept }: CloseOutcome = closeEverything
 ): WorkbenchSession {
   const closing = ids.filter((id) => !open.has(id))
-  const removed = session.tabs
-    .filter((tab) => closing.includes(tab.id))
-    // The drafts of a kept view are stored elsewhere, so reopening must not repeat them.
-    .map((tab) => (kept.has(tab.id) ? { ...tab, values: {}, innerView: undefined } : tab))
-  const next = closing.reduce(closeTab, session)
-  return { ...next, closedTabs: [...(session.closedTabs ?? []), ...removed].slice(-20) }
+  const removed = session.tabs.filter((tab) => closing.includes(tab.id))
+  return rememberClosedTabs(closing.reduce(closeTab, session), removed, kept)
 }
 
 export function reopenTab(session: WorkbenchSession): WorkbenchSession {

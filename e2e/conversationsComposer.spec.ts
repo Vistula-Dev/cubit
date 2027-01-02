@@ -8,7 +8,7 @@ import { contextChipMarkerPrefix, contextChipMaxBytes } from '../src/shared/cont
 import { restoreProjectConversation } from './support/restoreProjectConversation'
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
 import { createRepository } from './support/repository'
-import { createProject } from './support/steps'
+import { createProject, sendMessage } from './support/steps'
 
 test('chat composer stays at the panel bottom while messages scroll and the terminal opens', async () => {
   await createProject()
@@ -1066,4 +1066,206 @@ test('model, harness and effort stay readable in the narrowest window', async ()
     const box = (await field.boundingBox())!
     expect(box.x + box.width).toBeLessThanOrEqual(composer.x + composer.width)
   }
+})
+
+const conversationRow = (window: Page = page): Locator =>
+  window
+    .getByRole('region', { name: 'Conversations', exact: true })
+    .locator('[data-sidebar-row]')
+    .filter({ hasText: 'Explain the sign-in' })
+const draftMark = (window?: Page): Locator =>
+  conversationRow(window).getByText('Draft', { exact: true })
+const messageBox = (window: Page = page): Locator =>
+  window.getByRole('textbox', { name: 'Message', exact: true })
+const closeConversation = (window: Page = page): Promise<void> =>
+  window.getByRole('button', { name: 'Close Explain the sign-in', exact: true }).click()
+
+async function startConversation(): Promise<void> {
+  await createProject(await createRepository())
+  await page.getByRole('button', { name: 'Recent conversations', exact: true }).click()
+  await openNewConversation()
+  await sendMessage('Explain the sign-in')
+  await expect(page.getByText('Retained response')).toHaveCount(1, { timeout: 15_000 })
+}
+
+const attachNotes = (): Promise<void> =>
+  page.locator('input[type=file]').setInputFiles({
+    name: 'notes.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('Passkeys')
+  })
+
+test('a closed message waits behind a Draft mark until it is sent', async () => {
+  await startConversation()
+  await expect(draftMark()).toHaveCount(0)
+  await messageBox().pressSequentially('/ask-matt')
+  await expect(page.getByRole('option', { name: /\$ask-matt/ })).toBeVisible()
+  await messageBox().press('Enter')
+  await messageBox().pressSequentially('about passkeys')
+  await expect(draftMark()).toBeVisible()
+  await attachNotes()
+  await expect(page.getByText('Ready to send', { exact: true })).toBeVisible()
+  await chooseModel(/Deep Thinker/)
+  await chooseEffort('High')
+  await closeConversation()
+  await expect(messageBox()).toHaveCount(0)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(draftMark()).toBeVisible()
+
+  await app!.close()
+  await launchApp()
+  await expect(draftMark()).toBeVisible()
+  await conversationRow().click()
+  await expect(messageBox()).toContainText('about passkeys')
+  await expect(messageBox().locator('[data-skill="ask-matt"]')).toBeVisible()
+  await expect(page.getByText('notes.txt', { exact: true })).toBeVisible()
+  await expect(modelTarget()).toHaveText('Deep Thinker Extended Context Preview')
+  await expect(effort()).toHaveValue('High')
+  await expect(page.getByText('Retained response')).toHaveCount(1)
+
+  const opened = app!.waitForEvent('window')
+  const projectTab = page.getByRole('tab', { name: 'E2E project', exact: true })
+  await projectTab.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Copy into New Window', exact: true }).click()
+  const floating = await opened
+  await floating.getByRole('button', { name: /^Show left side bar/ }).click()
+  await expect(draftMark(floating)).toBeVisible()
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByText('Retained response')).toHaveCount(2, { timeout: 15_000 })
+  await expect(draftMark()).toHaveCount(0)
+  await expect(draftMark(floating)).toHaveCount(0)
+})
+
+test('a message kept from a floating window returns in the empty view that is already open', async () => {
+  await startConversation()
+  const tab = page.getByRole('tab', { name: 'Explain the sign-in', exact: true })
+  await tab.click({ button: 'right' })
+  const opened = app!.waitForEvent('window')
+  await page.getByRole('menuitem', { name: 'Copy into New Window', exact: true }).click()
+  const floating = await opened
+  await messageBox(floating).fill('Written elsewhere')
+  await expect(draftMark()).toBeVisible()
+  await app!.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()
+      .find((window) => window.webContents.getURL().includes('#workspace='))!
+      .close()
+  )
+  await expect.poll(() => app!.windows().length).toBe(1)
+  await expect(messageBox()).toHaveText('')
+  await expect(draftMark()).toBeVisible()
+  await conversationRow().click()
+  await expect(messageBox()).toHaveText('Written elsewhere')
+  await expect(tab).toHaveCount(1)
+  // Clearing the message discards it.
+  await messageBox().fill('')
+  await expect(draftMark()).toHaveCount(0)
+})
+
+test('closing one of two copies of a message leaves no second draft behind', async () => {
+  await startConversation()
+  await messageBox().fill('Written once')
+  await expect(draftMark()).toBeVisible()
+  await page.keyboard.press('Control+Backslash')
+  await expect(messageBox()).toHaveCount(2)
+  await page.getByRole('button', { name: 'Close Explain the sign-in', exact: true }).last().click()
+  await expect(messageBox()).toHaveCount(1)
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(draftMark()).toHaveCount(0)
+})
+
+test('closing warns about a file that is still being read and continues once it is stored', async () => {
+  await startConversation()
+  await messageBox().fill('Read this')
+  await page.evaluate(() => {
+    const read = FileReader.prototype.readAsDataURL
+    FileReader.prototype.readAsDataURL = function (blob): void {
+      Object.assign(window, { finishAttachmentRead: () => read.call(this, blob) })
+    }
+  })
+  await attachNotes()
+  const dialog = page.getByRole('dialog', { name: 'Unsent message', exact: true })
+  const keep = dialog.getByRole('button', { name: 'Keep draft and close', exact: true })
+  await closeConversation()
+  await expect(dialog).toContainText('notes.txt is still being read.')
+  await expect(keep).toBeDisabled()
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(messageBox()).toHaveText('Read this')
+  await closeConversation()
+  await page.evaluate(() =>
+    (window as unknown as { finishAttachmentRead: () => void }).finishAttachmentRead()
+  )
+  await expect(dialog).not.toContainText('notes.txt')
+  await keep.click()
+  await expect(messageBox()).toHaveCount(0)
+  await conversationRow().click()
+  await expect(messageBox()).toHaveText('Read this')
+  await expect(page.getByText('notes.txt', { exact: true })).toBeVisible()
+})
+
+test('a file that cannot be stored can be retried or removed while closing', async () => {
+  await startConversation()
+  await messageBox().fill('Store this')
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (value, key): IDBRequest<IDBValidKey> {
+      if (this.name === 'attachments') this.transaction.abort()
+      return put.call(this, value, key)
+    }
+    Object.assign(window, { repairStorage: () => (IDBObjectStore.prototype.put = put) })
+  })
+  await attachNotes()
+  await expect(page.getByText(/Could not save attachments/)).toBeVisible()
+  const dialog = page.getByRole('dialog', { name: 'Unsent message', exact: true })
+  const keep = dialog.getByRole('button', { name: 'Keep draft and close', exact: true })
+  await closeConversation()
+  await expect(dialog).toContainText('notes.txt could not be stored.')
+  await dialog.getByRole('button', { name: 'Retry notes.txt', exact: true }).click()
+  await expect(keep).toBeDisabled()
+  await page.evaluate(() => (window as unknown as { repairStorage: () => void }).repairStorage())
+  await dialog.getByRole('button', { name: 'Retry notes.txt', exact: true }).click()
+  await expect(keep).toBeEnabled()
+  await keep.click()
+  await conversationRow().click()
+  await expect(messageBox()).toHaveText('Store this')
+  await expect(page.getByText('notes.txt', { exact: true })).toBeVisible()
+})
+
+test('joining a split view offers only to discard the message of its second view', async () => {
+  await startConversation()
+  await page.keyboard.press('Control+Shift+k')
+  await page.keyboard.press('Control+Shift+Backslash')
+  await expect(messageBox()).toHaveCount(2)
+  await messageBox().last().fill('Only in the second view')
+  const join = async (): Promise<void> => {
+    await page.keyboard.press('Control+Shift+k')
+    await page.keyboard.press('Control+Shift+Backslash')
+  }
+  await join()
+  const dialog = page.getByRole('dialog', { name: 'Unsaved changes', exact: true })
+  await expect(dialog.getByRole('button')).toHaveText(['', 'Cancel', 'Discard'])
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(messageBox().last()).toHaveText('Only in the second view')
+})
+
+test('opening the row again keeps a file that the open view is still reading', async () => {
+  await startConversation()
+  const tab = page.getByRole('tab', { name: 'Explain the sign-in', exact: true })
+  await tab.click({ button: 'right' })
+  const opened = app!.waitForEvent('window')
+  await page.getByRole('menuitem', { name: 'Copy into New Window', exact: true }).click()
+  const floating = await opened
+  await messageBox(floating).fill('Kept elsewhere')
+  await closeConversation(floating)
+  await expect(messageBox(floating)).toHaveCount(0)
+  await expect(draftMark()).toBeVisible()
+  await page.evaluate(() => {
+    FileReader.prototype.readAsDataURL = () => undefined
+  })
+  await attachNotes()
+  await conversationRow().click()
+  await expect(page.getByText('notes.txt', { exact: true })).toBeVisible()
+  await expect(messageBox()).toHaveText('')
+  await page.getByRole('button', { name: 'Remove notes.txt', exact: true }).click()
+  await conversationRow().click()
+  await expect(messageBox()).toHaveText('Kept elsewhere')
 })

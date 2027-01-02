@@ -176,10 +176,11 @@ export class WorkbenchWindows {
       id: entry.id,
       name: entry.name,
       isMain: entry.isMain,
-      records: entry.views.map(({ kind, entityId, projectId }) => ({
+      records: entry.views.map(({ kind, entityId, projectId, unsent }) => ({
         kind,
         entityId,
-        ...(projectId !== undefined ? { projectId } : {})
+        ...(projectId !== undefined ? { projectId } : {}),
+        ...(unsent ? { unsent } : {})
       }))
     }))
   }
