@@ -18,6 +18,7 @@ import {
   type BreakdownContent
 } from '../../../../shared/ideas/ideaDelivery'
 import type { Idea, IdeaRequest, SpecificationRevision } from '../../../../shared/ideas/ideas'
+import { activeExclusions, withoutExcludedScope } from '../../../../shared/ideas/scopeExclusions'
 import { breakdownChanges, mergeTickets, readBreakdown } from './breakdownForms'
 import { discardedRevisionNote } from './ideaForms'
 import { projectStore } from '../workbench/entityStores'
@@ -25,6 +26,7 @@ import { TabContext, useTabGuard } from '../workbench/tabContext'
 import { breakdownDraftKey, keptBreakdownSchema } from './keptIdeaDrafts'
 import type { IdeaState } from './useIdeas'
 import { BreakdownCoverage, TicketFields } from './BreakdownFields'
+import { ExcludedScope } from './ScopeExclusions'
 import { IconButton } from '../IconButton'
 import type { Conversation } from '../../../../shared/conversations'
 import { useStageTarget } from './useStageTarget'
@@ -572,6 +574,7 @@ function BreakdownEditor({
   return (
     <Stack>
       <BreakdownEditorStatus revision={revision} breakdown={breakdown} editor={editor} />
+      <ExcludedScope exclusions={activeExclusions(props.idea, revision)} />
       <BreakdownActions
         workspace={props}
         revision={revision}
@@ -608,5 +611,11 @@ function BreakdownEditor({
 }
 export function IdeaBreakdown(props: BreakdownProps): React.JSX.Element | null {
   const revision = props.idea.revisions.at(-1)
-  return revision ? <BreakdownEditor key={revision.id} {...props} revision={revision} /> : null
+  return revision ? (
+    <BreakdownEditor
+      key={revision.id}
+      {...props}
+      revision={withoutExcludedScope(props.idea, revision)}
+    />
+  ) : null
 }

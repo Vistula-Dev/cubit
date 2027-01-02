@@ -624,7 +624,12 @@ function FindingCard({
   onSource
 }: { finding: Idea['findings'][number] } & FindingProps): React.JSX.Element {
   return (
-    <Stack gap="xs" className="border-b border-foreground-secondary/20 pb-4">
+    <Stack
+      gap="xs"
+      className="border-b border-foreground-secondary/20 pb-4"
+      data-finding={finding.id}
+      tabIndex={-1}
+    >
       <Text className="whitespace-pre-wrap" size="sm">
         {finding.text}
       </Text>

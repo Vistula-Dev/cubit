@@ -39,8 +39,15 @@ _Avoid_: Copy on the finding, Workspace base commit
 
 **Specification**:
 The problem, intended behavior, and testable requirements of an Idea, saved as numbered revisions.
-Only a revision that a human reviewed can be broken down into work.
+Only a revision that a human reviewed can be broken down into work. An adopted decision is covered only
+once the human links a requirement to it.
 _Avoid_: Implementation Plan, prompt, Conversation summary
+
+**Scope Exclusion**:
+A decision or question that the human leaves out of a Specification, with a reason. Later revisions
+take it over until the record changes or the human includes it again. It is listed in the review and
+shown when tickets are drafted.
+_Avoid_: Deferral of a requirement, dismissed question, rejected decision
 
 **Breakdown**:
 The proposed tickets that together cover a reviewed Specification, with their scope exclusions,

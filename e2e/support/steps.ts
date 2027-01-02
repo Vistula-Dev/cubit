@@ -1,4 +1,5 @@
 import { expect, type Page } from '@playwright/test'
+import type { IdeaRequirement } from '../../src/shared/ideas/ideaEvidence'
 import type { Idea } from '../../src/shared/ideas/ideas'
 import { page } from './app'
 
@@ -226,4 +227,89 @@ export async function openRevisionComparison(): Promise<void> {
   const summary = page.locator('summary').filter({ hasText: 'Compare saved revisions' })
   await summary.click()
   await summary.evaluate((element) => element.scrollIntoView({ block: 'start' }))
+}
+
+/**
+ * Opens revision 1 of a new Idea that is no longer up to date: the retention question, which R-014 is
+ * linked to, has another answer, and the decision to send email was adopted later. An optional
+ * question about an icon is open as well. Every step also exists in the interface, but takes long
+ * there: R-014 needs the numbers before it to be handed out and its neighbors to be removed.
+ */
+export async function openOutdatedSpecification(): Promise<void> {
+  await createIdea('Decide how long logs are kept', 'Log retention')
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Keep logs for 30 days')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(
+    page.getByRole('group', { name: 'Idea specification actions', exact: true })
+  ).toBeVisible()
+  await page.evaluate(async () => {
+    const readIdea = async (): Promise<Idea> => {
+      const state = await window.api.ideas.request({ action: 'state' })
+      if (!state.ok) throw new Error(state.error)
+      return state.ideas[0]
+    }
+    const { id: ideaId, conversationIds } = await readIdea()
+    const read = await window.api.conversations.request({
+      action: 'read',
+      conversationId: conversationIds[0]
+    })
+    if (!read.ok) throw new Error(read.error)
+    const turn = read.conversation!.turns[0]
+    const source = {
+      conversationId: conversationIds[0],
+      turnId: turn.id,
+      messageId: turn.messages[0].id
+    }
+    const addQuestion = async (text: string): Promise<void> => {
+      await window.api.ideas.request({ action: 'addQuestion', ideaId, text, blocking: false })
+    }
+    await addQuestion('How long are logs kept?')
+    const questionId = (await readIdea()).questions[0].id
+    const answer = async (text: string): Promise<void> => {
+      await window.api.ideas.request({ action: 'answer', ideaId, questionId, answer: text })
+    }
+    await answer('30 days')
+    const ids = await window.api.ideas.request({
+      action: 'allocateSpecificationIds',
+      ideaId,
+      requirements: 14,
+      criteria: 14
+    })
+    if (!ids.ok) throw new Error(ids.error)
+    const requirement = (number: number, text: string, criterion: string): IdeaRequirement => ({
+      ...ids.requirements[number - 1],
+      text,
+      acceptanceCriteria: [{ ...ids.criteria[number - 1], text: criterion, sources: [] }],
+      sources: number === 3 ? [] : [source],
+      decisionIds: [],
+      questionIds: number === 14 ? [questionId] : []
+    })
+    const saved = await window.api.ideas.request({
+      action: 'saveSpecification',
+      ideaId,
+      baseRevisionId: null,
+      content: {
+        problem: 'Old logs fill the disk',
+        intendedBehavior: 'Cubit deletes old logs by itself',
+        requirements: [
+          requirement(3, 'Logs are deleted without a question', 'No dialog opens'),
+          requirement(14, 'Logs are kept for 30 days', 'A log older than 30 days is deleted')
+        ],
+        constraints: '',
+        nonGoals: '',
+        decisionIds: [],
+        sources: []
+      }
+    })
+    if (!saved.ok) throw new Error(saved.error)
+    await answer('90 days')
+    await addQuestion('Which icon does the log view have?')
+    const text = 'Send a weekly log summary by email'
+    await window.api.ideas.request({ action: 'propose', ideaId, text, sources: [source] })
+    const findingId = (await readIdea()).findings[0].id
+    await window.api.ideas.request({ action: 'decide', ideaId, findingId, status: 'adopted' })
+  })
+  await openIdeaSpecification()
+  // The view was open before the revision was saved.
+  await page.getByRole('button', { name: 'Load current revision', exact: true }).click()
 }

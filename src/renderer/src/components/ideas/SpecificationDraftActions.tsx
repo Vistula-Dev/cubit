@@ -1,50 +1,6 @@
-import { Alert, Anchor, Button, Group, List, SegmentedControl, Stack, Text } from '@mantine/core'
-import { WarningIcon } from '@phosphor-icons/react'
-import type { SpecificationProblem } from '../../../../shared/ideas/specificationDraft'
+import { Button, Group, SegmentedControl, Stack, Text } from '@mantine/core'
 import { buttonClass } from '../controlClasses'
 import type { SpecificationDraftControls, SpecificationView } from './useSpecificationDraft'
-
-/** Names everything a refused save misses. Each entry leads to its field. */
-export function SpecificationProblems({
-  problems,
-  onField
-}: {
-  problems: SpecificationProblem[]
-  onField: (field: string) => void
-}): React.JSX.Element | null {
-  if (!problems.length) return null
-  return (
-    <Alert
-      mt="sm"
-      icon={<WarningIcon aria-hidden size={20} weight="fill" />}
-      title="Complete these fields to save a revision"
-      classNames={{
-        root: '!bg-background-secondary',
-        icon: '!text-proposal-4',
-        title: '!text-foreground',
-        message: '!text-foreground'
-      }}
-    >
-      <List size="sm" listStyleType="disc" withPadding>
-        {problems.map(({ field, message }) => (
-          <List.Item key={`${field}:${message}`}>
-            <Anchor
-              component="button"
-              type="button"
-              size="sm"
-              ta="left"
-              underline="always"
-              className="align-top !text-foreground"
-              onClick={() => onField(field)}
-            >
-              {message}
-            </Anchor>
-          </List.Item>
-        ))}
-      </List>
-    </Alert>
-  )
-}
 
 function SpecificationViewSwitch({
   view,
@@ -114,6 +70,11 @@ export function SpecificationDraftActions({
           Save draft
         </Button>
       </Group>
+      {draft.incomplete && (
+        <Text role="alert" size="sm">
+          Complete the missing fields listed below to save a revision.
+        </Text>
+      )}
       {draft.view === 'structured' && !draft.pending && <RevisionCoverage draft={draft} />}
     </Stack>
   )

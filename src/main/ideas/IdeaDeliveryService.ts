@@ -16,6 +16,7 @@ import {
   executionInputExceedsLimit,
   type ExecutionInput
 } from '../../shared/ideas/executionInput.ts'
+import { withoutExcludedScope } from '../../shared/ideas/scopeExclusions.ts'
 import {
   specificationImpact,
   type SpecificationImpactResult
@@ -74,15 +75,19 @@ function activeIdea(state: PersistedAppState, ideaId: string): Idea {
     throw new UserFacingError('Open an active Idea before changing its delivery work.')
   return idea
 }
+/** The reviewed revision without the scope that it leaves out. */
 function reviewedSpecification(idea: Idea, revisionId: string): SpecificationRevision {
   const revision = idea.revisions.at(-1)
   if (!revision || revision.id !== revisionId || !revision.reviewedAt)
     throw new UserFacingError('Review the current specification revision first.')
-  if (!specificationReadiness(idea, revision).ready)
+  const { blockers } = specificationReadiness(idea, revision)
+  if (blockers.length)
     throw new UserFacingError(
-      'Decisions or questions changed. Save and review an updated specification.'
+      ['Save and review an updated specification.', ...blockers.map(({ message }) => message)].join(
+        '\n'
+      )
     )
-  return revision
+  return withoutExcludedScope(idea, revision)
 }
 function validateProposal(
   proposal: BreakdownRevision,

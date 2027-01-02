@@ -401,6 +401,17 @@ function useIdeaWorkspace(props: IdeaViewProps): IdeaWorkspace {
   }
 }
 
+/** Focuses a record of a panel that was just opened, also if it is folded away. */
+function revealRecord(panel: HTMLElement, selector: string): void {
+  requestAnimationFrame(() => {
+    const record = panel.querySelector<HTMLElement>(selector)
+    const details = record?.closest('details')
+    if (details) details.open = true
+    record?.scrollIntoView({ block: 'center' })
+    ;(record?.querySelector('summary') ?? record)?.focus()
+  })
+}
+
 export default function IdeaView(props: IdeaViewProps): React.JSX.Element {
   const panels = useIdeaPanels(props.onSections)
   const { idea, state, projects } = props
@@ -433,15 +444,11 @@ export default function IdeaView(props: IdeaViewProps): React.JSX.Element {
           <IdeaSpecification
             onQuestion={(id) => {
               workspace.onOverview()
-              requestAnimationFrame(() => {
-                const question = panels[0].querySelector<HTMLDetailsElement>(
-                  `[data-question="${id}"]`
-                )
-                if (!question) return
-                question.open = true
-                question.scrollIntoView({ block: 'center' })
-                question.querySelector('summary')?.focus()
-              })
+              revealRecord(panels[0], `[data-question="${id}"]`)
+            }}
+            onDecision={(id) => {
+              workspace.onDecisions()
+              revealRecord(panels[1], `[data-finding="${id}"]`)
             }}
             {...{ idea, state, conversations, conversationId, onSource }}
             active={workspace.mode === 'specification'}
