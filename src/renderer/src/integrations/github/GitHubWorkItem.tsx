@@ -1,3 +1,4 @@
+import { pullRequestStatus } from './pullRequestStatus'
 import { Group, Stack, Text } from '@mantine/core'
 import { GitBranchIcon } from '@phosphor-icons/react'
 import { AssistantMarkdown } from '../../components/AssistantMarkdown'
@@ -62,25 +63,13 @@ function WorkItemGitHubStatus({
   reply: GitHubReply<'syncWorkItem'> | null
 }): React.JSX.Element {
   const pr = reply?.pullRequest
-  const branch = reply?.ok ? reply.branch : pr?.headBranch
+
   return (
     <>
-      {!reply ? (
-        <Text size="sm">Loading GitHub status…</Text>
-      ) : !reply.ok ? (
-        <Text role="alert">
-          {reply.error}
-          {pr ? ' Showing the last saved status.' : ''}
+      {(!pr || !reply?.ok) && (
+        <Text size="sm" role={reply && !reply.ok ? 'alert' : undefined}>
+          {pullRequestStatus(reply)}
         </Text>
-      ) : (
-        !pr && (
-          <Text size="sm">
-            {reply.message ??
-              (branch
-                ? 'No pull request linked to this branch.'
-                : 'A branch is created when implementation starts.')}
-          </Text>
-        )
       )}
       {pr && (
         <PullRequestDetails pr={pr} requirements={reply?.ok ? reply.requirements : undefined} />
@@ -95,7 +84,8 @@ export function GitHubWorkItem(scope: GitHubWorkItemScope): React.JSX.Element {
     <Stack ref={ref} gap="xs" component="section" aria-label="Work Item GitHub">
       <GitHubBranchRow
         publication={branch.snapshot.publication}
-        branch={reply?.ok ? reply.branch : reply?.pullRequest?.headBranch}
+        scope={scope}
+        reply={reply}
         refresh={branch.refresh}
       />
       <GitHubStatusRow name="Pull Request" refreshLabel="Refresh PR status" onRefresh={refresh} />

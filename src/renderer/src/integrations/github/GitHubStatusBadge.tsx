@@ -3,7 +3,7 @@ import type {
   GitHubBranchPublicationStatus,
   GitHubPullRequest
 } from '../../../../shared/integrations/github/contracts'
-import { publicationLabels } from './branchPublicationLabels'
+import { publicationLabel } from './branchPublicationLabels'
 
 type StatusTone = 'grey' | 'yellow' | 'green' | 'red' | 'purple'
 
@@ -20,7 +20,9 @@ const branchTones: Record<GitHubBranchPublicationStatus['state'], StatusTone> = 
   unpublished: 'grey',
   publishing: 'yellow',
   published: 'green',
-  failed: 'red',
+  failed: 'grey',
+  behind: 'yellow',
+  diverged: 'yellow',
   unpushed: 'yellow'
 }
 
@@ -49,7 +51,7 @@ export function GitHubBranchStatusBadge({
     <StatusBadge
       kind="Branch"
       tone={publication ? branchTones[publication.state] : 'grey'}
-      label={publication ? publicationLabels[publication.state] : 'Checking publication...'}
+      label={publication ? publicationLabel(publication) : 'Checking GitHub…'}
     />
   )
 }
@@ -63,7 +65,7 @@ export function GitHubPullRequestStatusBadge({
   const status = pr.state === 'open' && pr.draft ? 'draft' : pr.state
   const tones: Record<typeof status, StatusTone> = {
     draft: 'grey',
-    open: 'green',
+    open: 'grey',
     merged: 'purple',
     closed: 'red'
   }

@@ -143,12 +143,14 @@ function CheckFailure({
 
 export function WorkspaceDiff({
   scope,
-  hasBase
+  hasBase,
+  initialScope = 'unstaged'
 }: {
   scope: WorkspaceScope
   hasBase: boolean
+  initialScope?: DiffScope
 }): React.JSX.Element {
-  const [selected, setSelected] = useState<DiffScope>('unstaged')
+  const [selected, setSelected] = useState<DiffScope>(initialScope)
   const { check, retrying, retry } = useWorkspaceChanges(scope, selected)
   return (
     <Stack gap="xs">

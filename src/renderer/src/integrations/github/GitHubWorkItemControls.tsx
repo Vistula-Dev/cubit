@@ -1,3 +1,4 @@
+import { UnacceptedWorkLine } from './UnacceptedWorkLine'
 import { ActionIcon, Button, Group, Stack, Text } from '@mantine/core'
 import { ArrowClockwiseIcon, ArrowSquareOutIcon, GitBranchIcon } from '@phosphor-icons/react'
 import { useState, type ReactNode } from 'react'
@@ -69,29 +70,34 @@ export function GitHubStatusRow({
 
 export function GitHubBranchRow({
   publication,
-  branch,
+  scope,
+  reply,
   refresh
 }: {
   publication: GitHubBranchPublicationStatus | null
-  branch?: string | null
+  scope: GitHubWorkItemSummaryProps
+  reply: GitHubReply<'syncWorkItem'> | null
   refresh: () => Promise<void>
 }): React.JSX.Element {
-  const name = publication?.branch ?? branch
+  const name = publication?.branch ?? (reply?.ok ? reply.branch : reply?.pullRequest?.headBranch)
   return (
-    <Stack gap={4}>
-      <GitHubStatusRow
-        icon={<GitBranchIcon size={18} />}
-        name={name || 'No branch created'}
-        badge={name ? <GitHubBranchStatusBadge publication={publication} /> : undefined}
-        refreshLabel="Refresh branch status"
-        onRefresh={refresh}
-      />
-      {publication?.state === 'unpublished' && publication.branch && (
-        <Text size="xs" className="!text-foreground-secondary">
-          {publication.message}
-        </Text>
-      )}
-    </Stack>
+    <>
+      <Stack gap={4}>
+        <GitHubStatusRow
+          icon={<GitBranchIcon size={18} />}
+          name={name || 'No branch created'}
+          badge={name ? <GitHubBranchStatusBadge publication={publication} /> : undefined}
+          refreshLabel="Refresh branch status"
+          onRefresh={refresh}
+        />
+        {publication?.state === 'unpublished' && publication.branch && (
+          <Text size="xs" className="!text-foreground-secondary">
+            {publication.message}
+          </Text>
+        )}
+      </Stack>
+      <UnacceptedWorkLine scope={scope} publication={publication} />
+    </>
   )
 }
 
@@ -145,34 +151,6 @@ function SummaryActions({
         </Text>
       )}
     </Stack>
-  )
-}
-
-function PublishedActions({
-  reply,
-  publication,
-  blocker,
-  onPublish
-}: {
-  reply: GitHubReply<'syncWorkItem'> | null
-  publication: GitHubBranchPublicationStatus | null
-  blocker: string | null
-  onPublish: () => void
-}): React.JSX.Element {
-  if (!publication?.remoteCommit && !reply?.pullRequest) return <></>
-  return (
-    <>
-      {publication?.state === 'unpushed' && (
-        <Text size="xs" className="!text-foreground-secondary">
-          Local changes have not been pushed. Review and push accepted changes when ready.
-        </Text>
-      )}
-      {reply?.pullRequest && (
-        <Button className={secondaryClass} disabled={Boolean(blocker)} onClick={onPublish}>
-          Review and push changes
-        </Button>
-      )}
-    </>
   )
 }
 
@@ -242,6 +220,7 @@ function PublicationFeedback({
 }
 
 interface PublicationActionsProps extends PublicationProps {
+  published: boolean
   blocker: string | null
   reviewRequired: boolean
   onPublish: () => void
@@ -252,7 +231,7 @@ interface PublicationActionsProps extends PublicationProps {
 function PublicationActions({
   scope,
   reply,
-  branch,
+  published,
   refresh,
   details,
   detailed = false,
@@ -263,8 +242,6 @@ function PublicationActions({
   onOverride
 }: PublicationActionsProps): React.JSX.Element {
   const pr = reply?.pullRequest
-  const publication = branch.snapshot.publication
-  const published = publication?.state === 'published' || publication?.state === 'unpushed'
   return (
     <>
       {detailed && reply?.ok && reply.connected && !pr && (
@@ -285,13 +262,10 @@ function PublicationActions({
           Open PR without review
         </Button>
       )}
-      {detailed && (
-        <PublishedActions
-          reply={reply}
-          publication={publication}
-          blocker={blocker}
-          onPublish={onPublish}
-        />
+      {detailed && pr && (
+        <Button className={secondaryClass} disabled={Boolean(blocker)} onClick={onPublish}>
+          Review and push changes
+        </Button>
       )}
     </>
   )
@@ -305,12 +279,15 @@ export function GitHubPublicationControls(props: PublicationProps): React.JSX.El
     push?.receipt?.state === 'unknown' && !push.step ? 'Check GitHub first.' : readiness.blocker
   const [mode, setMode] = useState<PublicationMode>(null)
   const publication = branch.snapshot.publication
-  const published = publication?.state === 'published' || publication?.state === 'unpushed'
+  const published = Boolean(
+    publication?.remoteCommit && publication.state !== 'unknown' && publication.state !== 'failed'
+  )
   return (
     <>
       {children}
       <PublicationActions
         {...props}
+        published={published}
         blocker={blocker}
         reviewRequired={readiness.reviewRequired}
         onPublish={() => setMode(published && !reply?.pullRequest ? 'pull-request' : 'publish')}

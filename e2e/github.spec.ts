@@ -34,9 +34,9 @@ test('GitHub summary shows empty branch and PR states and keeps details availabl
     .getByRole('main')
     .getByRole('region', { name: 'Work Item GitHub', exact: true })
   await expect(summary).toContainText('No branch created')
-  await expect(summary).toContainText('No PR found')
+  await expect(summary).toContainText('Pull requests not configured')
   await expect(summary.getByRole('button', { name: 'Publish branch', exact: true })).toBeDisabled()
-  await expect(summary.getByText('Unpublished', { exact: true })).toHaveCount(0)
+  await expect(summary.getByText('Branch not published', { exact: true })).toHaveCount(0)
   await summary.getByRole('button', { name: 'Open details', exact: true }).click()
   await expect(
     page.getByRole('complementary', { name: 'Supporting panel', exact: true })
@@ -161,7 +161,7 @@ test('GitHub integration reuses the CLI account, pushes the branch, and creates 
   await setup.getByRole('switch', { name: 'Auto-merge after successful Review' }).press('Space')
   await setup.getByRole('button', { name: 'Save settings', exact: true }).click()
   await expect(setup).not.toBeVisible()
-  const placeholder = github.getByText('No pull request linked to this branch.', { exact: true })
+  const placeholder = github.getByText('No pull request found', { exact: true })
   await expect(
     github.getByRole('button', { name: 'Link existing pull request', exact: true })
   ).toBeVisible()
@@ -195,7 +195,7 @@ test('GitHub integration reuses the CLI account, pushes the branch, and creates 
   await branchModal.getByRole('button', { name: 'Push changes', exact: true }).click()
   await expect(branchModal).not.toBeVisible()
   expect(git(bare, 'rev-parse', 'refs/heads/cubit/github-feature')).toBe(commit)
-  await expect(summary).toContainText('No PR found')
+  await expect(summary).toContainText('No pull request found')
   await expect(
     summary.getByRole('button', { name: 'Create pull request…', exact: true })
   ).toBeEnabled()
@@ -273,6 +273,13 @@ test('GitHub integration reuses the CLI account, pushes the branch, and creates 
     'href',
     'https://github.com/octocat/repo/pull/42'
   )
+  await changeFakeGitHub((state) => (state.repository.name = 'unreachable'))
+  await github.getByRole('button', { name: 'Refresh PR status' }).click()
+  for (const view of [summary, github]) {
+    await expect(view).toContainText(/Could not check GitHub\. Showing the state from \d\d:\d\d\./)
+    await expect(view).toContainText('#42')
+  }
+  await changeFakeGitHub((state) => (state.repository.name = 'repo'))
   for (const state of ['open', 'closed', 'merged'] as const) {
     await changeFakeGitHub(({ pullRequests: [pullRequest] }) => {
       pullRequest.draft = false
@@ -281,7 +288,7 @@ test('GitHub integration reuses the CLI account, pushes the branch, and creates 
     })
     await github.getByRole('button', { name: 'Refresh PR status', exact: true }).click()
     await expect(github.getByLabel('PR status', { exact: true })).toHaveText(state)
-    await summary.getByRole('button', { name: 'Refresh PR status', exact: true }).click()
+    await expect(summary).not.toContainText('Showing the state from')
     await expect(summary.getByLabel('PR status', { exact: true })).toHaveText(state)
     if (state !== 'open') {
       await expect(
@@ -329,6 +336,12 @@ for (const { needsPush, skipReview } of [
               return {
                 ok: true,
                 publication: {
+                  ahead: needsPush && fixture.pushes < 2 ? 1 : 0,
+                  behind: 0,
+                  acceptedCommit: null,
+                  latestVersion: null,
+                  stagedOnly: false,
+                  changedFiles: 0,
                   state: needsPush && fixture.pushes < 2 ? 'unpushed' : 'published',
                   branch: approval.branch,
                   localCommit: approval.headCommit,
@@ -513,6 +526,12 @@ test('GitHub PR modal moves the target selector to a second line when the source
             return {
               ok: true,
               publication: {
+                ahead: 0,
+                behind: 0,
+                acceptedCommit: null,
+                latestVersion: null,
+                stagedOnly: false,
+                changedFiles: 0,
                 state: 'published',
                 branch: approval.branch,
                 localCommit: approval.headCommit,
@@ -653,6 +672,12 @@ test('GitHub PR picker searches repository PRs, explains unrelated branches and 
           return {
             ok: true,
             publication: {
+              ahead: 0,
+              behind: 0,
+              acceptedCommit: null,
+              latestVersion: null,
+              stagedOnly: false,
+              changedFiles: 0,
               state: 'published',
               branch: 'cubit/existing-task',
               localCommit: 'a'.repeat(40),
@@ -897,6 +922,12 @@ test('GitHub setup recovers discovery and save failures, resets branches per rep
           return {
             ok: true,
             publication: {
+              ahead: 0,
+              behind: 0,
+              acceptedCommit: null,
+              latestVersion: null,
+              stagedOnly: false,
+              changedFiles: 0,
               state: 'published',
               branch: 'cubit/existing-task',
               localCommit: 'a'.repeat(40),
@@ -1030,6 +1061,12 @@ test('GitHub setup shows sign-in before loading repository branches', async () =
           return {
             ok: true,
             publication: {
+              ahead: 0,
+              behind: 0,
+              acceptedCommit: null,
+              latestVersion: null,
+              stagedOnly: false,
+              changedFiles: 0,
               state: 'published',
               branch: 'cubit/existing-task',
               localCommit: 'a'.repeat(40),
@@ -1112,7 +1149,7 @@ test('GitHub branch status follows the remote branch in the main window and side
       for (const view of [main, sidebar])
         await expect(view.getByText(label, { exact: true })).toBeVisible({ timeout: 2_000 })
     }).toPass({ timeout: 10_000 })
-  await expectStatus('Unpublished')
+  await expectStatus('Branch not published')
   for (const view of [main, sidebar])
     await expect(view.getByRole('button', { name: 'Publish branch', exact: true })).toBeDisabled()
   await expect(main).toContainText('Accept the implementation before publishing its changes.')
@@ -1120,20 +1157,31 @@ test('GitHub branch status follows the remote branch in the main window and side
   const branch = git(workspace, 'branch', '--show-current')
   git(workspace, 'push', bare, `HEAD:refs/heads/${branch}`)
   const published = git(workspace, 'rev-parse', 'HEAD')
-  await expectStatus('Published')
+  await expectStatus('Up to date on GitHub')
   await page.screenshot({
     path: join(process.cwd(), 'output', 'playwright', 'github-branch-publication.png')
   })
 
   await writeFiles(workspace, { 'README.md': 'Not accepted yet\n' })
-  await expectStatus('Published (changes not pushed)')
+  await expectStatus('Up to date on GitHub')
+  for (const view of [main, sidebar]) {
+    await expect(view).toContainText('1 file changed since the last commit')
+    await expect(view.getByRole('button', { name: 'View changes' })).toBeVisible()
+  }
+  await page.screenshot({ path: join(process.cwd(), 'output/playwright/branch-after.png') })
+  for (const message of ['One', 'Two']) git(workspace, 'commit', '--allow-empty', '-m', message)
+  await expectStatus('2 commits not pushed')
 
+  git(workspace, 'add', 'README.md')
   git(repository, 'config', 'core.sshCommand', 'exit 1 #')
-  await expectStatus('Status unavailable')
+  await expectStatus('Could not check GitHub')
   for (const view of [main, sidebar])
     await expect(view).toContainText('Could not verify the remote branch.')
 
   expect(git(bare, 'rev-parse', `refs/heads/${branch}`)).toBe(published)
+  await main.getByRole('button', { name: 'View changes' }).click()
+  await expect(page.getByRole('combobox', { name: 'Diff scope' })).toBeVisible()
+  await expect(page.getByRole('group', { name: 'Git diff for README.md' })).toBeVisible()
 })
 
 /** Lets IntersectionObserver tell views that they are hidden, after which they send no requests. */
@@ -1323,7 +1371,11 @@ test('a push continues without its dialog, and a lost answer is checked in both 
     await expect(section.getByText('Result unknown', { exact: true })).toBeVisible({
       timeout: 20_000
     })
-    await expect(section.getByText('Status unavailable', { exact: true })).toBeVisible({
+    // Opening the dialog can reset the floating window's scroll position.
+    // Branch checks resume when the section comes back into view.
+    await section.scrollIntoViewIfNeeded()
+    await expect(section).toBeInViewport()
+    await expect(section.getByText('Could not check GitHub', { exact: true })).toBeVisible({
       timeout: 20_000
     })
     await expect(section.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0)
@@ -1336,11 +1388,15 @@ test('a push continues without its dialog, and a lost answer is checked in both 
 
   await reconnect()
   await sections[0].getByRole('button', { name: 'Check GitHub', exact: true }).click()
+  // Recording the push updates the timeline, which can move the section off screen.
   for (const section of sections)
-    await expect(section).toContainText(
-      `Pushed 1 commit to octocat/repo at ${commit.slice(0, 7)}`,
-      { timeout: 15_000 }
-    )
+    await expect(async () => {
+      await section.scrollIntoViewIfNeeded()
+      await expect(section).toContainText(
+        `Pushed 1 commit to octocat/repo at ${commit.slice(0, 7)}`,
+        { timeout: 2_000 }
+      )
+    }).toPass({ timeout: 15_000 })
   expect(await pushedCommits()).toEqual([commit])
   await expect(
     sections[0].getByRole('button', { name: 'Create pull request…', exact: true })
@@ -1370,7 +1426,7 @@ test('a failed push keeps its reason after a restart and can be tried again', as
         view.getByText('Saved on this computer, not pushed', { exact: true })
       ).toBeVisible({ timeout: 15_000 })
       await expect(view).toContainText('Push did not complete.')
-      await expect(view.getByText('Publish failed', { exact: true })).toBeVisible({
+      await expect(view.getByText('Branch not published', { exact: true })).toBeVisible({
         timeout: 15_000
       })
     }
@@ -1517,6 +1573,12 @@ test('GitHub hidden task views stop background requests and visible views poll a
         return {
           ok: true,
           publication: {
+            ahead: 0,
+            behind: 0,
+            acceptedCommit: null,
+            latestVersion: null,
+            stagedOnly: false,
+            changedFiles: 0,
             state: 'published',
             branch: 'cubit/polling',
             localCommit: 'a'.repeat(40),
@@ -1537,7 +1599,7 @@ test('GitHub hidden task views stop background requests and visible views poll a
     name: 'Work Item GitHub',
     exact: true
   })
-  await expect(publication.getByText('Published', { exact: true })).toBeVisible()
+  await expect(publication.getByText('Up to date on GitHub', { exact: true })).toBeVisible()
   const counts = (): Promise<{ branchStatus: number; workItem: number }> =>
     app!.evaluate(() => ({
       ...(globalThis as unknown as { pollingCounts: { branchStatus: number; workItem: number } })
@@ -1550,7 +1612,7 @@ test('GitHub hidden task views stop background requests and visible views poll a
   await page.clock.runFor(120000)
   expect(await counts()).toEqual(hidden)
   await page.getByRole('tab', { name: 'Polling visibility', exact: true }).click()
-  await expect(publication.getByText('Published', { exact: true })).toBeVisible()
+  await expect(publication.getByText('Up to date on GitHub', { exact: true })).toBeVisible()
   await expect.poll(async () => (await counts()).branchStatus).toBeGreaterThan(hidden.branchStatus)
   const visible = await counts()
   await page.clock.runFor(60000)
@@ -1884,4 +1946,41 @@ test('open pull requests list GitHub requirements and optional checks separately
   await expect(optional.locator('summary')).toContainText('All passed')
   await expect(summary).toContainText('All GitHub requirements satisfied')
   await expect(summary.getByRole('button', { name: 'Squash and merge', exact: true })).toBeEnabled()
+})
+
+test('the latest unaccepted Saved Version and later file edits appear separately from commits', async () => {
+  const repository = await createRepository({ 'README.md': 'Initial\n' })
+  await createWorkItem('Saved work', repository)
+  await closeApp()
+  const cwd = await prepareWorkspace()
+  await writeFiles(cwd, { 'README.md': 'Saved\n' })
+  git(cwd, 'commit', '-am', 'Save example')
+  const version = createWorkItemTimelineEntry({
+    type: 'version_saved',
+    description: 'Save example',
+    payload: {
+      number: 3,
+      commit: git(cwd, 'rev-parse', 'HEAD'),
+      message: 'Save example',
+      runId: randomUUID(),
+      conversationId: randomUUID(),
+      turnId: randomUUID(),
+      files: ['README.md'],
+      savedAt: new Date().toISOString(),
+      trigger: 'user'
+    }
+  })
+  const saved = await new PersistenceService(userData).update(({ workItems: [item], ...rest }) => ({
+    ok: true,
+    value: { ...rest, workItems: [{ ...item, timeline: [...item.timeline, version] }] }
+  }))
+  if (!saved.ok) throw new Error(saved.error.message)
+  await launchApp()
+  const { main, sidebar } = await branchViews()
+  for (const view of [main, sidebar])
+    await expect(view).toContainText('Version 3 is not accepted yet')
+  await writeFiles(cwd, { 'README.md': 'Later edit\n' })
+  await sidebar.getByRole('button', { name: 'Refresh branch status' }).click()
+  for (const view of [main, sidebar])
+    await expect(view).toContainText('1 file changed since the last saved version')
 })

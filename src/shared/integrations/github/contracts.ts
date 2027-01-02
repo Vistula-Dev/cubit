@@ -136,10 +136,27 @@ export const githubPreviewSchema = z
   .strict()
 export const githubBranchPublicationStatusSchema = z
   .object({
-    state: z.enum(['unpublished', 'publishing', 'published', 'unpushed', 'failed', 'unknown']),
+    state: z.enum([
+      'unpublished',
+      'publishing',
+      'published',
+      'unpushed',
+      'behind',
+      'diverged',
+      'failed',
+      'unknown'
+    ]),
     branch: z.string().nullable(),
     localCommit: z.string().nullable(),
     remoteCommit: z.string().nullable(),
+    ahead: z.number().int().nonnegative().nullable(),
+    behind: z.number().int().nonnegative().nullable(),
+    acceptedCommit: z.string().nullable(),
+    latestVersion: z
+      .object({ number: z.number().int().positive(), commit: z.string(), accepted: z.boolean() })
+      .nullable(),
+    stagedOnly: z.boolean(),
+    changedFiles: z.number().int().nonnegative().nullable(),
     message: z.string().optional(),
     error: z.string().optional()
   })

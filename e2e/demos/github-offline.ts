@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { implementationPlanSections } from '../../src/shared/workItems/implementationPlan'
 import { app, page, userData } from '../support/app'
-import { installFakeGitHub } from '../support/fakeGitHub'
+import { changeFakeGitHub, installFakeGitHub } from '../support/fakeGitHub'
 import { connectGitHubRemote, createRepository } from '../support/repository'
 import { createWorkItem } from '../support/steps'
 
@@ -58,13 +58,12 @@ async function reachReview(): Promise<void> {
   })
 }
 
-/** Open the draft option after a successful Review. */
+/** Show the most recent pull request while GitHub is unavailable. */
 export async function openDemo(): Promise<void> {
   const repository = await createRepository()
   const bare = connectGitHubRemote(repository, 'octocat/repo', ['main'])
   await installFakeGitHub(app!, {
     repository: {
-      allow_auto_merge: true,
       id: 5,
       name: 'repo',
       owner: { login: 'octocat' },
@@ -82,7 +81,7 @@ export async function openDemo(): Promise<void> {
   })
   await createWorkItem('Add an example', repository)
   await reachReview()
-  await page.evaluate(async () => {
+  const workspace = await page.evaluate(async () => {
     const state = await window.api.projects.request({ action: 'state' })
     if (!state.ok) throw new Error(state.error)
     const bound = await window.api.integrations.github.request({
@@ -91,30 +90,36 @@ export async function openDemo(): Promise<void> {
       remote: 'origin',
       baseBranch: 'main',
       mergeMethod: 'squash',
-      autoMerge: true,
+      autoMerge: false,
       pushTimeoutMinutes: 2
     })
     if (!bound.ok) throw new Error(bound.error)
+    return state.workItems[0].workspace!
   })
-  await page.getByRole('button', { name: 'Choose delivery', exact: true }).click()
-  await page
-    .getByRole('radiogroup', { name: 'Delivery' })
-    .getByRole('radio', { name: /GitHub pull request/ })
-    .check()
-  await page.getByRole('tab', { name: 'Add an example - Review', exact: true }).click()
-  await page
-    .getByRole('textbox', { name: 'Message', exact: true })
-    .fill('No implementation changes remain')
-  await page.getByRole('button', { name: 'Send', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Request changes…', exact: true })).toHaveCount(0)
-  await page.getByRole('button', { name: 'Prepare pull request…', exact: true }).click()
-  await page.getByRole('button', { name: 'Publish branch', exact: true }).click({ timeout: 30000 })
-  await page
-    .getByRole('dialog', { name: 'Publish branch' })
-    .getByRole('button', { name: 'Push changes' })
-    .click()
-  await page
-    .getByRole('button', { name: 'Create pull request…', exact: true })
-    .click({ timeout: 30000 })
-  await expect(page.getByText('Drafts are not merged automatically.')).toBeVisible()
+  await changeFakeGitHub((state) =>
+    state.pullRequests.push({
+      node_id: 'PR_node42',
+      number: 42,
+      title: 'Add an example',
+      body: 'Include an example in the documentation.',
+      html_url: 'https://github.com/octocat/repo/pull/42',
+      state: 'open',
+      draft: false,
+      merged_at: null,
+      head: { ref: workspace.branch, sha: workspace.baseCommit, repo: { id: 5 } },
+      base: { ref: 'main', repo: { id: 5 } }
+    })
+  )
+  await page.getByRole('tab', { name: 'Add an example', exact: true }).first().click()
+  const summary = page.getByRole('main').getByRole('region', { name: 'Work Item GitHub' })
+  await summary.scrollIntoViewIfNeeded()
+  const refresh = summary.getByRole('button', { name: 'Refresh PR status' })
+  await refresh.click()
+  await expect(summary).toContainText('#42 - Add an example', { timeout: 15000 })
+  await summary.getByRole('button', { name: 'Open details' }).click()
+  await changeFakeGitHub((state) => (state.repository.name = 'unreachable'))
+  await refresh.click()
+  await expect(summary).toContainText('Showing the state from')
+  await expect(summary).toContainText('#42 - Add an example')
+  await changeFakeGitHub((state) => (state.repository.name = 'repo'))
 }

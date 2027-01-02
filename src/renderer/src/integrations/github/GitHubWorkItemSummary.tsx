@@ -1,3 +1,4 @@
+import { pullRequestStatus } from './pullRequestStatus'
 import { Button, Stack, Text } from '@mantine/core'
 import { GitPullRequestIcon } from '@phosphor-icons/react'
 import { useSupportingPanel } from '../../components/workbench/supportingPanelContext'
@@ -14,28 +15,39 @@ import { secondaryClass } from '../../components/controlClasses'
 import { useGitHubWorkItem, type GitHubWorkItemScope } from './useGitHubWorkItem'
 
 function SummaryStatus({
+  scope,
   reply,
   publication,
   refresh,
   refreshBranch
 }: {
+  scope: GitHubWorkItemScope
   reply: GitHubReply<'syncWorkItem'> | null
   publication: ReturnType<typeof useGitHubBranchPublication>['snapshot']['publication']
   refresh: () => Promise<void>
   refreshBranch: () => Promise<void>
 }): React.JSX.Element {
   const pr = reply?.pullRequest
-  const branch = publication?.branch ?? (reply?.ok ? reply.branch : pr?.headBranch)
   return (
     <>
-      <GitHubBranchRow publication={publication} branch={branch} refresh={refreshBranch} />
+      <GitHubBranchRow
+        publication={publication}
+        scope={scope}
+        reply={reply}
+        refresh={refreshBranch}
+      />
       <GitHubStatusRow
         icon={<GitPullRequestIcon size={18} />}
-        name={pr ? `#${pr.number} - ${pr.title}` : 'No PR found'}
+        name={pr ? `#${pr.number} - ${pr.title}` : pullRequestStatus(reply)}
         badge={<GitHubPullRequestStatusBadge pr={pr} />}
         refreshLabel="Refresh PR status"
         onRefresh={refresh}
       />
+      {pr && reply && !reply.ok && (
+        <Text role="alert" size="sm">
+          {pullRequestStatus(reply)}
+        </Text>
+      )}
     </>
   )
 }
@@ -64,6 +76,7 @@ export function GitHubWorkItemSummary(scope: GitHubWorkItemScope): React.JSX.Ele
     <Stack ref={ref} gap="xs" component="section" aria-label="Work Item GitHub">
       <Text fw={600}>GitHub</Text>
       <SummaryStatus
+        scope={scope}
         reply={reply}
         publication={branch.snapshot.publication}
         refresh={refresh}

@@ -18,6 +18,11 @@ export interface RemoteBranch {
   hasCommit: boolean
 }
 
+export interface BranchComparison {
+  ahead: number
+  behind: number
+}
+
 export class GitHubWorkspace {
   async pushTarget(cwd: string, binding: GitHubBinding): Promise<string> {
     const urls = (
@@ -103,7 +108,13 @@ export class GitHubWorkspace {
 
   async git(cwd: string, args: string[], maxBuffer = 2_000_000): Promise<string> {
     try {
-      return (await git(cwd, args, { timeout: 20_000, maxBuffer })).trim()
+      return (
+        await git(cwd, args, {
+          timeout: 20_000,
+          maxBuffer,
+          env: { ...process.env, GIT_NO_LAZY_FETCH: '1' }
+        })
+      ).trimEnd()
     } catch (cause) {
       throw new GitHubError(
         'Git operation failed. Check the workspace, branch, and repository configuration.',
@@ -113,21 +124,53 @@ export class GitHubWorkspace {
     }
   }
 
+  async compareLocal(cwd: string, local: string, remote: string): Promise<BranchComparison | null> {
+    if (local === remote) return { ahead: 0, behind: 0 }
+    const known = await git(cwd, ['cat-file', '-e', remote + '^{commit}'], {
+      env: { ...process.env, GIT_NO_LAZY_FETCH: '1' }
+    }).then(
+      () => true,
+      () => false
+    )
+    if (!known) return null
+    const counts = await this.git(cwd, [
+      'rev-list',
+      '--left-right',
+      '--count',
+      local + '...' + remote
+    ])
+    const [ahead, behind] = counts.split(/\s+/).map(Number)
+    return { ahead, behind }
+  }
+
   async inspectBranch(
     cwd: string,
     baseCommit: string
   ): Promise<{
     branch: string
     headCommit: string
-    clean: boolean
+    stagedOnly: boolean
+    changedFiles: number
   }> {
     const branch = await this.git(cwd, ['symbolic-ref', '--short', 'HEAD'])
     const headCommit = await this.git(cwd, ['rev-parse', 'HEAD'])
     await this.git(cwd, ['merge-base', '--is-ancestor', baseCommit, headCommit])
+    // Porcelain keeps the index and worktree columns separate. A leading space matters.
+    const files = (
+      await this.git(cwd, [
+        '--no-optional-locks',
+        'status',
+        '--porcelain=v1',
+        '--untracked-files=all'
+      ])
+    )
+      .split('\n')
+      .filter(Boolean)
     return {
       branch,
       headCommit,
-      clean: !(await this.git(cwd, ['status', '--porcelain=v1', '--untracked-files=all']))
+      changedFiles: files.length,
+      stagedOnly: files.length > 0 && files.every((file) => file[1] === ' ')
     }
   }
 
@@ -167,7 +210,7 @@ export class GitHubWorkspace {
         const statistics = commit.slice(hash.length + title.length + 2).replace(/^\n/, '')
         return { hash, title, files: parseGitNumstat(statistics) }
       })
-    return { ...inspected, commits }
+    return { ...inspected, clean: inspected.changedFiles === 0, commits }
   }
 
   async push(cwd: string, approval: GitHubApproval): Promise<void> {
