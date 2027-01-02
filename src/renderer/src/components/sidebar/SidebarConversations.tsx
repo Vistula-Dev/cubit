@@ -17,6 +17,7 @@ import {
 } from '../../../../shared/conversations'
 import type { Project } from '../../../../shared/projects'
 import { useActiveWork } from '../activeWork/useActiveWork'
+import { useAttention } from '../inbox/useAttention'
 import { useSettings } from '../workbench/useSettings'
 import { ConversationStateIcon, SidebarConversationFilter } from './SidebarConversationFilter'
 import { NavigationRow } from './SidebarNavigationRow'
@@ -28,10 +29,12 @@ import {
   filterConversations,
   getConversationState,
   hasProjectConversationCounts,
+  markFailed,
   sortConversations,
   type ConversationCountKind,
   type ConversationFilter,
   type ProjectConversationCounts,
+  type SidebarConversation,
   type SidebarConversationState
 } from './sidebarState'
 import { useExpandedRows, type ExpandedRows } from './useExpandedRows'
@@ -243,6 +246,7 @@ function ConversationMenu({
 }
 
 interface ConversationRowProps extends ConversationMenuProps {
+  conversation: SidebarConversation
   grouped: boolean
   onOpen: (conversation: ConversationSummary, permanent?: boolean) => void
   project?: Project
@@ -408,9 +412,9 @@ interface ConversationListProps {
   onClearFilter: () => void
   onToggleFilteredGroup: (projectId: string, expanded: boolean) => void
   projects: Project[]
-  renderRow: (conversation: ConversationSummary) => React.JSX.Element
+  renderRow: (conversation: SidebarConversation) => React.JSX.Element
   seen: Record<string, string>
-  visible: ConversationSummary[]
+  visible: SidebarConversation[]
 }
 
 function ConversationList({
@@ -518,7 +522,11 @@ export function SidebarConversations({
   const seen = useSeenMessages(conversations, currentConversationId)
   const [filter, setFilter] = useState<ConversationFilter | null>(null)
   const [filteredCollapsed, setFilteredCollapsed] = useState<string[]>([])
-  const sorted = useMemo(() => sortConversations(conversations), [conversations])
+  const { entries } = useAttention()
+  const sorted = useMemo(
+    () => sortConversations(markFailed(conversations, entries)),
+    [conversations, entries]
+  )
   const visible = useMemo(() => filterConversations(sorted, filter, seen), [sorted, filter, seen])
   const projectsById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects])
   const handleFilter = (next: ConversationFilter | null): void => {
@@ -529,7 +537,7 @@ export function SidebarConversations({
     setFilteredCollapsed((current) =>
       expanded ? current.filter((id) => id !== projectId) : [...current, projectId]
     )
-  const renderRow = (conversation: ConversationSummary): React.JSX.Element => (
+  const renderRow = (conversation: SidebarConversation): React.JSX.Element => (
     <ConversationRow
       conversation={conversation}
       grouped={grouped}

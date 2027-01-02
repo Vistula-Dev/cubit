@@ -59,6 +59,15 @@ function terminalErrors(item: WorkItemData, label: string, runIds: ReadonlySet<s
   )
 }
 
+function turnFailure(turn: ConversationTurnRecord, label: string): Failure[] {
+  const { status, endedBy, error, updatedAt: at } = turn
+  if (status === 'failed')
+    return [{ at, reason: `${label} failed: ${error ?? 'The last Turn failed.'}` }]
+  if (!interruptedByExit(turn)) return []
+  const exit = (endedBy && exits[endedBy]) ?? 'because the agent exited'
+  return [{ at, reason: `${label} was interrupted ${exit}.` }]
+}
+
 /** When the current attempt at a Stage began, counting a return to an earlier saved version. */
 function stageStart(item: WorkItemData, conversation?: ConversationRecord): string {
   const entered = item.timeline.findLast(({ type }) => stageStarts.has(type))?.timestamp ?? ''
@@ -80,13 +89,15 @@ function unresolvedFailure(
   const runIds = new Set(item[runs].map(({ id }) => id))
   const turns = (conversation?.turns ?? []).filter(({ runId }) => runId && runIds.has(runId))
   const start = stageStart(item, conversation)
-  const interrupted = turns.filter(interruptedByExit).map(({ updatedAt, endedBy }) => ({
-    at: updatedAt,
-    reason: `${label} was interrupted ${(endedBy && exits[endedBy]) ?? 'because the agent exited'}.`
-  }))
-  const failure = latestOf(
-    [...interrupted, ...terminalErrors(item, label, runIds)].filter(({ at }) => at > start)
-  )
+  const failures = [
+    ...turns.flatMap((turn) => turnFailure(turn, label)),
+    ...terminalErrors(item, label, runIds)
+  ].filter(({ at }) => at > start)
+  // Going back to a version saved on a failed Turn makes that older failure the current one again.
+  const last = turns.at(-1)
+  if (last?.runId === latest.id && (latest.status === 'failed' || latest.status === 'paused'))
+    failures.unshift(...turnFailure(last, label))
+  const failure = latestOf(failures)
   if (!failure) return null
   const resolved = turns.some(
     ({ status, createdAt }) => status === 'completed' && createdAt >= failure.at

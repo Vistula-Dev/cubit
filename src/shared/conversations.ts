@@ -324,12 +324,7 @@ export const conversationSummarySchema = conversationRecordSchema
     purpose: true,
     archivedAt: true
   })
-  .extend({
-    latestMessageId: id.nullable(),
-    pendingPermission: z.boolean(),
-    /** Whether the last Turn failed, or belongs to a Run that was interrupted by an exit. */
-    failed: z.boolean()
-  })
+  .extend({ latestMessageId: id.nullable(), pendingPermission: z.boolean() })
 export type ConversationSummary = z.infer<typeof conversationSummarySchema>
 
 export const conversationWorkingMessage = 'An agent is working in this Conversation.'
@@ -350,7 +345,6 @@ export function summarizeConversation(record: ConversationRecord): ConversationS
     archivedAt,
     turns
   } = record
-  const latest = turns.at(-1)
   return {
     id,
     projectId,
@@ -365,7 +359,6 @@ export function summarizeConversation(record: ConversationRecord): ConversationS
     purpose,
     archivedAt,
     latestMessageId: turns.findLast((turn) => turn.messages.length)?.messages.at(-1)?.id ?? null,
-    failed: status === 'failed' || (!!latest?.runId && interruptedByExit(latest)),
     pendingPermission: turns.some((turn) =>
       turn.activities.some(
         (activity) => activity.type === 'permission' && activity.status === 'pending'

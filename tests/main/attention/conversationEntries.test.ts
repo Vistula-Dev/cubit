@@ -145,7 +145,7 @@ async function afterFailure(
     { implementationRuns: [next.run ?? first], ...next.item }
   )
   const implementation = conversation(
-    [turn(6, 'failed', { runId: first.id }), ...(next.turns ?? [])],
+    [turn(6, 'failed', { runId: first.id, error: 'Codex is offline.' }), ...(next.turns ?? [])],
     { workItemId: item.id, purpose: 'implementation', ...next.conversation }
   )
   return entries({ workItems: [item], conversations: [implementation] })
@@ -253,6 +253,26 @@ test('a failed Run leaves when its Stage is accepted or the Work Item no longer 
     }))
   }
   for (const [reason, listed] of Object.entries(left)) assert.deepEqual(await listed, [], reason)
+})
+
+test('going back to a version saved on a failed Turn lists that failure again', async () => {
+  const listed = await afterFailure((id) => ({
+    run: run('failed', 10, id),
+    conversation: {
+      earlierAttempts: [
+        {
+          id: randomUUID(),
+          createdAt: at(30),
+          afterTurnId: null,
+          turns: [turn(20, 'completed', { runId: id })]
+        }
+      ]
+    }
+  }))
+  assert.deepEqual(
+    listed.map(({ reason, note }) => ({ reason, note })),
+    [{ reason: 'Implementation failed: Codex is offline.', note: null }]
+  )
 })
 
 test('a Run interrupted by an exit is listed, and one that the user stopped is not', async () => {

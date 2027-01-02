@@ -132,11 +132,14 @@ export class WorkItemRuns {
     this.startDeadline(session, workItemId, run)
   }
 
-  /** Ends a Run that could not start its Turn. The caller reports the original error. */
+  /**
+   * Ends a Run that could not start its Turn. The caller reports the original error. A Run that is
+   * already paused has saved that its Turn was stopped while it started, which is not a failure.
+   */
   async abandon(workItemId: string, runId: string, reason: unknown): Promise<void> {
     try {
       const message = userMessage(reason, 'The agent could not start. Check its provider.')
-      await this.fail(workItemId, runId, message)
+      await this.fail(workItemId, runId, message, (run) => run.status !== 'paused')
     } catch (error) {
       // The next start of the application marks the Run as interrupted.
       reportUnexpectedError(error)
@@ -199,10 +202,15 @@ export class WorkItemRuns {
     })
   }
 
-  private async fail(workItemId: string, runId: string, message: string): Promise<void> {
+  private async fail(
+    workItemId: string,
+    runId: string,
+    message: string,
+    applies: (run: Run) => boolean = () => true
+  ): Promise<void> {
     await this.store.updateItem(workItemId, (item) => {
       const run = item[runCollection(item, runId)].find(({ id }) => id === runId)
-      if (!run || run.finishedAt) return item
+      if (!run || run.finishedAt || !applies(run)) return item
       return changeRun(appendToTimeline(item, runFailure(runId, message)), runId, (saved) => ({
         ...saved,
         status: 'failed',
