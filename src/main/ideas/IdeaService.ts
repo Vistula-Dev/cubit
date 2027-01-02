@@ -17,7 +17,7 @@ import {
   discussionRecords
 } from './ideaDiscussion.ts'
 import {
-  selectSpecificationSource,
+  setSourceIncluded,
   specificationMaterial,
   specificationSources,
   usedDiscussions
@@ -56,7 +56,7 @@ type DiscoveryRequest =
           | 'state'
           | 'create'
           | 'startDiscussion'
-          | 'selectSource'
+          | 'setSourceIncluded'
           | 'changeContext'
           | 'allocateSpecificationIds'
       }
@@ -244,14 +244,13 @@ export class IdeaService {
             specificationCounters: finalized.counters,
             generatedSpecification: {
               ...generated,
-              content: finalized.content,
-              sourceConversationIds: usedDiscussions(records)
+              content: finalized.content
             }
           }
         })
       }
     })
-    return { generatedContent }
+    return { generatedContent, sourceConversationIds: usedDiscussions(records) }
   }
 
   /** The Idea and what was said in the discussions that the request uses, once that is saved. */
@@ -305,8 +304,8 @@ export class IdeaService {
       if (command.action === 'create') added = { ideaId: await this.create(command) }
       else if (command.action === 'startDiscussion')
         added = { conversationId: await this.startDiscussion(command) }
-      else if (command.action === 'selectSource')
-        await this.store.update((state) => selectSpecificationSource(command, state))
+      else if (command.action === 'setSourceIncluded')
+        await this.store.update((state) => setSourceIncluded(command, state))
       else if (command.action === 'changeContext') await this.changeContext(command)
       else await this.edit(command)
       return { ok: true, ...added }

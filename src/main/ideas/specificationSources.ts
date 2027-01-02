@@ -76,7 +76,7 @@ export function specificationSources(state: PersistedAppState, idea: Idea): Spec
     discussions: discussionRecords(state, idea).map((record) =>
       describeDiscussion(idea, record, included.has(record.id))
     ),
-    contributing: usedDiscussions(material.records).length,
+    contributing: usedDiscussions(material.records),
     messages: messages.length,
     findings: findings.length,
     leftOutFindings: idea.findings.length - findings.length,
@@ -119,8 +119,8 @@ function readOtherProject(
  * Includes or excludes a discussion. This changes nothing that was agreed in the Idea, so it does
  * not date it: a draft that is being generated stays valid and names the discussions it used.
  */
-export function selectSpecificationSource(
-  { ideaId, conversationId, included }: Extract<IdeaRequest, { action: 'selectSource' }>,
+export function setSourceIncluded(
+  { ideaId, conversationId, included }: Extract<IdeaRequest, { action: 'setSourceIncluded' }>,
   state: PersistedAppState
 ): PersistedAppState {
   const idea = state.ideas.find(({ id }) => id === ideaId)

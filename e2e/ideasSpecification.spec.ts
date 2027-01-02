@@ -216,8 +216,12 @@ test('an excluded discussion leaves the counts and the next draft, which names i
   await expect(selector).toHaveText('Independent assessment')
   await sendMessage('Consider live monitoring')
   await expect(
-    discovery.getByText('It will contribute to the Specification unless you exclude it.')
+    discovery.getByText(
+      'It will contribute to the Specification unless you exclude it under Review sources.'
+    )
   ).toBeVisible()
+  const all = '2 of 2 discussions · 4 messages · 0 findings'
+  await expect(page.getByRole('complementary', { name: 'Supporting panel' })).toContainText(all)
   await page.screenshot({
     path: join(process.cwd(), 'output/playwright/idea-assessment-after.png')
   })
@@ -225,7 +229,6 @@ test('an excluded discussion leaves the counts and the next draft, which names i
   await openIdeaSpecification()
   const editor = page.getByRole('region', { name: 'Idea specification editor', exact: true })
   const sources = editor.getByRole('region', { name: 'Specification sources', exact: true })
-  const all = '2 of 2 discussions · 4 messages · 0 findings'
   await expect(sources).toContainText(all)
   await expect(page.getByText('Drafting from discussion…', { exact: true })).toBeVisible()
   await sources.getByRole('button', { name: 'Review sources', exact: true }).click()
@@ -234,7 +237,7 @@ test('an excluded discussion leaves the counts and the next draft, which names i
   await expect(assessment).toBeChecked()
   await assessment.click()
   await expect(assessment).not.toBeChecked()
-  const counts = dialog.getByRole('status', { name: 'Selected sources', exact: true })
+  const counts = dialog.getByRole('status', { name: 'Included sources', exact: true })
   await expect(counts).toContainText('1 of 2 discussions · 2 messages')
   await expect(dialog).toContainText('Left out: Independent assessment (2 messages)')
   await expect(page.getByRole('status', { name: 'Specification status' })).toHaveText(
@@ -248,7 +251,7 @@ test('an excluded discussion leaves the counts and the next draft, which names i
 
   // The draft that was already running used both, and is not replaced by itself.
   const used = 'Drafted from Main discussion, Independent assessment.'
-  await expect(sources).toContainText(`${used} The selected sources have changed since.`)
+  await expect(sources).toContainText(`${used} The included discussions have changed since.`)
   await expect(editor).toContainText('Consider live monitoring')
   await page.screenshot({
     path: join(process.cwd(), 'output/playwright/specification-sources-after.png')
@@ -272,11 +275,35 @@ test('an excluded discussion leaves the counts and the next draft, which names i
   await dialog.getByRole('checkbox', { name: 'Main discussion', exact: true }).click()
   await expect(counts).toContainText('0 of 2 discussions · 0 messages')
   await page.keyboard.press('Escape')
-  await expect(sources).toContainText('no selected discussion has a completed message')
+  await expect(sources).toContainText('no included discussion has a completed message')
   await page.getByRole('button', { name: 'Specification actions', exact: true }).click()
   await expect(
     page.getByRole('menuitem', { name: 'Draft from discussion', exact: true })
   ).toBeDisabled()
+})
+
+test('including a discussion drafts nothing by itself', async () => {
+  await page.setViewportSize({ width: 1400, height: 900 })
+  await createIdea('Send a daily report', 'Daily report')
+  await sendMessage('Send the report at eight')
+  await page.getByRole('button', { name: 'Review sources', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Specification sources', exact: true })
+  const main = dialog.getByRole('checkbox', { name: 'Main discussion', exact: true })
+  await main.click()
+  await expect(main).not.toBeChecked()
+  await page.keyboard.press('Escape')
+  await openIdeaSpecification()
+  const sources = page.getByRole('region', { name: 'Specification sources', exact: true })
+  await expect(sources).toContainText('no included discussion has a completed message')
+  await sources.getByRole('button', { name: 'Review sources', exact: true }).click()
+  await main.click()
+  await expect(main).toBeChecked()
+  await page.keyboard.press('Escape')
+  await expect(sources).toContainText('1 of 1 discussion · 2 messages')
+  const status = page.getByRole('status', { name: 'Specification status', exact: true })
+  await expect(status).toHaveText('No specification yet')
+  await specificationMenuAction('Draft from discussion')
+  await expect(status).toHaveText('Proposal · unsaved')
 })
 
 test('Idea specification drafts directly from discussion without manually saving findings', async () => {

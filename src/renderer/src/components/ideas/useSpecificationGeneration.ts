@@ -15,6 +15,8 @@ export interface SpecificationProposal {
    * kept draft, whose discussion is not compared with the current one.
    */
   discussionKey: string | null
+  /** The discussions that it was drafted from, which a later selection does not change. */
+  sourceConversationIds?: string[]
 }
 
 interface GenerationSource {
@@ -59,7 +61,7 @@ function hasNewTurns(key: string, previousKey: string): boolean {
 /**
  * Drafts a specification from the selected discussions on request, and by itself once for new
  * Turns in them while there is no revision or the shown draft is unsaved and unedited. Changing
- * the selection alone drafts nothing, because the user may not be done choosing.
+ * the selection while the specification is shown drafts nothing, because the user may not be done.
  */
 export function useSpecificationGeneration({
   active,
@@ -76,6 +78,12 @@ export function useSpecificationGeneration({
   const [attemptedKey, setAttemptedKey] = useState('')
   const included = includedDiscussions(idea, conversations)
   const discussionKey = completedTurnsKey(conversations)
+  const excludedKey = (idea.excludedConversationIds ?? []).join(':')
+  const [knownExcludedKey, setKnownExcludedKey] = useState(excludedKey)
+  if (excludedKey !== knownExcludedKey) {
+    setKnownExcludedKey(excludedKey)
+    if (active) setAttemptedKey(discussionKey)
+  }
   const includedKey = completedTurnsKey(included)
   const hasUndraftedTurns = hasNewTurns(includedKey, attemptedKey)
   const discussionChanged =
@@ -107,7 +115,12 @@ export function useSpecificationGeneration({
         target
       })
       if (reply.ok)
-        setGenerated({ id: crypto.randomUUID(), content: reply.generatedContent, discussionKey })
+        setGenerated({
+          id: crypto.randomUUID(),
+          content: reply.generatedContent,
+          discussionKey,
+          sourceConversationIds: reply.sourceConversationIds
+        })
       else setError(reply.error)
     })()
       .catch(() => {

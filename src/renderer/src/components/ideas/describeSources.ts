@@ -4,7 +4,7 @@ import { plural } from '../../utils/plural'
 /** Such as "2 of 3 discussions · 12 messages · 4 findings". */
 export function describeSources(sources: SpecificationSources): string {
   return [
-    `${sources.contributing} of ${plural(sources.discussions.length, 'discussion')}`,
+    `${sources.contributing.length} of ${plural(sources.discussions.length, 'discussion')}`,
     plural(sources.messages, 'message'),
     plural(sources.findings, 'finding'),
     plural(sources.decisions, 'adopted decision'),

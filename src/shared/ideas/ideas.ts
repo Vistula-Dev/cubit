@@ -30,7 +30,7 @@ export const ideaTitleMaxLength = 200
 const ideaTitle = z.string().trim().min(1).max(ideaTitleMaxLength)
 export type IdeaSource = z.infer<typeof ideaSourceSchema>
 const sources = z.array(ideaSourceSchema).max(1000)
-/** The discussions that a generated Specification was drafted from. */
+/** The discussions that a Specification was drafted from. Missing if it was written by hand. */
 const sourceConversationIds = z.array(id).max(1000).optional()
 const dismissedAnswerSchema = z.object({ questionId: id, sources: sources.min(1) }).strict()
 
@@ -164,8 +164,7 @@ export const ideaSchema = z
     generatedSpecification: z
       .object({
         content: specificationContentSchema,
-        method: skillMethodSchema.optional(),
-        sourceConversationIds
+        method: skillMethodSchema.optional()
       })
       .strict()
       .optional(),
@@ -247,7 +246,7 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('specificationSources'), ideaId: id }).strict(),
   z
     .object({
-      action: z.literal('selectSource'),
+      action: z.literal('setSourceIncluded'),
       ideaId: id,
       conversationId: id,
       included: z.boolean()
@@ -385,7 +384,8 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
       action: z.literal('saveSpecification'),
       ideaId: id,
       baseRevisionId: id.nullable(),
-      content: specificationContentSchema
+      content: specificationContentSchema,
+      sourceConversationIds
     })
     .strict(),
   z.object({ action: z.literal('reviewSpecification'), ideaId: id, revisionId: id }).strict()
@@ -408,7 +408,7 @@ const ideaReplies = {
     },
     create: { ideaId: id },
     startDiscussion: { conversationId: id },
-    generateSpecification: { generatedContent: specificationContentSchema },
+    generateSpecification: { generatedContent: specificationContentSchema, sourceConversationIds },
     extract: { discussionSuggestions: ideaDiscussionSuggestionsSchema },
     projectDefaults: { projectDefaults: ideaProjectDefaultsSchema }
   }

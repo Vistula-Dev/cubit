@@ -23,7 +23,7 @@ export const specificationSourcesSchema = z
   .object({
     discussions: z.array(specificationSourceSchema),
     /** Included discussions with at least one message. */
-    contributing: count,
+    contributing: z.array(z.uuid()),
     messages: count,
     findings: count,
     /** Findings that are not decisions and have all of their evidence in excluded discussions. */

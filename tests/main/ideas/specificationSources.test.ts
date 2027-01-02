@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
 import {
-  selectSpecificationSource,
+  setSourceIncluded,
   specificationMaterial,
   specificationSources
 } from '../../../src/main/ideas/specificationSources.ts'
@@ -69,8 +69,8 @@ function state(
 
 function exclude(saved: PersistedAppState, conversationId: string): PersistedAppState {
   const ideaId = saved.ideas[0].id
-  return selectSpecificationSource(
-    { action: 'selectSource', ideaId, conversationId, included: false },
+  return setSourceIncluded(
+    { action: 'setSourceIncluded', ideaId, conversationId, included: false },
     saved
   )
 }
@@ -105,7 +105,7 @@ test('the counts cover every discussion, and only its completed messages', () =>
       { conversationId: archived.id, included: true, messages: 1, unfinished: 0, otherProject: 0 },
       { conversationId: empty.id, included: true, messages: 0, unfinished: 0, otherProject: 0 }
     ],
-    contributing: 2,
+    contributing: [main.id, archived.id],
     messages: 2,
     findings: 2,
     leftOutFindings: 0,
@@ -164,7 +164,7 @@ test('a request holds nothing of an excluded discussion, and decisions stay in f
   const saved = exclude(all, future.id)
   const counts = specificationSources(saved, saved.ideas[0])
   assert.deepEqual(
-    [counts.contributing, counts.messages, counts.findings, counts.leftOutFindings],
+    [counts.contributing.length, counts.messages, counts.findings, counts.leftOutFindings],
     [1, 1, 2, 2]
   )
   assert.equal(counts.decisions, 1)
@@ -188,8 +188,8 @@ test('a request holds nothing of an excluded discussion, and decisions stay in f
       requirements: [
         {
           existingId: requirement.id,
-          text: 'Send daily in UTC',
-          sources,
+          text: 'Show UTC',
+          sources: [],
           acceptanceCriteria: [{ existingId: null, text: 'Sent', sources }]
         }
       ]
@@ -210,7 +210,9 @@ test('a request holds nothing of an excluded discussion, and decisions stay in f
   for (const kept of ['Times are in UTC', 'Eight', 'Show UTC', 'Both agree'])
     assert.ok(prompts[0].includes(kept), kept)
   assert.deepEqual(content.decisionIds, [adopted.id])
-  assert.deepEqual(content.requirements[0].sources, [firstMessage(main)])
+  // Nothing that was supplied supports it, so it must not claim another message.
+  assert.deepEqual(content.requirements[0].sources, [])
+  assert.match(prompts[0], /Some messages are withheld on purpose/)
 })
 
 test('messages that read another Project are counted, unless the discussion leaves it out', () => {
@@ -241,7 +243,7 @@ test('selecting a source keeps the Idea valid for a draft that is being generate
     conversationId: string,
     included: boolean
   ): PersistedAppState =>
-    selectSpecificationSource({ action: 'selectSource', ideaId, conversationId, included }, from)
+    setSourceIncluded({ action: 'setSourceIncluded', ideaId, conversationId, included }, from)
 
   const excluded = select(select(saved, other.id, false), other.id, false)
   assert.deepEqual(excluded.ideas[0].excludedConversationIds, [other.id])

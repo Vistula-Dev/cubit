@@ -68,7 +68,7 @@ function SourceEntry({
         disabled={idea.archived}
         onChange={(event) =>
           void state.request({
-            action: 'selectSource',
+            action: 'setSourceIncluded',
             ideaId: idea.id,
             conversationId: source.conversationId,
             included: event.currentTarget.checked
@@ -119,7 +119,7 @@ function SourceList(props: ReviewSourcesProps): React.JSX.Element | null {
   const sources = reply.specificationSources
   return (
     <Stack gap="md">
-      <Text size="sm" role="status" aria-label="Selected sources">
+      <Text size="sm" role="status" aria-label="Included sources">
         {describeSources(sources)}
       </Text>
       <ul className="m-0 flex list-none flex-col gap-4 p-0" aria-label="Discussions">

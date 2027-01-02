@@ -1,5 +1,7 @@
-import { includedDiscussions } from '../../../../shared/ideas/specificationSources'
+import { describeSources } from './describeSources'
 import { ReviewSources } from './ReviewSources'
+import { useSpecificationSources } from './useSpecificationSources'
+import { includedDiscussions } from '../../../../shared/ideas/specificationSources'
 import { useMemo, useState } from 'react'
 import { Button, Group, Menu, Stack, Text, Title } from '@mantine/core'
 import {
@@ -386,6 +388,23 @@ function QuestionList(
   )
 }
 
+/** Shows before the first draft what it would be generated from, and lets the user change it. */
+function NextDraftSources(
+  props: Pick<IdeaSidebarProps, 'idea' | 'state' | 'conversations'>
+): React.JSX.Element {
+  const reply = useSpecificationSources(props.idea, props.conversations)
+  return (
+    <>
+      {reply?.ok && !props.idea.revisions.length && (
+        <Text size="xs" className="!text-foreground-secondary">
+          {describeSources(reply.specificationSources)}
+        </Text>
+      )}
+      <ReviewSources {...props} />
+    </>
+  )
+}
+
 function IdeaNextStep({
   idea,
   state,
@@ -429,8 +448,8 @@ function IdeaNextStep({
           {revision ? 'Open specification' : 'Draft specification'}
         </Button>
       )}
-      {!revision && discussed && !idea.archived && (
-        <ReviewSources idea={idea} state={state} conversations={conversations} />
+      {discussed && !idea.archived && (
+        <NextDraftSources idea={idea} state={state} conversations={conversations} />
       )}
     </Stack>
   )

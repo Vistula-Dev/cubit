@@ -1,5 +1,4 @@
 import { Button, Group, Stack, Text } from '@mantine/core'
-import type { Idea } from '../../../../shared/ideas/ideas'
 import type { SpecificationSources as Sources } from '../../../../shared/ideas/specificationSources'
 import { buttonClass } from '../controlClasses'
 import { discussionName } from './discussions/discussionName'
@@ -14,23 +13,8 @@ interface DraftSourcesProps extends Pick<IdeaWorkspaceProps, 'idea' | 'conversat
   sources: Sources
 }
 
-/** The discussions that the shown text was generated from, if it was generated. */
-function shownSources(
-  idea: Idea,
-  { generated, revision }: SpecificationDraftControls
-): string[] | undefined {
-  return (
-    (generated && idea.generatedSpecification?.sourceConversationIds) ??
-    revision?.sourceConversationIds
-  )
-}
-
-function selectionChanged(used: string[], { discussions }: Sources): boolean {
-  const selected = discussions.filter(({ included, messages }) => included && messages > 0)
-  return (
-    selected.length !== used.length ||
-    selected.some(({ conversationId }) => !used.includes(conversationId))
-  )
+function sourcesChanged(used: string[], { contributing }: Sources): boolean {
+  return contributing.length !== used.length || contributing.some((id) => !used.includes(id))
 }
 
 /** Names what the shown draft really used, which a later selection does not change. */
@@ -40,14 +24,14 @@ function DraftSources({
   idea,
   conversations
 }: DraftSourcesProps): React.JSX.Element | null {
-  const used = shownSources(idea, draft)
+  const used = draft.sourceConversationIds
   if (draft.pending || !used?.length) return null
   const names = used.map((id) => discussionName(id, idea, conversations)).join(', ')
-  const outdated = !!draft.generated && selectionChanged(used, sources)
+  const outdated = !!draft.generated && sourcesChanged(used, sources)
   return (
     <Group gap="xs">
       <Text size="xs" className="!text-foreground-secondary">
-        {`Drafted from ${names}.${outdated ? ' The selected sources have changed since.' : ''}`}
+        {`Drafted from ${names}.${outdated ? ' The included discussions have changed since.' : ''}`}
       </Text>
       {outdated && (
         <Button
@@ -74,14 +58,16 @@ export function SpecificationSources({
   const sources = reply?.ok ? reply.specificationSources : null
   return (
     <Stack component="section" aria-label="Specification sources" gap="xs" mb="md">
-      <Group gap="md" justify="space-between" align="start" wrap="nowrap">
-        <Text size="sm">{sources && describeSources(sources)}</Text>
+      <Group gap="xs" justify="space-between" align="start">
+        <Text size="sm" className="flex-[1_1_16rem]">
+          {sources && describeSources(sources)}
+        </Text>
         <ReviewSources {...props} />
       </Group>
       {reply && !reply.ok && <Text role="alert">{reply.error}</Text>}
       {sources?.messages === 0 && (
         <Text size="sm" role="status">
-          Nothing can be drafted, because no selected discussion has a completed message.
+          Nothing can be drafted, because no included discussion has a completed message.
         </Text>
       )}
       {sources && <DraftSources {...props} draft={draft} sources={sources} />}

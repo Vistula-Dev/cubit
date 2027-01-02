@@ -53,6 +53,8 @@ export interface SpecificationDraftControls extends Omit<SpecificationGeneration
   revision?: SpecificationRevision
   /** What the document shows, as of the last pause in typing. Undefined while nothing is written. */
   content?: SpecificationDraft
+  /** The discussions that the shown text was drafted from, if it was not only written by hand. */
+  sourceConversationIds?: string[]
   dirty: boolean
   view: SpecificationView
   /** What the last refused save still misses. */
@@ -84,7 +86,11 @@ function useDraftStore(
 
 interface KeptSpecificationDraft {
   /** The draft that was kept when this view last closed. */
-  initial: { revision: SpecificationRevision | undefined; content: SpecificationDraft } | null
+  initial:
+    | (Pick<KeptSpecification, 'content' | 'sourceConversationIds'> & {
+        revision: SpecificationRevision | undefined
+      })
+    | null
   store: (draft: KeptSpecification) => void
   clear: () => void
 }
@@ -96,7 +102,7 @@ function useKeptSpecification(idea: Idea): KeptSpecificationDraft {
     const { data } = keptSpecificationSchema.safeParse(tab?.getValue(key))
     if (!data) return null
     const revision = idea.revisions.find(({ id }) => id === data.baseRevisionId)
-    return data.baseRevisionId && !revision ? null : { revision, content: data.content }
+    return data.baseRevisionId && !revision ? null : { ...data, revision }
   })
   const setValue = tab?.setValue
   const clear = useCallback(() => setValue?.(key, undefined), [setValue, key])
@@ -124,7 +130,13 @@ export function useSpecificationDraft({
   // A generated draft also has changes, but may be replaced by a newer one until it is edited.
   const [edited, setEdited] = useState(!!initial)
   const [initialProposal] = useState(
-    () => initial && { id: 'kept', content: initial.content, discussionKey: null }
+    () =>
+      initial && {
+        id: 'kept',
+        content: initial.content,
+        discussionKey: null,
+        sourceConversationIds: initial.sourceConversationIds
+      }
   )
   const { clear, ...generation } = useSpecificationGeneration({
     active,
@@ -136,6 +148,7 @@ export function useSpecificationDraft({
     initial: initialProposal
   })
   const { generated, pending } = generation
+  const { sourceConversationIds } = generated ?? revision ?? {}
   const store = useDraftStore(
     `${generated?.id ?? revision?.id ?? 'new'}:${resetKey}`,
     generated?.content ?? revision?.content
@@ -169,7 +182,11 @@ export function useSpecificationDraft({
   const reload = (): void => reset(idea.revisions.at(-1))
   const keep = (): string | null => {
     store.settle()
-    kept.store({ baseRevisionId: revision?.id ?? null, content: store.getValue() })
+    kept.store({
+      baseRevisionId: revision?.id ?? null,
+      content: store.getValue(),
+      sourceConversationIds
+    })
     return null
   }
   const saveIssue = (): string | null => {
@@ -194,7 +211,8 @@ export function useSpecificationDraft({
       action: 'saveSpecification',
       ideaId: idea.id,
       baseRevisionId: revision?.id ?? null,
-      content: content.data
+      content: content.data,
+      sourceConversationIds
     })
     if (!reply)
       return 'The specification could not be saved. Reload and compare the current revision.'
@@ -232,6 +250,7 @@ export function useSpecificationDraft({
     store,
     revision,
     content: specificationDraftIsBlank(shown) ? undefined : shown,
+    sourceConversationIds,
     dirty,
     view,
     problems: refused === store ? specificationProblems(current) : [],

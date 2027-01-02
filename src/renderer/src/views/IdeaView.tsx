@@ -238,14 +238,7 @@ function Discussion(props: DiscussionProps): React.JSX.Element {
   return (
     <section aria-label="Idea discovery" className="flex h-full min-h-0 flex-col gap-2">
       <DiscussionControls {...props} conversation={conversation} />
-      {conversation && (
-        <AssessmentNotice
-          idea={props.idea}
-          state={props.state}
-          conversations={props.conversations}
-          conversation={conversation}
-        />
-      )}
+      {conversation && <AssessmentNotice idea={props.idea} conversation={conversation} />}
       {props.idea.archived && <Text>This Idea is archived. Reopen it to continue discussion.</Text>}
       {!conversation?.turns.length && (
         <Text size="sm" className="!text-foreground-secondary">
