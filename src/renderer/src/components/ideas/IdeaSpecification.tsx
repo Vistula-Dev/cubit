@@ -1,20 +1,24 @@
 import { Button, Stack, Text, Title } from '@mantine/core'
-import { useRef, useState } from 'react'
+import { useRef } from 'react'
 import { flushSync } from 'react-dom'
 import { ideaDiscussionBytes } from '../../../../shared/ideas/ideaDiscussionSize'
 import type { Idea } from '../../../../shared/ideas/ideas'
+import {
+  specificationReadiness,
+  type SpecificationReadiness
+} from '../../../../shared/ideas/specificationReadiness'
 import { buttonClass } from '../controlClasses'
+import { FieldProblemsContext } from './fieldProblems'
 import { IdeaDiscussionLimitNotice } from './IdeaDiscussionLimitNotice'
 import { SpecificationComparison } from './SpecificationComparison'
 import { SpecificationDocument } from './SpecificationDocument'
-import { SpecificationDraftActions, SpecificationProblems } from './SpecificationDraftActions'
+import { SpecificationDraftActions } from './SpecificationDraftActions'
 import { SpecificationEditor } from './SpecificationEditor'
 import { SpecificationHeader } from './SpecificationHeader'
 import { SpecificationReview } from './SpecificationReview'
 import {
   useSpecificationDraft,
   type SpecificationDraftControls,
-  type SpecificationDraftProps,
   type SpecificationProps
 } from './useSpecificationDraft'
 
@@ -57,7 +61,7 @@ function DraftDocument({
   idea,
   conversations,
   onSource
-}: SpecificationDraftProps & { draft: SpecificationDraftControls }): React.JSX.Element {
+}: SpecificationProps & { draft: SpecificationDraftControls }): React.JSX.Element {
   const { content, dirty, revision } = draft
   const decisions = (
     dirty
@@ -78,7 +82,7 @@ function DraftDocument({
 function SpecificationDraftBody({
   draft,
   ...props
-}: SpecificationDraftProps & { draft: SpecificationDraftControls }): React.JSX.Element {
+}: SpecificationProps & { draft: SpecificationDraftControls }): React.JSX.Element {
   const structured = draft.view === 'structured'
   return (
     <>
@@ -101,43 +105,91 @@ function SpecificationDraftBody({
   )
 }
 
-function SpecificationDraft(props: SpecificationDraftProps): React.JSX.Element {
+/** What is wrong at each field, for the text on screen. */
+function fieldProblems({ conditions }: SpecificationReadiness): Map<string, string> {
+  const problems = new Map<string, string>()
+  for (const { kind, field, message } of conditions)
+    if (kind === 'check' && field)
+      problems.set(field, [problems.get(field), message].filter(Boolean).join('\n'))
+  return problems
+}
+
+function focusWithin(root: HTMLElement | null, selector: string): void {
+  const found = root?.querySelector<HTMLElement>(selector)
+  const control = found?.matches('textarea, button') ? found : found?.querySelector('input')
+  control?.focus()
+}
+
+interface IdeaSpecificationProps extends SpecificationProps {
+  onQuestion: (id: string) => void
+  onDecision: (id: string) => void
+}
+
+function SpecificationDraft(props: IdeaSpecificationProps): React.JSX.Element {
+  const { idea, conversations } = props
   const root = useRef<HTMLDivElement>(null)
   const draft = useSpecificationDraft(props)
+  const { store, settled } = draft
+  const readiness = specificationReadiness(idea, idea.revisions.at(-1), {
+    displayedId: draft.revision?.id ?? null,
+    unsaved: draft.textDirty,
+    // Nothing is on screen yet, so the newest revision is what there is to check.
+    draft: draft.content && settled,
+    conversations
+  })
+  const started = !!draft.content || idea.revisions.length > 0
   const focusField = (field: string): void => {
     // The field exists only in the Structured view.
     flushSync(() => draft.setView('structured'))
-    root.current?.querySelector<HTMLElement>(`[data-specification-field="${field}"]`)?.focus()
+    focusWithin(root.current, `[data-specification-field="${field}"]`)
+  }
+  const cover = (decisionId: string, requirementId: string): void => {
+    const requirement = store.getValue().requirements.find(({ id }) => id === requirementId)
+    if (requirement)
+      store.setRequirement(requirementId, {
+        decisionIds: [...new Set([...requirement.decisionIds, decisionId])]
+      })
   }
   return (
     <div ref={root}>
-      <SpecificationHeader draft={draft} idea={props.idea} />
-      <IdeaDiscussionLimitNotice bytes={ideaDiscussionBytes(props.conversations)} />
-      <SpecificationDraftBody {...props} draft={draft} />
-      <SpecificationStaleNotice idea={props.idea} draft={draft} />
+      <SpecificationHeader draft={draft} idea={idea} />
+      <IdeaDiscussionLimitNotice bytes={ideaDiscussionBytes(conversations)} />
+      <FieldProblemsContext value={started ? fieldProblems(readiness) : new Map()}>
+        <SpecificationDraftBody {...props} draft={draft} />
+      </FieldProblemsContext>
+      <SpecificationStaleNotice idea={idea} draft={draft} />
       {draft.error && (
         <Text role="alert" mt="sm">
           {draft.error}
         </Text>
       )}
-      <SpecificationProblems problems={draft.problems} onField={focusField} />
-      <SpecificationDraftActions archived={props.idea.archived} draft={draft} />
+      <SpecificationDraftActions archived={idea.archived} draft={draft} />
+      {started && (
+        <SpecificationReview
+          idea={idea}
+          state={props.state}
+          readiness={readiness}
+          actions={{
+            requirements: settled.requirements,
+            canCover: !draft.pending && !idea.archived,
+            onField: focusField,
+            onSave: () => focusWithin(root.current, '[data-save-specification]'),
+            onLoad: () => focusWithin(root.current, '[data-load-revision]'),
+            onQuestion: props.onQuestion,
+            onDecision: props.onDecision,
+            onCover: cover
+          }}
+        />
+      )}
     </div>
   )
 }
 
-export function IdeaSpecification(
-  props: SpecificationProps & { onQuestion: (id: string) => void }
-): React.JSX.Element {
-  const [dirty, setDirty] = useState(false)
-  const [revisionId, setRevisionId] = useState<string | null>(
-    () => props.idea.revisions.at(-1)?.id ?? null
-  )
+export function IdeaSpecification(props: IdeaSpecificationProps): React.JSX.Element {
   return (
     <Stack component="section">
       <Title order={2}>Specification</Title>
-      <SpecificationDraft {...props} onDirty={setDirty} onRevision={setRevisionId} />
-      <SpecificationReview {...props} dirty={dirty} revisionId={revisionId} />
+      <SpecificationDraft {...props} />
       {props.idea.revisions.length > 0 && (
         <details>
           <summary className="cursor-pointer text-sm text-foreground-secondary">

@@ -5,7 +5,8 @@ import {
   type Idea,
   type IdeaRequest,
   type IdeaSource,
-  type SpecificationContent
+  type SpecificationContent,
+  type SpecificationRevision
 } from '../../shared/ideas/ideas.ts'
 import { ideaSourceKey } from '../../shared/ideas/ideaEvidence.ts'
 import {
@@ -18,6 +19,7 @@ import {
   settleSuggestion,
   type SettledSuggestion
 } from '../../shared/ideas/suggestions.ts'
+import { isSameSubject } from '../../shared/ideas/scopeExclusions.ts'
 import { specificationHasChanges } from '../../shared/ideas/specificationChanges.ts'
 import type { PersistedAppState } from '../persistence/schemas.ts'
 import { UserFacingError } from '../UserFacingError.ts'
@@ -43,6 +45,8 @@ export type IdeaEdit = Extract<
       | 'dismissAnswer'
       | 'saveSpecification'
       | 'reviewSpecification'
+      | 'excludeScope'
+      | 'includeScope'
   }
 >
 type Edit<Action extends IdeaEdit['action']> = Extract<IdeaEdit, { action: Action }>
@@ -242,8 +246,18 @@ function edit(command: IdeaEdit, idea: Idea, state: PersistedAppState): void {
       saveRevision(command, idea, state)
       break
     case 'reviewSpecification':
-      reviewRevision(command.revisionId, idea)
+      reviewRevision(command.revisionId, idea, state)
       break
+    case 'excludeScope':
+      excludeScope(command, idea)
+      break
+    case 'includeScope': {
+      const revision = editableScope(command.revisionId, idea)
+      revision.exclusions = revision.exclusions?.filter(
+        (exclusion) => !isSameSubject(exclusion, command.subject)
+      )
+      break
+    }
   }
 }
 
@@ -398,10 +412,48 @@ function saveRevision(
   delete idea.generatedSpecification
 }
 
-function reviewRevision(revisionId: string, idea: Idea): void {
+/** The newest revision, whose scope may change only until it is reviewed. */
+function editableScope(revisionId: string, idea: Idea): SpecificationRevision {
+  const revision = idea.revisions.at(-1)
+  if (!revision || revision.id !== revisionId)
+    throw new UserFacingError('The specification changed. Load the newest revision first.')
+  if (revision.reviewedAt)
+    throw new UserFacingError(
+      'This revision is already reviewed. Save a new revision to change its scope.'
+    )
+  return revision
+}
+
+function excludeScope({ revisionId, subject, reason }: Edit<'excludeScope'>, idea: Idea): void {
+  const revision = editableScope(revisionId, idea)
+  const isGap = specificationReadiness(idea, revision).blockers.some(
+    ({ exclusion }) => exclusion && isSameSubject(exclusion, subject)
+  )
+  const question = idea.questions.find(({ id }) => id === subject.recordId)
+  const record =
+    subject.kind === 'question' ? question : idea.findings.find(({ id }) => id === subject.recordId)
+  if (!isGap || !record)
+    throw new UserFacingError('This no longer prevents the review. Nothing was excluded.')
+  revision.exclusions = [
+    // An earlier exclusion of the same record no longer applies, because the record changed.
+    ...(revision.exclusions ?? []).filter((exclusion) => !isSameSubject(exclusion, subject)),
+    {
+      ...subject,
+      text: record.text,
+      answer: (subject.kind === 'question' && question?.answer) || null,
+      reason,
+      createdAt: new Date().toISOString()
+    }
+  ]
+}
+
+function reviewRevision(revisionId: string, idea: Idea, state: PersistedAppState): void {
   const revision = idea.revisions.at(-1)
   if (!revision) throw new UserFacingError('Save a specification revision first.')
-  const { blockers } = specificationReadiness(idea, revision, revisionId)
+  const { blockers } = specificationReadiness(idea, revision, {
+    displayedId: revisionId,
+    conversations: discussionRecords(state, idea)
+  })
   if (blockers.length) throw new UserFacingError(blockers.map(({ message }) => message).join('\n'))
   revision.reviewedAt ??= new Date().toISOString()
 }

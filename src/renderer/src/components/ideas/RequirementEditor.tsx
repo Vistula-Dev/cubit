@@ -13,6 +13,7 @@ import {
   type SpecificationRecordId
 } from '../../../../shared/ideas/specificationIds'
 import { buttonClass, inputClasses } from '../controlClasses'
+import { FieldProblem } from './FieldProblem'
 import { SourceSelect } from './IdeaSources'
 import type { SpecificationDraftStore } from './SpecificationDraftStore'
 import { useDraftPart } from './useDraftPart'
@@ -84,18 +85,21 @@ function CriterionText({
 }: Omit<CriterionProps, 'conversations'> & { code: string }): React.JSX.Element {
   const text = useCriterionPart(store, requirementId, criterionId, (criterion) => criterion.text)
   return (
-    <Textarea
-      classNames={inputClasses}
-      data-specification-field={criterionId}
-      label={`Criterion ${code}`}
-      value={text ?? ''}
-      required
-      autosize
-      minRows={2}
-      onChange={(event) =>
-        store.setCriterion(requirementId, criterionId, { text: event.currentTarget.value })
-      }
-    />
+    <div>
+      <Textarea
+        classNames={inputClasses}
+        data-specification-field={criterionId}
+        label={`Criterion ${code}`}
+        value={text ?? ''}
+        required
+        autosize
+        minRows={2}
+        onChange={(event) =>
+          store.setCriterion(requirementId, criterionId, { text: event.currentTarget.value })
+        }
+      />
+      <FieldProblem field={criterionId} />
+    </div>
   )
 }
 
@@ -163,6 +167,7 @@ function RequirementCriteria({
           conversations={conversations}
         />
       ))}
+      <FieldProblem field={`${requirementId}:criteria`} />
       <Button
         className={buttonClass}
         data-specification-field={`${requirementId}:criteria`}
@@ -239,15 +244,20 @@ function RequirementText({
 }: Pick<RequirementProps, 'store' | 'requirementId'> & { code: string }): React.JSX.Element {
   const text = useRequirementPart(store, requirementId, (item) => item.text)
   return (
-    <Textarea
-      classNames={inputClasses}
-      data-specification-field={requirementId}
-      label={`Requirement ${code}`}
-      value={text ?? ''}
-      required
-      autosize
-      onChange={(event) => store.setRequirement(requirementId, { text: event.currentTarget.value })}
-    />
+    <div>
+      <Textarea
+        classNames={inputClasses}
+        data-specification-field={requirementId}
+        label={`Requirement ${code}`}
+        value={text ?? ''}
+        required
+        autosize
+        onChange={(event) =>
+          store.setRequirement(requirementId, { text: event.currentTarget.value })
+        }
+      />
+      <FieldProblem field={requirementId} />
+    </div>
   )
 }
 
@@ -348,6 +358,7 @@ export function RequirementEditor(props: RequirementEditorProps): React.JSX.Elem
         />
       ))}
       {error && <Text role="alert">{error}</Text>}
+      <FieldProblem field="requirements" />
       <Button
         className={buttonClass}
         data-specification-field="requirements"

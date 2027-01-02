@@ -6,6 +6,8 @@ import { PersistenceService } from '../../../src/main/persistence/PersistenceSer
 import { ProjectService } from '../../../src/main/projects/ProjectService.ts'
 import type { ConversationService } from '../../../src/main/conversations/ConversationService.ts'
 import { createConversationService } from '../../support/conversationService.ts'
+import { generateBreakdown } from '../../../src/main/ideas/generateBreakdown.ts'
+import * as generation from '../../../src/main/ideas/generateIdeaContent.ts'
 import { IdeaService } from '../../../src/main/ideas/IdeaService.ts'
 import { emptySkillMethod } from '../../../src/shared/skillMethods.ts'
 import type { Idea, IdeaReply, IdeaRequest } from '../../../src/shared/ideas/ideas.ts'
@@ -551,4 +553,164 @@ test('removed linked references block adoption by name and accept an explicitly 
   expect(replaced.name).toBe(item.name)
   expect(replaced.executionInput?.ticket.requirementIds).toEqual([replacementReqId])
   expect(replaced.executionInput?.requirements.map((r) => r.text)).toEqual(['Replacement behavior'])
+})
+
+/** Saves a revision that lists an adopted decision which no requirement is linked to. */
+async function ideaWithUncoveredDecision(): Promise<{ idea: Idea; decisionId: string }> {
+  const reviewed = await reviewedIdea()
+  const decisionId = randomUUID()
+  const conversationId = reviewed.conversationIds[0]
+  const source = { conversationId, turnId: randomUUID(), messageId: randomUUID() }
+  await persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      ideas: state.ideas.map((idea) => ({
+        ...idea,
+        findings: [
+          { id: decisionId, text: 'Send email', sources: [source], status: 'adopted' as const }
+        ]
+      }))
+    }
+  }))
+  const idea = await request({
+    action: 'saveSpecification',
+    ideaId: reviewed.id,
+    baseRevisionId: reviewed.revisions[0].id,
+    content: { ...reviewed.revisions[0].content, decisionIds: [decisionId] }
+  })
+  return { idea, decisionId }
+}
+
+test('an uncovered decision blocks approval until a requirement is linked to it', async () => {
+  const { idea, decisionId } = await ideaWithUncoveredDecision()
+  const revision = idea.revisions[1]
+  const review = { action: 'reviewSpecification' as const, ideaId: idea.id }
+  expect(await ideas.request({ ...review, revisionId: revision.id })).toMatchObject({
+    ok: false,
+    error: 'No requirement covers decision “Send email”'
+  })
+  const [requirement] = revision.content.requirements
+  const linked = await request({
+    action: 'saveSpecification',
+    ideaId: idea.id,
+    baseRevisionId: revision.id,
+    content: {
+      ...revision.content,
+      requirements: [{ ...requirement, decisionIds: [decisionId] }]
+    }
+  })
+  const approved = await request({ ...review, revisionId: linked.revisions[2].id })
+  expect(approved.revisions[2].reviewedAt).not.toBeNull()
+})
+
+test('an exclusion with a reason stays with its revision and reaches the Breakdown', async () => {
+  const { idea, decisionId } = await ideaWithUncoveredDecision()
+  const revision = idea.revisions[1]
+  const subject = { kind: 'decision' as const, recordId: decisionId }
+  const exclude = {
+    action: 'excludeScope' as const,
+    ideaId: idea.id,
+    revisionId: revision.id,
+    subject,
+    reason: 'Email comes later'
+  }
+  expect(await ideas.request({ ...exclude, reason: ' ' })).toMatchObject({ ok: false })
+  expect(
+    await ideas.request({ ...exclude, subject: { ...subject, recordId: randomUUID() } })
+  ).toMatchObject({ ok: false })
+  let current = await request(exclude)
+  const recorded = { ...subject, text: 'Send email', reason: 'Email comes later' }
+  expect(current.revisions[1].exclusions).toMatchObject([recorded])
+
+  const include = {
+    action: 'includeScope' as const,
+    ideaId: idea.id,
+    revisionId: revision.id,
+    subject
+  }
+  current = await request(include)
+  expect(current.revisions[1].exclusions).toEqual([])
+  await request(exclude)
+  const review = {
+    action: 'reviewSpecification' as const,
+    ideaId: idea.id,
+    revisionId: revision.id
+  }
+  current = await request(review)
+  expect(await ideas.request(include)).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('already reviewed')
+  })
+
+  const content = breakdown(current)
+  const save = {
+    action: 'saveBreakdown' as const,
+    ideaId: idea.id,
+    revisionId: revision.id,
+    baseBreakdownId: null
+  }
+  content.tickets[0].decisionIds = [decisionId]
+  expect(await ideas.request({ ...save, content })).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('Unknown decision reference')
+  })
+  await savedBreakdown(current)
+
+  const prompted = jest
+    .spyOn(generation, 'generateIdeaContent')
+    .mockResolvedValue(breakdown(current))
+  await generateBreakdown({
+    idea: current,
+    conversations: []
+  } as unknown as Parameters<typeof generateBreakdown>[0])
+  const context = prompted.mock.calls[0][4]!
+  expect(context).toMatchObject({
+    findings: [],
+    excludedScope: [{ text: 'Send email', reason: 'Email comes later' }],
+    currentSpecification: { decisionIds: [] }
+  })
+
+  const next = await request({
+    action: 'saveSpecification',
+    ideaId: idea.id,
+    baseRevisionId: revision.id,
+    content: { ...revision.content, nonGoals: 'Push messages' }
+  })
+  expect(next.revisions[1].exclusions).toMatchObject([recorded])
+  expect(next.revisions[2].exclusions).toBeUndefined()
+  expect(await ideas.request({ ...review, revisionId: next.revisions[2].id })).toMatchObject({
+    ok: false,
+    error: 'No requirement covers decision “Send email”'
+  })
+})
+
+test('an open blocking question prevents approval until it is answered or excluded', async () => {
+  let idea = await reviewedIdea()
+  idea = await request({
+    action: 'addQuestion',
+    ideaId: idea.id,
+    text: 'Which mail server?',
+    blocking: true
+  })
+  idea = await request({
+    action: 'saveSpecification',
+    ideaId: idea.id,
+    baseRevisionId: idea.revisions[0].id,
+    content: idea.revisions[0].content
+  })
+  const target = { ideaId: idea.id, revisionId: idea.revisions[1].id }
+  expect(await ideas.request({ action: 'reviewSpecification', ...target })).toMatchObject({
+    ok: false,
+    error: 'Answer blocking question “Which mail server?”'
+  })
+  await request({
+    action: 'excludeScope',
+    ...target,
+    subject: { kind: 'question', recordId: idea.questions[0].id },
+    reason: 'No email in this revision'
+  })
+  expect(await ideas.request({ action: 'reviewSpecification', ...target })).toMatchObject({
+    ok: true
+  })
 })

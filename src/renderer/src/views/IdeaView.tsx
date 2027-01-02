@@ -443,6 +443,14 @@ export default function IdeaView(props: IdeaViewProps): React.JSX.Element {
                 question.querySelector('summary')?.focus()
               })
             }}
+            onDecision={(id) => {
+              workspace.onDecisions()
+              requestAnimationFrame(() => {
+                const decision = panels[1].querySelector<HTMLElement>(`[data-finding="${id}"]`)
+                decision?.scrollIntoView({ block: 'center' })
+                decision?.focus()
+              })
+            }}
             {...{ idea, state, conversations, conversationId, onSource }}
             active={workspace.mode === 'specification'}
           />

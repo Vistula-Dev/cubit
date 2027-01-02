@@ -9,6 +9,7 @@ import {
   createProject,
   editIdeaSpecification,
   openIdeaSpecification,
+  openOutdatedSpecification,
   openRevisionComparison,
   showSpecificationView
 } from './support/steps'
@@ -407,22 +408,26 @@ test('Idea discovery retains personal history, focused decisions and exact revie
     })
   })
   expect(stale).toMatchObject({ ok: false })
-  await page.getByRole('button', { name: 'Review revision 2', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Review revision 2', exact: true })).toBeDisabled()
+  await page.getByRole('combobox', { name: /^Choose the covering requirement/ }).click()
+  await page.getByRole('option', { name: /^R-001/ }).click()
+  await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
+  await page.getByRole('button', { name: 'Review revision 3', exact: true }).click()
   await expect(page.getByRole('status', { name: 'Specification status', exact: true })).toHaveText(
-    'Revision 2 · Reviewed'
+    'Revision 3 · Reviewed'
   )
   await editIdeaSpecification()
   await page.getByRole('textbox', { name: 'Non-goals', exact: true }).fill('Cloud storage')
   await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
   await expect(page.getByRole('status', { name: 'Specification status', exact: true })).toHaveText(
-    'Revision 3 · Draft'
+    'Revision 4 · Draft'
   )
   await page.screenshot({ path: test.info().outputPath('idea-specification.png') })
   await page.getByRole('button', { name: 'Archive Idea', exact: true }).click()
   await page.getByRole('button', { name: 'Back to discussion', exact: true }).click()
   await openIdeaSpecification()
   await expect(page.getByRole('status', { name: 'Specification status', exact: true })).toHaveText(
-    'Revision 3 · Draft'
+    'Revision 4 · Draft'
   )
   await expect(
     page.getByRole('button', { name: 'Save specification draft', exact: true })
@@ -443,7 +448,7 @@ test('Idea discovery retains personal history, focused decisions and exact revie
   await page.getByRole('tab', { name: 'Offline discovery', exact: true }).click()
   await openIdeaSpecification(true)
   await expect(page.getByRole('status', { name: 'Specification status', exact: true })).toHaveText(
-    'Revision 3 · Draft'
+    'Revision 4 · Draft'
   )
   const restored = await page.evaluate(async () => window.api.ideas.request({ action: 'state' }))
   expect(restored).toMatchObject({
@@ -452,7 +457,12 @@ test('Idea discovery retains personal history, focused decisions and exact revie
       {
         id: personal.id,
         archived: false,
-        revisions: [{ reviewedAt: null }, { reviewedAt: expect.any(String) }, { reviewedAt: null }]
+        revisions: [
+          { reviewedAt: null },
+          { reviewedAt: null },
+          { reviewedAt: expect.any(String) },
+          { reviewedAt: null }
+        ]
       }
     ]
   })
@@ -775,8 +785,10 @@ test('an unfinished specification draft keeps its text in both views and names w
   await page.getByRole('textbox', { name: 'Intended behavior', exact: true }).fill('')
   await showSpecificationView('Document')
   await save.click()
-  const missing = page.getByRole('alert').filter({ hasText: 'Complete these fields' })
-  await expect(missing.getByRole('button')).toHaveText([
+  const refused = page.getByRole('alert').filter({ hasText: 'Complete the missing fields' })
+  await expect(refused).toBeVisible()
+  const missing = page.getByRole('group', { name: 'Review readiness', exact: true })
+  await expect(missing.getByRole('button', { name: /is missing$/ })).toHaveText([
     'Intended behavior is missing',
     'R-001 · Criterion AC-001 is missing'
   ])
@@ -785,7 +797,9 @@ test('an unfinished specification draft keeps its text in both views and names w
   expect(await revisions()).toBe(0)
 
   await criterion.fill('Half sentences survive')
-  await expect(missing.getByRole('button')).toHaveText(['Intended behavior is missing'])
+  await expect(missing.getByRole('button', { name: /is missing$/ })).toHaveText([
+    'Intended behavior is missing'
+  ])
   await page
     .getByRole('group', { name: 'AC-001', exact: true })
     .getByRole('button', { name: 'Remove criterion', exact: true })
@@ -798,7 +812,8 @@ test('an unfinished specification draft keeps its text in both views and names w
   await add.click()
   await page.getByRole('textbox', { name: /^Criterion AC-/ }).fill('Half sentences survive')
   await page.getByRole('textbox', { name: 'Intended behavior', exact: true }).fill('Keep them')
-  await expect(missing).toHaveCount(0)
+  await expect(refused).toHaveCount(0)
+  await expect(missing.getByRole('button', { name: /is missing$/ })).toHaveCount(0)
   await save.click()
   await expect(page.getByRole('status', { name: 'Specification status', exact: true })).toHaveText(
     'Revision 1 · Draft'
@@ -834,4 +849,118 @@ test('a comparison counts changes by record and a count opens its first change',
   await page.getByRole('combobox', { name: 'Earlier revision', exact: true }).click()
   await page.getByRole('option', { name: 'Revision 2 · Draft', exact: true }).click()
   await expect(counts.getByRole('button', { name: '0 edited', exact: true })).toBeDisabled()
+})
+
+test('a specification is checked while it is edited and its review lists every gap with a way to fix it', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await openOutdatedSpecification()
+  const readiness = page.getByRole('group', { name: 'Review readiness', exact: true })
+  await readiness.scrollIntoViewIfNeeded()
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/specification-readiness.png')
+  })
+  const review = page.getByRole('button', { name: /^Review revision \d$/ })
+  const save = page.getByRole('button', { name: 'Save specification draft', exact: true })
+  const decision = 'Send a weekly log summary by email'
+  const uncovered = `No requirement covers decision “${decision}”`
+  await expect(readiness.getByRole('region', { name: '3 to resolve', exact: true })).toBeVisible()
+  await expect(readiness.getByRole('region', { name: '1 warning', exact: true })).toContainText(
+    'R-003 has no evidence'
+  )
+  await expect(
+    readiness.getByRole('region', { name: '1 optional question', exact: true })
+  ).toContainText('Which icon')
+  await expect(review).toBeDisabled()
+
+  const changed = readiness
+    .getByRole('listitem')
+    .filter({ hasText: 'Answer changed since revision 1 for “How long are logs kept?”' })
+  await changed.getByRole('button', { name: 'R-014', exact: true }).click()
+  const retention = page.getByRole('textbox', { name: 'Requirement R-014', exact: true })
+  await expect(retention).toBeFocused()
+  await retention.fill('Logs are kept for 90 days')
+
+  // An edit that leaves a requirement without a criterion is named at once, and nothing takes focus.
+  const criterion = page.getByRole('group', { name: 'AC-003', exact: true })
+  await criterion.getByRole('button', { name: 'Remove criterion', exact: true }).click()
+  const gap = 'R-003 · Acceptance criterion is missing'
+  const thirdRequirement = page.getByRole('group', { name: 'R-003', exact: true })
+  await expect(thirdRequirement.getByRole('note')).toHaveText(gap)
+  const add = thirdRequirement.getByRole('button', { name: 'Add criterion', exact: true })
+  await expect(add).not.toBeFocused()
+  await readiness.getByRole('button', { name: gap, exact: true }).click()
+  await expect(add).toBeFocused()
+  await add.click()
+  await thirdRequirement.getByRole('textbox', { name: /^Criterion AC-/ }).fill('No dialog opens')
+  await expect(readiness.getByRole('button', { name: gap, exact: true })).toHaveCount(0)
+  await save.click()
+
+  // Saving lists the decision, which is not coverage.
+  await expect(readiness.getByRole('region', { name: '1 to resolve', exact: true })).toContainText(
+    uncovered
+  )
+  await expect(review).toBeDisabled()
+  const refused = await page.evaluate(async () => {
+    const state = await window.api.ideas.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const idea = state.ideas[0]
+    return window.api.ideas.request({
+      action: 'reviewSpecification',
+      ideaId: idea.id,
+      revisionId: idea.revisions[1].id
+    })
+  })
+  expect(refused).toMatchObject({ ok: false, error: uncovered })
+  await readiness.getByRole('button', { name: uncovered, exact: true }).click()
+  await expect(page.locator('[data-finding]')).toBeFocused()
+
+  await readiness.getByRole('button', { name: 'Exclude…', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Exclude from this revision', exact: true })
+  const exclude = dialog.getByRole('button', { name: 'Exclude', exact: true })
+  await expect(exclude).toBeDisabled()
+  await dialog.getByRole('textbox', { name: 'Reason' }).fill('Email comes in the next release')
+  await exclude.click()
+  await expect(dialog).toBeHidden()
+  const excluded = readiness.getByRole('region', { name: 'Excluded scope', exact: true })
+  await expect(excluded).toContainText(decision)
+  await expect(review).toBeEnabled()
+  await excluded.getByRole('button', { name: `Include “${decision}” again`, exact: true }).click()
+  await expect(review).toBeDisabled()
+
+  // The other way to resolve it is to name the requirement that covers it.
+  await readiness.getByRole('combobox', { name: /^Choose the covering requirement/ }).click()
+  await page.getByRole('option', { name: /^R-003/ }).click()
+  await expect(readiness.getByRole('button', { name: uncovered, exact: true })).toHaveCount(0)
+  await save.click()
+  await expect(page.getByText('Ready to review', { exact: true })).toBeVisible()
+  await expect(readiness.getByRole('region', { name: '1 optional question' })).toBeVisible()
+  await review.click()
+  await expect(page.getByRole('status', { name: 'Specification status', exact: true })).toHaveText(
+    'Revision 3 · Reviewed'
+  )
+})
+
+test('the Breakdown shows what its specification leaves out and why', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await openOutdatedSpecification()
+  await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
+  const readiness = page.getByRole('group', { name: 'Review readiness', exact: true })
+  await readiness.getByRole('button', { name: 'Exclude…', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Exclude from this revision', exact: true })
+  await dialog.getByRole('textbox', { name: 'Reason' }).fill('Email comes in the next release')
+  await dialog.getByRole('button', { name: 'Exclude', exact: true }).click()
+  await page.getByRole('button', { name: 'Review revision 2', exact: true }).click()
+  await expect(
+    page.getByRole('button', { name: 'Generate task breakdown', exact: true })
+  ).toBeEnabled()
+  const excluded = page.getByRole('region', { name: 'Excluded scope', exact: true })
+  // Once in the review and once in the Breakdown. A reviewed revision cannot include it again.
+  await expect(excluded).toHaveCount(2)
+  await expect(excluded.last()).toContainText('Send a weekly log summary by email')
+  await expect(excluded.last()).toContainText('Email comes in the next release')
+  await expect(excluded.getByRole('button')).toHaveCount(0)
+  await excluded.last().scrollIntoViewIfNeeded()
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/breakdown-exclusion.png')
+  })
 })

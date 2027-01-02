@@ -14,8 +14,7 @@ import {
   specificationDraftIsBlank,
   specificationProblems,
   withIdeaContext,
-  type SpecificationDraft,
-  type SpecificationProblem
+  type SpecificationDraft
 } from '../../../../shared/ideas/specificationDraft'
 import { projectStore } from '../workbench/entityStores'
 import { TabContext, useTabGuard } from '../workbench/tabContext'
@@ -43,20 +42,19 @@ export interface SpecificationProps {
   onSource: (source: IdeaSource) => void
 }
 
-export interface SpecificationDraftProps extends SpecificationProps {
-  onDirty: (dirty: boolean) => void
-  onRevision: (id: string | null) => void
-}
-
 export interface SpecificationDraftControls extends Omit<SpecificationGeneration, 'clear'> {
   store: SpecificationDraftStore
   revision?: SpecificationRevision
   /** What the document shows, as of the last pause in typing. Undefined while nothing is written. */
   content?: SpecificationDraft
+  /** The draft as of the last pause in typing, with links to records that are gone. */
+  settled: SpecificationDraft
   dirty: boolean
+  /** Whether the text itself has changes, and not only what it refers to. */
+  textDirty: boolean
   view: SpecificationView
-  /** What the last refused save still misses. */
-  problems: SpecificationProblem[]
+  /** Whether the last save was refused for required fields that are still missing. */
+  incomplete: boolean
   setView: (view: SpecificationView) => void
   reload: () => void
   save: () => Promise<string | null>
@@ -107,12 +105,10 @@ function useKeptSpecification(idea: Idea): KeptSpecificationDraft {
 export function useSpecificationDraft({
   idea,
   state,
-  onDirty,
-  onRevision,
   active,
   conversationId,
   conversations
-}: SpecificationDraftProps): SpecificationDraftControls {
+}: SpecificationProps): SpecificationDraftControls {
   const kept = useKeptSpecification(idea)
   const { initial } = kept
   const [revision, setRevision] = useState(() =>
@@ -150,9 +146,7 @@ export function useSpecificationDraft({
   // Generation needs this before the draft is known, so it is state that follows the draft.
   if (edited !== nowEdited) setEdited(nowEdited)
   const dirty = nowEdited || (!idea.archived && specificationHasChanges(current, idea, revision))
-  useEffect(() => onRevision(revision?.id ?? null), [revision?.id, onRevision])
   const textDirty = pending || (dirty && (typing || textChanged))
-  useEffect(() => onDirty(textDirty), [textDirty, onDirty])
   // Edits undone by hand leave nothing to restore.
   const undone = settled !== store.initial && !dirty
   const { clear: clearKept } = kept
@@ -232,9 +226,11 @@ export function useSpecificationDraft({
     store,
     revision,
     content: specificationDraftIsBlank(shown) ? undefined : shown,
+    settled,
     dirty,
+    textDirty,
     view,
-    problems: refused === store ? specificationProblems(current) : [],
+    incomplete: refused === store && specificationProblems(current).length > 0,
     setView: (next) => {
       store.settle()
       setView(next)

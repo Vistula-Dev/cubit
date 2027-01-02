@@ -4,6 +4,7 @@ import { useState } from 'react'
 import type { ExecutionInput } from '../../../../shared/ideas/executionInput'
 import type { IdeaSource, SpecificationRevision } from '../../../../shared/ideas/ideas'
 import { formatCriterionNumber } from '../../../../shared/ideas/specificationIds'
+import { withoutExcludedScope } from '../../../../shared/ideas/scopeExclusions'
 import {
   specificationImpact,
   specificationImpactLabel,
@@ -304,7 +305,8 @@ function NewScopeSection({
 }
 
 export function AcceptedWork(props: AcceptedWorkProps): React.JSX.Element | null {
-  const revision = props.idea.revisions.findLast((item) => Boolean(item.reviewedAt))
+  const reviewed = props.idea.revisions.findLast((item) => Boolean(item.reviewedAt))
+  const revision = reviewed && withoutExcludedScope(reviewed)
   const latest = props.idea.revisions.at(-1)
   const items = props.workItems.flatMap((item) =>
     item.executionInput?.ideaId === props.idea.id ? [{ item, input: item.executionInput }] : []

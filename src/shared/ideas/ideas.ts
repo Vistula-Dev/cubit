@@ -10,6 +10,7 @@ import {
   ideaSourceSchema,
   ideaText as text
 } from './ideaEvidence.ts'
+import { scopeExclusionSchema, scopeSubjectSchema } from './scopeExclusions.ts'
 import { specificationCountersSchema, specificationRecordIdSchema } from './specificationIds.ts'
 import {
   extractionModeSchema,
@@ -95,6 +96,8 @@ export const specificationRevisionSchema = z
     ),
     decisions: z.array(z.object({ id, text, sources }).strict()),
     requirementRelations: z.array(requirementRelationSchema).max(1000).optional(),
+    /** Scope that the user left out of this revision only. */
+    exclusions: z.array(scopeExclusionSchema).max(1000).optional(),
     createdAt: z.iso.datetime(),
     reviewedAt: z.iso.datetime().nullable(),
     method: skillMethodSchema.optional()
@@ -357,7 +360,24 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
       content: specificationContentSchema
     })
     .strict(),
-  z.object({ action: z.literal('reviewSpecification'), ideaId: id, revisionId: id }).strict()
+  z.object({ action: z.literal('reviewSpecification'), ideaId: id, revisionId: id }).strict(),
+  z
+    .object({
+      action: z.literal('excludeScope'),
+      ideaId: id,
+      revisionId: id,
+      subject: scopeSubjectSchema,
+      reason: text
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('includeScope'),
+      ideaId: id,
+      revisionId: id,
+      subject: scopeSubjectSchema
+    })
+    .strict()
 ])
 export type IdeaRequest = z.infer<typeof ideaRequestSchema>
 const ideaReplies = {
