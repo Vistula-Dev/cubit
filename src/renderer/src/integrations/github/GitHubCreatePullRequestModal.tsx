@@ -1,3 +1,5 @@
+import { draftAutoMergeReason } from '../../../../shared/integrations/github/mergeReadiness'
+import { AutoMergeReason } from './AutoMergeReason'
 import { Button, Checkbox, Stack, Text, Textarea, TextInput } from '@mantine/core'
 import type { GitHubPreview } from '../../../../shared/integrations/github/contracts'
 import { useState } from 'react'
@@ -7,6 +9,34 @@ import { PushProgress } from './PushProgress'
 import { useGitHubAction, useGitHubResource } from './useGitHub'
 import { useGitHubPush } from './useGitHubPush'
 import { buttonClass, inputClasses, secondaryClass } from '../../components/controlClasses'
+
+function DraftOption({ preview }: { preview: GitHubPreview }): React.JSX.Element {
+  const [draft, setDraft] = useState(true)
+  return (
+    <Stack gap={4}>
+      <Checkbox
+        label="Create as draft"
+        name="draft"
+        checked={draft}
+        onChange={(event) => setDraft(event.currentTarget.checked)}
+        classNames={{
+          input: '!bg-background !border-foreground-secondary checked:!bg-foreground',
+          icon: '!text-background',
+          label: '!text-foreground'
+        }}
+      />
+      {preview.approval.binding.autoMerge && (
+        <AutoMergeReason
+          message={
+            draft
+              ? draftAutoMergeReason
+              : (preview.autoMergeReason ?? 'Will merge automatically once requirements pass')
+          }
+        />
+      )}
+    </Stack>
+  )
+}
 
 function PullRequestFields({ preview }: { preview: GitHubPreview }): React.JSX.Element {
   return (
@@ -29,16 +59,7 @@ function PullRequestFields({ preview }: { preview: GitHubPreview }): React.JSX.E
         defaultValue={preview.body}
         maxLength={65000}
       />
-      <Checkbox
-        label="Create as draft"
-        name="draft"
-        defaultChecked
-        classNames={{
-          input: '!bg-background !border-foreground-secondary checked:!bg-foreground',
-          icon: '!text-background',
-          label: '!text-foreground'
-        }}
-      />
+      <DraftOption preview={preview} />
     </Stack>
   )
 }

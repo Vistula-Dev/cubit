@@ -1,3 +1,7 @@
+import {
+  autoMergeRefusal,
+  draftAutoMergeReason
+} from '../../../shared/integrations/github/mergeReadiness.ts'
 import { effectivePreference } from '../../../shared/projectOverrides.ts'
 import { z } from 'zod'
 import { isConversationTurnActive } from '../../../shared/conversations.ts'
@@ -5,6 +9,7 @@ import type {
   GitHubApproval,
   GitHubBinding,
   GitHubPreview,
+  GitHubPullRequest,
   GitHubPullRequestRequest,
   GitHubReply
 } from '../../../shared/integrations/github/contracts.ts'
@@ -28,7 +33,14 @@ import { GitHubError } from './GitHubError.ts'
 import type { GitHubMerging } from './GitHubMerging.ts'
 import type { GitHubStore } from './GitHubStore.ts'
 import type { GitHubWorkspace } from './GitHubWorkspace.ts'
-import { reviewEvidence, summaryInput, type PublishableWork } from './publishableWork.ts'
+import {
+  autoMergeExclusion,
+  withoutReview,
+  reviewEvidence,
+  reviewedCommitFor,
+  summaryInput,
+  type PublishableWork
+} from './publishableWork.ts'
 import {
   buildPullRequestDescription,
   type PullRequestSummaries,
@@ -36,6 +48,18 @@ import {
 } from './pullRequestDescription.ts'
 import type { ItemRequest, PullRequestLinks } from './PullRequestLinks.ts'
 import type { PullRequestRequirements } from './PullRequestRequirements.ts'
+
+function autoMergeReason(
+  review: PublishableWork['review'],
+  pr: GitHubPullRequest
+): string | undefined {
+  if (pr.autoMerge) return undefined
+  if (pr.draft) return draftAutoMergeReason
+  if (pr.openedWithoutReview) return review.exclusion ?? withoutReview
+  const exclusion = autoMergeExclusion(review, pr.headCommit)
+  if (exclusion) return exclusion
+  return pr.autoMergeRefusal ? autoMergeRefusal(pr, pr.autoMergeRefusal) : undefined
+}
 
 export interface PullRequestOptions {
   workspace: GitHubWorkspace
@@ -176,19 +200,22 @@ export class GitHubPullRequests {
           branch,
           pullRequest: await this.links.save(request, binding, pr)
         }
+      const review = reviewEvidence(item, state.conversations)
       const [mergeOptions, requirements] = await Promise.all([
         this.connection.mergeOptions(binding),
         this.requirements.read(binding, pr.number)
       ])
+      const pullRequest = await this.links.save(request, binding, pr)
       return {
         ok: true,
         connected: true,
         branch,
-        pullRequest: await this.links.save(request, binding, pr),
+        pullRequest,
         merge: {
           ...mergeOptions,
           defaultMethod: binding.mergeMethod,
-          reviewedCommit: reviewEvidence(item, state.conversations).reviewedCommit
+          reviewedCommit: reviewedCommitFor(review, pullRequest.openedWithoutReview),
+          autoMergeReason: binding.autoMerge ? autoMergeReason(review, pullRequest) : undefined
         },
         requirements
       }
@@ -306,6 +333,11 @@ export class GitHubPullRequests {
         binding,
         ...(skipReview ? { skipReview } : {})
       },
+      autoMergeReason: binding.autoMerge
+        ? skipReview
+          ? withoutReview
+          : (autoMergeExclusion(work.review, branch.headCommit) ?? undefined)
+        : undefined,
       title: item.name,
       body: metadataOnly ? '' : await this.description(work, skipReview),
       commits: branch.commits,
@@ -387,30 +419,37 @@ export class GitHubPullRequests {
     const existing = await this.links.find(binding, branch)
     if (existing)
       return { ok: true, pullRequest: await this.links.save(request, binding, existing) }
-    const autoMerge = await this.mergesAutomatically(request, binding)
+    const { item, state } = await this.links.context(request)
+    const review = reviewEvidence(item, state.conversations)
     const created = await this.createPullRequest(request, binding)
-    const pullRequest = await this.links.save(request, binding, created)
-    if (!autoMerge) return { ok: true, pullRequest }
-    let merged: RemotePullRequest | undefined
+    const pullRequest = await this.links.save(request, binding, created, {
+      openedWithoutReview:
+        request.approval.skipReview || review.reviewedCommit !== created.head.sha ? true : undefined
+    })
+    if (
+      !binding.autoMerge ||
+      request.draft ||
+      created.head.sha !== request.approval.headCommit ||
+      pullRequest.state !== 'open' ||
+      pullRequest.autoMerge
+    )
+      return { ok: true, pullRequest }
+    if (autoMergeReason(review, pullRequest)) return { ok: true, pullRequest }
+    let outcome
     try {
-      ;({ merged } = await this.merging.enableAutoMerge(binding, branch, created))
+      outcome = await this.merging.enableAutoMerge(binding, branch, created)
     } catch (error) {
       const reason = userMessage(error, 'Enable it from the pull request.')
       return { ok: true, pullRequest, message: `Created without auto-merge. ${reason}` }
     }
-    const current = merged ?? (await this.links.read(binding, branch, created.number))
-    return { ok: true, pullRequest: await this.links.save(request, binding, current) }
-  }
-
-  /** Whether the Project merges what would be published without asking again. */
-  private async mergesAutomatically(
-    request: Extract<GitHubPullRequestRequest, { action: 'createPullRequest' }>,
-    binding: GitHubBinding
-  ): Promise<boolean> {
-    const { approval, draft } = request
-    if (!binding.autoMerge || draft || approval.skipReview) return false
-    const { item, state } = await this.links.context(request)
-    return reviewEvidence(item, state.conversations).reviewedCommit === approval.headCommit
+    const current = outcome.current ?? (await this.links.read(binding, branch, created.number))
+    return {
+      ok: true,
+      pullRequest: await this.links.save(request, binding, current, {
+        autoMergeRefusal: outcome.refusal
+      }),
+      ...(outcome.refusal ? { message: outcome.message } : {})
+    }
   }
 
   /** The connection to publish to, once the approval still describes what would be published. */

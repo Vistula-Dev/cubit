@@ -149,7 +149,8 @@ export class PullRequestLinks {
   async save(
     request: ItemRequest,
     binding: GitHubBinding,
-    pr: RemotePullRequest
+    pr: RemotePullRequest,
+    evidence: Pick<GitHubPullRequest, 'openedWithoutReview' | 'autoMergeRefusal'> = {}
   ): Promise<GitHubPullRequest> {
     let cached = describePullRequest(pr)
     await this.record(request, (item, state) => {
@@ -169,14 +170,22 @@ export class PullRequestLinks {
     })
     await this.store.update((state) => {
       const previous = state.workItems[request.workItemId]
+      const prior =
+        previous?.repositoryId === binding.repositoryId && previous.number === pr.number
+          ? previous.cached
+          : undefined
       // A merge is final, so a later answer that says otherwise is out of date.
-      if (
-        previous?.cached?.state === 'merged' &&
-        previous.repositoryId === binding.repositoryId &&
-        previous.number === pr.number &&
-        cached.state !== 'merged'
-      )
-        cached = previous.cached
+      if (prior?.state === 'merged' && cached.state !== 'merged') cached = prior
+      else {
+        const skipped = evidence.openedWithoutReview ?? prior?.openedWithoutReview
+        if (skipped) cached.openedWithoutReview = skipped
+        const unchanged =
+          prior?.headCommit === cached.headCommit && prior.baseBranch === cached.baseBranch
+        const refusal =
+          evidence.autoMergeRefusal ?? (unchanged ? prior.autoMergeRefusal : undefined)
+        if (refusal && cached.state === 'open' && !cached.autoMerge)
+          cached.autoMergeRefusal = refusal
+      }
       return {
         ...state,
         workItems: {

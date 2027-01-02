@@ -116,6 +116,7 @@ export const workItemTimelineEntrySchema = z.discriminatedUnion('type', [
       type: z.literal('review_prepared'),
       payload: z
         .object({
+          override: z.boolean().optional(),
           commit: z.string().regex(/^[0-9a-f]{40,64}$/),
           output: z.string().max(1_000_000)
         })

@@ -1,3 +1,4 @@
+import { createWorkItemTimelineEntry } from '../../../../src/shared/workItems/workItemTimeline'
 import { randomUUID } from 'node:crypto'
 import { GitHubError } from '../../../../src/main/integrations/github/GitHubError'
 import { getWorkItemLifecycle } from '../../../../src/shared/workItems/workItemLifecycle'
@@ -7,7 +8,9 @@ import {
   type GitHubFixture
 } from './githubFixture'
 
-const { fixture, options } = createGitHubTestContext()
+const { fixture, options } = createGitHubTestContext(
+  'Reviewed\n<!-- cubit-review-changes: none -->'
+)
 
 async function timelineTypes(f: GitHubFixture, count: number): Promise<string[]> {
   const state = await f.persistence.load()
@@ -246,10 +249,10 @@ test('per-PR auto-merge requires repository support and a Review of the current 
   f.refuseAutoMerge()
   f.setPr({ ...f.remotePr(), draft: false, mergeable_state: 'clean' })
   expect(await f.service.request({ ...toggle, enabled: true })).toMatchObject({
-    ok: true,
-    pullRequest: { state: 'merged' },
-    message: expect.stringContaining('merged')
+    ok: false,
+    error: 'Pull request is in clean status'
   })
+  expect(f.writes.some(({ path }) => path.endsWith('/merge'))).toBe(false)
 })
 
 test('Project auto-merge is enabled on reviewed PRs, PR bodies lose agent credits, and GitHub cancellation is recorded', async () => {
@@ -286,7 +289,7 @@ test('Project auto-merge is enabled on reviewed PRs, PR bodies lose agent credit
     })
   ).toMatchObject({ ok: true, pullRequest: { autoMerge: true } })
   expect(f.writes.find(({ path }) => path.endsWith('/pulls'))?.body.body).toBe('Description')
-  f.setPr({ ...f.remotePr(), auto_merge: null })
+  f.setPr({ ...f.remotePr(), draft: false, auto_merge: null })
   await f.service.request({ action: 'syncWorkItem', ...context })
   expect(await timelineTypes(f, 3)).toEqual([
     'pull_request_created',
@@ -309,6 +312,15 @@ test('a PR that cannot be merged automatically is created with an explanation', 
     pushTimeoutMinutes: 2
   })
   f.refuseAutoMerge()
+  const api = f.client.api.bind(f.client)
+  let interrupted = false
+  jest.spyOn(f.client, 'api').mockImplementation(async (path, schema, body, method) => {
+    if (!interrupted && path.endsWith('/pulls/42')) {
+      interrupted = true
+      throw new GitHubError('Connection lost')
+    }
+    return api(path, schema, body, method)
+  })
   const preview = await f.service.request({ action: 'preview', ...context })
   if (!preview.ok) throw new Error('Missing preview')
   expect(
@@ -324,6 +336,159 @@ test('a PR that cannot be merged automatically is created with an explanation', 
   ).toMatchObject({
     ok: true,
     pullRequest: { state: 'open', autoMerge: false },
-    message: 'Created without auto-merge. Pull request is in clean status'
+    message: 'Auto-merge was not enabled. Pull request is in clean status'
   })
+  const restarted = createService(f, options)
+  f.setPr({ ...f.remotePr(), draft: false, mergeable_state: 'clean' })
+  expect(await restarted.request({ action: 'syncWorkItem', ...context })).toMatchObject({
+    merge: {
+      autoMergeReason: 'Not merged automatically. This branch has no required checks or reviewers.'
+    }
+  })
+  f.refuseAutoMerge('Insufficient permissions')
+  expect(
+    await restarted.request({
+      action: 'setAutoMerge',
+      ...context,
+      headCommit: f.head,
+      enabled: true
+    })
+  ).toMatchObject({
+    message: 'Auto-merge was not enabled. Insufficient permissions',
+    pullRequest: { state: 'open' }
+  })
+  expect(f.writes.some(({ path }) => path.endsWith('/merge'))).toBe(false)
+  f.setPr({
+    ...f.remotePr(),
+    draft: false,
+    mergeable_state: 'clean',
+    base: { ref: 'dev', repo: { id: 5 } }
+  })
+  const refreshed = await restarted.request({ action: 'syncWorkItem', ...context })
+  if (!refreshed.ok) throw new Error(refreshed.error)
+  expect(refreshed.merge?.autoMergeReason).toBeUndefined()
+})
+
+test.each([
+  ['draft', 'Drafts are not merged automatically.'],
+  ['failed', 'A final check failed'],
+  ['changes', 'Changes needed'],
+  ['missing', 'No verdict'],
+  ['override', 'override'],
+  ['skipped', 'without Review'],
+  ['changed', 'reviewed commit']
+])('sync explains why Project auto-merge skipped a PR (%s)', async (scenario, reason) => {
+  const f = await fixture()
+  const context = { projectId: f.projectId, workItemId: f.workItemId }
+  f.setRepository({ allow_auto_merge: true })
+  await f.service.request({
+    action: 'bind',
+    projectId: f.projectId,
+    remote: 'origin',
+    baseBranch: 'main',
+    mergeMethod: 'squash',
+    autoMerge: true
+  })
+  const check = { id: randomUUID(), name: 'Build', script: 'pnpm build' }
+  await f.persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      workItems: state.workItems.map((item) => ({
+        ...item,
+        reviewRuns: scenario === 'skipped' ? [] : item.reviewRuns,
+        timeline: item.timeline.flatMap((entry) => {
+          if (entry.type !== 'review_prepared') return [entry]
+          if (scenario === 'skipped') return []
+          if (scenario === 'failed')
+            return [
+              createWorkItemTimelineEntry({
+                type: 'checks_started',
+                description: 'Build',
+                payload: [check]
+              }),
+              createWorkItemTimelineEntry({
+                type: 'checks_complete',
+                description: 'Stopped',
+                payload: { successful: 0, failed: 1, cancelled: 0 }
+              }),
+              entry
+            ]
+          return [
+            {
+              ...entry,
+              payload: {
+                ...entry.payload,
+                override: scenario === 'override',
+                output:
+                  scenario === 'missing'
+                    ? 'No marker'
+                    : scenario === 'changes'
+                      ? '<!-- cubit-review-changes: required -->'
+                      : entry.payload.output
+              }
+            }
+          ]
+        })
+      }))
+    }
+  }))
+  const pr = f.remotePr()
+  f.setPr({
+    ...pr,
+    draft: scenario === 'draft',
+    ...(scenario === 'changed'
+      ? { head: { ref: 'cubit/feature', sha: 'c'.repeat(40), repo: { id: 5 } } }
+      : {})
+  })
+  await f.service.request({ action: 'linkPullRequest', number: 42, ...context })
+  expect(await f.service.request({ action: 'syncWorkItem', ...context })).toMatchObject({
+    ok: true,
+    merge: { autoMergeReason: expect.stringContaining(reason) }
+  })
+})
+
+test('a later Review of the same commit cannot authorize a PR opened with assistance off', async () => {
+  const f = await fixture()
+  const context = { projectId: f.projectId, workItemId: f.workItemId }
+  const saved = await f.persistence.load()
+  if (!saved.ok) throw new Error('Missing state')
+  const reviewed = saved.value.workItems[0]
+  await f.persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      workItems: [
+        {
+          ...reviewed,
+          assistanceMode: false,
+          reviewRuns: [],
+          timeline: reviewed.timeline.filter((entry) => entry.type !== 'review_prepared')
+        }
+      ]
+    }
+  }))
+  const preview = await f.service.request({ action: 'preview', ...context })
+  if (!preview.ok) throw new Error(preview.error)
+  expect(
+    await f.service.request({
+      action: 'createPullRequest',
+      ...context,
+      approval: preview.preview.approval,
+      baseBranch: 'main',
+      title: 'Feature',
+      body: '',
+      draft: false
+    })
+  ).toMatchObject({ ok: true })
+  await f.persistence.update((state) => ({ ok: true, value: { ...state, workItems: [reviewed] } }))
+  f.setRepository({ allow_auto_merge: true })
+  expect(
+    await f.service.request({
+      action: 'setAutoMerge',
+      ...context,
+      headCommit: f.head,
+      enabled: true
+    })
+  ).toMatchObject({ ok: false, error: expect.stringContaining('successful Review') })
 })

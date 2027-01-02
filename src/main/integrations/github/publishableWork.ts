@@ -1,6 +1,7 @@
 import type { ConversationRecord } from '../../../shared/conversations.ts'
 import type { GitHubBinding } from '../../../shared/integrations/github/contracts.ts'
 import type { Project, WorkItemData, WorkItemWorkspace } from '../../../shared/projects.ts'
+import { getReviewChecks, reviewVerdict } from '../../../shared/workItems/review.ts'
 import type { Run } from '../../../shared/workItems/runs.ts'
 import {
   latestTimelineEntry,
@@ -21,6 +22,7 @@ interface ReviewEvidence {
   prepared: TimelineEntry<'review_prepared'> | undefined
   conversation: ConversationRecord | undefined
   required: boolean
+  exclusion: string | null
   /** The commit that a successful Review covers. */
   reviewedCommit: string | null
 }
@@ -35,6 +37,40 @@ export interface PublishableWork {
   review: ReviewEvidence
   implementation: ConversationRecord | undefined
   branch: Awaited<ReturnType<GitHubWorkspace['inspect']>>
+}
+
+function reviewExclusion(
+  item: WorkItemData,
+  prepared: TimelineEntry<'review_prepared'>
+): string | null {
+  if (prepared.payload.override) return 'Review finished with an override.'
+  const timeline = item.timeline.slice(0, item.timeline.indexOf(prepared))
+  if (getReviewChecks(timeline).some((check) => check.status !== 'successful'))
+    return 'A final check failed or did not finish.'
+  switch (reviewVerdict(prepared.payload.output)) {
+    case 'required':
+      return 'Review verdict: Changes needed.'
+    case null:
+      return 'Review finished with No verdict.'
+    case 'none':
+      return null
+  }
+}
+
+export const withoutReview = 'Opened without Review.'
+
+export function autoMergeExclusion(review: ReviewEvidence, head: string): string | null {
+  return (
+    review.exclusion ?? (review.reviewedCommit !== head ? 'This is not the reviewed commit.' : null)
+  )
+}
+
+/** A later Review cannot authorize a pull request opened without a successful Review. */
+export function reviewedCommitFor(
+  review: ReviewEvidence,
+  openedWithoutReview?: boolean
+): string | null {
+  return openedWithoutReview ? null : review.reviewedCommit
 }
 
 export function reviewEvidence(
@@ -52,12 +88,14 @@ export function reviewEvidence(
     prepared.agentRunId === run.id &&
     run.stageResult?.acceptedAt === prepared.timestamp &&
     conversation?.turns.at(-1)?.id === run.turnId
+  const exclusion = current ? reviewExclusion(item, prepared) : withoutReview
   return {
+    exclusion,
     run,
     prepared,
     conversation,
     required: item.assistanceMode && !current,
-    reviewedCommit: current ? prepared.payload.commit : null
+    reviewedCommit: current && !exclusion ? prepared.payload.commit : null
   }
 }
 
