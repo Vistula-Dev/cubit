@@ -34,6 +34,7 @@ export type IdeaEdit = Extract<
       | 'archive'
       | 'attach'
       | 'propose'
+      | 'recordDecision'
       | 'decide'
       | 'addQuestion'
       | 'dismissQuestion'
@@ -165,14 +166,12 @@ function edit(command: IdeaEdit, idea: Idea, state: PersistedAppState): void {
       attachProject(command.projectId, idea, state)
       break
     case 'propose':
-      validateEvidence(command.sources, idea, state)
-      idea.findings.push({
-        id: randomUUID(),
-        text: command.text,
-        sources: command.sources,
-        status: 'proposed'
-      })
+      addFinding(command, 'proposed', idea, state)
       settleIdeaSuggestion(idea, 'finding', command.suggestionId)
+      break
+    case 'recordDecision':
+      addFinding(command, 'adopted', idea, state)
+      settleIdeaSuggestion(idea)
       break
     case 'decide': {
       const finding = idea.findings.find(({ id }) => id === command.findingId)
@@ -181,11 +180,14 @@ function edit(command: IdeaEdit, idea: Idea, state: PersistedAppState): void {
       break
     }
     case 'addQuestion':
+      validateEvidence(command.sources ?? [], idea, state)
       idea.questions.push({
         id: randomUUID(),
         text: command.text,
         blocking: command.blocking,
-        answer: null
+        answer: null,
+        sources: command.sources,
+        passage: command.passage
       })
       settleIdeaSuggestion(idea, 'question', command.suggestionId)
       break
@@ -245,6 +247,16 @@ function edit(command: IdeaEdit, idea: Idea, state: PersistedAppState): void {
       reviewRevision(command.revisionId, idea)
       break
   }
+}
+
+function addFinding(
+  { text, sources, passage }: Edit<'propose' | 'recordDecision'>,
+  status: Idea['findings'][number]['status'],
+  idea: Idea,
+  state: PersistedAppState
+): void {
+  validateEvidence(sources, idea, state)
+  idea.findings.push({ id: randomUUID(), text, sources, passage, status })
 }
 
 function questionToAnswer(questionId: string, idea: Idea): Idea['questions'][number] {

@@ -1,18 +1,33 @@
-import { memo, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type ComponentProps,
+  type ReactNode
+} from 'react'
 import ReactMarkdown, { type UrlTransform } from 'react-markdown'
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
 import remarkGfm from 'remark-gfm'
 import rehypeRaw from 'rehype-raw'
 import { CopyIcon } from '@phosphor-icons/react'
 import type { ConversationCitation } from '../../../shared/conversations'
+import { parseMessageLink } from '../../../shared/messageLink'
+import { MessageLink } from './MessageLink'
+import { remarkMessageLinks } from './remarkMessageLinks'
 import { remarkSearchCitations } from './remarkSearchCitations'
 import { SearchCitation } from './SearchCitation'
 import { fadeStreamingText } from './fadeStreamingText'
 import { IconButton } from './IconButton'
 
-const safeUrl: UrlTransform = (url) => (/^(https?:|mailto:)/i.test(url) ? url : '')
+const safeUrl: UrlTransform = (url) =>
+  /^(https?:|mailto:)/i.test(url) || parseMessageLink(url) ? url : ''
 const sanitizeSchema = {
   ...defaultSchema,
+  protocols: {
+    ...defaultSchema.protocols,
+    href: [...(defaultSchema.protocols?.href ?? []), 'cubit']
+  },
   attributes: {
     ...defaultSchema.attributes,
     a: [
@@ -62,6 +77,28 @@ function CodeBlock({ children }: { children?: ReactNode }): React.JSX.Element {
   )
 }
 
+function MarkdownLink({
+  children,
+  href,
+  className
+}: Pick<ComponentProps<'a'>, 'children' | 'href' | 'className'>): React.JSX.Element {
+  if (!href) return <>{children}</>
+  if (className?.split(' ').includes('search-citation'))
+    return <SearchCitation key={href} href={href} title={String(children)} />
+  const message = parseMessageLink(href)
+  if (message)
+    return (
+      <MessageLink href={href} source={message}>
+        {children}
+      </MessageLink>
+    )
+  return (
+    <a href={href} rel="noreferrer" target="_blank">
+      {children}
+    </a>
+  )
+}
+
 export const AssistantMarkdown = memo(function AssistantMarkdown({
   content,
   citations = [],
@@ -98,18 +135,7 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
               }}
             />
           ),
-          a: ({ children, href, className }) =>
-            href ? (
-              className?.split(' ').includes('search-citation') ? (
-                <SearchCitation key={href} href={href} title={String(children)} />
-              ) : (
-                <a href={href} rel="noreferrer" target="_blank">
-                  {children}
-                </a>
-              )
-            ) : (
-              <>{children}</>
-            )
+          a: MarkdownLink
         }}
         rehypePlugins={[
           ...(content.includes('<')
@@ -120,7 +146,7 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
             : []),
           ...(fadePlugin ? [fadePlugin] : [])
         ]}
-        remarkPlugins={[remarkGfm, [remarkSearchCitations, citations]]}
+        remarkPlugins={[remarkGfm, [remarkSearchCitations, citations], remarkMessageLinks]}
         urlTransform={safeUrl}
       >
         {content}

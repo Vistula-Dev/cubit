@@ -342,7 +342,7 @@ test('Idea discovery retains personal history, focused decisions and exact revie
     .getByRole('region', { name: 'Conversation messages' })
     .getByText('Retained response', { exact: true })
     .hover()
-  await page.getByRole('button', { name: 'Save finding', exact: true }).click()
+  await page.getByRole('button', { name: 'Save finding', exact: true }).last().click()
   await expect(page.getByRole('textbox', { name: 'Proposed finding', exact: true })).toHaveValue(
     'Retained response'
   )

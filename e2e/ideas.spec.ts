@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process'
 import { mkdir, readdir, realpath, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { expect } from '@playwright/test'
+import { expect, type Locator } from '@playwright/test'
+import type { Idea } from '../src/shared/ideas/ideas'
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
 import { createRepository, git } from './support/repository'
 import {
@@ -477,7 +478,7 @@ test('Idea discussion controls select uniquely named chats and save a finding fr
   const messages = page.getByRole('region', { name: 'Conversation messages' })
   await expect(messages).toContainText('Retained response')
   await messages.getByText('Retained response', { exact: true }).hover()
-  const finding = messages.getByRole('button', { name: 'Save finding', exact: true })
+  const finding = messages.getByRole('button', { name: 'Save finding', exact: true }).last()
   await expect(finding).toBeVisible()
   await finding.click()
   await expect(page.getByRole('dialog', { name: 'Save a finding', exact: true })).toBeVisible()
@@ -1669,4 +1670,265 @@ test('an Idea shows which commit its next message, its Turns and its findings re
   git(repository, 'commit', '--all', '--message', 'While the agent reads')
   await expect(messages.getByText(`${read} · changed during research`)).toBeVisible()
   await expect(next).toContainText('no uncommitted files')
+})
+
+const agentAnswer = [
+  'Keep logs for 30 days. Delete older logs every night.',
+  '',
+  '| Level | Days |',
+  '| --- | --- |',
+  '| Error | 90 |',
+  '| Debug | 7 |',
+  '| Trace | 1 |',
+  '',
+  'Ask before\nkeeping more.'
+].join('\n')
+
+/** Discusses log retention until the agent answered with two sentences and a table. */
+async function discussLogs(): Promise<{ messages: Locator; answer: Locator }> {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await createIdea('Choose how long logs are kept', 'Log retention')
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible()
+  // The message box would reformat the table.
+  await page.evaluate(async (prompt) => {
+    const state = await window.api.ideas.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const sent = await window.api.conversations.request({
+      action: 'send',
+      conversationId: state.ideas[0].conversationIds[0],
+      prompt
+    })
+    if (!sent.ok) throw new Error(sent.error)
+  }, `PLAN_RESPONSE:${agentAnswer}`)
+  const messages = page.getByRole('region', { name: 'Conversation messages' })
+  const answer = messages.getByRole('group', { name: 'Message of the agent', exact: true })
+  await expect(answer.getByRole('table')).toBeVisible()
+  return { messages, answer }
+}
+
+/** Selects text from one element to another, as dragging over it would. */
+async function selectText(
+  from: Locator,
+  start: string,
+  to: Locator = from,
+  end: string = start
+): Promise<void> {
+  await from.evaluate(
+    (first, { last, start, end }) => {
+      const find = (root: Node, text: string): [Node, number] => {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+        while (walker.nextNode()) {
+          const index = walker.currentNode.textContent!.indexOf(text)
+          if (index >= 0) return [walker.currentNode, index]
+        }
+        throw new Error(`Cannot find ${text}`)
+      }
+      const [endNode, endIndex] = find(last!, end)
+      getSelection()!.setBaseAndExtent(...find(first, start), endNode, endIndex + end.length)
+    },
+    { last: await to.elementHandle(), start, end }
+  )
+}
+
+async function savedIdea(): Promise<Idea> {
+  return page.evaluate(async () => {
+    const state = await window.api.ideas.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    return state.ideas[0]
+  })
+}
+
+/** The lines of copied Markdown without the padding of table cells. */
+const readClipboardRows = async (): Promise<string[]> =>
+  (await readClipboard()).split('\n').map((row) => row.replace(/[\s-]+/g, ''))
+
+const readClipboard = (): Promise<string> => app!.evaluate(({ clipboard }) => clipboard.readText())
+
+test('every completed Idea message records decisions, findings and questions and copies its link', async () => {
+  const { messages, answer } = await discussLogs()
+  const messageOf = (name: string): Locator =>
+    messages.locator('.group').filter({ has: page.getByRole('group', { name, exact: true }) })
+  const agent = messageOf('Message of the agent')
+  const user = messageOf('Your message')
+  const labels = ['Record decision', 'Save finding', 'Track question', 'Copy link to message']
+  for (const message of [user, agent])
+    for (const name of labels)
+      await expect(message.getByRole('button', { name, exact: true })).toBeVisible()
+  await user.hover()
+  await page.screenshot({ path: join(process.cwd(), 'output/playwright/message-actions.png') })
+
+  await agent.getByRole('button', { name: 'Record decision', exact: true }).click()
+  const decision = page.getByRole('dialog', { name: 'Record decision', exact: true })
+  await expect(decision).toContainText('Proposed by the agent')
+  await expect(decision.getByRole('textbox', { name: 'Decision', exact: true })).toHaveValue(
+    agentAnswer
+  )
+  expect((await savedIdea()).findings).toEqual([])
+  await page.keyboard.press('Escape')
+  await expect(decision).toHaveCount(0)
+  expect((await savedIdea()).findings).toEqual([])
+
+  await user.getByRole('button', { name: 'Record decision', exact: true }).click()
+  await expect(decision).toContainText('From your own message')
+  await decision.getByRole('textbox', { name: 'Decision', exact: true }).fill('Keep logs')
+  await decision.getByRole('button', { name: 'Record decision', exact: true }).click()
+  await expect(decision).toHaveCount(0)
+  expect((await savedIdea()).findings).toMatchObject([{ text: 'Keep logs', status: 'adopted' }])
+
+  await agent.getByRole('button', { name: 'Save finding', exact: true }).click()
+  const finding = page.getByRole('dialog', { name: 'Save a finding', exact: true })
+  await finding.getByRole('button', { name: 'Save finding', exact: true }).click()
+  await expect(finding).toHaveCount(0)
+  expect((await savedIdea()).findings[1]).toMatchObject({ text: agentAnswer, status: 'proposed' })
+
+  await agent.getByRole('button', { name: 'Track question', exact: true }).click()
+  const question = page.getByRole('dialog', { name: 'Track question', exact: true })
+  await expect(
+    question.getByRole('checkbox', { name: 'Blocks specification review' })
+  ).not.toBeChecked()
+  await question.getByRole('textbox', { name: 'Question', exact: true }).fill('Why 90 days?')
+  await question.getByRole('button', { name: 'Track question', exact: true }).click()
+  await expect(question).toHaveCount(0)
+  expect((await savedIdea()).questions).toMatchObject([{ text: 'Why 90 days?', blocking: false }])
+  const right = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
+  await right.locator('summary').filter({ hasText: 'Why 90 days?' }).click()
+  await right.getByRole('button', { name: /^Log retention: Keep logs for 30 days/ }).click()
+  await expect(page.locator('[data-place-highlight]')).toContainText('Delete older logs')
+
+  await user.getByRole('button', { name: 'Copy link to message', exact: true }).click()
+  await expect.poll(readClipboard).toMatch(/^cubit:\/\/message\//)
+  await sendMessage(`See ${await readClipboard()}`)
+  const link = messages.getByRole('link', { name: 'Linked message', exact: true })
+  await expect(page.locator('[data-place-highlight]')).toHaveCount(0)
+  await link.click()
+  await expect(page.locator('[data-place-highlight]')).toContainText('PLAN_RESPONSE')
+
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Archive Idea', exact: true }).click()
+  await expect(messages.getByRole('button', { name: 'Record decision', exact: true })).toHaveCount(
+    0
+  )
+  await expect(messages.getByRole('button', { name: 'Track question', exact: true })).toHaveCount(0)
+  await expect(
+    agent.first().getByRole('button', { name: 'Copy link to message', exact: true })
+  ).toBeVisible()
+  await answer.first().scrollIntoViewIfNeeded()
+  await selectText(answer.first(), 'Keep logs for 30 days.')
+  const toolbar = page.getByRole('group', { name: 'Selected text actions', exact: true })
+  await expect(toolbar.getByRole('button')).toHaveCount(3)
+})
+
+test('selected text of an Idea message becomes a decision or Markdown', async () => {
+  const { messages, answer } = await discussLogs()
+  const toolbar = page.getByRole('group', { name: 'Selected text actions', exact: true })
+  await selectText(answer, 'Delete older logs every night.')
+  await expect(toolbar).toBeVisible()
+  await page.screenshot({ path: join(process.cwd(), 'output/playwright/selection-actions.png') })
+  await toolbar.getByRole('button', { name: 'Record decision', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Record decision', exact: true })
+  const text = dialog.getByRole('textbox', { name: 'Decision', exact: true })
+  await expect(text).toHaveValue('Delete older logs every night.')
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/record-decision.png'),
+    animations: 'disabled'
+  })
+  expect((await savedIdea()).findings).toEqual([])
+  await dialog.getByRole('button', { name: 'Record decision', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  expect((await savedIdea()).findings).toMatchObject([
+    {
+      text: 'Delete older logs every night.',
+      passage: 'Delete older logs every night.',
+      status: 'adopted'
+    }
+  ])
+  const right = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
+  await expect(right.getByText('Delete older logs every night.', { exact: true })).toBeVisible()
+  await right.getByRole('button', { name: /^Log retention: Keep logs for 30 days/ }).click()
+  await expect(page.locator('[data-place-highlight]')).toContainText('Delete older logs')
+
+  const table = answer.getByRole('table')
+  await selectText(table, 'Error', table, '7')
+  await toolbar.getByRole('button', { name: 'Copy as Markdown', exact: true }).click()
+  await expect.poll(readClipboardRows).toEqual(['|Level|Days|', '|||', '|Error|90|', '|Debug|7|'])
+
+  await selectText(table, 'Debug', table, '7')
+  await toolbar.getByRole('button', { name: 'Copy as Markdown', exact: true }).click()
+  await expect.poll(readClipboardRows).toEqual(['|Level|Days|', '|||', '|Debug|7|'])
+
+  await selectText(table, 'Error', table, '90')
+  await toolbar.getByRole('button', { name: 'Copy as Markdown', exact: true }).click()
+  await expect.poll(readClipboardRows).toEqual(['|Level|Days|', '|||', '|Error|90|'])
+
+  await selectText(table, 'Error')
+  await toolbar.getByRole('button', { name: 'Copy as Markdown', exact: true }).click()
+  await expect.poll(readClipboard).toBe('Error')
+
+  await selectText(
+    messages.getByRole('group', { name: 'Your message', exact: true }),
+    'Delete older',
+    answer,
+    'for 30 days.'
+  )
+  await expect(toolbar).toContainText('Select text in one message')
+  for (const name of ['Record decision', 'Save finding', 'Track question', 'Copy link to message'])
+    await expect(toolbar.getByRole('button', { name, exact: true })).toBeDisabled()
+  await answer.focus()
+  await page.keyboard.press('Tab')
+  await expect(toolbar.getByRole('button', { name: 'Copy', exact: true })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect.poll(readClipboard).toMatch(/^Delete older logs[\s\S]*Keep logs for 30 days\.$/)
+  expect(await readClipboard()).not.toContain('Turn completed')
+})
+
+test('a sentence of an Idea message is selected and recorded with the keyboard only', async () => {
+  const { answer } = await discussLogs()
+  const toolbar = page.getByRole('group', { name: 'Selected text actions', exact: true })
+  const selected = (): Promise<string> => page.evaluate(() => getSelection()!.toString())
+  // Reaches the message from the message box without the pointer.
+  await page.getByRole('textbox', { name: 'Message', exact: true }).focus()
+  for (let step = 0; step < 20; step++) {
+    await page.keyboard.press('Shift+Tab')
+    if (await answer.evaluate((element) => element === document.activeElement)) break
+  }
+  await expect(answer).toBeFocused()
+  await page.keyboard.press('ArrowLeft')
+  await expect.poll(selected).toBe('Ask before keeping more.')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('ArrowRight')
+  await expect.poll(selected).toBe('Keep logs for 30 days.')
+  await page.keyboard.press('ArrowRight')
+  await expect.poll(selected).toBe('Delete older logs every night.')
+  await page.keyboard.press('Shift+ArrowLeft')
+  await expect.poll(selected).toBe('Delete older logs every night')
+  await page.keyboard.press('Shift+ArrowRight')
+  await expect(toolbar).toBeVisible()
+  await page.keyboard.press('Tab')
+  await expect(toolbar.getByRole('button', { name: 'Record decision', exact: true })).toBeFocused()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Record decision', exact: true })
+  const text = dialog.getByRole('textbox', { name: 'Decision', exact: true })
+  await expect(text).toBeFocused()
+  await expect(text).toHaveValue('Delete older logs every night.')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(answer).toBeFocused()
+
+  await page.keyboard.press('ArrowRight')
+  await expect(toolbar).toBeVisible()
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Enter')
+  await expect(text).toBeFocused()
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Enter')
+  await expect(dialog).toHaveCount(0)
+  expect((await savedIdea()).findings).toHaveLength(1)
+
+  await answer.focus()
+  await page.keyboard.press('ArrowRight')
+  await expect(toolbar).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(toolbar).toHaveCount(0)
+  await expect(answer).toBeFocused()
 })

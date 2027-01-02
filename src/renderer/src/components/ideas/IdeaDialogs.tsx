@@ -2,101 +2,72 @@ import { Button, Modal, Select, Stack, Text, Textarea } from '@mantine/core'
 import { useState } from 'react'
 import type { IdeaDiscussionState } from './useIdeaDiscussion'
 import type { IdeaSource } from '../../../../shared/ideas/ideas'
-import { ideaSourceKey } from '../../../../shared/ideas/ideaEvidence'
 import { readSources } from './ideaForms'
 import type { IdeaDialogKind, IdeaWorkspaceProps } from './ideaViewProps'
+import type { MessageEvidence, RecordKind } from './discussions/ideaMessageContext'
+import {
+  RecordDecisionForm,
+  SaveFindingForm,
+  TrackQuestionForm
+} from './discussions/RecordDecisionDialog'
 import { IdeaForm, QuestionForm } from './IdeaForm'
-import { SourceLinks, SourceSelect } from './IdeaSources'
+import { SourceSelect } from './IdeaSources'
 import { SuggestionModelLabel } from './SuggestionStatus'
 import { buttonClass, inputClasses } from '../controlClasses'
 
 interface IdeaDialogsProps extends IdeaWorkspaceProps {
   discovery: IdeaDiscussionState
   dialog: IdeaDialogKind | null
-  source: IdeaSource | null
+  /** The message that the dialog records. Missing if it was not opened from one. */
+  evidence: MessageEvidence | null
   onClose: () => void
   onSource: (source: IdeaSource) => void
-  onFindingSaved: () => void
+  /** Called after something was recorded, with what it was. */
+  onRecorded: (kind: RecordKind) => void
 }
 
-function FindingFields({
-  idea,
-  conversations,
-  source,
-  onSource
-}: Pick<IdeaDialogsProps, 'idea' | 'conversations' | 'source' | 'onSource'>): React.JSX.Element {
-  return (
-    <Stack gap="sm">
-      <Text size="sm">
-        This reply is captured for you. Edit it if needed, then save. Adopt it as a decision only
-        when you agree with it.
-      </Text>
-      <Textarea
-        classNames={inputClasses}
-        name="finding"
-        label="Proposed finding"
-        defaultValue={
-          conversations
-            .find((conversation) => conversation.id === source?.conversationId)
-            ?.turns.find((turn) => turn.id === source?.turnId)
-            ?.messages.find((message) => message.id === source?.messageId)?.content
-        }
-        required
-        autosize
-        minRows={3}
-        autoFocus
-      />
-      {source ? (
-        <>
-          <input type="hidden" name="findingSources" value={ideaSourceKey(source)} />
-          <Text size="sm">Source message</Text>
-          <SourceLinks sources={[source]} conversations={conversations} onSource={onSource} />
-        </>
-      ) : (
-        <SourceSelect
-          name="findingSources"
-          label="Finding source messages"
-          conversations={conversations}
-        />
-      )}
-      <Button className={buttonClass} type="submit" disabled={idea.archived}>
-        Save finding
-      </Button>
-    </Stack>
-  )
-}
-
+/** Saves a finding whose source messages the user picks. */
 function FindingForm({
   idea,
   state,
   conversations,
-  source,
-  onClose,
-  onSource,
-  onFindingSaved
-}: Pick<
-  IdeaDialogsProps,
-  'idea' | 'state' | 'conversations' | 'source' | 'onClose' | 'onSource' | 'onFindingSaved'
->): React.JSX.Element {
+  onSaved
+}: Pick<IdeaDialogsProps, 'idea' | 'state' | 'conversations'> & {
+  onSaved: () => void
+}): React.JSX.Element {
   return (
     <form
       onSubmit={async (event) => {
         event.preventDefault()
         const data = new FormData(event.currentTarget)
-        if (
-          await state.request({
-            action: 'propose',
-            ideaId: idea.id,
-            text: String(data.get('finding')),
-            sources: readSources(data, 'findingSources')
-          })
-        ) {
-          onClose()
-          onFindingSaved()
-        }
+        const saved = await state.request({
+          action: 'propose',
+          ideaId: idea.id,
+          text: String(data.get('finding')),
+          sources: readSources(data, 'findingSources')
+        })
+        if (saved) onSaved()
       }}
     >
-      <FindingFields {...{ idea, conversations, source, onSource }} />
+      <Stack gap="sm">
+        <Textarea
+          classNames={inputClasses}
+          name="finding"
+          label="Proposed finding"
+          required
+          autosize
+          minRows={3}
+          data-autofocus
+        />
+        <SourceSelect
+          name="findingSources"
+          label="Finding source messages"
+          conversations={conversations}
+        />
+        <Button className={buttonClass} type="submit" disabled={idea.archived}>
+          Save finding
+        </Button>
+      </Stack>
     </form>
   )
 }
@@ -181,23 +152,38 @@ function DialogContent({
   projects,
   conversations,
   discovery,
-  source,
+  evidence,
   onClose,
   onSource,
-  onFindingSaved
+  onRecorded
 }: IdeaDialogsProps): React.JSX.Element | null {
+  const form = { idea, state, conversations, onSource }
+  const onSaved = (kind: RecordKind): void => {
+    onClose()
+    onRecorded(kind)
+  }
   switch (dialog) {
     case 'edit':
       return <EditIdeaDialog {...{ idea, state, discovery, onClose }} />
     case 'project':
       return <ProjectAttachment {...{ idea, state, projects, onClose }} />
-    case 'question':
-      return <QuestionForm idea={idea} state={state} onSaved={onClose} />
-    case 'finding':
+    case 'decision':
       return (
-        <FindingForm
-          {...{ idea, state, conversations, source, onClose, onSource, onFindingSaved }}
-        />
+        evidence && (
+          <RecordDecisionForm {...form} evidence={evidence} onSaved={() => onSaved('decision')} />
+        )
+      )
+    case 'question':
+      return evidence ? (
+        <TrackQuestionForm {...form} evidence={evidence} onSaved={() => onSaved('question')} />
+      ) : (
+        <QuestionForm idea={idea} state={state} onSaved={onClose} />
+      )
+    case 'finding':
+      return evidence ? (
+        <SaveFindingForm {...form} evidence={evidence} onSaved={() => onSaved('finding')} />
+      ) : (
+        <FindingForm {...form} onSaved={() => onSaved('finding')} />
       )
     default:
       return null
@@ -208,7 +194,8 @@ export function IdeaDialogs(props: IdeaDialogsProps): React.JSX.Element {
   const titles: Record<IdeaDialogKind, string> = {
     edit: 'Edit Idea',
     project: 'Project context',
-    question: 'Add question',
+    decision: 'Record decision',
+    question: props.evidence ? 'Track question' : 'Add question',
     finding: 'Save a finding'
   }
   return (

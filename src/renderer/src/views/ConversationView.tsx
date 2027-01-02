@@ -50,7 +50,6 @@ interface ConversationViewProps {
   onOpenWorkItem: (workItemId: string) => void
   onOpenIdea?: (ideaId: string) => void
   disabled?: boolean
-  onSaveFinding?: (turn: ConversationTurn) => void
   resultActions?: React.ReactNode
   advisory?: boolean
   project?: Project
@@ -158,15 +157,13 @@ function ConversationTurns({
   turns,
   sentAt,
   workItem,
-  onSaveFinding,
   onPermission,
   onError
-}: Pick<ConversationViewProps, 'onSaveFinding'> &
-  Pick<ConversationController, 'conversation' | 'turns' | 'sentAt'> & {
-    workItem: WorkItem | null
-    onPermission: ConversationController['respondToPermission']
-    onError: ConversationController['reportError']
-  }): React.JSX.Element {
+}: Pick<ConversationController, 'conversation' | 'turns' | 'sentAt'> & {
+  workItem: WorkItem | null
+  onPermission: ConversationController['respondToPermission']
+  onError: ConversationController['reportError']
+}): React.JSX.Element {
   const conversationId = conversation?.id
   const { openAttachment, openDiff } = useConversationPanelOpeners(conversationId)
   const { byAnchor, unanchored } = useMemo(
@@ -206,7 +203,6 @@ function ConversationTurns({
               onOpenAttachment={conversation?.turns.includes(turn) ? openAttachment : undefined}
               sentAt={index === turns.length - 1 ? sentAt : undefined}
               turn={turn}
-              onSaveFinding={onSaveFinding}
               versions={goBack.controls.versionsByTurn.get(turn.id)}
               // Only Turns with versions are drawn again when going back changes.
               goBack={goBack.controls.versionsByTurn.has(turn.id) ? goBack.controls : undefined}
@@ -353,7 +349,6 @@ export default function ConversationView({
   onOpenIdea,
   project,
   advisory = false,
-  onSaveFinding,
   resultActions,
   disabled = false,
   focusComposer = false,
@@ -400,7 +395,6 @@ export default function ConversationView({
           turns={turns}
           sentAt={controller.sentAt}
           workItem={workItem}
-          onSaveFinding={onSaveFinding}
           onPermission={controller.respondToPermission}
           onError={controller.reportError}
         />
