@@ -8,7 +8,7 @@ import type {
 } from '../../../../shared/integrations/github/contracts'
 import { GitHubPullRequestStatusBadge } from './GitHubStatusBadge'
 import { GitHubSetup } from './GitHubSetup'
-import { PullRequestRequirementList } from './PullRequestRequirementList'
+import { PullRequestRepairs } from './FixWithAgent'
 import {
   GitHubBranchRow,
   GitHubPublicationControls,
@@ -36,16 +36,18 @@ function PullRequestHeader({ pr }: { pr: GitHubPullRequest }): React.JSX.Element
 }
 
 function PullRequestDetails({
+  scope,
   pr,
   requirements
 }: {
+  scope: GitHubWorkItemScope
   pr: GitHubPullRequest
   requirements?: GitHubPullRequestRequirements
 }): React.JSX.Element {
   return (
     <Stack gap="xs">
       <PullRequestHeader pr={pr} />
-      <PullRequestRequirementList requirements={requirements} pullRequestUrl={pr.url} />
+      <PullRequestRepairs scope={scope} pr={pr} requirements={requirements} />
       <div className="text-sm">
         <AssistantMarkdown content={pr.body} />
       </div>
@@ -57,8 +59,10 @@ function PullRequestDetails({
 }
 
 function WorkItemGitHubStatus({
+  scope,
   reply
 }: {
+  scope: GitHubWorkItemScope
   reply: GitHubReply<'syncWorkItem'> | null
 }): React.JSX.Element {
   const pr = reply?.pullRequest
@@ -83,7 +87,11 @@ function WorkItemGitHubStatus({
         )
       )}
       {pr && (
-        <PullRequestDetails pr={pr} requirements={reply?.ok ? reply.requirements : undefined} />
+        <PullRequestDetails
+          scope={scope}
+          pr={pr}
+          requirements={reply?.ok ? reply.requirements : undefined}
+        />
       )}
     </>
   )
@@ -106,7 +114,7 @@ export function GitHubWorkItem(scope: GitHubWorkItemScope): React.JSX.Element {
         refresh={refresh}
         detailed
       >
-        <WorkItemGitHubStatus reply={reply} />
+        <WorkItemGitHubStatus scope={scope} reply={reply} />
       </GitHubPublicationControls>
       {reply?.ok && !reply.connected && (
         <GitHubSetup projectId={scope.projectId} onClose={() => void refresh()} />

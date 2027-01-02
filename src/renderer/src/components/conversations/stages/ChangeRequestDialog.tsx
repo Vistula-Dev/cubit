@@ -1,12 +1,16 @@
 import { useContext } from 'react'
 import { Button, Group, Loader, Modal, Stack, Text, Textarea } from '@mantine/core'
 import type { ConversationModelTarget } from '../../../../../shared/modelTargets'
-import type { ReviewChangeRequestReason } from '../../../../../shared/workItems/review'
+import {
+  canDraftFromReview,
+  type ReviewChangeRequestReason
+} from '../../../../../shared/workItems/review'
 import { buttonClass, inputClasses, secondaryClass } from '../../controlClasses'
 import { modelTargetName } from '../../modelTargets/modelTargetName'
 import { useModelTargets } from '../../modelTargets/useModelTargets'
 import { UndoContext } from '../../undo/useUndo'
 import { useOpenConversation } from '../conversationNavigationContext'
+import { ChangeRequestContext } from './ChangeRequestContext'
 import { CHANGE_REQUEST_MAX_LENGTH, type ChangeRequestController } from './ChangeRequestController'
 import {
   useChangeRequestDraft,
@@ -38,6 +42,10 @@ function describeReason(
           : 'An automated check failed.'
     case 'pullRequestConflict':
       return 'Pull request has merge conflicts.'
+    case 'pullRequestCheck':
+      return 'A GitHub check of the pull request failed.'
+    case 'pullRequestBehind':
+      return 'The pull request is behind its target branch.'
   }
 }
 
@@ -108,16 +116,23 @@ function DraftComparisonNotice({
 
 function DraftFromFindingsAction({
   controls,
+  available,
   onStart,
   onStop
 }: {
   controls: ChangeRequestControlsSnapshot
+  available: boolean
   onStart: () => void
   onStop: () => void
 }): React.JSX.Element {
   if (!controls.drafting) {
     return (
-      <Button size="xs" className={secondaryClass} disabled={controls.sending} onClick={onStart}>
+      <Button
+        size="xs"
+        className={secondaryClass}
+        disabled={controls.sending || !available}
+        onClick={onStart}
+      >
         Draft from findings
       </Button>
     )
@@ -143,11 +158,13 @@ function DraftFromFindingsAction({
 
 function DraftFromFindingsBar({
   controls,
+  available,
   reviewModelLabel,
   onStart,
   onStop
 }: {
   controls: ChangeRequestControlsSnapshot
+  available: boolean
   reviewModelLabel: string
   onStart: () => void
   onStop: () => void
@@ -156,10 +173,17 @@ function DraftFromFindingsBar({
     <Stack gap={6}>
       <Group justify="space-between" align="center" wrap="wrap" gap="xs">
         <Group gap="xs">
-          <DraftFromFindingsAction controls={controls} onStart={onStart} onStop={onStop} />
+          <DraftFromFindingsAction
+            controls={controls}
+            available={available}
+            onStart={onStart}
+            onStop={onStop}
+          />
         </Group>
         <Text size="xs" className="!text-foreground-secondary">
-          Drafting reads only and uses the Review model ({reviewModelLabel}).
+          {available
+            ? `Drafting reads only and uses the Review model (${reviewModelLabel}).`
+            : 'The Review has no findings to draft from.'}
         </Text>
       </Group>
       {controls.draftNotice && (
@@ -274,6 +298,7 @@ function ChangeRequestBody({
       </Text>
       <DraftFromFindingsBar
         controls={controls}
+        available={canDraftFromReview(reasons)}
         reviewModelLabel={reviewModelLabel}
         onStart={() => void controller.startDrafting()}
         onStop={() => void controller.stopDrafting()}
@@ -287,6 +312,11 @@ function ChangeRequestBody({
           onDismiss={controller.dismissGeneratedDraft}
         />
       )}
+      <ChangeRequestContext
+        controller={controller}
+        context={controls.context}
+        disabled={controls.sending}
+      />
       <ChangeRequestEditor controller={controller} sending={controls.sending} />
       {controls.saveState === 'failed' && (
         <Text size="xs" role="alert" className="text-danger">
@@ -334,8 +364,8 @@ function useChangeRequestDialogActions(
     onClose()
   }
   const handleDiscard = async (): Promise<void> => {
-    const previousText = controller.getSnapshot().text
-    if (performUndoable && previousText.trim()) {
+    const { text, context, hasDraft } = controller.getSnapshot()
+    if (performUndoable && hasDraft) {
       await performUndoable({
         message: 'Change request draft discarded.',
         seconds: 30,
@@ -344,7 +374,7 @@ function useChangeRequestDialogActions(
           return null
         },
         undo: async () => {
-          await controller.restore(previousText)
+          await controller.restore({ text, context })
           return null
         }
       })

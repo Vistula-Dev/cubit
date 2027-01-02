@@ -20,6 +20,7 @@ import { GitHubService } from '../../../../src/main/integrations/github/GitHubSe
 import { GitHubStore } from '../../../../src/main/integrations/github/GitHubStore'
 import { GitHubWorkspace } from '../../../../src/main/integrations/github/GitHubWorkspace.ts'
 import { PullRequestLinks } from '../../../../src/main/integrations/github/PullRequestLinks'
+import { PullRequestProblems } from '../../../../src/main/integrations/github/pullRequestProblems'
 import { PullRequestRequirements } from '../../../../src/main/integrations/github/PullRequestRequirements'
 import { OperationReceipts } from '../../../../src/main/operations/OperationReceipts'
 import { PersistenceService } from '../../../../src/main/persistence/PersistenceService'
@@ -105,6 +106,8 @@ export interface GitHubFixture {
   /** Makes GitHub refuse auto-merge, as it does for a pull request that can already merge. */
   refuseAutoMerge: () => void
   writes: { path: string; method: string; body: Record<string, unknown> }[]
+  /** What GitHub answers for a path: a value as JSON, a text as it is, or an error. */
+  answers: Map<string, unknown>
 }
 
 export function createGitHubService(
@@ -147,6 +150,7 @@ export function createGitHubService(
     connection,
     pullRequests,
     merging,
+    new PullRequestProblems(client, links, projects, pullRequestOptions.workspace),
     changed,
     (id) => persistence.cachedState()?.projects.find((project) => project.id === id)?.name
   )
@@ -303,6 +307,7 @@ export function createGitHubTestContext(): GitHubTestContext {
     let repositoryFlags: Record<string, unknown> = {}
     let refuseAutoMerge = false
     const writes: GitHubFixture['writes'] = []
+    const answers: GitHubFixture['answers'] = new Map()
     const remotePr = (): Record<string, unknown> => ({
       number: 42,
       node_id: 'PR_node42',
@@ -392,6 +397,9 @@ export function createGitHubTestContext(): GitHubTestContext {
           avatar_url: currentAccount.avatarUrl
         })
       if (failRead) throw new GitHubError('GitHub request failed')
+      const answer = answers.get(path)
+      if (answer instanceof Error) throw answer
+      if (answer !== undefined) return typeof answer === 'string' ? answer : JSON.stringify(answer)
       let response: unknown
       if (path.endsWith('/pulls') && args[4] === 'POST') {
         postCount++
@@ -479,7 +487,8 @@ export function createGitHubTestContext(): GitHubTestContext {
       refuseAutoMerge: () => {
         refuseAutoMerge = true
       },
-      writes
+      writes,
+      answers
     }
   }
 

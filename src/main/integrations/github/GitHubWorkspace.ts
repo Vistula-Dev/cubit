@@ -5,6 +5,7 @@ import type {
   GitHubCommit,
   GitHubBinding
 } from '../../../shared/integrations/github/contracts.ts'
+import { errorCode } from '../../errorCode.ts'
 import { parseGitNumstat } from './parseGitNumstat.ts'
 import { descendsFrom, git, parseGitHubRemote, remoteOptions } from '../../repository/git.ts'
 import { GitHubError } from './GitHubError.ts'
@@ -67,6 +68,52 @@ export class GitHubWorkspace {
   ): Promise<RemoteBranch> {
     const head = await this.remoteHead(cwd, target, branch)
     if (!head || head === commit) return { head, hasCommit: head === commit }
+    await this.ensureCommit(cwd, target, branch, head)
+    return { head, hasCommit: await descendsFrom(cwd, commit, head) }
+  }
+
+  /** The latest commit of a remote branch, whose objects are then also available here. */
+  async fetchBranch(cwd: string, target: string, branch: string): Promise<string> {
+    const head = await this.remoteHead(cwd, target, branch)
+    if (!head) throw new GitHubError(`GitHub has no branch ${branch}.`)
+    await this.ensureCommit(cwd, target, branch, head)
+    return head
+  }
+
+  /** The files that conflict when two commits merge. Git merges them outside of any worktree. */
+  async conflictingFiles(cwd: string, base: string, head: string): Promise<string[]> {
+    try {
+      await git(
+        cwd,
+        ['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', base, head],
+        {
+          timeout: 20_000,
+          maxBuffer: 2_000_000
+        }
+      )
+      return []
+    } catch (error) {
+      // Git exits with 1 for conflicts, and prints the merged tree before their files.
+      if (errorCode(error) === 1) {
+        const { stdout } = error as { stdout: string }
+        return stdout.split('\0').slice(1).filter(Boolean)
+      }
+      throw new GitHubError(
+        'Git could not compare the branches. Git 2.38 or newer is required.',
+        'failed',
+        {
+          cause: error
+        }
+      )
+    }
+  }
+
+  private async ensureCommit(
+    cwd: string,
+    target: string,
+    branch: string,
+    head: string
+  ): Promise<void> {
     const known = await git(cwd, ['cat-file', '-e', `${head}^{commit}`]).then(
       () => true,
       () => false
@@ -84,7 +131,6 @@ export class GitHubWorkspace {
           cause
         })
       }
-    return { head, hasCommit: await descendsFrom(cwd, commit, head) }
   }
 
   /** How many commits `commit` adds to `since`. */

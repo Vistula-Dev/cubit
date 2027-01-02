@@ -1,4 +1,9 @@
 import { z } from 'zod'
+import {
+  contextChipMaxCount,
+  contextChipSchema,
+  type ContextChip
+} from '../../../../../shared/contextChips.ts'
 import type { Conversation, ConversationAPI } from '../../../../../shared/conversations.ts'
 import {
   draftSchema,
@@ -6,6 +11,7 @@ import {
   type DraftSummary,
   type DraftsAPI
 } from '../../../../../shared/drafts.ts'
+import type { WorkItemData } from '../../../../../shared/projects.ts'
 import type { DraftSaveState } from '../../drafts/DurableDraftController.ts'
 import { SettleTimer } from '../../workbench/SettleTimer.ts'
 import { unavailableMessage } from '../../../utils/useTrackedRequest.ts'
@@ -13,9 +19,20 @@ import { unavailableMessage } from '../../../utils/useTrackedRequest.ts'
 export const CHANGE_REQUEST_MAX_LENGTH = 100_000
 
 const changeRequestDraftValueSchema = z.union([
-  z.object({ text: z.string().max(CHANGE_REQUEST_MAX_LENGTH) }).strict(),
+  z
+    .object({
+      text: z.string().max(CHANGE_REQUEST_MAX_LENGTH),
+      context: z.array(contextChipSchema).max(contextChipMaxCount).optional()
+    })
+    .strict(),
   z.string().max(CHANGE_REQUEST_MAX_LENGTH)
 ])
+
+/** What the user asks for, with the content it quotes. */
+export interface ChangeRequestContent {
+  text: string
+  context: ContextChip[]
+}
 
 export interface ChangeRequestDraftOwner {
   conversationId: string
@@ -24,8 +41,7 @@ export interface ChangeRequestDraftOwner {
   title?: string
 }
 
-export interface ChangeRequestSnapshot {
-  text: string
+export interface ChangeRequestSnapshot extends ChangeRequestContent {
   hasDraft: boolean
   saveState: DraftSaveState
   drafting: boolean
@@ -43,6 +59,7 @@ export interface ChangeRequestStatusSnapshot {
 }
 
 export interface ChangeRequestControlsSnapshot {
+  context: ContextChip[]
   hasText: boolean
   hasDraftContent: boolean
   saveState: DraftSaveState
@@ -53,6 +70,14 @@ export interface ChangeRequestControlsSnapshot {
   pendingGeneratedDraft: string | null
   sending: boolean
   sendError: string | null
+}
+
+/** Whom the change request of a Review belongs to, wherever it is opened from. */
+export function changeRequestOwner(
+  conversationId: string,
+  { id, projectId, name }: Pick<WorkItemData, 'id' | 'projectId' | 'name'>
+): ChangeRequestDraftOwner {
+  return { conversationId, projectId, workItemId: id, title: `${name} - Change request` }
 }
 
 export function changeRequestDraftKey(conversationId: string): string {
@@ -66,15 +91,24 @@ export function appendChangeRequestText(current: string, addition: string): stri
   return `${current.trimEnd()}\n\n${trimmedAddition}`
 }
 
-export function parseChangeRequestDraftText(value: unknown): string | null {
-  const parsed = changeRequestDraftValueSchema.safeParse(value)
-  if (!parsed.success) return null
-  return typeof parsed.data === 'string' ? parsed.data : parsed.data.text
+/** Adds quoted content, which replaces an earlier copy from the same source. */
+function attachContext(current: readonly ContextChip[], chip: ContextChip): ContextChip[] {
+  const sameSource = ({ label, source }: ContextChip): boolean =>
+    label === chip.label && source.title === chip.source.title && source.url === chip.source.url
+  return [...current.filter((other) => !sameSource(other)), chip].slice(-contextChipMaxCount)
+}
+
+export function parseChangeRequestDraft(value: unknown): ChangeRequestContent | null {
+  const { data } = changeRequestDraftValueSchema.safeParse(value)
+  if (data === undefined) return null
+  return typeof data === 'string'
+    ? { text: data, context: [] }
+    : { text: data.text, context: data.context ?? [] }
 }
 
 export function buildChangeRequestDraft(
   owner: ChangeRequestDraftOwner,
-  text: string
+  { text, context }: ChangeRequestContent
 ): Draft | null {
   const parsed = draftSchema.safeParse({
     key: changeRequestDraftKey(owner.conversationId),
@@ -83,7 +117,7 @@ export function buildChangeRequestDraft(
     ...(owner.projectId ? { projectId: owner.projectId } : {}),
     ...(owner.workItemId ? { workItemId: owner.workItemId } : {}),
     conversationId: owner.conversationId,
-    value: { text },
+    value: { text, ...(context.length ? { context } : {}) },
     baseRevision: null,
     updatedAt: new Date().toISOString()
   })
@@ -126,6 +160,7 @@ export class ChangeRequestController {
     this.conversationsApi = conversationsApi
     this.snapshot = {
       text: '',
+      context: [],
       hasDraft: false,
       saveState: 'saved',
       drafting: false,
@@ -138,6 +173,7 @@ export class ChangeRequestController {
     }
     this.statusSnapshot = { hasDraft: false, drafting: false }
     this.controlsSnapshot = {
+      context: this.snapshot.context,
       hasText: false,
       hasDraftContent: false,
       saveState: 'saved',
@@ -185,10 +221,8 @@ export class ChangeRequestController {
         }
         if (this.hasEdited) return
         this.knownUpdatedAt = reply.draft.updatedAt
-        const text = parseChangeRequestDraftText(reply.draft.value)
-        if (text !== null) {
-          this.updateSnapshot({ text, saveState: 'saved' })
-        }
+        const content = parseChangeRequestDraft(reply.draft.value)
+        if (content) this.updateSnapshot({ ...content, saveState: 'saved' })
       })
       .catch(() => {
         this.loaded = true
@@ -206,7 +240,7 @@ export class ChangeRequestController {
     if (!summary) {
       if (this.knownUpdatedAt !== null) {
         this.knownUpdatedAt = null
-        this.updateSnapshot({ text: '', saveState: 'saved' })
+        this.updateSnapshot({ text: '', context: [], saveState: 'saved' })
       }
       return
     }
@@ -217,8 +251,8 @@ export class ChangeRequestController {
         if (this.dirty || this.inFlightPromise || this.timer.pending) return
         if (!reply.ok || !reply.draft) return
         this.knownUpdatedAt = reply.draft.updatedAt
-        const text = parseChangeRequestDraftText(reply.draft.value)
-        if (text !== null) this.updateSnapshot({ text, saveState: 'saved' })
+        const content = parseChangeRequestDraft(reply.draft.value)
+        if (content) this.updateSnapshot({ ...content, saveState: 'saved' })
       })
       .catch(() => undefined)
   }
@@ -247,6 +281,27 @@ export class ChangeRequestController {
     return next
   }
 
+  /** Quotes a problem below the request and adds what to do about it, unless it already says so. */
+  attach = async (chip: ContextChip, instruction: string): Promise<void> => {
+    await this.ensureLoaded()
+    const { text, context } = this.snapshot
+    await this.change({
+      context: attachContext(context, chip),
+      text: text.includes(instruction)
+        ? text
+        : appendChangeRequestText(text, instruction).slice(0, CHANGE_REQUEST_MAX_LENGTH)
+    })
+  }
+
+  updateContext = (chip: ContextChip): void => {
+    const context = this.snapshot.context.map((other) => (other.id === chip.id ? chip : other))
+    this.markChanged({ context })
+    this.timer.schedule()
+  }
+
+  removeContext = (id: string): Promise<void> =>
+    this.change({ context: this.snapshot.context.filter((chip) => chip.id !== id) })
+
   flush = async (): Promise<void> => {
     if (this.timer.pending) {
       this.timer.cancel()
@@ -268,6 +323,7 @@ export class ChangeRequestController {
     this.dirty = true
     this.updateSnapshot({
       text: '',
+      context: [],
       saveState: 'saving',
       pendingGeneratedDraft: null,
       draftError: null,
@@ -277,12 +333,13 @@ export class ChangeRequestController {
     await this.persist()
   }
 
-  restore = async (text: string): Promise<void> => {
+  restore = async ({ text, context }: ChangeRequestContent): Promise<void> => {
     this.timer.cancel()
     this.hasEdited = true
     this.dirty = true
     this.updateSnapshot({
       text: text.slice(0, CHANGE_REQUEST_MAX_LENGTH),
+      context,
       saveState: 'saving',
       draftError: null,
       draftNotice: null,
@@ -395,14 +452,15 @@ export class ChangeRequestController {
 
   send = async (): Promise<Conversation | null> => {
     if (this.snapshot.sending || this.snapshot.drafting || !this.snapshot.text.trim()) return null
-    const prompt = this.snapshot.text
+    const { text: prompt, context } = this.snapshot
     this.updateSnapshot({ sending: true, sendError: null })
     let reply
     try {
       reply = await this.conversationsApi.request({
         action: 'applyReviewChanges',
         conversationId: this.conversationId,
-        prompt
+        prompt,
+        ...(context.length ? { context } : {})
       })
     } catch {
       reply = { ok: false, error: unavailableMessage } as const
@@ -414,6 +472,17 @@ export class ChangeRequestController {
     this.updateSnapshot({ sending: false, sendError: null })
     await this.discard()
     return reply.conversation
+  }
+
+  private markChanged(content: Partial<ChangeRequestContent>): void {
+    this.hasEdited = true
+    this.dirty = true
+    this.updateSnapshot({ ...content, saveState: 'saving', sendError: null })
+  }
+
+  private async change(content: Partial<ChangeRequestContent>): Promise<void> {
+    this.markChanged(content)
+    await this.flush()
   }
 
   private async persist(): Promise<void> {
@@ -433,9 +502,9 @@ export class ChangeRequestController {
   private async executePersist(): Promise<void> {
     if (this.loadPromise) await this.loadPromise
     while (this.dirty) {
-      const value = this.snapshot.text
+      const { text, context } = this.snapshot
       this.dirty = false
-      if (!value) {
+      if (!text && !context.length) {
         try {
           const reply = await this.draftsApi.request({ action: 'remove', key: this.key })
           if (reply.ok) {
@@ -452,7 +521,7 @@ export class ChangeRequestController {
         continue
       }
 
-      const saved = await this.saveText(value, this.knownUpdatedAt)
+      const saved = await this.save({ text, context }, this.knownUpdatedAt)
       if (!saved) {
         this.updateSnapshot({ saveState: 'failed' })
         return
@@ -464,8 +533,11 @@ export class ChangeRequestController {
     }
   }
 
-  private async saveText(value: string, expectedUpdatedAt: string | null): Promise<boolean> {
-    const draft = buildChangeRequestDraft(this.owner, value)
+  private async save(
+    content: ChangeRequestContent,
+    expectedUpdatedAt: string | null
+  ): Promise<boolean> {
+    const draft = buildChangeRequestDraft(this.owner, content)
     if (!draft) return false
     try {
       const reply = await this.draftsApi.request({
@@ -479,7 +551,7 @@ export class ChangeRequestController {
       }
       if (reply.conflict && reply.draft) {
         this.knownUpdatedAt = reply.draft.updatedAt
-        const retryDraft = buildChangeRequestDraft(this.owner, value)
+        const retryDraft = buildChangeRequestDraft(this.owner, content)
         if (!retryDraft) return false
         const retried = await this.draftsApi.request({
           action: 'save',
@@ -498,13 +570,9 @@ export class ChangeRequestController {
   }
 
   private updateSnapshot(patch: Partial<ChangeRequestSnapshot>): void {
-    const text = patch.text ?? this.snapshot.text
-    const next: ChangeRequestSnapshot = {
-      ...this.snapshot,
-      ...patch,
-      text,
-      hasDraft: text.trim().length > 0
-    }
+    const next: ChangeRequestSnapshot = { ...this.snapshot, ...patch }
+    const hasText = next.text.trim().length > 0
+    next.hasDraft = hasText || next.context.length > 0
     this.snapshot = next
     if (
       this.statusSnapshot.hasDraft !== next.hasDraft ||
@@ -512,9 +580,10 @@ export class ChangeRequestController {
     ) {
       this.statusSnapshot = { hasDraft: next.hasDraft, drafting: next.drafting }
     }
-    const hasText = next.hasDraft
-    const hasDraftContent = next.text.length > 0 || next.pendingGeneratedDraft !== null
+    const hasDraftContent =
+      next.text.length > 0 || next.context.length > 0 || next.pendingGeneratedDraft !== null
     if (
+      this.controlsSnapshot.context !== next.context ||
       this.controlsSnapshot.hasText !== hasText ||
       this.controlsSnapshot.hasDraftContent !== hasDraftContent ||
       this.controlsSnapshot.saveState !== next.saveState ||
@@ -527,6 +596,7 @@ export class ChangeRequestController {
       this.controlsSnapshot.sendError !== next.sendError
     ) {
       this.controlsSnapshot = {
+        context: next.context,
         hasText,
         hasDraftContent,
         saveState: next.saveState,

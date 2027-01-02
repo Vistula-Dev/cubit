@@ -20,6 +20,7 @@ import {
   git,
   writeFiles
 } from './support/repository'
+import { createConflict, failCheck, openReviewedPullRequest } from './support/reviewedPullRequest'
 import { createWorkItem } from './support/steps'
 
 test('GitHub summary shows empty branch and PR states and keeps details available', async () => {
@@ -1756,4 +1757,60 @@ test('open pull requests list GitHub requirements and optional checks separately
   await expect(optional.locator('summary')).toContainText('All passed')
   await expect(summary).toContainText('All GitHub requirements satisfied')
   await expect(summary.getByRole('button', { name: 'Squash and merge', exact: true })).toBeEnabled()
+})
+
+test('a failed check and a conflict open an editable change request without sending it', async () => {
+  test.setTimeout(120_000)
+  await page.setViewportSize({ width: 1500, height: 950 })
+  const { github, bare } = await openReviewedPullRequest()
+  await failCheck(
+    'build',
+    [
+      '##[group]Run pnpm test',
+      'expected "New text", API_TOKEN=hunter2',
+      '##[error]Process completed with exit code 1.'
+    ]
+      .map((line) => `2027-01-01T00:39:12.2409275Z ${line}`)
+      .join('\n')
+  )
+  const files = await createConflict(bare)
+  await github.getByRole('button', { name: 'Refresh PR status', exact: true }).click()
+  const required = github.getByRole('group', { name: 'Required checks', exact: true })
+  await required.locator('summary').click()
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'github-fix-with-agent.png')
+  })
+
+  await required.getByRole('button', { name: 'Fix with agent… (build)', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Request changes', exact: true })
+  const text = dialog.getByRole('textbox', { name: 'Change request', exact: true })
+  const attached = dialog.getByRole('list', { name: 'Attached as a quote' }).getByRole('listitem')
+  await expect(text).toHaveValue('Fix every failed GitHub check that is attached as a quote.')
+  await expect(attached).toHaveCount(1)
+  await expect(attached).toContainText('Failed check: build')
+  await expect(attached).toContainText('expected "New text"')
+  await expect(attached).not.toContainText('hunter2')
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'github-fix-request.png')
+  })
+  await attached.getByRole('button', { name: 'Remove Failed check: build' }).click()
+  await expect(attached).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+
+  await github.getByRole('button', { name: 'Fix with agent… (merge conflicts)' }).click()
+  await expect(attached).toHaveCount(1)
+  await expect(attached).toContainText('Target branch: main')
+  for (const file of files) await expect(attached).toContainText(file)
+  await text.fill('Keep both changes.')
+  await dialog.getByRole('button', { name: 'Send to Implementation', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(
+    page.getByRole('button', { name: 'Merge conflicts with main', exact: true })
+  ).toBeVisible()
+  // Another request has to wait until the new changes are accepted.
+  await page.getByRole('tab', { name: 'Add an example', exact: true }).first().click()
+  await expect(github).toContainText('Accept the implementation before requesting changes.')
+  await expect(
+    github.getByRole('button', { name: 'Fix with agent… (merge conflicts)', exact: true })
+  ).toBeDisabled()
 })

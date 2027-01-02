@@ -1,4 +1,8 @@
 import type { Conversation } from '../conversations.ts'
+import type {
+  GitHubPullRequest,
+  GitHubPullRequestRequirements
+} from '../integrations/github/contracts.ts'
 import type { CheckResult, ProjectCheck } from './checks.ts'
 import type { WorkItemTimelineEntry } from './workItemTimeline.ts'
 
@@ -69,7 +73,29 @@ export function reviewNeedsImplementationChanges(
     })
 }
 
-export type ReviewChangeRequestReason = 'findings' | 'failedChecks' | 'pullRequestConflict'
+export type ReviewChangeRequestReason =
+  'findings' | 'failedChecks' | 'pullRequestConflict' | 'pullRequestCheck' | 'pullRequestBehind'
+
+/** Whether the Review model knows enough about one of the reasons to draft the request. */
+export function canDraftFromReview(reasons: readonly ReviewChangeRequestReason[]): boolean {
+  return reasons.some((reason) => reason !== 'pullRequestCheck' && reason !== 'pullRequestBehind')
+}
+
+/** What GitHub last said about a pull request that an agent could repair. */
+export function pullRequestChangeReasons(
+  pr: Pick<GitHubPullRequest, 'state' | 'mergeState'> | null | undefined,
+  requirements?: GitHubPullRequestRequirements
+): ReviewChangeRequestReason[] {
+  if (pr?.state !== 'open') return []
+  const available = requirements?.status === 'available' ? requirements : null
+  const reasons: ReviewChangeRequestReason[] = []
+  if (pr.mergeState === 'dirty' || available?.conflicts) reasons.push('pullRequestConflict')
+  // Optional checks do not block a merge, so they are no reason by themselves.
+  if (available?.required.some(({ result }) => result === 'failed'))
+    reasons.push('pullRequestCheck')
+  if (pr.mergeState === 'behind') reasons.push('pullRequestBehind')
+  return reasons
+}
 
 export function reviewChangeRequestReasons(
   conversation: Pick<Conversation, 'purpose' | 'turns'>,

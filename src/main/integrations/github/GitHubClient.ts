@@ -27,7 +27,9 @@ export function executeGitHub(args: string[], input?: string): Promise<string> {
         }
         const code = errorCode(error)
         const failure = githubCommandFailure(stderr, !!error.killed)
-        if (code === 'ENOENT')
+        if (code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')
+          reject(new GitHubError('The answer from GitHub is too large to read.'))
+        else if (code === 'ENOENT')
           reject(
             new GitHubError(
               'Install GitHub CLI (gh) from https://cli.github.com/ and restart Cubit.',
@@ -234,6 +236,18 @@ export class GitHubClient {
     if (body !== undefined) args.push('--input', '-')
     const output = await this.execute(args, body === undefined ? undefined : JSON.stringify(body))
     return this.parse(output, schema)
+  }
+
+  /** Reads a resource that is plain text, such as the log of a job. */
+  async text(path: string): Promise<string> {
+    const args = ['api', '--hostname', 'github.com', '--method', 'GET', path]
+    try {
+      // Newer versions of GitHub CLI refuse to print the colors in a log without this.
+      return await this.execute([...args, '--allow-escape-sequences'])
+    } catch (error) {
+      if (!(error instanceof GitHubError) || !/unknown flag/i.test(error.message)) throw error
+      return this.execute(args)
+    }
   }
 
   /** Runs a GraphQL query and accepts a partial answer, which GitHub CLI reports as a failure. */

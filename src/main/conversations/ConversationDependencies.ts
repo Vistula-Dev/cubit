@@ -5,6 +5,7 @@ import type {
   ConversationSkillsEvent,
   ConversationStreamEvent
 } from '../../shared/conversations.ts'
+import type { GitHubPullRequest } from '../../shared/integrations/github/contracts.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
 import type { DifficultyEstimate } from '../../shared/workItems/difficultyEstimate.ts'
 import type { RunWork } from '../AgentRunSlot.ts'
@@ -56,7 +57,7 @@ export interface ConversationDependencies {
   emitStream: (event: ConversationStreamEvent) => void
   emitSkills: (event: ConversationSkillsEvent) => void
   emitPublicationChanged?: () => void
-  /** Whether the Work Item's linked pull request currently has merge conflicts. */
-  hasPullRequestConflict?: (item: WorkItemData) => Promise<boolean>
+  /** The open pull request of the Work Item as GitHub last described it. */
+  openPullRequest?: (item: WorkItemData) => Promise<Pick<GitHubPullRequest, 'mergeState'> | null>
   verifyPullRequestConnection?: (projectId: string) => Promise<void>
 }

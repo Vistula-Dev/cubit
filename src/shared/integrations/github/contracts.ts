@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { replySchemaFor, type ActionReply, type ReplyContract } from '../../actionReply.ts'
+import { contextChipSchema } from '../../contextChips.ts'
 import { operationReceiptSchema } from '../../operationReceipt.ts'
 
 const name = z
@@ -70,6 +71,11 @@ export const githubPullRequestRequirementsSchema = z.discriminatedUnion('status'
       status: z.literal('unavailable')
     })
     .strict()
+])
+/** Something on GitHub that stops a pull request and that an agent can repair. */
+export const githubPullRequestProblemSchema = z.discriminatedUnion('kind', [
+  githubPullRequestCheckSchema.omit({ result: true }).extend({ kind: z.literal('check') }),
+  z.object({ kind: z.literal('conflict') }).strict()
 ])
 export const githubPullRequestSchema = z
   .object({
@@ -230,6 +236,14 @@ export const githubPullRequestRequestSchema = z.discriminatedUnion('action', [
     .strict(),
   z
     .object({
+      action: z.literal('describeProblem'),
+      projectId: z.uuid(),
+      workItemId: z.uuid(),
+      problem: githubPullRequestProblemSchema
+    })
+    .strict(),
+  z
+    .object({
       action: z.literal('linkPullRequest'),
       projectId: z.uuid(),
       workItemId: z.uuid(),
@@ -288,6 +302,8 @@ const githubReplies = {
     pushes: { pushes: z.array(githubPushSchema) },
     pullRequests: { pullRequests: z.array(githubPullRequestOptionSchema) },
     preview: { preview: githubPreviewSchema },
+    /** The problem as quoted content for a change request. */
+    describeProblem: { context: contextChipSchema },
     // The message says why auto-merge, which the Project asks for, is not enabled.
     createPullRequest: { ...pullRequestReply, message: z.string().optional() },
     linkPullRequest: pullRequestReply,
@@ -302,6 +318,7 @@ export type GitHubBinding = z.infer<typeof githubBindingSchema>
 export type GitHubPullRequestCheck = z.infer<typeof githubPullRequestCheckSchema>
 export type GitHubPullRequestApprovals = z.infer<typeof githubPullRequestApprovalsSchema>
 export type GitHubPullRequestRequirements = z.infer<typeof githubPullRequestRequirementsSchema>
+export type GitHubPullRequestProblem = z.infer<typeof githubPullRequestProblemSchema>
 export type GitHubPullRequest = z.infer<typeof githubPullRequestSchema>
 export type GitHubPullRequestOption = z.infer<typeof githubPullRequestOptionSchema>
 export type GitHubApproval = z.infer<typeof githubApprovalSchema>

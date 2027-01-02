@@ -231,3 +231,25 @@ test('repository discovery requires a signed-in account and rejects an account c
     error: expect.stringContaining('account changed while loading branches')
   })
 })
+
+test('a log is read with its colors, also by an older GitHub CLI that does not know the option', async () => {
+  const log = '\u001b[31mfailed\u001b[39m'
+  const path = '/repos/octocat/repo/actions/jobs/7/logs'
+  const execute = jest.fn(async (args: string[]): Promise<string> => {
+    if (args.includes('--allow-escape-sequences'))
+      throw new GitHubError('GitHub CLI request failed: unknown flag: --allow-escape-sequences')
+    return log
+  })
+  expect(await new GitHubClient(execute).text(path)).toBe(log)
+
+  execute.mockClear()
+  execute.mockImplementation(async (args) => {
+    if (!args.includes('--allow-escape-sequences'))
+      throw new GitHubError(
+        'GitHub CLI request failed: the response contains terminal escape sequences'
+      )
+    return log
+  })
+  expect(await new GitHubClient(execute).text(path)).toBe(log)
+  expect(execute).toHaveBeenCalledTimes(1)
+})

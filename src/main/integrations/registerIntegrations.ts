@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { safeStorage } from 'electron'
 import {
   githubRequestSchema,
+  type GitHubPullRequest,
   type GitHubReply
 } from '../../shared/integrations/github/contracts.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
@@ -28,6 +29,7 @@ import { GitHubPullRequests } from './github/GitHubPullRequests.ts'
 import { GitHubService } from './github/GitHubService.ts'
 import { GitHubStore } from './github/GitHubStore.ts'
 import { GitHubWorkspace } from './github/GitHubWorkspace.ts'
+import { PullRequestProblems } from './github/pullRequestProblems.ts'
 import { PullRequestLinks } from './github/PullRequestLinks.ts'
 import { PullRequestRequirements } from './github/PullRequestRequirements.ts'
 
@@ -36,37 +38,32 @@ export interface Integrations {
     ProjectHooks,
     'workspaceCreated' | 'prepareLinkedTasks' | 'codeDependencyEvidence'
   >
-  hasPullRequestConflict: (item: WorkItemData) => Promise<boolean>
+  openPullRequest: (item: WorkItemData) => Promise<GitHubPullRequest | null>
   verifyPullRequestConnection: (projectId: string) => Promise<void>
   close: () => Promise<void>
 }
 
 /** The cached pull request of a Work Item, if it still belongs to its Project and branch. */
-async function linkedPullRequest(store: GitHubStore, item: WorkItemData): Promise<string | null> {
+async function linkedPullRequest(
+  store: GitHubStore,
+  item: WorkItemData
+): Promise<GitHubPullRequest | null> {
   const { workItems, projects } = await store.read()
   const linked = workItems[item.id]
   return linked?.projectId === item.projectId &&
     linked.repositoryId === projects[item.projectId]?.repositoryId &&
     linked.cached?.headBranch === item.workspace?.branch
-    ? (linked.cached?.url ?? null)
+    ? linked.cached
     : null
 }
 
-/** Whether the Work Item's cached open pull request currently has merge conflicts. */
-async function hasPullRequestConflict(store: GitHubStore, item: WorkItemData): Promise<boolean> {
-  try {
-    const { workItems, projects } = await store.read()
-    const linked = workItems[item.id]
-    return (
-      linked?.projectId === item.projectId &&
-      linked.repositoryId === projects[item.projectId]?.repositoryId &&
-      linked.cached?.headBranch === item.workspace?.branch &&
-      linked.cached?.state === 'open' &&
-      linked.cached?.mergeState === 'dirty'
-    )
-  } catch {
-    return false
-  }
+/** The open pull request of a Work Item, or null if it has none or the links cannot be read. */
+async function openPullRequest(
+  store: GitHubStore,
+  item: WorkItemData
+): Promise<GitHubPullRequest | null> {
+  const pr = await linkedPullRequest(store, item).catch(() => null)
+  return pr?.state === 'open' ? pr : null
 }
 
 export function registerIntegrations({
@@ -171,6 +168,7 @@ export function registerIntegrations({
     connection,
     pullRequests,
     merging,
+    new PullRequestProblems(client, links, projects, workspace),
     githubChanged,
     (id) => persistence.cachedState()?.projects.find((project) => project.id === id)?.name
   )
@@ -192,7 +190,7 @@ export function registerIntegrations({
     credentials,
     new ClickUpClient(() => credentials.token()),
     trackersChanged,
-    (item) => linkedPullRequest(store, item),
+    async (item) => (await linkedPullRequest(store, item))?.url ?? null,
     stageLookup
   )
   const issues = new GitHubIssuesService(
@@ -215,7 +213,7 @@ export function registerIntegrations({
       },
       codeDependencyEvidence: (projectId, blockers) => prerequisites.evidence(projectId, blockers)
     },
-    hasPullRequestConflict: (item) => hasPullRequestConflict(store, item),
+    openPullRequest: (item) => openPullRequest(store, item),
     verifyPullRequestConnection: async (projectId) => {
       const reply = await connection.project(projectId)
       if (!reply.ok) throw new UserFacingError(reply.error)

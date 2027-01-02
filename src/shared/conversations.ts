@@ -530,7 +530,14 @@ export const conversationRequestSchema = z.union([
     .strict(),
   z.object({ action: z.literal('generateReviewChanges'), conversationId: id }).strict(),
   z.object({ action: z.literal('cancelReviewChanges'), conversationId: id }).strict(),
-  z.object({ action: z.literal('applyReviewChanges'), conversationId: id, prompt }).strict(),
+  z
+    .object({
+      action: z.literal('applyReviewChanges'),
+      conversationId: id,
+      prompt,
+      context: sendOptions.context
+    })
+    .strict(),
   z.object({ action: z.literal('implementationChanges'), conversationId: id }).strict(),
   z.object({ action: z.literal('implementationStatus'), conversationId: id }).strict(),
   z.object({ action: z.literal('returnToWorkItemBranch'), conversationId: id }).strict(),

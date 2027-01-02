@@ -1,6 +1,6 @@
-import type { WorkItemData } from '../../shared/projects.ts'
 import type { AppServices } from '../AppServices.ts'
 import type { ConnectRuntime } from '../providers/RuntimeConnection.ts'
+import type { ConversationDependencies } from './ConversationDependencies.ts'
 import { ConversationSubscriptions } from './ConversationSubscriptions.ts'
 import { estimateDifficulty } from './difficultyEstimate.ts'
 import { runRestrictedPrompt } from './runRestrictedPrompt.ts'
@@ -17,7 +17,7 @@ export async function registerConversations(
     activeWork
   }: Omit<AppServices, 'directory'>,
   onChanged?: () => void,
-  hasPullRequestConflict?: (item: WorkItemData) => Promise<boolean>,
+  openPullRequest?: ConversationDependencies['openPullRequest'],
   verifyPullRequestConnection?: (projectId: string) => Promise<void>
 ): Promise<ConversationService> {
   const subscriptions = new ConversationSubscriptions(ipc)
@@ -63,7 +63,7 @@ export async function registerConversations(
     emitStream: (event) => subscriptions.stream(event),
     emitSkills: (event) => ipc.broadcast('conversations:skills', event),
     emitPublicationChanged: () => ipc.broadcast('integrations:github-changed'),
-    hasPullRequestConflict,
+    openPullRequest,
     verifyPullRequestConnection
   })
   await conversations.load()
