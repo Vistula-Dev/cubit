@@ -40,6 +40,15 @@ async function sharedGitDirectory(cwd: string): Promise<string> {
   return realpath(resolve(cwd, (await git(cwd, ['rev-parse', '--git-common-dir'])).trim()))
 }
 
+/** Where the Workspace with this branch belongs in the data folder. */
+export function workspaceFolder(
+  persistence: PersistenceService,
+  workItemId: string,
+  branch: string
+): string {
+  return persistence.workspaceDirectory(workItemId, branch.split('/').at(-1)!)
+}
+
 function mismatchedWorkspace(): UserFacingError {
   return new UserFacingError('Work Item Workspace no longer matches its recorded branch and base.')
 }
@@ -97,7 +106,7 @@ export class WorkItemWorkspaces {
     const main = await this.projectDirectory(projectId)
     let path: string
     try {
-      path = await realpath(this.location(workItemId, workspace.branch))
+      path = await realpath(workspaceFolder(this.persistence, workItemId, workspace.branch))
       const topLevel = await git(path, ['rev-parse', '--show-toplevel'])
       if ((await realpath(topLevel.trim())) !== path) throw new Error('Not a Worktree root.')
     } catch (cause) {
@@ -164,7 +173,7 @@ export class WorkItemWorkspaces {
     const { branch, path } = await createWorkspaceBranch(
       name,
       branches,
-      (branch) => this.location(workItemId, branch),
+      (branch) => workspaceFolder(this.persistence, workItemId, branch),
       async (branch, path) => {
         await mkdir(dirname(path), { recursive: true })
         await git(cwd, ['worktree', 'add', '-b', branch, path, baseCommit])
@@ -196,10 +205,6 @@ export class WorkItemWorkspaces {
         'The Project repository has uncommitted changes. Commit or discard them before starting an Implementation Run.'
       )
     await updateFromUpstream(cwd)
-  }
-
-  private location(workItemId: string, branch: string): string {
-    return this.persistence.workspaceDirectory(workItemId, branch.split('/').at(-1)!)
   }
 
   private async matchesRecord(path: string, workspace: WorkItemWorkspace): Promise<boolean> {

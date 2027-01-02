@@ -76,6 +76,9 @@ const api: AppApi = {
   workspaceTools: {
     request: invoke('workspace-tools:request')
   },
+  worktrees: {
+    request: invoke('worktrees:request')
+  },
   workspace: {
     transfer: (request) => ipcRenderer.invoke('workspace:transfer', request),
     confirmViews: (shown) => ipcRenderer.invoke('workspace:views-shown', shown),

@@ -294,6 +294,13 @@ export class ConversationService {
       .some((session) => (!projectId || session.projectId === projectId) && this.isBusy(session))
   }
 
+  /** Whether an agent works for a Work Item, or one of its Conversations is changing. */
+  hasActiveWorkItemTurn(workItemId: string): boolean {
+    return this.context.sessions
+      .all()
+      .some((session) => session.projection().workItemId === workItemId && this.isBusy(session))
+  }
+
   /** The active Turns that use no Run place. Runs describe themselves to the place they hold. */
   activeWork(): ActiveWork[] {
     const { sessions, dependencies } = this.context
