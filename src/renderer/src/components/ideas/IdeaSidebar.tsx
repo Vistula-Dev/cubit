@@ -1,3 +1,7 @@
+import { describeSources } from './describeSources'
+import { ReviewSources } from './ReviewSources'
+import { useSpecificationSources } from './useSpecificationSources'
+import { includedDiscussions } from '../../../../shared/ideas/specificationSources'
 import { useMemo, useState } from 'react'
 import { Button, Group, Menu, Stack, Text, Title } from '@mantine/core'
 import {
@@ -384,17 +388,38 @@ function QuestionList(
   )
 }
 
+/** Shows before the first draft what it would be generated from, and lets the user change it. */
+function NextDraftSources(
+  props: Pick<IdeaSidebarProps, 'idea' | 'state' | 'conversations'>
+): React.JSX.Element {
+  const reply = useSpecificationSources(props.idea, props.conversations)
+  return (
+    <>
+      {reply?.ok && !props.idea.revisions.length && (
+        <Text size="xs" className="!text-foreground-secondary">
+          {describeSources(reply.specificationSources)}
+        </Text>
+      )}
+      <ReviewSources {...props} />
+    </>
+  )
+}
+
 function IdeaNextStep({
   idea,
+  state,
   conversations,
   onSpecification
-}: Pick<IdeaSidebarProps, 'idea' | 'conversations' | 'onSpecification'>): React.JSX.Element {
+}: Pick<
+  IdeaSidebarProps,
+  'idea' | 'state' | 'conversations' | 'onSpecification'
+>): React.JSX.Element {
   const revision = idea.revisions.at(-1)
   const blocking = idea.questions.filter((question) => question.blocking && !question.answer).length
   const discussed = conversations.some((conversation) =>
     conversation.turns.some((turn) => turn.status === 'completed')
   )
-  const discussionBytes = ideaDiscussionBytes(conversations)
+  const discussionBytes = ideaDiscussionBytes(includedDiscussions(idea, conversations))
   return (
     <Stack gap="xs">
       <Title order={3} size="h5">
@@ -422,6 +447,9 @@ function IdeaNextStep({
         >
           {revision ? 'Open specification' : 'Draft specification'}
         </Button>
+      )}
+      {discussed && !idea.archived && (
+        <NextDraftSources idea={idea} state={state} conversations={conversations} />
       )}
     </Stack>
   )
@@ -495,6 +523,7 @@ export function IdeaOverview(props: IdeaSidebarProps): React.JSX.Element {
     <Stack gap="lg" aria-label="Idea overview">
       <IdeaNextStep
         idea={idea}
+        state={state}
         conversations={conversations}
         onSpecification={props.onSpecification}
       />

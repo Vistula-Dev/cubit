@@ -10,6 +10,8 @@ import { SpecificationDocument } from './SpecificationDocument'
 import { SpecificationDraftActions, SpecificationProblems } from './SpecificationDraftActions'
 import { SpecificationEditor } from './SpecificationEditor'
 import { SpecificationHeader } from './SpecificationHeader'
+import { includedDiscussions } from '../../../../shared/ideas/specificationSources'
+import { SpecificationSources } from './SpecificationSources'
 import { SpecificationReview } from './SpecificationReview'
 import {
   useSpecificationDraft,
@@ -112,7 +114,15 @@ function SpecificationDraft(props: SpecificationDraftProps): React.JSX.Element {
   return (
     <div ref={root}>
       <SpecificationHeader draft={draft} idea={props.idea} />
-      <IdeaDiscussionLimitNotice bytes={ideaDiscussionBytes(props.conversations)} />
+      <SpecificationSources
+        idea={props.idea}
+        state={props.state}
+        conversations={props.conversations}
+        draft={draft}
+      />
+      <IdeaDiscussionLimitNotice
+        bytes={ideaDiscussionBytes(includedDiscussions(props.idea, props.conversations))}
+      />
       <SpecificationDraftBody {...props} draft={draft} />
       <SpecificationStaleNotice idea={props.idea} draft={draft} />
       {draft.error && (

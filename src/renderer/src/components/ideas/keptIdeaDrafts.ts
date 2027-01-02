@@ -11,7 +11,8 @@ const text = z.string()
 /** The tab value that holds a Specification draft kept when its tab closed. */
 export const keptSpecificationSchema = z.object({
   baseRevisionId: z.string().nullable(),
-  content: specificationDraftSchema
+  content: specificationDraftSchema,
+  sourceConversationIds: z.array(z.string()).optional()
 })
 export type KeptSpecification = z.infer<typeof keptSpecificationSchema>
 

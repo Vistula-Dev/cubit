@@ -41,6 +41,8 @@ import { IdeaOverview, IdeaDecisions } from '../components/ideas/IdeaSidebar'
 import { IdeaDialogs } from '../components/ideas/IdeaDialogs'
 import { useTabValue } from '../components/workbench/tabContext'
 import { savedFlag } from '../utils/savedValues'
+import { AssessmentNotice } from '../components/ideas/discussions/AssessmentNotice'
+import { discussionName } from '../components/ideas/discussions/discussionName'
 import { ContextModeMenu } from '../components/ideas/discussions/ContextModeMenu'
 import { NextResearchBaseline } from '../components/ideas/ResearchBaseline'
 import { IdeaSpecification } from '../components/ideas/IdeaSpecification'
@@ -88,18 +90,6 @@ interface DiscussionProps extends Pick<IdeaWorkspaceProps, 'idea' | 'state' | 'c
   onResearch: () => void
   onAssessment: () => void
   onSpecification: () => void
-}
-
-function discussionName(
-  id: string,
-  idea: IdeaWorkspaceProps['idea'],
-  conversations: Conversation[]
-): string {
-  const index = idea.conversationIds.indexOf(id)
-  return index === 0
-    ? 'Main discussion'
-    : (conversations.find((conversation) => conversation.id === id)?.title ??
-        `Research chat ${index}`)
 }
 
 function DiscussionEntries({
@@ -248,6 +238,7 @@ function Discussion(props: DiscussionProps): React.JSX.Element {
   return (
     <section aria-label="Idea discovery" className="flex h-full min-h-0 flex-col gap-2">
       <DiscussionControls {...props} conversation={conversation} />
+      {conversation && <AssessmentNotice idea={props.idea} conversation={conversation} />}
       {props.idea.archived && <Text>This Idea is archived. Reopen it to continue discussion.</Text>}
       {!conversation?.turns.length && (
         <Text size="sm" className="!text-foreground-secondary">

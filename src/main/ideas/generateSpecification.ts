@@ -14,9 +14,16 @@ import {
 } from '../../shared/ideas/ideas.ts'
 import { highestSpecificationCounters } from '../../shared/ideas/specificationIds.ts'
 import { draftFromEvidence } from './draftFromEvidence.ts'
-import { generatedContentSchema, type GeneratedContent } from './specificationDraft.ts'
+import {
+  generatedContentSchema,
+  withheldContentSchema,
+  type GeneratedContent
+} from './specificationDraft.ts'
 import { runDirectPrompt, specificationBudget } from './specificationEvidence.ts'
 import { promptTasks } from '../conversations/prompts/promptTasks.ts'
+
+const withheldInstructions =
+  'Some messages are withheld on purpose. Adopted decisions, answered questions and current requirements without sources stay agreed. Return an empty source list for a requirement that only these support, and never cite a message that does not support it.'
 
 export async function generateSpecification(
   input: IdeaGenerationInput
@@ -36,8 +43,16 @@ export async function generateSpecification(
       ...acceptanceCriteria.flatMap((criterion) => criterion.sources)
     ])
   ]
-  const direct = await runDirectPrompt(input, generatedContentSchema, {
-    prompt: ideaPrompt(generatedContentSchema, task, instructions, context),
+  const schema = idea.excludedConversationIds?.length
+    ? withheldContentSchema
+    : generatedContentSchema
+  const direct = await runDirectPrompt(input, schema, {
+    prompt: ideaPrompt(
+      schema,
+      task,
+      schema === withheldContentSchema ? `${instructions} ${withheldInstructions}` : instructions,
+      context
+    ),
     stage: 'Specification drafting',
     budget,
     validate: (content) => {

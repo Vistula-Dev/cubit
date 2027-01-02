@@ -9,19 +9,18 @@ export function discussionRecords(state: PersistedAppState, idea: Idea): Convers
   return state.conversations.filter(({ id }) => idea.conversationIds.includes(id))
 }
 
-/** Whether an Idea and its discussion are still what something was generated from. Every change dates them. */
+/**
+ * Whether an Idea and the discussions that something was generated from are still the same. Every
+ * change dates them, and a new discussion dates the Idea.
+ */
 export function discussionIsUnchanged(
   state: PersistedAppState,
   idea: Idea,
   records: ConversationRecord[]
 ): boolean {
-  const current = discussionRecords(state, idea)
+  const current = new Map(state.conversations.map((record) => [record.id, record.updatedAt]))
   return (
     state.ideas.find(({ id }) => id === idea.id)?.updatedAt === idea.updatedAt &&
-    current.length === records.length &&
-    records.every(
-      ({ id, updatedAt }, index) =>
-        current[index].id === id && current[index].updatedAt === updatedAt
-    )
+    records.every(({ id, updatedAt }) => current.get(id) === updatedAt)
   )
 }

@@ -28,6 +28,17 @@ export const generatedContentSchema = specificationContentSchema
       .min(1)
       .max(1000)
   })
+/** For an Idea that leaves discussions out, whose decisions may hold without a supplied message. */
+export const withheldContentSchema = generatedContentSchema.extend({
+  requirements: z
+    .array(
+      generatedContentSchema.shape.requirements.element.extend({
+        sources: ideaRequirementSchema.shape.sources
+      })
+    )
+    .min(1)
+    .max(1000)
+})
 export const labelSources = z.array(evidenceLabelSchema).max(1000)
 const stagedCriterionSchema = generatedCriterionSchema.extend({ sources: labelSources })
 export const stagedContentSchema = generatedContentSchema.extend({

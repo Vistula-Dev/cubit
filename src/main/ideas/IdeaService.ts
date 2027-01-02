@@ -17,6 +17,12 @@ import {
   discussionRecords
 } from './ideaDiscussion.ts'
 import {
+  setSourceIncluded,
+  specificationMaterial,
+  specificationSources,
+  usedDiscussions
+} from './specificationSources.ts'
+import {
   ideaDiscussionSuggestionsSchema,
   ideaRequestSchema,
   type Idea,
@@ -47,7 +53,12 @@ type DiscoveryRequest =
       IdeaRequest,
       {
         action:
-          'state' | 'create' | 'startDiscussion' | 'changeContext' | 'allocateSpecificationIds'
+          | 'state'
+          | 'create'
+          | 'startDiscussion'
+          | 'setSourceIncluded'
+          | 'changeContext'
+          | 'allocateSpecificationIds'
       }
     >
 
@@ -91,6 +102,7 @@ export class IdeaService {
       return this.generate(command)
     // Changes nothing, so a slow repository does not hold up the queue.
     if (command.action === 'researchBaseline') return this.researchBaseline(command.ideaId)
+    if (command.action === 'specificationSources') return this.specificationSources(command.ideaId)
     const result = this.queue.then(() => this.execute(command))
     this.queue = result
     return result
@@ -105,6 +117,20 @@ export class IdeaService {
       return { ok: true, researchBaseline: (await observeResearch(projectId, directory)).baseline }
     } catch (error) {
       return { ok: false, error: userMessage(error, 'The repository could not be read.') }
+    }
+  }
+
+  /** What the next draft of a Specification would be generated from. */
+  private async specificationSources(ideaId: string): Promise<IdeaReply> {
+    try {
+      const { conversationIds } = await this.idea(ideaId)
+      await this.conversations.flushSaved(conversationIds)
+      const state = await this.store.state()
+      const idea = state.ideas.find(({ id }) => id === ideaId)
+      if (!idea) throw new UserFacingError('Idea was not found.')
+      return { ok: true, specificationSources: specificationSources(state, idea) }
+    } catch (error) {
+      return { ok: false, error: userMessage(error, 'The sources could not be read.') }
     }
   }
 
@@ -141,7 +167,10 @@ export class IdeaService {
         )
     }
     const settled = async (): Promise<void> => {
-      await this.conversations.flushIdle(idea.conversationIds, discussionBusyMessage)
+      await this.conversations.flushIdle(
+        records.map(({ id }) => id),
+        discussionBusyMessage
+      )
       assertUnchanged(await this.store.state())
     }
     if (command.action === 'projectDefaults') {
@@ -213,15 +242,18 @@ export class IdeaService {
           return {
             ...record,
             specificationCounters: finalized.counters,
-            generatedSpecification: { ...generated, content: finalized.content }
+            generatedSpecification: {
+              ...generated,
+              content: finalized.content
+            }
           }
         })
       }
     })
-    return { generatedContent }
+    return { generatedContent, sourceConversationIds: usedDiscussions(records) }
   }
 
-  /** The Idea and everything that was said in it, once that is saved. */
+  /** The Idea and what was said in the discussions that the request uses, once that is saved. */
   private async discussion(
     command: GenerationRequest
   ): Promise<{ idea: Idea; records: ConversationRecord[] }> {
@@ -240,7 +272,9 @@ export class IdeaService {
       throw new UserFacingError(
         'The specification changed. Reload before drafting from discussion.'
       )
-    return { idea, records: discussionRecords(state, idea) }
+    return command.action === 'generateSpecification'
+      ? specificationMaterial(state, idea)
+      : { idea, records: discussionRecords(state, idea) }
   }
 
   private async execute(command: DiscoveryRequest): Promise<IdeaReply> {
@@ -270,6 +304,8 @@ export class IdeaService {
       if (command.action === 'create') added = { ideaId: await this.create(command) }
       else if (command.action === 'startDiscussion')
         added = { conversationId: await this.startDiscussion(command) }
+      else if (command.action === 'setSourceIncluded')
+        await this.store.update((state) => setSourceIncluded(command, state))
       else if (command.action === 'changeContext') await this.changeContext(command)
       else await this.edit(command)
       return { ok: true, ...added }

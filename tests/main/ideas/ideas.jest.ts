@@ -2030,6 +2030,56 @@ test.each(['Duplicate requirement', 'Duplicate criterion'])(
   }
 )
 
+test('a draft uses the selected discussions and names them, also if the selection changes meanwhile', async () => {
+  let idea = await prepareDraft()
+  const ideaId = idea.id
+  const [main] = idea.conversationIds
+  idea = await command({ action: 'startDiscussion', ideaId, title: 'Future' })
+  const future = idea.conversationIds[1]
+  await discuss(future, 'Live monitoring')
+  const counts = async (): Promise<number[]> => {
+    const reply = await ideas.request({ action: 'specificationSources', ideaId })
+    if (!reply.ok) throw new Error(reply.error)
+    return [reply.specificationSources.contributing.length, reply.specificationSources.messages]
+  }
+  expect(await counts()).toEqual([2, 4])
+  await command({ action: 'setSourceIncluded', ideaId, conversationId: future, included: false })
+  expect(await counts()).toEqual([1, 2])
+
+  const draft = ideas.generation.draftSpecification.bind(ideas.generation)
+  jest.spyOn(ideas.generation, 'draftSpecification').mockImplementationOnce(async (...input) => {
+    await command({ action: 'setSourceIncluded', ideaId, conversationId: future, included: true })
+    return draft(...input)
+  })
+  const reply = await ideas.request({
+    action: 'generateSpecification',
+    ideaId,
+    conversationId: future,
+    baseRevisionId: null
+  })
+  if (!reply.ok) throw new Error(reply.error)
+  expect(reply.generatedContent.intendedBehavior).toBe('Use indigo for primary actions')
+  expect(await counts()).toEqual([2, 4])
+  expect(reply.sourceConversationIds).toEqual([main])
+
+  const foreign = await ideas.request({
+    action: 'saveSpecification',
+    ideaId,
+    baseRevisionId: null,
+    content: reply.generatedContent,
+    sourceConversationIds: [randomUUID()]
+  })
+  expect(foreign).toMatchObject({ ok: false, error: expect.stringContaining('its Idea') })
+  idea = await command({
+    action: 'saveSpecification',
+    ideaId,
+    baseRevisionId: null,
+    content: reply.generatedContent,
+    sourceConversationIds: reply.sourceConversationIds
+  })
+  expect(idea.revisions[0].sourceConversationIds).toEqual([main])
+})
+
 /** Connects the fake Codex, whose answers repeat what it received. */
 function connectCodex(): ProjectService {
   runtime = startFakeCodex('ideas', directory)

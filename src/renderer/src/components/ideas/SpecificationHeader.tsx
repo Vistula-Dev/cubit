@@ -6,11 +6,9 @@ import { StageModelSelect } from './StageModelSelect'
 import type { SpecificationDraftControls } from './useSpecificationDraft'
 
 function SpecificationDraftMenu({
-  draft,
-  archived
+  draft
 }: {
   draft: SpecificationDraftControls
-  archived: boolean
 }): React.JSX.Element {
   return (
     <Menu>
@@ -26,7 +24,7 @@ function SpecificationDraftMenu({
       <Menu.Dropdown className="!bg-background-secondary !text-foreground">
         <Menu.Item
           className="!text-foreground"
-          disabled={archived || draft.dirty || draft.pending || draft.discussionTooLong}
+          disabled={draft.dirty || !draft.canGenerate}
           onClick={() => void draft.generate()}
         >
           Draft from discussion
@@ -80,7 +78,7 @@ export function SpecificationHeader({
             Cancel generation
           </Button>
         )}
-        <SpecificationDraftMenu draft={draft} archived={archived} />
+        <SpecificationDraftMenu draft={draft} />
       </Group>
     </Group>
   )

@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { breakdownContentSchema, breakdownRevisionSchema } from './ideaDelivery.ts'
 import { discussionContextSchema } from './discussionContext.ts'
 import { researchBaselineSchema } from './researchBaseline.ts'
+import { specificationSourcesSchema } from './specificationSources.ts'
 import { skillMethodSchema } from '../skillMethods.ts'
 import {
   ideaRequirementSchema,
@@ -29,6 +30,8 @@ export const ideaTitleMaxLength = 200
 const ideaTitle = z.string().trim().min(1).max(ideaTitleMaxLength)
 export type IdeaSource = z.infer<typeof ideaSourceSchema>
 const sources = z.array(ideaSourceSchema).max(1000)
+/** The discussions that a Specification was drafted from. Missing if it was written by hand. */
+const sourceConversationIds = z.array(id).max(1000).optional()
 const dismissedAnswerSchema = z.object({ questionId: id, sources: sources.min(1) }).strict()
 
 /** Whether a suggested answer has no new evidence beyond what was already dismissed for its question. */
@@ -98,7 +101,8 @@ export const specificationRevisionSchema = z
     requirementRelations: z.array(requirementRelationSchema).max(1000).optional(),
     createdAt: z.iso.datetime(),
     reviewedAt: z.iso.datetime().nullable(),
-    method: skillMethodSchema.optional()
+    method: skillMethodSchema.optional(),
+    sourceConversationIds
   })
   .strict()
 export type SpecificationRevision = z.infer<typeof specificationRevisionSchema>
@@ -110,6 +114,8 @@ export const ideaSchema = z
     projectId: id.nullable(),
     archived: z.boolean(),
     conversationIds: z.array(id).min(1).max(1000),
+    /** The discussions that the user keeps out of the Specification. */
+    excludedConversationIds: z.array(id).max(1000).optional(),
     findings: z
       .array(
         z
@@ -156,7 +162,10 @@ export const ideaSchema = z
     specificationCounters: specificationCountersSchema.optional(),
     breakdowns: z.array(breakdownRevisionSchema).max(1000).optional(),
     generatedSpecification: z
-      .object({ content: specificationContentSchema, method: skillMethodSchema.optional() })
+      .object({
+        content: specificationContentSchema,
+        method: skillMethodSchema.optional()
+      })
       .strict()
       .optional(),
     suggestions: ideaDiscussionSuggestionsSchema.optional(),
@@ -234,6 +243,15 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
     .strict(),
   z.object({ action: z.literal('state') }).strict(),
   z.object({ action: z.literal('researchBaseline'), ideaId: id }).strict(),
+  z.object({ action: z.literal('specificationSources'), ideaId: id }).strict(),
+  z
+    .object({
+      action: z.literal('setSourceIncluded'),
+      ideaId: id,
+      conversationId: id,
+      included: z.boolean()
+    })
+    .strict(),
   z
     .object({
       action: z.literal('create'),
@@ -366,7 +384,8 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
       action: z.literal('saveSpecification'),
       ideaId: id,
       baseRevisionId: id.nullable(),
-      content: specificationContentSchema
+      content: specificationContentSchema,
+      sourceConversationIds
     })
     .strict(),
   z.object({ action: z.literal('reviewSpecification'), ideaId: id, revisionId: id }).strict()
@@ -381,6 +400,7 @@ const ideaReplies = {
     state: { ideas: z.array(ideaSchema) },
     /** Null if the Idea has no Project. */
     researchBaseline: { researchBaseline: researchBaselineSchema.nullable() },
+    specificationSources: { specificationSources: specificationSourcesSchema },
     saveSpecification: { revision: specificationRevisionSchema },
     allocateSpecificationIds: {
       requirements: z.array(specificationRecordIdSchema),
@@ -388,7 +408,7 @@ const ideaReplies = {
     },
     create: { ideaId: id },
     startDiscussion: { conversationId: id },
-    generateSpecification: { generatedContent: specificationContentSchema },
+    generateSpecification: { generatedContent: specificationContentSchema, sourceConversationIds },
     extract: { discussionSuggestions: ideaDiscussionSuggestionsSchema },
     projectDefaults: { projectDefaults: ideaProjectDefaultsSchema }
   }

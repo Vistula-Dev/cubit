@@ -50,6 +50,13 @@ The problem, intended behavior, and testable requirements of an Idea, saved as n
 Only a revision that a human reviewed can be broken down into work.
 _Avoid_: Implementation Plan, prompt, Conversation summary
 
+**Specification Sources**:
+The Conversations of an Idea that its Specification is drafted from. Every one is, also a new or an
+archived one, until the human excludes it. Only messages of completed Turns count. Excluding a
+Conversation withholds its messages and the findings that only it supports, never adopted decisions
+or answers, and a draft names the Conversations that it really used.
+_Avoid_: Discussion Context, selected Conversation
+
 **Breakdown**:
 The proposed tickets that together cover a reviewed Specification, with their scope exclusions,
 acceptance criteria, and blockers. Approved tickets become Work Items that keep an immutable copy of

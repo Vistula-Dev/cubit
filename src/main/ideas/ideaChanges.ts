@@ -351,12 +351,14 @@ function validateRequirementIdentities(content: SpecificationContent, idea: Idea
 }
 
 function saveRevision(
-  { baseRevisionId, content }: Edit<'saveSpecification'>,
+  { baseRevisionId, content, sourceConversationIds }: Edit<'saveSpecification'>,
   idea: Idea,
   state: PersistedAppState
 ): void {
   if ((idea.revisions.at(-1)?.id ?? null) !== baseRevisionId)
     throw new UserFacingError('The specification changed. Reload before saving your draft.')
+  if (sourceConversationIds?.some((id) => !idea.conversationIds.includes(id)))
+    throw new UserFacingError('A specification may name only discussions of its Idea.')
   validateRequirementIdentities(content, idea)
   const decisions = content.decisionIds.map((id) => {
     const finding = idea.findings.find(
@@ -387,7 +389,8 @@ function saveRevision(
     decisions: structuredClone(decisions),
     createdAt: new Date().toISOString(),
     reviewedAt: null,
-    ...(idea.generatedSpecification?.method ? { method: idea.generatedSpecification.method } : {})
+    ...(idea.generatedSpecification?.method ? { method: idea.generatedSpecification.method } : {}),
+    sourceConversationIds
   }
   idea.specificationCounters = highestSpecificationCounters({
     specificationCounters: idea.specificationCounters,
