@@ -5,18 +5,18 @@ import {
   ListBulletsIcon,
   SidebarSimpleIcon
 } from '@phosphor-icons/react'
-import { useEffect, useState, type RefObject } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { IdeaRequirement } from '../../../../shared/ideas/ideaEvidence'
-import type { Idea, IdeaSource, SpecificationContent } from '../../../../shared/ideas/ideas'
+import type { SpecificationContent } from '../../../../shared/ideas/ideas'
 import { formatRequirementLabel } from '../../../../shared/ideas/specificationIds'
 import { ideaTabKeys } from './ideaViewProps'
 import { RequirementDetails, type RequirementContext } from './RequirementDetails'
 import { SpecificationDocument } from './SpecificationDocument'
-import { SpecificationNavigation } from './SpecificationNavigation'
+import type { SpecificationNavigation, SpecificationPart } from './SpecificationNavigation'
 import { SpecificationOutline } from './SpecificationOutline'
 import { specificationSections } from './specificationSections'
 import { SpecificationSidePanel } from './SpecificationSidePanel'
-import { useSidePanel } from './useSidePanel'
+import { useSidePanel, type SidePanelControls } from './useSidePanel'
 import { useSelectedRequirement } from './useSelectedRequirement'
 import { useSpecificationReading } from './useSpecificationReading'
 
@@ -64,34 +64,64 @@ function SelectedRequirement({
   )
 }
 
-/** The document between its outline and the details of the selected requirement. */
-export function SpecificationWorkspace({
-  content,
-  decisions,
-  onSource,
-  ...linked
-}: Omit<RequirementContext, 'decisions' | 'onSource'> & {
-  content: SpecificationContent
-  decisions: Array<Pick<Idea['findings'][number], 'id' | 'text' | 'sources'>>
-  onSource: (source: IdeaSource, requirement?: IdeaRequirement) => void
-}): React.JSX.Element {
-  const [navigation] = useState(() => new SpecificationNavigation())
+interface SpecificationPanels {
+  root: RefObject<HTMLDivElement | null>
+  outline: SidePanelControls
+  details: SidePanelControls
+  detailsRegion: RefObject<HTMLDivElement | null>
+  detailsOpener: RefObject<HTMLElement | null>
+  goTo: (part: SpecificationPart) => void
+  showDetails: (requirementId: string) => void
+}
+
+/** Both panels and how they lead into the document and back. */
+function useSpecificationPanels(
+  navigation: SpecificationNavigation,
+  requirements: IdeaRequirement[]
+): SpecificationPanels {
   const { root, goTo } = useSpecificationReading(navigation)
   const wide = useIsWide(root)
   const outline = useSidePanel(ideaTabKeys.outline, wide)
   const details = useSidePanel(ideaTabKeys.requirementDetails, wide)
-  const context: RequirementContext = { ...linked, decisions, onSource }
+  const detailsRegion = useRef<HTMLDivElement>(null)
+  const detailsOpener = useRef<HTMLElement>(null)
+  const { over: outlineCovers, setOpen: setOutlineOpen } = outline
+  const { setOpen: setDetailsOpen } = details
+  return {
+    root,
+    outline,
+    details,
+    detailsRegion,
+    detailsOpener,
+    goTo: (part) => {
+      if (requirements.some(({ id }) => id === part)) navigation.select(part)
+      goTo(part)
+      // The outline would cover the text it leads to.
+      if (outlineCovers) setOutlineOpen(false)
+    },
+    showDetails: (requirementId) => {
+      detailsOpener.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null
+      navigation.select(requirementId)
+      setDetailsOpen(true)
+      detailsRegion.current?.focus({ preventScroll: true })
+    }
+  }
+}
+
+/** The document between its outline and the details of the selected requirement. */
+export function SpecificationWorkspace({
+  content,
+  navigation,
+  ...context
+}: RequirementContext & {
+  content: SpecificationContent
+  navigation: SpecificationNavigation
+}): React.JSX.Element {
+  const { questions, decisions, conversations, onSource } = context
   const { requirements } = content
-  const go = (part: string): void => {
-    if (requirements.some(({ id }) => id === part)) navigation.select(part)
-    goTo(part)
-    // The outline would cover the text it leads to.
-    if (outline.over) outline.setOpen(false)
-  }
-  const showDetails = (requirementId: string): void => {
-    navigation.select(requirementId)
-    details.setOpen(true)
-  }
+  const { root, outline, details, detailsRegion, detailsOpener, goTo, showDetails } =
+    useSpecificationPanels(navigation, requirements)
   return (
     <div ref={root} className="flex gap-4">
       <SpecificationSidePanel
@@ -103,18 +133,14 @@ export function SpecificationWorkspace({
         panel={outline}
       >
         <SpecificationOutline
-          sections={specificationSections(content, linked.questions, decisions)}
+          sections={specificationSections(content, questions, decisions)}
           navigation={navigation}
-          onGo={go}
+          onGo={goTo}
         />
       </SpecificationSidePanel>
       <div className="min-w-0 flex-1">
         <SpecificationDocument
-          content={content}
-          questions={linked.questions}
-          decisions={decisions}
-          conversations={linked.conversations}
-          onSource={onSource}
+          {...{ content, questions, decisions, conversations, onSource }}
           links={{ navigation, context, onDetails: showDetails }}
         />
       </div>
@@ -125,12 +151,10 @@ export function SpecificationWorkspace({
         icon={<SidebarSimpleIcon aria-hidden mirrored size={18} />}
         closeIcon={<CaretLineRightIcon aria-hidden size={18} />}
         panel={details}
+        region={detailsRegion}
+        opener={detailsOpener}
       >
-        <SelectedRequirement
-          navigation={navigation}
-          requirements={requirements}
-          context={context}
-        />
+        <SelectedRequirement {...{ navigation, requirements, context }} />
       </SpecificationSidePanel>
     </div>
   )

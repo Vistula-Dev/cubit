@@ -888,6 +888,11 @@ test('the outline and details panels lead to a requirement, its evidence and bac
   await expect(requirement).toBeInViewport()
   await expect(details.getByRole('blockquote')).toHaveCount(2)
 
+  // The selection also outlives the document itself.
+  await showSpecificationView('Structured')
+  await showSpecificationView('Document')
+  await expect(details.getByRole('blockquote')).toHaveCount(2)
+
   // Reading on moves the mark but keeps the selection.
   await page
     .getByRole('region', { name: 'R-020', exact: true })
@@ -947,14 +952,16 @@ test('each view of an Idea remembers its own Specification panels, which cover a
   // The details open over the text from a requirement, and Escape uncovers it.
   const first = page.getByRole('tabpanel', { name: 'Log retention', exact: true }).first()
   const details = first.getByRole('complementary', { name: 'Requirement details', exact: true })
-  await first.getByRole('button', { name: 'Show R-001 in the details panel', exact: true }).click()
+  const show = first.getByRole('button', { name: 'Show R-001 in the details panel', exact: true })
+  await show.press('Enter')
   await expect(details).toContainText('Evidence is missing')
+  await expect(details).toBeFocused()
   await page.screenshot({
     path: join(process.cwd(), 'output/playwright/specification-details-narrow.png')
   })
-  await details.getByRole('button', { name: 'Collapse details', exact: true }).focus()
   await page.keyboard.press('Escape')
   await expect(details).not.toContainText('Evidence is missing')
+  await expect(show).toBeFocused()
 
   // The choice survives a restart, and Escape closes a panel that covers the text.
   await closeApp()

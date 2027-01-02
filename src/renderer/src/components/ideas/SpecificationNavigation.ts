@@ -8,6 +8,7 @@ export type SpecificationPart = string
 export class SpecificationNavigation {
   private selected: string | null = null
   private reading: SpecificationPart | null = null
+  private returning: string | null = null
   private readonly listeners = new Set<() => void>()
 
   subscribe = (listener: () => void): (() => void) => {
@@ -27,10 +28,21 @@ export class SpecificationNavigation {
     this.notify()
   }
 
-  read(part: SpecificationPart): void {
+  setReading(part: SpecificationPart): void {
     if (this.reading === part) return
     this.reading = part
     this.notify()
+  }
+
+  /** Asks the document to go to a requirement once it is shown. */
+  returnTo(requirementId: string): void {
+    this.returning = requirementId
+  }
+
+  takeReturn(): string | null {
+    const { returning } = this
+    this.returning = null
+    return returning
   }
 
   private notify(): void {

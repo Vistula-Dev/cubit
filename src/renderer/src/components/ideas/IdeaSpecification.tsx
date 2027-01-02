@@ -2,8 +2,7 @@ import { Button, Stack, Text, Title } from '@mantine/core'
 import { useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { ideaDiscussionBytes } from '../../../../shared/ideas/ideaDiscussionSize'
-import type { IdeaRequirement } from '../../../../shared/ideas/ideaEvidence'
-import type { Idea, IdeaSource } from '../../../../shared/ideas/ideas'
+import type { Idea } from '../../../../shared/ideas/ideas'
 import { buttonClass } from '../controlClasses'
 import { IdeaDiscussionLimitNotice } from './IdeaDiscussionLimitNotice'
 import { SpecificationComparison } from './SpecificationComparison'
@@ -12,6 +11,7 @@ import { SpecificationDraftActions, SpecificationProblems } from './Specificatio
 import { SpecificationEditor } from './SpecificationEditor'
 import { SpecificationHeader } from './SpecificationHeader'
 import type { RequirementContext } from './RequirementDetails'
+import type { SpecificationNavigation } from './SpecificationNavigation'
 import { SpecificationReview } from './SpecificationReview'
 import { SpecificationWorkspace } from './SpecificationWorkspace'
 import {
@@ -24,9 +24,9 @@ import {
 interface IdeaSpecificationProps
   extends
     Omit<SpecificationProps, 'onSource'>,
-    Pick<RequirementContext, 'workItems' | 'onQuestion' | 'onOpenWorkItem'> {
-  /** Names the requirement whose evidence is opened, so that the discussion can lead back to it. */
-  onSource: (source: IdeaSource, requirement?: IdeaRequirement) => void
+    Pick<RequirementContext, 'workItems' | 'onSource' | 'onQuestion' | 'onOpenWorkItem'> {
+  /** Outlives the document, which is redrawn when a draft is generated or saved. */
+  navigation: SpecificationNavigation
 }
 
 type DraftProps = IdeaSpecificationProps & SpecificationDraftProps
@@ -70,6 +70,7 @@ function DraftDocument({
   idea,
   conversations,
   workItems,
+  navigation,
   onSource,
   onQuestion,
   onOpenWorkItem
@@ -86,7 +87,7 @@ function DraftDocument({
   return (
     <SpecificationWorkspace
       {...document}
-      {...{ content, idea, workItems, onQuestion, onOpenWorkItem }}
+      {...{ content, navigation, idea, workItems, onQuestion, onOpenWorkItem }}
     />
   )
 }

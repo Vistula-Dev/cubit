@@ -1,13 +1,18 @@
 import { Group, Stack, Text, UnstyledButton, VisuallyHidden } from '@mantine/core'
 import { CaretRightIcon, SidebarSimpleIcon } from '@phosphor-icons/react'
-import { useState, type ReactNode } from 'react'
+import { memo, useState, type ReactNode } from 'react'
 import type { Conversation } from '../../../../shared/conversations'
 import {
   ideaSourceKey,
   type IdeaCriterion,
   type IdeaRequirement
 } from '../../../../shared/ideas/ideaEvidence'
-import type { Idea, IdeaSource, SpecificationContent } from '../../../../shared/ideas/ideas'
+import type {
+  Idea,
+  IdeaSource,
+  SpecificationContent,
+  SpecificationRevision
+} from '../../../../shared/ideas/ideas'
 import {
   formatCriterionNumber,
   formatRequirementLabel,
@@ -21,7 +26,7 @@ import {
   type RequirementContext,
   type RequirementDetailsProps
 } from './RequirementDetails'
-import { summarizeRequirementLinks } from './requirementLinks'
+import { requirementEvidence, summarizeRequirementLinks } from './requirementLinks'
 import type { SpecificationNavigation, SpecificationPart } from './SpecificationNavigation'
 import { specificationSections, type SpecificationSection } from './specificationSections'
 import { useIsSelected } from './useSelectedRequirement'
@@ -36,7 +41,7 @@ export interface SpecificationDocumentLinks {
 interface SpecificationDocumentProps {
   content?: SpecificationContent
   questions: Idea['questions']
-  decisions: Array<Pick<Idea['findings'][number], 'id' | 'text' | 'sources'>>
+  decisions: SpecificationRevision['decisions']
   conversations: Conversation[]
   onSource: (source: IdeaSource) => void
   links?: SpecificationDocumentLinks
@@ -136,7 +141,7 @@ function ExpandableDetails({
   )
 }
 
-function LinkedRequirement({
+const LinkedRequirement = memo(function LinkedRequirement({
   requirement,
   links: { navigation, context, onDetails }
 }: {
@@ -154,7 +159,7 @@ function LinkedRequirement({
       <ExpandableDetails requirement={requirement} context={context} onDetails={onDetails} />
     </DocumentPart>
   )
-}
+})
 
 function DocumentSection({
   section: { part, title, markdown, requirements },
@@ -193,10 +198,9 @@ function DocumentSources({
     ...new Map(
       [
         ...content.sources,
-        ...content.requirements.flatMap((requirement) => [
-          ...requirement.sources,
-          ...requirement.acceptanceCriteria.flatMap((criterion) => criterion.sources)
-        ]),
+        ...content.requirements.flatMap((requirement) =>
+          requirementEvidence(requirement).map(({ source }) => source)
+        ),
         ...decisions.flatMap((decision) => decision.sources)
       ].map((source) => [ideaSourceKey(source), source])
     ).values()

@@ -89,6 +89,22 @@ export function SourceLinks({
   )
 }
 
+export function SourceQuote({
+  className,
+  children
+}: {
+  className: string
+  children: string
+}): React.JSX.Element {
+  return (
+    <blockquote
+      className={`m-0 border-l-2 border-foreground-secondary/40 pl-2 whitespace-pre-wrap break-words ${className}`}
+    >
+      {children}
+    </blockquote>
+  )
+}
+
 export function QuotedEvidence({
   sources,
   conversations,
@@ -102,12 +118,12 @@ export function QuotedEvidence({
   return (
     <Stack gap={4}>
       {quotes.map((quote) => (
-        <blockquote
+        <SourceQuote
           key={ideaSourceKey(quote.source)}
-          className="m-0 border-l-2 border-foreground-secondary/40 pl-2 text-xs text-foreground-secondary whitespace-pre-wrap break-words"
+          className="text-xs text-foreground-secondary"
         >
           {quote.content}
-        </blockquote>
+        </SourceQuote>
       ))}
       <SourceLinks sources={sources} conversations={conversations} onSource={onSource} />
     </Stack>

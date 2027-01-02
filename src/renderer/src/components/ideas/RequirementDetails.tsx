@@ -1,11 +1,12 @@
-import { Badge, Button, Stack, Text, UnstyledButton } from '@mantine/core'
+import { Badge, Button, Spoiler, Stack, Text, UnstyledButton } from '@mantine/core'
 import { ArrowRightIcon, ChatCircleTextIcon } from '@phosphor-icons/react'
 import type { ReactNode } from 'react'
 import type { Conversation } from '../../../../shared/conversations'
 import { ideaSourceKey, type IdeaRequirement } from '../../../../shared/ideas/ideaEvidence'
-import type { Idea, IdeaSource } from '../../../../shared/ideas/ideas'
+import type { Idea, IdeaSource, SpecificationRevision } from '../../../../shared/ideas/ideas'
 import { formatCriterionNumber } from '../../../../shared/ideas/specificationIds'
 import type { WorkItem } from '../../models/WorkItem'
+import { SourceQuote } from './IdeaSources'
 import { quotedMessagesForSources } from './answerEditorModel'
 import {
   linkedRecords,
@@ -20,8 +21,9 @@ export interface RequirementContext {
   workItems: WorkItem[]
   conversations: Conversation[]
   questions: Idea['questions']
-  decisions: Array<Pick<Idea['findings'][number], 'id' | 'text'>>
-  onSource: (source: IdeaSource, requirement: IdeaRequirement) => void
+  decisions: SpecificationRevision['decisions']
+  /** Names the requirement whose evidence is opened, so that the discussion can lead back to it. */
+  onSource: (source: IdeaSource, requirement?: IdeaRequirement) => void
   onQuestion: (id: string) => void
   onOpenWorkItem: (id: string) => void
 }
@@ -84,11 +86,15 @@ function EvidencePassage({
         {[quote?.speaker, quote?.conversationTitle, criteria].filter(Boolean).join(' · ')}
       </Text>
       {quote ? (
-        <blockquote className="m-0 line-clamp-6 border-l-2 border-foreground-secondary/40 pl-2 text-sm whitespace-pre-wrap break-words">
-          {quote.content}
-        </blockquote>
+        <Spoiler maxHeight={120} showLabel="Show more" hideLabel="Show less">
+          <SourceQuote className="text-sm">{quote.content}</SourceQuote>
+        </Spoiler>
       ) : (
-        <Text size="sm">This message could not be read.</Text>
+        <Text size="sm">
+          {conversations.some(({ id }) => id === evidence.source.conversationId)
+            ? 'This message no longer exists.'
+            : 'The discussion is not loaded.'}
+        </Text>
       )}
       <Button
         size="compact-xs"
@@ -108,7 +114,7 @@ function EvidenceGroup({ requirement, context }: RequirementDetailsProps): React
   const evidence = requirementEvidence(requirement)
   return (
     <DetailsGroup title="Evidence">
-      {!evidence.length && <Text size="sm">Evidence is missing. No message is linked.</Text>}
+      {!evidence.length && <Text size="sm">Evidence is missing.</Text>}
       {evidence.map((entry) => (
         <EvidencePassage
           key={ideaSourceKey(entry.source)}

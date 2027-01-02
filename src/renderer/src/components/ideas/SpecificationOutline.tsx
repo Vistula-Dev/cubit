@@ -1,5 +1,5 @@
 import { UnstyledButton } from '@mantine/core'
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { memo, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { formatRequirementLabel } from '../../../../shared/ideas/specificationIds'
 import type { SpecificationNavigation, SpecificationPart } from './SpecificationNavigation'
 import type { SpecificationSection } from './specificationSections'
@@ -26,7 +26,7 @@ function keepInView(row: HTMLElement): void {
   else if (bottom > visible.bottom) list.scrollTop += bottom - visible.bottom
 }
 
-function OutlineRow({
+const OutlineRow = memo(function OutlineRow({
   part,
   label,
   nested = false,
@@ -45,6 +45,7 @@ function OutlineRow({
     <UnstyledButton
       ref={row}
       aria-current={reading ? 'location' : undefined}
+      aria-description={selected ? 'Shown in the details' : undefined}
       data-outline-row
       title={label}
       tabIndex={tabStop ? 0 : -1}
@@ -55,7 +56,7 @@ function OutlineRow({
       <span className="line-clamp-2 break-words">{label}</span>
     </UnstyledButton>
   )
-}
+})
 
 function moveFocus(event: KeyboardEvent<HTMLElement>): void {
   const rows = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-outline-row]')]

@@ -1,5 +1,5 @@
 import { Group, Text } from '@mantine/core'
-import { useRef, type ReactNode } from 'react'
+import { useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { IconButton } from '../IconButton'
 import type { SidePanelControls } from './useSidePanel'
 
@@ -11,6 +11,8 @@ export function SpecificationSidePanel({
   icon,
   closeIcon,
   panel: { open, over, setOpen },
+  region,
+  opener,
   children
 }: {
   side: 'left' | 'right'
@@ -20,25 +22,33 @@ export function SpecificationSidePanel({
   icon: ReactNode
   closeIcon: ReactNode
   panel: SidePanelControls
+  /** The region, for moving the focus into it. */
+  region?: RefObject<HTMLDivElement | null>
+  /** The control outside that moved the focus here. Escape leads back to it. */
+  opener?: RefObject<HTMLElement | null>
   children: ReactNode
 }): React.JSX.Element {
-  const root = useRef<HTMLDivElement>(null)
+  const ownRegion = useRef<HTMLDivElement>(null)
+  const root = region ?? ownRegion
   const covering = open && over
+  const leave = (event: KeyboardEvent): void => {
+    const target = opener?.current?.isConnected ? opener.current : null
+    if (event.key !== 'Escape' || (!covering && !target)) return
+    event.stopPropagation()
+    if (covering) setOpen(false)
+    ;(target ?? root.current?.querySelector('button'))?.focus()
+  }
   return (
     <div
       className={`shrink-0 ${open && !over ? (side === 'left' ? 'w-56' : 'w-60') : 'w-7'}`}
-      onKeyDown={(event) => {
-        if (!covering || event.key !== 'Escape') return
-        event.stopPropagation()
-        setOpen(false)
-        root.current?.querySelector('button')?.focus()
-      }}
+      onKeyDown={leave}
     >
       <div
         ref={root}
         role={side === 'left' ? 'navigation' : 'complementary'}
         aria-label={label}
-        className={`sticky top-0 flex max-h-[100cqh] flex-col gap-2 ${covering ? `z-10 w-60 max-w-[calc(50cqw-0.25rem)] rounded border border-foreground-secondary/40 bg-background p-2 shadow-lg ${side === 'right' ? 'float-right' : ''}` : ''}`}
+        tabIndex={-1}
+        className={`outline-none focus-visible:ring-1 focus-visible:ring-foreground sticky top-0 flex max-h-[100cqh] flex-col gap-2 ${covering ? `z-10 w-60 max-w-[calc(50cqw-0.25rem)] rounded border border-foreground-secondary/40 bg-background p-2 shadow-lg ${side === 'right' ? 'float-right' : ''}` : ''}`}
       >
         <Group gap="xs" wrap="nowrap" className="shrink-0">
           <IconButton

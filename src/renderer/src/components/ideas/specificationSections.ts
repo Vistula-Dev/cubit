@@ -1,5 +1,9 @@
 import type { IdeaRequirement } from '../../../../shared/ideas/ideaEvidence'
-import type { Idea, SpecificationContent } from '../../../../shared/ideas/ideas'
+import type {
+  Idea,
+  SpecificationContent,
+  SpecificationRevision
+} from '../../../../shared/ideas/ideas'
 import type { SpecificationPart } from './SpecificationNavigation'
 
 /** One section of the document, which the outline lists under the same title. */
@@ -14,7 +18,7 @@ export interface SpecificationSection {
 export function specificationSections(
   content: SpecificationContent,
   questions: Idea['questions'],
-  decisions: Array<Pick<Idea['findings'][number], 'text'>>
+  decisions: SpecificationRevision['decisions']
 ): SpecificationSection[] {
   const sections: SpecificationSection[] = [
     { part: 'problem', title: 'Problem', markdown: content.problem },
