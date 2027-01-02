@@ -58,11 +58,13 @@ async function reply(
   }
 }
 
-type CreateWindow = (request: WorkbenchWindowRequest, hidden?: boolean) => BrowserWindow
+type CreateWindow = (request?: WorkbenchWindowRequest, hidden?: boolean) => BrowserWindow
 
 export class WorkbenchWindows {
   private readonly ipc: TrustedIpc
   private readonly create: CreateWindow
+  private mainReady = false
+  private readonly pendingReturns = new Map<string, () => void>()
   private readonly transfers: ViewTransfers
   private readonly file: AtomicJsonFile<z.infer<typeof documentSchema>>
   private savedFloating = new Map<string, WorkbenchWindowRequest>()
@@ -93,6 +95,7 @@ export class WorkbenchWindows {
 
   /** Registers the main application window so it appears in the shared list and stays reachable. */
   registerMainWindow(window: BrowserWindow): void {
+    this.mainReady = false
     const existing = this.openWindows.get(MAIN_WINDOW_ID)
     if (existing) this.windowIds.delete(existing.window.id)
     const entry: OpenWindow = {
@@ -129,9 +132,16 @@ export class WorkbenchWindows {
       }
     })
     this.ipc.handle('workspace:views-shown', (input, window) =>
-      reply('Could not confirm the views.', () =>
-        this.transfers.shown(window, shownViewsSchema.parse(input))
-      )
+      reply('Could not confirm the views.', () => {
+        const shown = shownViewsSchema.parse(input)
+        if (this.windowIds.get(window.id) === MAIN_WINDOW_ID && !shown.transferId) {
+          this.mainReady = true
+          for (const send of this.pendingReturns.values()) send()
+          this.pendingReturns.clear()
+          return
+        }
+        this.transfers.shown(window, shown)
+      })
     )
     this.ipc.handle('workspace:list-windows', (): WorkbenchWindowListReply => ({
       ok: true,
@@ -243,6 +253,7 @@ export class WorkbenchWindows {
 
   /** Returns the transfer's ID once the requested step is done. */
   private async transfer(request: ViewTransferRequest, source: BrowserWindow): Promise<string> {
+    if (request.action === 'return') return this.returnToMain(request, source)
     if (request.action === 'start') return this.startTransfer(request, source)
     const { transferId } = request
     switch (request.action) {
@@ -287,8 +298,54 @@ export class WorkbenchWindows {
     })
   }
 
+  private ensureMain(): BrowserWindow {
+    const current = this.openWindows.get(MAIN_WINDOW_ID)?.window
+    if (current && !current.isDestroyed()) return current
+    const window = this.create()
+    this.registerMainWindow(window)
+    return window
+  }
+
+  private returnToMain(
+    { views, activeId }: Extract<ViewTransferRequest, { action: 'return' }>,
+    source: BrowserWindow
+  ): string {
+    const sourceId = this.windowIds.get(source.id)
+    if (!sourceId || sourceId === MAIN_WINDOW_ID)
+      throw new UserFacingError('Only floating windows can return tabs.')
+    const destination = this.ensureMain()
+    const transferId = this.transfers.start({
+      source,
+      destination,
+      activeId,
+      copy: false,
+      views: views.map((view) => view.id),
+      finish: () => this.focusRequested(MAIN_WINDOW_ID, source),
+      abandon: () => {
+        if (this.pendingReturns.delete(transferId) || destination.isDestroyed()) return
+        this.ipc.send(destination, 'workspace:views-updated', {
+          transferId,
+          revision: 0,
+          views,
+          discard: true
+        })
+      }
+    })
+    const send = (): void =>
+      this.ipc.send(destination, 'workspace:views-updated', {
+        transferId,
+        revision: 0,
+        activeId,
+        views
+      })
+    if (this.mainReady) send()
+    else this.pendingReturns.set(transferId, send)
+    return transferId
+  }
+
   private focusRequested(input: unknown, callerWindow: BrowserWindow): void {
     const id = workbenchWindowIdSchema.parse(input)
+    if (id === MAIN_WINDOW_ID) this.ensureMain()
     const entry = this.openWindows.get(id)
     if (!entry || entry.window.isDestroyed() || this.arriving.has(id))
       throw new UserFacingError('That window is no longer open.')

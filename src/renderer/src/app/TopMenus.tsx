@@ -1,3 +1,4 @@
+import { isFloatingWindow } from '../components/workbench/useWorkbenchSession'
 import { ActionIcon, Menu, Popover, UnstyledButton } from '@mantine/core'
 import { CheckIcon, ListIcon } from '@phosphor-icons/react'
 import { useMediaQuery } from '@mantine/hooks'
@@ -83,7 +84,9 @@ function MenuContents({
   if (name === 'Window') return <WindowMenu itemClass={itemClass} onError={onWindowError} />
   const definitions: readonly WorkbenchCommandDefinition[] = commandDefinitions
   const sections = Map.groupBy(
-    definitions.filter((entry) => entry.menu === name),
+    definitions.filter(
+      (entry) => entry.menu === name && (!entry.floatingOnly || isFloatingWindow())
+    ),
     (entry) => entry.section ?? ''
   )
   return (

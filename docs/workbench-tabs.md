@@ -34,6 +34,8 @@ Closing several tabs or a floating window opens one dialog that lists each draft
 
 ## Floating windows
 
+In a floating window, **Open Main Window** brings the main window forward or reopens it with its saved tabs. **Return to Main Window** in the title bar or File menu moves all tabs back. Right-click a tab to return just that tab or the selected tabs. Each view keeps its own tab, even when the record is already open. The floating window closes once all its tabs have returned.
+
 Drag a tab or group outside the app to detach it, or use the window commands in its menu. Floating windows save their own tabs and drafts, restore their positions after restarting, and receive live Conversation and Project updates.
 
 Every window also remembers its own panel visibility and sizes, terminal maximization, active group and focus in the `windowState` of its stored session. A new floating window starts with its panels hidden. Open them with the title bar toggles, the View menu or their shortcuts. After a restart, the focus returns to the control that had it, or to the active editor if that control is gone. Shells end with Cubit, so an open terminal panel starts a new terminal with the shell that was selected before.

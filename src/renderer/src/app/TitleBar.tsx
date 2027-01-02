@@ -1,3 +1,5 @@
+import { FloatingWindowActions } from './FloatingWindowActions'
+import { isFloatingWindow } from '../components/workbench/useWorkbenchSession'
 import { Group } from '@mantine/core'
 import { SidebarSimpleIcon, SquaresFourIcon, TerminalWindowIcon } from '@phosphor-icons/react'
 import type { ComponentProps } from 'react'
@@ -71,22 +73,26 @@ export function TitleBar({
   context: string
   panels: WorkbenchPanels
 }): React.JSX.Element {
+  const floating = isFloatingWindow()
   return (
     <header
       aria-label="Window title bar"
       className="relative flex h-9 shrink-0 items-center border-b border-foreground-secondary/20 bg-background-secondary px-2 select-none [app-region:drag]"
       style={{ paddingLeft: isMac ? 80 : 8, paddingRight: isMac ? 8 : 140 }}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden text-foreground-secondary">
+      <div
+        className={`flex ${floating ? 'shrink-0 mr-auto' : 'min-w-0 flex-1'} items-center gap-3 overflow-hidden text-foreground-secondary`}
+      >
         <SquaresFourIcon aria-hidden className="shrink-0 text-foreground" size={18} />
         <TopMenus />
       </div>
       <div
         aria-label={`Workspace: ${context}`}
-        className="absolute left-1/2 w-64 max-w-[30vw] -translate-x-1/2 truncate rounded-sm border border-foreground-secondary/20 bg-background px-3 py-0.5 text-center text-xs text-foreground-secondary hover:text-foreground [app-region:no-drag]"
+        className={`${floating ? 'mr-2 min-w-0' : 'absolute left-1/2 -translate-x-1/2'} w-64 max-w-[30vw] truncate rounded-sm border border-foreground-secondary/20 bg-background px-3 py-0.5 text-center text-xs text-foreground-secondary hover:text-foreground [app-region:no-drag]`}
       >
         Cubit · {context}
       </div>
+      {floating && <FloatingWindowActions />}
       <TitleBarControls {...panels} />
     </header>
   )

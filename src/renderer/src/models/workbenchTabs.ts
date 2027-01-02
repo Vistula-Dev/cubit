@@ -142,7 +142,7 @@ export function contentKey(content: TabContent): string {
 }
 
 /** The group for a new tab, which is split off when every group is locked. */
-function unlockedGroup(
+export function unlockedGroup(
   session: WorkbenchSession,
   id: string
 ): { layout: TabLayout; groupId: string } {

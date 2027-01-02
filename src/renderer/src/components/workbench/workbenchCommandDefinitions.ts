@@ -10,6 +10,7 @@ interface CommandDefinition {
   category: WorkbenchCommandCategory
   menu?: WorkbenchMenuName
   section?: string
+  floatingOnly?: boolean
   /** Whether holding the bound key may invoke this command repeatedly. */
   repeatable?: boolean
 }
@@ -35,6 +36,30 @@ export const commandDefinitions = [
     category: 'Terminal',
     menu: 'Terminal',
     section: 'Editing'
+  },
+  {
+    id: 'file.openMain',
+    label: 'Open Main Window',
+    category: 'File',
+    menu: 'File',
+    section: 'Window',
+    floatingOnly: true
+  },
+  {
+    id: 'file.returnMain',
+    label: 'Return to Main Window',
+    category: 'File',
+    menu: 'File',
+    section: 'Window',
+    floatingOnly: true
+  },
+  {
+    id: 'file.closeWindow',
+    label: 'Close Window',
+    category: 'File',
+    menu: 'File',
+    section: 'Window',
+    floatingOnly: true
   },
   { id: 'file.newProject', label: 'New Project…', category: 'File', menu: 'File' },
   { id: 'file.newIdea', label: 'New Idea…', category: 'File', menu: 'File' },

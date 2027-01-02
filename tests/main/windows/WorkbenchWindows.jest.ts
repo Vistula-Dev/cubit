@@ -427,8 +427,8 @@ test('publishes all windows with titles and records, updates on view changes and
   const ipc = new FakeIpc()
   const created = new Map<string, FakeWindow>()
   const windows = new WorkbenchWindows(directory, ipc as unknown as TrustedIpc, (request) => {
-    const win = new FakeWindow(request.bounds)
-    created.set(request.id, win)
+    const win = new FakeWindow(request?.bounds)
+    if (request) created.set(request.id, win)
     return win as unknown as BrowserWindow
   })
   try {
@@ -533,8 +533,8 @@ test('focus restores minimized windows and rescues unreachable windows onto the 
   const ipc = new FakeIpc()
   const created = new Map<string, FakeWindow>()
   const windows = new WorkbenchWindows(directory, ipc as unknown as TrustedIpc, (request) => {
-    const win = new FakeWindow(request.bounds)
-    created.set(request.id, win)
+    const win = new FakeWindow(request?.bounds)
+    if (request) created.set(request.id, win)
     return win as unknown as BrowserWindow
   })
   try {
@@ -589,8 +589,8 @@ test('restores saved edge-clipped windows into reach and rechecks when displays 
   )
   const windows = new WorkbenchWindows(directory, ipc as unknown as TrustedIpc, (request) => {
     requests.push(request)
-    const win = new FakeWindow(request.bounds)
-    created.set(request.id, win)
+    const win = new FakeWindow(request?.bounds)
+    if (request) created.set(request.id, win)
     return win as unknown as BrowserWindow
   })
   try {
@@ -628,7 +628,7 @@ test('enforces the 32 floating window limit without counting the main window', a
   const directory = await mkdtemp(join(tmpdir(), 'cubit-windows-'))
   const ipc = new FakeIpc()
   const windows = new WorkbenchWindows(directory, ipc as unknown as TrustedIpc, (request) => {
-    return new FakeWindow(request.bounds) as unknown as BrowserWindow
+    return new FakeWindow(request?.bounds) as unknown as BrowserWindow
   })
   try {
     const main = new FakeWindow()

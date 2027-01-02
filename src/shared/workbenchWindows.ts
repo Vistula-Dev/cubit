@@ -111,6 +111,11 @@ export const viewTransferRequestSchema = z.discriminatedUnion('action', [
     views: viewIdsSchema.min(1),
     copy: z.boolean()
   }),
+  z.object({
+    action: z.literal('return'),
+    activeId: z.string().min(1),
+    views: z.array(transferredViewSchema).min(1).max(10000)
+  }),
   /** Answers once the destination shows the views. */
   z.object({ action: z.literal('wait'), ...transferTarget }),
   /** Sends views that changed since, and answers once the destination shows them. */
@@ -127,11 +132,15 @@ export type ViewTransferReply = { ok: true; transferId: string } | { ok: false; 
 
 /** The destination's answer that it shows the views of this revision. */
 export const shownViewsSchema = z.object({
+  transferId: z.uuid().optional(),
   revision: z.number().int().nonnegative(),
   views: viewIdsSchema
 })
 export type ShownViews = z.infer<typeof shownViewsSchema>
 export interface ViewsUpdate {
+  transferId?: string
+  activeId?: string
+  discard?: boolean
   revision: number
   views: TransferredView[]
 }

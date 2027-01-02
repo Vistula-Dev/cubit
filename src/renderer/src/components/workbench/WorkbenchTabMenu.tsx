@@ -1,3 +1,5 @@
+import { getCommandDefinition } from './workbenchCommandDefinitions'
+import { isFloatingWindow } from './useWorkbenchSession'
 import { Menu } from '@mantine/core'
 import type { SplitSide, WorkbenchTab } from '../../models/workbenchTabs'
 import type { WorkbenchTabs } from './useWorkbenchTabs'
@@ -135,8 +137,17 @@ function TabWindowActions({
   tabs: WorkbenchTabs
 }): React.JSX.Element {
   const transferring = tabs.transferring.has(tab.id)
+  const ids = tabs.session.selectedIds?.includes(tab.id) ? tabs.session.selectedIds : [tab.id]
   return (
     <>
+      {isFloatingWindow() && (
+        <WorkbenchMenuItem
+          disabled={ids.some((id) => tabs.transferring.has(id))}
+          onClick={() => tabs.returnToMain(ids)}
+        >
+          {getCommandDefinition('file.returnMain').label}
+        </WorkbenchMenuItem>
+      )}
       <WorkbenchMenuItem disabled={transferring} onClick={() => tabs.detach([tab.id])}>
         Move into New Window
       </WorkbenchMenuItem>

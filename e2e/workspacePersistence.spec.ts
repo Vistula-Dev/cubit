@@ -267,10 +267,98 @@ async function releaseWindow(): Promise<void> {
 const openWindowCount = (): Promise<number> =>
   app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
 
+async function detachDraft(): Promise<Page> {
+  await createWorkItem('Returning item')
+  const opened = app!.waitForEvent('window')
+  await moveIntoNewWindow('Returning item')
+  const floating = await opened
+  await expect(page.getByRole('tab', { name: 'Returning item', exact: true })).toHaveCount(0)
+  await floating.getByRole('textbox', { name: 'Name', exact: true }).fill('Returning draft')
+  return floating
+}
+
+test('return restores the closed main window before adding the unsaved tab', async () => {
+  const floating = await detachDraft()
+  const previous = await page
+    .getByRole('tablist', { name: 'Workspace tabs' })
+    .getByRole('tab')
+    .allTextContents()
+  expect(previous.length).toBeGreaterThan(0)
+  await page.close()
+  const opened = app!.waitForEvent('window')
+  await floating.getByRole('button', { name: 'Return to Main Window' }).click()
+  const main = await opened
+  await expect(main.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
+    'Returning draft'
+  )
+  const tabs = main.getByRole('tablist', { name: 'Workspace tabs' }).getByRole('tab')
+  await expect(tabs).toHaveCount(previous.length + 1)
+  expect((await tabs.allTextContents()).slice(0, -1)).toEqual(previous)
+  await expect.poll(openWindowCount).toBe(1)
+})
+
+test('opening the main window twice during startup leaves the draft in its floating window', async () => {
+  const floating = await detachDraft()
+  await page.close()
+  await holdNextWindow()
+  const open = floating.getByRole('button', { name: 'Open Main Window' })
+  await open.dblclick()
+  await expect.poll(openWindowCount).toBe(2)
+  await releaseWindow()
+  await open.click()
+  await expect.poll(openWindowCount).toBe(2)
+  await expect(floating.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
+    'Returning draft'
+  )
+})
+
+test('closing the destination during a return leaves the floating draft intact', async () => {
+  const floating = await detachDraft()
+  await page.close()
+  await holdNextWindow()
+  await floating.getByRole('button', { name: 'Return to Main Window' }).click()
+  await expect.poll(openWindowCount).toBe(2)
+  await app!.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()
+      .find((win) => !win.isVisible())
+      ?.destroy()
+  )
+  await expect(floating.getByRole('button', { name: 'Retry' })).toBeVisible()
+  await expect(floating.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
+    'Returning draft'
+  )
+})
+
 async function moveIntoNewWindow(name: string): Promise<void> {
   await page.getByRole('tab', { name, exact: true }).click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Move into New Window', exact: true }).click()
 }
+
+test('returning selected copies keeps separate tabs for the same records', async () => {
+  await createWorkItem('Copied item')
+  await page.getByRole('tab', { name: 'Copied item', exact: true }).dblclick()
+  await openInboxMenu()
+  const tabs = page.getByRole('tablist', { name: 'Workspace tabs' }).getByRole('tab')
+  await expect(tabs).toHaveCount(3)
+  const order = await tabs.allTextContents()
+  await page.getByRole('button', { name: 'Arrange tabs', exact: true }).click()
+  const opened = app!.waitForEvent('window')
+  await page.getByRole('menuitem', { name: 'Copy Group into New Window', exact: true }).click()
+  const floating = await opened
+  const copies = floating.getByRole('tablist', { name: 'Workspace tabs' }).getByRole('tab')
+  await copies.first().click()
+  await copies.last().click({ modifiers: ['Control'] })
+  await copies.first().click({ button: 'right' })
+  await floating.getByRole('menuitem', { name: 'Return to Main Window' }).click()
+  await expect(copies).toHaveText([order[1]])
+  await expect(tabs).toHaveText([...order, order[0], order[2]])
+  await floating.getByRole('button', { name: 'Application menu', exact: true }).click()
+  await floating.getByRole('menuitem', { name: 'File', exact: true }).hover()
+  await expect(floating.getByRole('menuitem', { name: 'Close Window', exact: true })).toBeVisible()
+  await floating.getByRole('menuitem', { name: 'Return to Main Window' }).click()
+  await expect(tabs).toHaveText([...order, order[0], order[2], order[1]])
+  await expect.poll(openWindowCount).toBe(1)
+})
 
 test('a moved group keeps its tab order and active tab', async () => {
   await createWorkItem('Grouped item')
@@ -289,6 +377,14 @@ test('a moved group keeps its tab order and active tab', async () => {
   await expect(moved).toHaveText(order)
   await expect(moved.nth(2)).toHaveAttribute('aria-selected', 'true')
   await expect(tabs).toHaveCount(0)
+  await moved.nth(3).click({ button: 'right' })
+  await floating.getByRole('menuitem', { name: 'Return to Main Window' }).click()
+  await expect(moved).toHaveCount(3)
+  await expect(tabs).toHaveText([order[3]])
+  await floating.getByRole('button', { name: 'Return to Main Window' }).click()
+  await expect(tabs).toHaveText([order[3], ...order.slice(0, 3)])
+  await expect(tabs.nth(3)).toHaveAttribute('aria-selected', 'true')
+  await expect.poll(openWindowCount).toBe(1)
 })
 
 test('a window that fails to load keeps the originals, and Retry leaves one copy', async () => {
