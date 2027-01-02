@@ -3,6 +3,7 @@ import { windowStateSchema, type WindowState } from './windowState.ts'
 
 const tabContentSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('inbox') }),
+  z.object({ kind: z.literal('dailyBriefing') }),
   z.object({
     kind: z.enum(['idea', 'ideas', 'project', 'projectEditor', 'workItem', 'supporting']),
     entityId: z.string()
@@ -134,8 +135,8 @@ export function pruneWorkbench(session: WorkbenchSession): WorkbenchSession {
 }
 
 export function contentKey(content: TabContent): string {
-  return content.kind === 'inbox'
-    ? 'inbox'
+  return content.kind === 'inbox' || content.kind === 'dailyBriefing'
+    ? content.kind
     : content.kind === 'conversation'
       ? `conversation:${content.entityId ?? `new:${content.projectId}`}`
       : `${content.kind}:${content.entityId}`

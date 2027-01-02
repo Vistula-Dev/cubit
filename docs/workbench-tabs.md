@@ -32,6 +32,10 @@ Closing several tabs or a floating window opens one dialog that lists each draft
 
 `useOpenPlace` opens a [place](../src/shared/place.ts), such as a message, a permission request or a setting, in the current window. It resolves with `opened` once the element is in view, or with `missing` after opening the closest existing parent. To let a place open at an exact element, attach the ref from `usePlaceTarget` to it and list the kind in `kindsWithTarget`. Until then, the place opens only its tab.
 
+## Daily briefing
+
+The Daily briefing is a tab that [summarizeBriefing](../src/renderer/src/components/briefing/briefingSummary.ts) derives from the current records each time it is shown or they change. It saves nothing. Open actions come from the Inbox list. Failed checks, Runs and planning are also read from the Work Items, unless the Inbox already lists them. An action that is still open is a link only under **Today**. While the tab is open, every Project checks its pull requests on GitHub, and sources that could not be read are named.
+
 ## Floating windows
 
 Drag a tab or group outside the app to detach it, or use the window commands in its menu. Floating windows save their own tabs and drafts, restore their positions after restarting, and receive live Conversation and Project updates.

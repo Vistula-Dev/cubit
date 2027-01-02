@@ -45,6 +45,7 @@ function tabExists(
     case 'supporting':
       return false
     case 'inbox':
+    case 'dailyBriefing':
     case 'ideas':
     case 'idea':
       return true
@@ -116,8 +117,10 @@ export function activeContext(workbench: Workbench): ActiveContext {
   }
 }
 
-/** The Projects that any open tab belongs to, each once. */
+/** The Projects that any open tab belongs to, each once. The Daily briefing shows all of them. */
 export function openProjectIds(workbench: Workbench): string[] {
+  if (workbench.tabs.session.tabs.some(({ content }) => content.kind === 'dailyBriefing'))
+    return workbench.projects.projects.map(({ id }) => id)
   const ids = workbench.tabs.session.tabs.flatMap(
     (tab) => tabContext(tab, workbench).project?.id ?? []
   )
@@ -135,6 +138,8 @@ export function tabTitle({ content }: WorkbenchTab, workbench: Workbench): strin
       return 'Supporting panel'
     case 'inbox':
       return 'Inbox'
+    case 'dailyBriefing':
+      return 'Daily briefing'
     case 'projectEditor':
       return `Edit ${projects.find(({ id }) => id === content.entityId)?.name ?? 'Project'}`
     case 'project':

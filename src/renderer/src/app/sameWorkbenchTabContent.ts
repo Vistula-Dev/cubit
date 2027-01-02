@@ -32,6 +32,13 @@ export function sameWorkbenchTabContent(
   switch (content.kind) {
     case 'inbox':
       return true
+    case 'dailyBriefing':
+      return (
+        before.projects.projects === after.projects.projects &&
+        before.projects.workItems === after.projects.workItems &&
+        before.ideas.ideas === after.ideas.ideas &&
+        before.conversations.conversations === after.conversations.conversations
+      )
     case 'ideas':
       return (
         before.ideas.ideas === after.ideas.ideas &&

@@ -10,8 +10,8 @@ Support keyboard navigation, hover switching, and access in narrow windows. Edit
 commands must retain the focused editor and selection when a menu opens.
 
 File exposes creation, tab closing/reopening, and settings. View exposes panels and
-existing editor layouts. Go exposes content search, Ideas, Inbox, the current Project,
-and adjacent tabs/groups. Run exposes existing conversation controls. Terminal exposes
+existing editor layouts. Go exposes content search, Ideas, Inbox, Daily briefing, the current
+Project, and adjacent tabs/groups. Run exposes existing conversation controls. Terminal exposes
 session creation, splitting, closing, clearing, switching, shell selection, and panel sizing.
 
 Follow-ups outside this task: command palette, shortcut reference, Help/About,

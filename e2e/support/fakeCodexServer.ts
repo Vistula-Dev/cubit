@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import { promptTasks } from '../../src/main/conversations/prompts/promptTasks.ts'
 import { reviewConversationInstructions } from '../../src/main/conversations/prompts/reviewConversationPrompt.ts'
 import { FakeRefusal, serveFakeCodex, type FakeTurn } from '../../tests/support/fakeCodex.ts'
-import { difficultyProposal } from '../../tests/support/fakes/difficultyProposal.ts'
 import {
   draftBreakdown,
   draftSpecification,
@@ -246,31 +245,8 @@ function implement(turn: FakeTurn): NodeJS.Timeout {
   )
 }
 
-/** The estimate inspects the repository in one Turn and answers in the next. */
-function estimate(turn: FakeTurn): void {
-  if (turn.params.outputSchema) turn.answer(JSON.stringify(difficultyProposal))
-  else
-    turn.completeItem({
-      type: 'commandExecution',
-      id: `list-${turn.number}`,
-      command: 'git ls-files',
-      cwd: workspace,
-      status: 'completed',
-      commandActions: [{ type: 'listFiles', command: 'git ls-files', path: '.' }],
-      exitCode: 0
-    })
-  turn.finish()
-}
-
 function runTurn(turn: FakeTurn): void {
   const { prompt } = turn
-  if (
-    turn.params.responsesapiClientMetadata?.purpose === 'difficulty_estimate' &&
-    existsSync(join(home, 'answer-estimates'))
-  ) {
-    estimate(turn)
-    return
-  }
   if (prompt.startsWith(promptTasks.commitMessage) && existsSync(join(home, 'slow-commit-message')))
     writeFileSync(join(home, 'commit-message-started'), '')
   if (prompt === 'STREAM_PROBE') {

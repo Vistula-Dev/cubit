@@ -17,6 +17,7 @@ import { useCommandLabel } from '../workbench/useWorkbenchCommands'
 export interface SidebarFooterProps {
   inboxSelected: boolean
   onOpenInbox: (permanent?: boolean) => void
+  onOpenBriefing: () => void
   onOpenTab?: (content: TabContent, permanent?: boolean) => void
 }
 
@@ -241,6 +242,7 @@ function InboxBellTarget({
 function InboxButton({
   inboxSelected,
   onOpenInbox,
+  onOpenBriefing,
   onOpenTab
 }: SidebarFooterProps): React.JSX.Element {
   const { entries, incomplete, count } = useAttention()
@@ -288,6 +290,10 @@ function InboxButton({
           onOpenInbox={() => {
             actions.close(false)
             onOpenInbox(true)
+          }}
+          onOpenBriefing={() => {
+            actions.close(false)
+            onOpenBriefing()
           }}
           opened={opened}
           titleId={titleId}

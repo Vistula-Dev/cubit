@@ -12,6 +12,7 @@ export interface InboxPopoverProps {
   titleId?: string
   onOpenEntry: (entry: AttentionEntry) => void
   onOpenInbox: () => void
+  onOpenBriefing: () => void
 }
 
 function useLiveTimestamp(active: boolean): number {
@@ -124,6 +125,25 @@ function InboxPopoverBody({
   )
 }
 
+function FooterButton({
+  onClick,
+  children
+}: {
+  onClick: () => void
+  children: string
+}): React.JSX.Element {
+  return (
+    <Button
+      className="!border !border-foreground-secondary/30 !bg-background !text-foreground hover:!bg-foreground-secondary/20"
+      onClick={onClick}
+      size="xs"
+      variant="default"
+    >
+      {children}
+    </Button>
+  )
+}
+
 /** Compact Inbox preview opened from the sidebar bell without changing the active editor. */
 export function InboxPopover({
   entries,
@@ -131,7 +151,8 @@ export function InboxPopover({
   opened,
   titleId,
   onOpenEntry,
-  onOpenInbox
+  onOpenInbox,
+  onOpenBriefing
 }: InboxPopoverProps): React.JSX.Element {
   return (
     <Stack className="w-80 max-w-[calc(100vw-24px)]" gap="sm">
@@ -151,15 +172,9 @@ export function InboxPopover({
         onOpenEntry={onOpenEntry}
         opened={opened}
       />
-      <Group justify="flex-end" pt={4}>
-        <Button
-          className="!border !border-foreground-secondary/30 !bg-background !text-foreground hover:!bg-foreground-secondary/20"
-          onClick={onOpenInbox}
-          size="xs"
-          variant="default"
-        >
-          Open Inbox
-        </Button>
+      <Group gap="xs" justify="flex-end" pt={4}>
+        <FooterButton onClick={onOpenBriefing}>Daily briefing</FooterButton>
+        <FooterButton onClick={onOpenInbox}>Open Inbox</FooterButton>
       </Group>
     </Stack>
   )

@@ -39,6 +39,11 @@ export function useEntityCommands(workbench: Workbench, onNewProject: () => void
     },
     { id: 'go.ideas', enabled: ready, run: openIdeas },
     { id: 'go.inbox', enabled: ready, run: () => tabs.open({ kind: 'inbox' }, true) },
+    {
+      id: 'go.dailyBriefing',
+      enabled: ready,
+      run: () => tabs.open({ kind: 'dailyBriefing' }, true)
+    },
     { id: 'go.project', enabled: !!projectId, run: openProject }
   ])
 }
