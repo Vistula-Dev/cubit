@@ -141,6 +141,7 @@ export function matchesAnswerShortcut(
 export interface QuotedSourceMessage {
   source: IdeaSource
   conversationTitle: string
+  speaker: 'You' | 'Agent' | 'Cubit'
   content: string
 }
 
@@ -151,13 +152,18 @@ export function quotedMessagesForSources(
   const quotes: QuotedSourceMessage[] = []
   for (const source of sources) {
     const conversation = conversations.find((record) => record.id === source.conversationId)
-    const message = conversation?.turns
-      .find((turn) => turn.id === source.turnId)
-      ?.messages.find((item) => item.id === source.messageId)
+    const turn = conversation?.turns.find((turn) => turn.id === source.turnId)
+    const message = turn?.messages.find((item) => item.id === source.messageId)
     if (!message) continue
     quotes.push({
       source,
       conversationTitle: conversation?.title ?? 'Conversation',
+      speaker:
+        message.role === 'assistant'
+          ? 'Agent'
+          : turn?.promptOrigin === 'injected'
+            ? 'Cubit'
+            : 'You',
       content: message.content
     })
   }

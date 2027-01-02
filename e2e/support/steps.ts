@@ -227,3 +227,140 @@ export async function openRevisionComparison(): Promise<void> {
   await summary.click()
   await summary.evaluate((element) => element.scrollIntoView({ block: 'start' }))
 }
+
+/**
+ * Opens a saved Specification with 40 requirements. R-014 has two source messages, a decision, an
+ * open question and a Work Item. The other requirements have no evidence. Only the app's own API can
+ * write that many linked records in a reasonable time.
+ */
+export async function openLinkedSpecification(repository: string): Promise<void> {
+  await createProject(repository)
+  await createIdea('Decide how long to keep logs', 'Log retention')
+  const answers = page
+    .getByRole('region', { name: 'Conversation messages' })
+    .getByText('Retained response', { exact: true })
+  await sendMessage('Logs fill the disk after about a month')
+  await expect(answers).toHaveCount(1)
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0)
+  await sendMessage('Delete a log once it is 30 days old')
+  await expect(answers).toHaveCount(2)
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0)
+  await attachProjectToIdea()
+  await page.evaluate(async () => {
+    const readIdea = async (): Promise<Idea> => {
+      const state = await window.api.ideas.request({ action: 'state' })
+      if (!state.ok) throw new Error(state.error)
+      return state.ideas[0]
+    }
+    const { id: ideaId, conversationIds } = await readIdea()
+    const conversationId = conversationIds[0]
+    const read = await window.api.conversations.request({ action: 'read', conversationId })
+    if (!read.ok) throw new Error(read.error)
+    const sources = read.conversation!.turns.map((turn) => ({
+      conversationId,
+      turnId: turn.id,
+      messageId: turn.messages.find(({ role }) => role === 'user')!.id
+    }))
+    const check = async (request: Promise<{ ok: boolean; error?: string }>): Promise<void> => {
+      const reply = await request
+      if (!reply.ok) throw new Error(reply.error)
+    }
+    const text = 'Keep logs on this computer'
+    await check(
+      window.api.ideas.request({ action: 'propose', ideaId, text, sources: [sources[0]] })
+    )
+    const findingId = (await readIdea()).findings[0].id
+    await check(
+      window.api.ideas.request({ action: 'decide', ideaId, findingId, status: 'adopted' })
+    )
+    await check(
+      window.api.ideas.request({
+        action: 'addQuestion',
+        ideaId,
+        text: 'Is retention the same for error logs?',
+        blocking: false
+      })
+    )
+    const questionId = (await readIdea()).questions[0].id
+    const ids = await window.api.ideas.request({
+      action: 'allocateSpecificationIds',
+      ideaId,
+      requirements: 40,
+      criteria: 40
+    })
+    if (!ids.ok) throw new Error(ids.error)
+    const requirements = ids.requirements.map((record, index) => ({
+      ...record,
+      text: `Logs of area ${record.number} are kept for 30 days`,
+      acceptanceCriteria: [
+        {
+          ...ids.criteria[index],
+          text: 'A log older than 30 days is deleted',
+          sources: record.number === 14 ? [sources[1]] : []
+        }
+      ],
+      sources: record.number === 14 ? [sources[0]] : [],
+      decisionIds: record.number === 14 ? [findingId] : [],
+      questionIds: record.number === 14 ? [questionId] : []
+    }))
+    const saved = await window.api.ideas.request({
+      action: 'saveSpecification',
+      ideaId,
+      baseRevisionId: null,
+      content: {
+        problem: 'Old logs fill the disk',
+        intendedBehavior: 'Cubit deletes old logs by itself',
+        requirements,
+        constraints: 'Works offline',
+        nonGoals: '',
+        decisionIds: [findingId],
+        sources: []
+      }
+    })
+    if (!saved.ok) throw new Error(saved.error)
+    const revisionId = saved.revision.id
+    await check(window.api.ideas.request({ action: 'reviewSpecification', ideaId, revisionId }))
+    const [linked, ...others] = [
+      requirements[13],
+      ...requirements.filter(({ number }) => number !== 14)
+    ]
+    await check(
+      window.api.ideas.request({
+        action: 'saveBreakdown',
+        ideaId,
+        revisionId,
+        baseBreakdownId: null,
+        content: {
+          tickets: [
+            {
+              id: crypto.randomUUID(),
+              title: 'Delete old logs of area 14',
+              objective: 'Old logs are gone',
+              exclusions: '',
+              acceptanceCriteria: ['A log older than 30 days is deleted'],
+              requirementIds: [linked.id],
+              decisionIds: [findingId],
+              blockers: []
+            }
+          ],
+          deferrals: others.map(({ id }) => ({
+            requirementId: id,
+            kind: 'deferred' as const,
+            reason: 'Later'
+          }))
+        }
+      })
+    )
+    const breakdownId = (await readIdea()).breakdowns![0].id
+    await check(window.api.ideas.request({ action: 'reviewBreakdown', ideaId, breakdownId }))
+    await check(
+      window.api.ideas.request({ action: 'createBatch', ideaId, breakdownId, conversationId })
+    )
+  })
+  await openIdeaSpecification()
+  // The open view does not replace its content with a revision that was saved elsewhere.
+  await page.getByRole('button', { name: 'Load current revision', exact: true }).click()
+  await expect(
+    page.getByRole('article', { name: 'Specification document', exact: true })
+  ).toContainText('R-014 · Logs of area 14')
+}

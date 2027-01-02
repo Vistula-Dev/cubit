@@ -1,14 +1,16 @@
 import { execFileSync } from 'node:child_process'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { expect } from '@playwright/test'
+import { expect, type Locator } from '@playwright/test'
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
+import { createRepository } from './support/repository'
 import {
   createAndOpenProject,
   createIdea,
   createProject,
   editIdeaSpecification,
   openIdeaSpecification,
+  openLinkedSpecification,
   openRevisionComparison,
   showSpecificationView
 } from './support/steps'
@@ -834,4 +836,142 @@ test('a comparison counts changes by record and a count opens its first change',
   await page.getByRole('combobox', { name: 'Earlier revision', exact: true }).click()
   await page.getByRole('option', { name: 'Revision 2 · Draft', exact: true }).click()
   await expect(counts.getByRole('button', { name: '0 edited', exact: true })).toBeDisabled()
+})
+
+test('the outline and details panels lead to a requirement, its evidence and back', async () => {
+  test.setTimeout(90_000)
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 950))
+  await openLinkedSpecification(await createRepository())
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/specification-outline.png')
+  })
+  const outline = page.getByRole('navigation', { name: 'Specification outline', exact: true })
+  const details = page.getByRole('complementary', { name: 'Requirement details', exact: true })
+  const current = outline.locator('[aria-current="location"]')
+  const requirement = page.getByRole('region', { name: 'R-014', exact: true })
+
+  // The keyboard walks the outline, and Enter goes to the requirement.
+  await outline.getByRole('button', { name: 'Problem', exact: true }).focus()
+  await page.keyboard.press('End')
+  await expect(outline.getByRole('button', { name: 'Questions', exact: true })).toBeFocused()
+  await page.keyboard.press('Home')
+  for (let step = 0; step < 16; step++) await page.keyboard.press('ArrowDown')
+  await expect(outline.getByRole('button', { name: /^R-014/ })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(requirement).toBeFocused()
+  await expect(requirement).toBeInViewport()
+  await expect(current).toContainText('R-014')
+  await expect(details.getByRole('blockquote')).toHaveText([
+    'Logs fill the disk after about a month',
+    'Delete a log once it is 30 days old'
+  ])
+  await expect(details).toContainText('Keep logs on this computer')
+  await expect(details).toContainText('Is retention the same for error logs?')
+  await expect(details.getByText('Open', { exact: true })).toBeVisible()
+
+  // The same information unfolds at the requirement itself.
+  const unfold = requirement.getByRole('button', { name: /2 passages/ })
+  await expect(unfold).toHaveAttribute('aria-expanded', 'false')
+  await unfold.press('Enter')
+  await expect(requirement.getByRole('blockquote')).toHaveCount(2)
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/specification-requirement-details.png')
+  })
+
+  // A passage opens its exact message, and going back returns to the requirement.
+  await details.getByRole('button', { name: 'Open message', exact: true }).last().click()
+  await expect(page.locator('[data-place-highlight]')).toContainText(
+    'Delete a log once it is 30 days old'
+  )
+  await page.getByRole('button', { name: 'Back to R-014', exact: true }).click()
+  await expect(requirement).toBeFocused()
+  await expect(requirement).toBeInViewport()
+  await expect(details.getByRole('blockquote')).toHaveCount(2)
+
+  // The selection also outlives the document itself.
+  await showSpecificationView('Structured')
+  await showSpecificationView('Document')
+  await expect(details.getByRole('blockquote')).toHaveCount(2)
+
+  // Reading on moves the mark but keeps the selection.
+  await page
+    .getByRole('region', { name: 'R-020', exact: true })
+    .evaluate((element) => element.scrollIntoView({ block: 'start' }))
+  await expect(current).toContainText('R-020')
+  await expect(current).toBeInViewport()
+  await expect(details).toContainText('R-014')
+
+  await outline.getByRole('button', { name: /^R-027/ }).click()
+  await expect(details).toContainText('Evidence is missing')
+  await outline.getByRole('button', { name: /^R-014/ }).click()
+  await details.getByRole('button', { name: /Delete old logs of area 14/ }).click()
+  await expect(page.getByRole('region', { name: 'Work item details', exact: true })).toBeVisible()
+})
+
+test('each view of an Idea remembers its own Specification panels, which cover a narrow view only on request', async () => {
+  test.setTimeout(90_000)
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 950))
+  await openLinkedSpecification(await createRepository())
+  const panels = (): Locator =>
+    page.getByRole('navigation', { name: 'Specification outline', exact: true })
+  const collapse = (): Locator =>
+    page.getByRole('button', { name: 'Collapse outline', exact: true })
+  const expand = (): Locator => page.getByRole('button', { name: 'Expand outline', exact: true })
+  await expect(collapse()).toHaveCount(1)
+  await page.getByRole('tab', { name: 'Log retention', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Split Right', exact: true }).click()
+  await page
+    .getByRole('tabpanel', { name: 'Log retention', exact: true })
+    .last()
+    .getByRole('button', { name: 'Open specification', exact: true })
+    .click()
+  await expect(panels()).toHaveCount(2)
+
+  // Half of the window is too narrow for the panels, so they start closed and open over the text.
+  await expect(expand()).toHaveCount(2)
+  await expand().first().click()
+  await expand().first().click()
+  await expect(collapse()).toHaveCount(2)
+  await expect(panels().locator('[aria-current="location"]')).toHaveText(['Problem', 'Problem'])
+  await collapse().first().click()
+  await expect(collapse()).toHaveCount(1)
+  await expect(
+    panels()
+      .last()
+      .getByRole('button', { name: /^R-014/ })
+  ).toBeVisible()
+  await expect(
+    panels()
+      .first()
+      .getByRole('button', { name: /^R-014/ })
+  ).toHaveCount(0)
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/specification-outline-narrow.png')
+  })
+
+  // The details open over the text from a requirement, and Escape uncovers it.
+  const first = page.getByRole('tabpanel', { name: 'Log retention', exact: true }).first()
+  const details = first.getByRole('complementary', { name: 'Requirement details', exact: true })
+  const show = first.getByRole('button', { name: 'Show R-001 in the details panel', exact: true })
+  await show.press('Enter')
+  await expect(details).toContainText('Evidence is missing')
+  await expect(details).toBeFocused()
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/specification-details-narrow.png')
+  })
+  await page.keyboard.press('Escape')
+  await expect(details).not.toContainText('Evidence is missing')
+  await expect(show).toBeFocused()
+
+  // The choice survives a restart, and Escape closes a panel that covers the text.
+  await closeApp()
+  await launchApp()
+  await expect(collapse()).toHaveCount(1, { timeout: 20_000 })
+  await panels()
+    .last()
+    .getByRole('button', { name: /^R-014/ })
+    .focus()
+  await page.keyboard.press('Escape')
+  await expect(expand()).toHaveCount(2)
+  await expect(expand().last()).toBeFocused()
 })

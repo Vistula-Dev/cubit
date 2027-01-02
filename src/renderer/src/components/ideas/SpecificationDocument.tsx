@@ -1,21 +1,50 @@
-import { Stack, Text } from '@mantine/core'
+import { Group, Stack, Text, UnstyledButton, VisuallyHidden } from '@mantine/core'
+import { CaretRightIcon, SidebarSimpleIcon } from '@phosphor-icons/react'
+import { memo, useState, type ReactNode } from 'react'
 import type { Conversation } from '../../../../shared/conversations'
-import type { IdeaCriterion, IdeaRequirement } from '../../../../shared/ideas/ideaEvidence'
-import type { Idea, IdeaSource, SpecificationContent } from '../../../../shared/ideas/ideas'
+import {
+  ideaSourceKey,
+  type IdeaCriterion,
+  type IdeaRequirement
+} from '../../../../shared/ideas/ideaEvidence'
+import type {
+  Idea,
+  IdeaSource,
+  SpecificationContent,
+  SpecificationRevision
+} from '../../../../shared/ideas/ideas'
 import {
   formatCriterionNumber,
-  formatRequirementLabel
+  formatRequirementLabel,
+  formatRequirementNumber
 } from '../../../../shared/ideas/specificationIds'
 import { AssistantMarkdown } from '../AssistantMarkdown'
+import { IconButton } from '../IconButton'
 import { SourceLinks } from './IdeaSources'
-import { ideaSourceKey } from '../../../../shared/ideas/ideaEvidence'
+import {
+  RequirementDetails,
+  type RequirementContext,
+  type RequirementDetailsProps
+} from './RequirementDetails'
+import { requirementEvidence, summarizeRequirementLinks } from './requirementLinks'
+import type { SpecificationNavigation, SpecificationPart } from './SpecificationNavigation'
+import { specificationSections, type SpecificationSection } from './specificationSections'
+import { useIsSelected } from './useSelectedRequirement'
+
+/** Connects the document to the panels around it. An accepted snapshot has none. */
+export interface SpecificationDocumentLinks {
+  navigation: SpecificationNavigation
+  context: RequirementContext
+  onDetails: (requirementId: string) => void
+}
 
 interface SpecificationDocumentProps {
   content?: SpecificationContent
   questions: Idea['questions']
-  decisions: Array<Pick<Idea['findings'][number], 'id' | 'text' | 'sources'>>
+  decisions: SpecificationRevision['decisions']
   conversations: Conversation[]
   onSource: (source: IdeaSource) => void
+  links?: SpecificationDocumentLinks
 }
 
 function criterionMarkdown(criterion: IdeaCriterion): string {
@@ -29,95 +58,181 @@ function criterionMarkdown(criterion: IdeaCriterion): string {
   ].join('\n')
 }
 
-function requirementLinksMarkdown(
-  requirement: IdeaRequirement,
-  decisions: SpecificationDocumentProps['decisions'],
-  questions: Idea['questions']
-): string[] {
-  const linkedDecisions = requirement.decisionIds
-    .map((id) => decisions.find((decision) => decision.id === id)?.text)
-    .filter((text): text is string => Boolean(text))
-  const linkedQuestions = requirement.questionIds
-    .map((id) => questions.find((question) => question.id === id)?.text)
-    .filter((text): text is string => Boolean(text))
+function requirementMarkdown(requirement: IdeaRequirement): string {
   return [
-    ...(linkedDecisions.length ? [`Linked decisions: ${linkedDecisions.join('; ')}`] : []),
-    ...(linkedQuestions.length ? [`Linked questions: ${linkedQuestions.join('; ')}`] : [])
-  ]
-}
-
-function specificationMarkdown(
-  content: SpecificationContent,
-  questions: Idea['questions'],
-  decisions: SpecificationDocumentProps['decisions']
-): string {
-  return [
-    '## Problem',
-    content.problem,
-    '## Intended behavior',
-    content.intendedBehavior,
-    '## Requirements',
-    ...content.requirements.flatMap((requirement) => [
-      `### ${formatRequirementLabel(requirement)}`,
-      requirement.acceptanceCriteria.map(criterionMarkdown).join('\n'),
-      ...requirementLinksMarkdown(requirement, decisions, questions)
-    ]),
-    ...(content.constraints ? ['## Constraints', content.constraints] : []),
-    ...(content.nonGoals ? ['## Non-goals', content.nonGoals] : []),
-    ...(decisions.length
-      ? ['## Agreed decisions', ...decisions.map((decision) => `- ${decision.text}`)]
-      : []),
-    ...(questions.length
-      ? [
-          '## Questions',
-          ...questions.map(
-            (question) =>
-              `- ${question.text}: ${question.answer ?? (question.blocking ? 'Unresolved — blocks review' : 'Unresolved')}`
-          )
-        ]
-      : [])
+    `### ${formatRequirementLabel(requirement)}`,
+    requirement.acceptanceCriteria.map(criterionMarkdown).join('\n')
   ].join('\n\n')
 }
 
+/** The links of a requirement as text, for a document without expandable details. */
+function requirementLinksMarkdown(
+  requirement: IdeaRequirement,
+  { decisions, questions }: Pick<SpecificationDocumentProps, 'decisions' | 'questions'>
+): string {
+  const line = (
+    label: string,
+    ids: string[],
+    records: Array<{ id: string; text: string }>
+  ): string[] => {
+    const texts = ids.flatMap((id) => records.find((record) => record.id === id)?.text ?? [])
+    return texts.length ? [`${label}: ${texts.join('; ')}`] : []
+  }
+  return [
+    ...line('Linked decisions', requirement.decisionIds, decisions),
+    ...line('Linked questions', requirement.questionIds, questions)
+  ].join('\n\n')
+}
+
+function DocumentPart({
+  part,
+  label,
+  className = '',
+  children
+}: {
+  part: SpecificationPart
+  label: string
+  className?: string
+  children: ReactNode
+}): React.JSX.Element {
+  return (
+    <section
+      aria-label={label}
+      data-specification-part={part}
+      tabIndex={-1}
+      className={`outline-none focus-visible:ring-1 focus-visible:ring-foreground ${className}`}
+    >
+      {children}
+    </section>
+  )
+}
+
+function ExpandableDetails({
+  onDetails,
+  ...props
+}: RequirementDetailsProps & Pick<SpecificationDocumentLinks, 'onDetails'>): React.JSX.Element {
+  const [expanded, setExpanded] = useState(false)
+  const code = formatRequirementNumber(props.requirement.number)
+  return (
+    <div>
+      <Group gap="xs" wrap="nowrap">
+        <UnstyledButton
+          aria-expanded={expanded}
+          className="flex items-center gap-1 rounded !text-sm !text-foreground-secondary hover:!text-foreground focus-visible:ring-1 focus-visible:ring-foreground"
+          onClick={() => setExpanded(!expanded)}
+        >
+          <CaretRightIcon aria-hidden size={14} className={expanded ? 'rotate-90' : ''} />
+          <VisuallyHidden>{code}</VisuallyHidden>
+          {summarizeRequirementLinks(props.requirement, props.context)}
+        </UnstyledButton>
+        <IconButton
+          label={`Show ${code} in the details panel`}
+          icon={<SidebarSimpleIcon aria-hidden mirrored size={16} />}
+          size="sm"
+          onClick={() => onDetails(props.requirement.id)}
+        />
+      </Group>
+      {expanded && (
+        <div className="py-2 pl-5">
+          <RequirementDetails {...props} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+const LinkedRequirement = memo(function LinkedRequirement({
+  requirement,
+  links: { navigation, context, onDetails }
+}: {
+  requirement: IdeaRequirement
+  links: SpecificationDocumentLinks
+}): React.JSX.Element {
+  const selected = useIsSelected(navigation, requirement.id)
+  return (
+    <DocumentPart
+      part={requirement.id}
+      label={formatRequirementNumber(requirement.number)}
+      className={`border-l-2 pl-3 ${selected ? 'border-foreground' : 'border-transparent'}`}
+    >
+      <AssistantMarkdown content={requirementMarkdown(requirement)} />
+      <ExpandableDetails requirement={requirement} context={context} onDetails={onDetails} />
+    </DocumentPart>
+  )
+})
+
+function DocumentSection({
+  section: { part, title, markdown, requirements },
+  ...props
+}: Pick<SpecificationDocumentProps, 'decisions' | 'questions' | 'links'> & {
+  section: SpecificationSection
+}): React.JSX.Element {
+  return (
+    <>
+      <DocumentPart part={part} label={title}>
+        <AssistantMarkdown content={`## ${title}\n\n${markdown}`} />
+      </DocumentPart>
+      {requirements?.map((requirement) =>
+        props.links ? (
+          <LinkedRequirement key={requirement.id} requirement={requirement} links={props.links} />
+        ) : (
+          <AssistantMarkdown
+            key={requirement.id}
+            content={`${requirementMarkdown(requirement)}\n\n${requirementLinksMarkdown(requirement, props)}`}
+          />
+        )
+      )}
+    </>
+  )
+}
+
+function DocumentSources({
+  content,
+  decisions,
+  conversations,
+  onSource
+}: Omit<SpecificationDocumentProps, 'content'> & {
+  content: SpecificationContent
+}): React.JSX.Element | null {
+  const sources = [
+    ...new Map(
+      [
+        ...content.sources,
+        ...content.requirements.flatMap((requirement) =>
+          requirementEvidence(requirement).map(({ source }) => source)
+        ),
+        ...decisions.flatMap((decision) => decision.sources)
+      ].map((source) => [ideaSourceKey(source), source])
+    ).values()
+  ]
+  if (!sources.length) return null
+  return (
+    <section aria-label="Source messages">
+      <Text size="sm" className="!text-foreground-secondary">
+        Source messages
+      </Text>
+      <SourceLinks sources={sources} conversations={conversations} onSource={onSource} />
+    </section>
+  )
+}
+
 export function SpecificationDocument(props: SpecificationDocumentProps): React.JSX.Element {
-  if (!props.content)
+  const { content, questions, decisions } = props
+  if (!content)
     return (
       <Text className="!text-foreground-secondary">
         Discuss the outcome in chat, then draft a specification. You can edit the generated document
         if needed.
       </Text>
     )
-  const sources = [
-    ...new Map(
-      [
-        ...props.content.sources,
-        ...props.content.requirements.flatMap((requirement) => [
-          ...requirement.sources,
-          ...requirement.acceptanceCriteria.flatMap((criterion) => criterion.sources)
-        ]),
-        ...props.decisions.flatMap((decision) => decision.sources)
-      ].map((source) => [ideaSourceKey(source), source])
-    ).values()
-  ]
   return (
     <Stack component="article" gap="md" aria-label="Specification document">
-      <div className="implementation-plan">
-        <AssistantMarkdown
-          content={specificationMarkdown(props.content, props.questions, props.decisions)}
-        />
+      <div className="implementation-plan flex flex-col gap-6">
+        {specificationSections(content, questions, decisions).map((section) => (
+          <DocumentSection key={section.part} section={section} {...props} />
+        ))}
       </div>
-      {sources.length > 0 && (
-        <section aria-label="Source messages">
-          <Text size="sm" className="!text-foreground-secondary">
-            Source messages
-          </Text>
-          <SourceLinks
-            sources={sources}
-            conversations={props.conversations}
-            onSource={props.onSource}
-          />
-        </section>
-      )}
+      <DocumentSources {...props} content={content} />
     </Stack>
   )
 }

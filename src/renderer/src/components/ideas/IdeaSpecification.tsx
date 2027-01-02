@@ -10,13 +10,26 @@ import { SpecificationDocument } from './SpecificationDocument'
 import { SpecificationDraftActions, SpecificationProblems } from './SpecificationDraftActions'
 import { SpecificationEditor } from './SpecificationEditor'
 import { SpecificationHeader } from './SpecificationHeader'
+import type { RequirementContext } from './RequirementDetails'
+import type { SpecificationNavigation } from './SpecificationNavigation'
 import { SpecificationReview } from './SpecificationReview'
+import { SpecificationWorkspace } from './SpecificationWorkspace'
 import {
   useSpecificationDraft,
   type SpecificationDraftControls,
   type SpecificationDraftProps,
   type SpecificationProps
 } from './useSpecificationDraft'
+
+interface IdeaSpecificationProps
+  extends
+    Omit<SpecificationProps, 'onSource'>,
+    Pick<RequirementContext, 'workItems' | 'onSource' | 'onQuestion' | 'onOpenWorkItem'> {
+  /** Outlives the document, which is redrawn when a draft is generated or saved. */
+  navigation: SpecificationNavigation
+}
+
+type DraftProps = IdeaSpecificationProps & SpecificationDraftProps
 
 function SpecificationStaleNotice({
   idea,
@@ -56,21 +69,25 @@ function DraftDocument({
   draft,
   idea,
   conversations,
-  onSource
-}: SpecificationDraftProps & { draft: SpecificationDraftControls }): React.JSX.Element {
+  workItems,
+  navigation,
+  onSource,
+  onQuestion,
+  onOpenWorkItem
+}: DraftProps & { draft: SpecificationDraftControls }): React.JSX.Element {
   const { content, dirty, revision } = draft
   const decisions = (
     dirty
       ? idea.findings.filter((finding) => finding.status === 'adopted')
       : (revision?.decisions ?? [])
   ).filter((decision) => content?.decisionIds.includes(decision.id))
+  const questions = dirty ? idea.questions : (revision?.questions ?? idea.questions)
+  const document = { questions, decisions, conversations, onSource }
+  if (!content) return <SpecificationDocument {...document} />
   return (
-    <SpecificationDocument
-      content={content}
-      questions={dirty ? idea.questions : (revision?.questions ?? idea.questions)}
-      decisions={decisions}
-      conversations={conversations}
-      onSource={onSource}
+    <SpecificationWorkspace
+      {...document}
+      {...{ content, navigation, idea, workItems, onQuestion, onOpenWorkItem }}
     />
   )
 }
@@ -78,7 +95,7 @@ function DraftDocument({
 function SpecificationDraftBody({
   draft,
   ...props
-}: SpecificationDraftProps & { draft: SpecificationDraftControls }): React.JSX.Element {
+}: DraftProps & { draft: SpecificationDraftControls }): React.JSX.Element {
   const structured = draft.view === 'structured'
   return (
     <>
@@ -101,7 +118,7 @@ function SpecificationDraftBody({
   )
 }
 
-function SpecificationDraft(props: SpecificationDraftProps): React.JSX.Element {
+function SpecificationDraft(props: DraftProps): React.JSX.Element {
   const root = useRef<HTMLDivElement>(null)
   const draft = useSpecificationDraft(props)
   const focusField = (field: string): void => {
@@ -126,9 +143,7 @@ function SpecificationDraft(props: SpecificationDraftProps): React.JSX.Element {
   )
 }
 
-export function IdeaSpecification(
-  props: SpecificationProps & { onQuestion: (id: string) => void }
-): React.JSX.Element {
+export function IdeaSpecification(props: IdeaSpecificationProps): React.JSX.Element {
   const [dirty, setDirty] = useState(false)
   const [revisionId, setRevisionId] = useState<string | null>(
     () => props.idea.revisions.at(-1)?.id ?? null

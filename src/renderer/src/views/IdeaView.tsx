@@ -2,6 +2,8 @@ import { useConversationDetails } from '../components/conversations/useConversat
 import { replyError } from '../../../shared/actionReply'
 import { IconButton } from '../components/IconButton'
 import { z } from 'zod'
+import { secondaryClass } from '../components/controlClasses'
+import { SpecificationNavigation } from '../components/ideas/SpecificationNavigation'
 import { IdeaDelivery } from '../components/ideas/IdeaDelivery'
 import type { WorkItem } from '../models/WorkItem'
 import { Button, Group, Menu, Text, Title } from '@mantine/core'
@@ -17,7 +19,9 @@ import {
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useIdeaDiscussion } from '../components/ideas/useIdeaDiscussion'
+import type { IdeaRequirement } from '../../../shared/ideas/ideaEvidence'
 import type { Idea, IdeaSource } from '../../../shared/ideas/ideas'
+import { formatRequirementNumber } from '../../../shared/ideas/specificationIds'
 import type { Conversation, ConversationTurn } from '../../../shared/conversations'
 import type { SupportingPanelSection } from '../components/workbench/supportingPanelContext'
 import { useSupportingPanel } from '../components/workbench/supportingPanelContext'
@@ -70,6 +74,8 @@ function useIdeaPanels(onSections: IdeaViewProps['onSections']): HTMLDivElement[
   return elements
 }
 
+type RequirementReference = Pick<IdeaRequirement, 'id' | 'number'>
+
 interface DiscussionProps extends Pick<IdeaWorkspaceProps, 'idea' | 'conversations'> {
   conversationId: string
   focusComposer?: boolean
@@ -78,6 +84,9 @@ interface DiscussionProps extends Pick<IdeaWorkspaceProps, 'idea' | 'conversatio
   onFinding: (turn: ConversationTurn) => void
   onResearch: () => void
   onSpecification: () => void
+  /** The requirement whose evidence is shown, and the way back to it. */
+  returnTo: RequirementReference | null
+  onReturn: () => void
 }
 
 function discussionName(
@@ -194,6 +203,25 @@ function IdeaHeader({
   )
 }
 
+function ReturnButton({
+  requirement,
+  onReturn
+}: {
+  requirement: RequirementReference
+  onReturn: () => void
+}): React.JSX.Element {
+  return (
+    <Button
+      size="xs"
+      className={secondaryClass}
+      leftSection={<ArrowLeftIcon aria-hidden size={16} />}
+      onClick={onReturn}
+    >
+      Back to {formatRequirementNumber(requirement.number)}
+    </Button>
+  )
+}
+
 function Discussion(props: DiscussionProps): React.JSX.Element {
   const conversation = props.conversations.find(
     (conversation) => conversation.id === props.conversationId
@@ -201,6 +229,7 @@ function Discussion(props: DiscussionProps): React.JSX.Element {
   return (
     <section aria-label="Idea discovery" className="flex h-full min-h-0 flex-col gap-2">
       <Group gap="xs">
+        {props.returnTo && <ReturnButton requirement={props.returnTo} onReturn={props.onReturn} />}
         <ResearchMenu {...props} />
         {!props.idea.archived && (
           <NextResearchBaseline idea={props.idea} turn={conversation?.turns.at(-1)} />
@@ -267,7 +296,7 @@ function IdeaEditor({
       </div>
       <section
         aria-label="Idea specification editor"
-        className="min-h-0 min-w-0 flex-1 overflow-y-auto pr-1.5 [overflow-wrap:anywhere]"
+        className="relative min-h-0 min-w-0 flex-1 overflow-y-auto pr-1.5 [container-type:size] [overflow-wrap:anywhere]"
         hidden={mode !== 'specification'}
       >
         {specification}
@@ -279,10 +308,15 @@ function IdeaEditor({
 
 interface IdeaWorkspace extends Pick<
   IdeaSidebarProps,
-  'conversations' | 'conversationId' | 'discovery' | 'onSource' | 'onDialog'
+  'conversations' | 'conversationId' | 'discovery' | 'onDialog'
 > {
+  onSource: (source: IdeaSource, requirement?: IdeaRequirement) => void
+  navigation: SpecificationNavigation
+  returnTo: RequirementReference | null
+  onReturn: () => void
+  onSpecification: () => void
+  onDiscussion: () => void
   mode: IdeaViewMode
-  setMode: (mode: IdeaViewMode) => void
   dialog: IdeaDialogKind | null
   findingSource: IdeaSource | null
   researchError: string | null
@@ -304,6 +338,8 @@ function useIdeaWorkspace(props: IdeaViewProps): IdeaWorkspace {
   const openPlace = useOpenPlace()
   const [findingSource, setFindingSource] = useState<IdeaSource | null>(null)
   const [researchError, setResearchError] = useState<string | null>(null)
+  const [returnTo, setReturnTo] = useState<RequirementReference | null>(null)
+  const [navigation] = useState(() => new SpecificationNavigation())
   const researchPending = useRef(false)
   const [dialog, setDialog] = useState<IdeaDialogKind | null>(null)
   const supporting = useSupportingPanel()
@@ -315,8 +351,9 @@ function useIdeaWorkspace(props: IdeaViewProps): IdeaWorkspace {
       ? selected
       : props.idea.conversationIds[0]
   const discovery = useIdeaDiscussion(props.idea, conversations, conversationId)
-  const onSource = (source: IdeaSource): void => {
+  const onSource = (source: IdeaSource, requirement?: IdeaRequirement): void => {
     setDialog(null)
+    setReturnTo(requirement ? { id: requirement.id, number: requirement.number } : null)
     void openPlace({ kind: 'message', ...source })
   }
   const onDialog = (dialog: IdeaDialogKind): void => {
@@ -337,9 +374,18 @@ function useIdeaWorkspace(props: IdeaViewProps): IdeaWorkspace {
     )
     setDialog(dialog)
   }
+  const showMode = (next: IdeaViewMode): void => {
+    setReturnTo(null)
+    setMode(next)
+  }
   const onSelect = (id: string): void => {
     setSelected(id)
-    setMode('discussion')
+    showMode('discussion')
+  }
+  const onSpecification = (): void => showMode('specification')
+  const onReturn = (): void => {
+    if (returnTo) navigation.returnTo(returnTo.id)
+    onSpecification()
   }
   const startResearch = async (question?: Idea['questions'][number]): Promise<void> => {
     if (researchPending.current) return
@@ -386,11 +432,15 @@ function useIdeaWorkspace(props: IdeaViewProps): IdeaWorkspace {
     conversationId,
     discovery,
     mode,
-    setMode,
     dialog,
     findingSource,
     researchError,
     onSource,
+    navigation,
+    returnTo,
+    onReturn,
+    onSpecification,
+    onDiscussion: () => showMode('discussion'),
     onDialog,
     onSelect,
     onFinding,
@@ -407,7 +457,7 @@ export default function IdeaView(props: IdeaViewProps): React.JSX.Element {
   const workspace = useIdeaWorkspace(props)
   const [focusComposer, setFocusComposer] = useTabValue(ideaTabKeys.focusComposer, savedFlag, false)
   const { conversations, conversationId, discovery, onSource, onDialog } = workspace
-  const onSpecification = (): void => workspace.setMode('specification')
+  const { navigation, returnTo, onReturn, onSpecification } = workspace
   return (
     <main className="flex h-full min-h-0 flex-col gap-3">
       <IdeaHeader
@@ -428,7 +478,7 @@ export default function IdeaView(props: IdeaViewProps): React.JSX.Element {
           />
         }
         mode={workspace.mode}
-        onDiscussion={() => workspace.setMode('discussion')}
+        onDiscussion={workspace.onDiscussion}
         specification={
           <IdeaSpecification
             onQuestion={(id) => {
@@ -443,13 +493,15 @@ export default function IdeaView(props: IdeaViewProps): React.JSX.Element {
                 question.querySelector('summary')?.focus()
               })
             }}
-            {...{ idea, state, conversations, conversationId, onSource }}
+            {...{ idea, state, conversations, conversationId, navigation, onSource }}
+            workItems={props.workItems}
+            onOpenWorkItem={props.onOpenWorkItem}
             active={workspace.mode === 'specification'}
           />
         }
         discussion={
           <Discussion
-            {...{ idea, conversations, conversationId, onSpecification }}
+            {...{ idea, conversations, conversationId, onSpecification, returnTo, onReturn }}
             focusComposer={focusComposer && workspace.mode === 'discussion'}
             onComposerFocused={() => setFocusComposer(false)}
             onSelect={workspace.onSelect}
