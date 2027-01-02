@@ -235,3 +235,13 @@ test('moving a group right carries its ordered tabs and active editor', () => {
   assert.equal(activeTabId(moved), 'w')
   assert.equal(moveGroup(moved, 'right'), moved)
 })
+
+test('a full-height group has no neighbor below it across a vertical divider', () => {
+  const columns = applyPreset(session(), 'columns')
+  const { layout } = columns
+  assert.equal(layout.kind, 'split')
+  const rows = applyPreset(session(), 'rows').layout
+  assert.equal(rows.kind, 'split')
+  const current = { ...columns, layout: { ...layout, second: { ...rows, first: layout.second } } }
+  assert.equal(moveGroup(current, 'bottom'), current)
+})

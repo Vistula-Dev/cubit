@@ -39,11 +39,19 @@ export function useWorkbenchTabKeyboard(tabs: WorkbenchTabs): void {
   const hasTab = !!id && !tabs.pending && !tabs.transferring.has(id)
 
   const commands: WorkbenchCommand[] = [
-    ...directionCommands.map(([side, , commandId]): WorkbenchCommand => ({
-      id: commandId,
-      enabled: !tabs.pending && !!adjacentGroup(session, side),
-      run: () => tabs.setSession((current) => moveGroup(current, side))
-    })),
+    ...directionCommands.map(([side, , commandId]): WorkbenchCommand => {
+      const target = adjacentGroup(session, side)
+      const transferring = session.tabs.some(
+        (tab) =>
+          (tab.groupId === session.activeGroupId || tab.groupId === target) &&
+          tabs.transferring.has(tab.id)
+      )
+      return {
+        id: commandId,
+        enabled: !tabs.pending && !!target && !transferring,
+        run: () => tabs.setSession((current) => moveGroup(current, side))
+      }
+    }),
     {
       id: 'file.closeGroup',
       enabled: hasTab,

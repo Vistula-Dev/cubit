@@ -93,7 +93,7 @@ export function groupCloseDrafts(drafts: CloseDraft[]): CloseDraftGroup[] {
 }
 
 /** Saves what is complete and keeps the rest. Work that can do neither stays open. */
-export function saveAllLocally(drafts: CloseDraft[]): DraftChoices {
+export function localSaveChoices(drafts: CloseDraft[]): DraftChoices {
   return Object.fromEntries(
     drafts.map(({ key, choices }) => [
       key,
@@ -120,23 +120,33 @@ function failure({ name, type }: DraftDescription, issue: string): string {
   return `${name || type}: ${issue}`
 }
 
+async function runDraftAction(
+  description: DraftDescription,
+  action: TabGuard['keep'] | TabGuard['discard']
+): Promise<string | null> {
+  try {
+    const issue = await action?.()
+    return issue ? failure(description, issue) : null
+  } catch {
+    return failure(description, 'Could not save changes.')
+  }
+}
+
 /** Save independent local edits even if another draft fails validation or storage. */
 export async function saveLocalDrafts(drafts: CloseDraft[]): Promise<string | null> {
   const skipped: string[] = []
-  for (const draft of drafts.sort((a, b) => savingOrder(a) - savingOrder(b))) {
+  for (const draft of drafts.toSorted((a, b) => savingOrder(a) - savingOrder(b))) {
     const { guard, description, saveIssue } = draft
-    if (!draft.choices.includes('save') || !guard.save) {
-      skipped.push(
-        saveIssue ? failure(description, saveIssue) : description.name || description.type
-      )
-      continue
-    }
-    try {
-      const issue = await guard.save()
-      if (issue) skipped.push(failure(description, issue))
-    } catch {
-      skipped.push(failure(description, 'Could not save changes.'))
-    }
+    const issue =
+      draft.choices.includes('save') && guard.save
+        ? await runDraftAction(description, guard.save)
+        : saveIssue
+          ? failure(description, saveIssue)
+          : description.name || description.type
+    if (!issue) continue
+    // A new Specification revision rebuilds the breakdown editor.
+    if (description.type === 'Task breakdown') await runDraftAction(description, guard.keep)
+    skipped.push(issue)
   }
   return skipped.length ? 'Not saved: ' + skipped.join(' · ') : null
 }
@@ -168,12 +178,8 @@ export async function applyCloseChoices(
     action: TabGuard['keep'] | TabGuard['discard'],
     settles: boolean
   ): Promise<string | null> => {
-    try {
-      const issue = await action?.()
-      if (issue) return failure(description, issue)
-    } catch {
-      return failure(description, 'Could not save changes.')
-    }
+    const error = await runDraftAction(description, action)
+    if (error) return error
     if (settles) settled.push(key)
     return null
   }

@@ -28,10 +28,18 @@ export function adjacentGroup(session: WorkbenchSession, side: SplitSide): strin
   const candidates = groups
     .map(({ node, bounds }) => {
       const [nextX, nextY] = center(bounds)
-      const axis = horizontal ? nextX - x : nextY - y
-      return { id: node.id, axis, distance: (nextX - x) ** 2 + (nextY - y) ** 2 }
+      const dx = nextX - x
+      const dy = nextY - y
+      const halfWidth = (active.bounds.width + bounds.width) / 2
+      const halfHeight = (active.bounds.height + bounds.height) / 2
+      const gap = horizontal
+        ? (side === 'left' ? -dx : dx) - halfWidth
+        : (side === 'top' ? -dy : dy) - halfHeight
+      const overlap = horizontal ? halfHeight - Math.abs(dy) : halfWidth - Math.abs(dx)
+      return { id: node.id, gap, overlap, distance: dx ** 2 + dy ** 2 }
     })
-    .filter(({ axis }) => (side === 'left' || side === 'top' ? axis < -1 : axis > 1))
+    // Only groups sharing an edge are neighbors. Allow for fractional split positions.
+    .filter(({ gap, overlap }) => Math.abs(gap) < 1e-8 && overlap > 1e-8)
   return candidates.sort((first, second) => first.distance - second.distance)[0]?.id
 }
 

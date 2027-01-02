@@ -117,14 +117,11 @@ export function useTabGuards(): TabGuards {
     registerGuard,
     saveAll: async (tabs) => {
       if (waiting.current) return null
+      const drafts = collectCloseDrafts(guardsOf(tabs).filter(({ guard }) => guard.dirty))
       waiting.current = true
-      try {
-        return await saveLocalDrafts(
-          collectCloseDrafts(guardsOf(tabs).filter(({ guard }) => guard.dirty))
-        )
-      } finally {
+      return saveLocalDrafts(drafts).finally(() => {
         waiting.current = false
-      }
+      })
     },
     isWaiting: () => waiting.current,
     cancelPreview: () => {

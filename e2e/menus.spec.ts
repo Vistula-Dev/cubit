@@ -1,3 +1,5 @@
+import { openSixTabs } from './support/openSixTabs'
+import { readFakeClickUpUpdates } from './support/fakeClickUp'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { join } from 'node:path'
@@ -1151,13 +1153,27 @@ async function fileAction(window: Page, action: string): Promise<void> {
   await window.getByRole('menuitem', { name: action, exact: true }).click()
 }
 
-test('Save All leaves an incomplete Work Item open and names it', async () => {
-  await createWorkItem('Fix login')
-  const name = page.getByRole('textbox', { name: 'Name', exact: true })
-  await name.fill('')
+test('Save All saves complete local edits and leaves ClickUp and invalid drafts open', async () => {
+  test.setTimeout(90000)
+  await openSixTabs()
   await fileAction(page, 'Save All')
-  await expect(page.getByText(/Not saved: Fix login/)).toBeVisible()
-  await expect(name).toHaveValue('')
+  const notice = page.getByText(/^Not saved:/)
+  await expect(notice).toContainText('Sign out')
+  await expect(notice).toContainText('Imported task')
+  const names = await page.evaluate(async () => {
+    const reply = await window.api.projects.request({ action: 'state' })
+    if (!reply.ok) throw new Error(reply.error)
+    return reply.workItems.map(({ name }) => name).sort()
+  })
+  expect(names).toEqual(['Imported task', 'Sign in with a passkey', 'Sign out'])
+  expect(await readFakeClickUpUpdates(app!)).toEqual([])
+  for (const [item, value] of [
+    ['Sign out', ''],
+    ['Imported task', 'Reworded task']
+  ]) {
+    await page.getByRole('tab', { name: item, exact: true }).click()
+    await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(value)
+  }
 })
 
 test('Close Window protects edits shared with the main window', async () => {
