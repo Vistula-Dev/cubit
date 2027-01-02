@@ -1,7 +1,11 @@
 import type { AttentionEntry } from '../../../../shared/attention'
+import type { Idea } from '../../../../shared/ideas/ideas'
 import type { Place } from '../../../../shared/place'
 import type { TabContent } from '../../models/workbenchTabs'
 import type { ConversationFilter } from '../sidebar/sidebarState'
+
+/** What a click opens: an exact place, or a tab when no place applies. */
+export type TabLink = { kind: 'place'; place: Place } | { kind: 'tab'; content: TabContent }
 
 const minuteMs = 60_000
 const hourMs = 60 * minuteMs
@@ -85,4 +89,26 @@ export function inboxEntryTarget(
   if (ideaId) return { kind: 'idea', entityId: ideaId }
   if (entry.projectId) return { kind: 'project', entityId: entry.projectId }
   return null
+}
+
+/** The Idea that owns each Conversation. */
+export function ideaIdsByConversation(
+  ideas: readonly Pick<Idea, 'id' | 'conversationIds'>[]
+): Map<string, string> {
+  return new Map(
+    ideas.flatMap(({ id, conversationIds }) =>
+      conversationIds.map((conversationId): [string, string] => [conversationId, id])
+    )
+  )
+}
+
+/** What an entry opens, or null when its source is not known. */
+export function inboxEntryLink(
+  entry: AttentionEntry,
+  ideasByConversation: ReadonlyMap<string, string>
+): TabLink | null {
+  const place = inboxEntryPlace(entry)
+  if (place) return { kind: 'place', place }
+  const content = inboxEntryTarget(entry, ideasByConversation)
+  return content && { kind: 'tab', content }
 }

@@ -34,7 +34,7 @@ Closing several tabs or a floating window opens one dialog that lists each draft
 
 ## Daily briefing
 
-The Daily briefing is a tab that [summarizeBriefing](../src/renderer/src/components/briefing/briefingSummary.ts) derives from the current records each time it is shown or they change. It saves nothing. Open actions come from the Inbox list. Failed checks, Runs and planning are also read from the Work Items, unless the Inbox already lists them. An action that is still open is a link only under **Today**. While the tab is open, every Project checks its pull requests on GitHub, and sources that could not be read are named.
+The Daily briefing is a tab that [summarizeBriefing](../src/renderer/src/components/briefing/briefingSummary.ts) derives from the current records each time it is shown or they change. It saves nothing. Open actions come from the Inbox list. Failed checks, Runs and planning are also read from the Work Items, unless the Inbox already lists them. An action that is still open is a link only under **Today**. A merge belongs to the day it happened on GitHub, not the day Cubit noticed it. While the tab is showing, every Project checks its pull requests on GitHub, and sources that could not be read are named.
 
 ## Floating windows
 

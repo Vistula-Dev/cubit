@@ -14,7 +14,8 @@ type PullRequestTimelineEntry = Extract<
 export function pullRequestTimelineEntries(
   timeline: WorkItemTimelineEntry[],
   repositoryId: number,
-  pullRequest: GitHubPullRequest
+  pullRequest: GitHubPullRequest,
+  mergedAt: string | null
 ): WorkItemTimelineEntryInput[] {
   const recorded = timeline.filter(
     (entry): entry is PullRequestTimelineEntry =>
@@ -30,7 +31,8 @@ export function pullRequestTimelineEntries(
     repositoryId,
     number: pullRequest.number,
     state: pullRequest.state,
-    draft: pullRequest.draft
+    draft: pullRequest.draft,
+    ...(mergedAt ? { mergedAt } : {})
   }
   const entries: WorkItemTimelineEntryInput[] = []
   const add = (type: PullRequestTimelineEntry['type']): void => {

@@ -3,7 +3,7 @@ import { app, page } from '../support/app'
 import { createRepository } from '../support/repository'
 import {
   continueTomorrow,
-  createWorkItem,
+  createAndOpenProject,
   openBriefingMenu,
   startPermissionConversation
 } from '../support/steps'
@@ -11,19 +11,14 @@ import {
 /** Shows the briefing on the day after a Work Item was completed and two agents asked. */
 export async function openDemo(): Promise<void> {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 900))
-  await createWorkItem('Add search', await createRepository())
-  await page.evaluate(async () => {
-    const state = await window.api.projects.request({ action: 'state' })
-    if (!state.ok) throw new Error(state.error)
-    const [{ id }] = state.workItems
-    const reply = await window.api.projects.request({
-      action: 'moveWorkItem',
-      workItemId: id,
-      lifecycleState: 'completed',
-      itemOrder: { done: [id] }
-    })
-    if (!reply.ok) throw new Error(reply.error)
-  })
+  await createAndOpenProject(await createRepository())
+  await page.getByRole('button', { name: 'New Work Item', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'New Work Item', exact: true })
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Add search')
+  await dialog.getByRole('button', { name: 'Starting status', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Completed', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Create Work Item', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
   await startPermissionConversation(1)
   await startPermissionConversation(2)
   await expect(page.getByRole('button', { name: 'Inbox, 2 open', exact: true })).toBeVisible()

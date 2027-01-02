@@ -5,9 +5,10 @@ import { dayBefore } from '../../../shared/localDay'
 import type { Project } from '../../../shared/projects'
 import { useActiveWork } from '../components/activeWork/useActiveWork'
 import { BriefingSection } from '../components/briefing/BriefingSection'
-import { summarizeBriefing, type BriefingLink } from '../components/briefing/briefingSummary'
+import { summarizeBriefing } from '../components/briefing/briefingSummary'
 import { useLocalDay } from '../components/briefing/useLocalDay'
 import { useUnreadSources } from '../components/briefing/useUnreadSources'
+import type { TabLink } from '../components/inbox/inboxEntry'
 import { useAttention } from '../components/inbox/useAttention'
 import { useOpenPlace } from '../components/navigation/placeContext'
 import { useTabActive } from '../components/workbench/tabContext'
@@ -37,7 +38,7 @@ function BriefingDays({
     activeWorkUnavailable: unavailable
   })
   const briefing = summarizeBriefing({ ...records, attention: entries, activeWork: work }, today)
-  const open = (link: BriefingLink): void => {
+  const open = (link: TabLink): void => {
     if (link.kind === 'tab') onOpenTab(link.content)
     else void openPlace(link.place)
   }

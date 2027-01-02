@@ -154,7 +154,12 @@ export class PullRequestLinks {
     let cached = describePullRequest(pr)
     await this.record(request, (item, state) => {
       const delivery = projectDelivery(state.projects.find(({ id }) => id === request.projectId)!)
-      const entries = pullRequestTimelineEntries(item.timeline, binding.repositoryId, cached)
+      const entries = pullRequestTimelineEntries(
+        item.timeline,
+        binding.repositoryId,
+        cached,
+        pr.merged_at
+      )
       if (delivery !== 'github') return entries.filter(({ type }) => type !== 'task_completed')
       if (
         cached.state === 'merged' &&

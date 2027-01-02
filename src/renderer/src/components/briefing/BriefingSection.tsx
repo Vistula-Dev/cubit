@@ -1,8 +1,9 @@
 import { Group, Stack, Text, Title } from '@mantine/core'
 import { useId } from 'react'
 import { noonOf } from '../../../../shared/localDay'
+import type { TabLink } from '../inbox/inboxEntry'
 import { BriefingRow } from './BriefingRow'
-import type { BriefingGroup, BriefingLink } from './briefingSummary'
+import type { BriefingGroup } from './briefingItem'
 
 interface BriefingSectionProps {
   title: string
@@ -13,7 +14,7 @@ interface BriefingSectionProps {
   /** Sources that could not be read, so that the section may miss something. */
   unread: string[]
   showTimes?: boolean
-  onOpen: (link: BriefingLink) => void
+  onOpen: (link: TabLink) => void
 }
 
 function ProjectItems({

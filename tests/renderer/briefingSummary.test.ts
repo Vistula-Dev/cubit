@@ -13,11 +13,11 @@ import {
   type WorkItemTimelineEntryInput
 } from '../../src/shared/workItems/workItemTimeline.ts'
 import { toWorkItem, type WorkItem } from '../../src/renderer/src/models/WorkItem.ts'
-import {
-  summarizeBriefing,
-  type BriefingGroup,
-  type BriefingRecords
-} from '../../src/renderer/src/components/briefing/briefingSummary.ts'
+import type {
+  BriefingGroup,
+  BriefingRecords
+} from '../../src/renderer/src/components/briefing/briefingItem.ts'
+import { summarizeBriefing } from '../../src/renderer/src/components/briefing/briefingSummary.ts'
 
 const today = '2026-06-11'
 const alpha = { id: randomUUID(), name: 'Alpha' }
@@ -55,14 +55,39 @@ function started({ id, profile }: Run): WorkItemTimelineEntryInput {
   }
 }
 
-function merged(timestamp: string, number = 42): Event[] {
+function runFailed(timestamp: string, agentRunId: string): Event {
+  return [
+    timestamp,
+    {
+      type: 'implementation_error',
+      description: 'Run failed.',
+      agentRunId,
+      payload: { message: 'The provider stopped.', terminal: true }
+    }
+  ]
+}
+
+function planningEvent(
+  timestamp: string,
+  type: 'planning_failed' | 'implementation_plan_ready'
+): Event {
+  return [
+    timestamp,
+    type === 'planning_failed'
+      ? { type, description: 'Planning failed.', payload: { message: 'The provider stopped.' } }
+      : { type, description: 'Plan ready.', payload: '# Plan' }
+  ]
+}
+
+/** A merge that Cubit noticed at a moment, and completed the Work Item. */
+function merged(timestamp: string, mergedAt = timestamp): Event[] {
   return [
     [
       timestamp,
       {
         type: 'pull_request_merged',
         description: 'Merged.',
-        payload: { repositoryId: 1, number, state: 'merged', draft: false }
+        payload: { repositoryId: 1, number: 42, state: 'merged', draft: false, mergedAt }
       }
     ],
     [timestamp, { type: 'task_completed', description: 'Completed.' }]
@@ -187,11 +212,12 @@ function summarize(
   )
 }
 
-/** One line per item: Project, title, detail and whether it is a link. */
+/** One line per item: Project, title, detail and whether its action is still open. */
 function lines(groups: BriefingGroup[]): string[] {
   return groups.flatMap(({ name, items }) =>
     items.map(
-      ({ title, detail, link }) => `${name}: ${title}, ${detail}${link ? '' : ' (no link)'}`
+      ({ title, detail, stillOpen }) =>
+        `${name}: ${title}, ${detail}${stillOpen ? ' (still open)' : ''}`
     )
   )
 }
@@ -216,8 +242,8 @@ test('a merge is under Yesterday and both open actions are linked once under Tod
   ])
   assert.deepEqual(lines(briefing.yesterday), [
     'Alpha: Add search, Pull request #42 merged',
-    'Alpha: Update the docs, pnpm test (no link)',
-    'Beta: Fix login, test failed (no link)'
+    'Alpha: Update the docs, pnpm test (still open)',
+    'Beta: Fix login, test failed (still open)'
   ])
   const { conversationId, turnId, activityId } = attention[0].source
   assert.deepEqual(briefing.today[0].items[0].link, {
@@ -248,44 +274,60 @@ test('only the state that a Work Item had at the end of yesterday counts as comp
   ])
 })
 
-test('a failed Run is an open blocker until its stage goes on, and a settled one stays history', () => {
+test('a merge belongs to the day it happened on GitHub, whenever Cubit noticed it', () => {
+  const workItems = [
+    workItem('Add search', merged('2026-06-11T07:00:00.000Z', '2026-06-10T20:00:00.000Z'))
+  ]
+  assert.deepEqual(lines(summarize({ workItems }).yesterday), [
+    'Alpha: Add search, Pull request #42 merged'
+  ])
+  assert.deepEqual(summarize({ workItems }, '2026-06-12').yesterday, [])
+})
+
+test('a failed or stopped Run is an open blocker until its stage goes on', () => {
   const failedRun = run('failed', '2026-06-10T08:00:00.000Z', '2026-06-10T09:00:00.000Z')
-  const implementing: Event[] = [['2026-06-10T08:00:00.000Z', started(failedRun)]]
-  const blocked = workItem('Blocked', implementing, { implementationRuns: [failedRun] })
+  const failure: Event[] = [
+    ['2026-06-10T08:00:00.000Z', started(failedRun)],
+    runFailed('2026-06-10T09:00:00.000Z', failedRun.id)
+  ]
+  const blocked = workItem('Blocked', failure, { implementationRuns: [failedRun] })
   const implementation = conversation({ workItemId: blocked.id, purpose: 'implementation' })
-  const retried = workItem('Retried', implementing, {
-    implementationRuns: [
-      failedRun,
-      run('completed', '2026-06-10T09:30:00.000Z', '2026-06-10T10:00:00.000Z')
-    ]
+  const stoppedRun = run('paused', '2026-06-10T08:00:00.000Z', null)
+  const stopped = workItem('Stopped', [['2026-06-10T08:00:00.000Z', started(stoppedRun)]], {
+    implementationRuns: [stoppedRun]
   })
-  const interrupted = workItem(
-    'Interrupted',
-    [moved('2026-06-10T07:00:00.000Z', 'moved_to_review')],
-    {
-      reviewRuns: [run('interrupted', '2026-06-09T08:00:00.000Z', '2026-06-09T09:00:00.000Z')]
-    }
-  )
+  // A Review that was running when Cubit closed leaves no entry in the timeline.
+  const restarted = workItem('Restarted', [moved('2026-06-10T07:00:00.000Z', 'moved_to_review')], {
+    reviewRuns: [run('failed', '2026-06-10T08:00:00.000Z', '2026-06-10T09:00:00.000Z')]
+  })
   const cancelled = workItem('Cancelled', [], {
     implementationRuns: [run('cancelled', '2026-06-10T08:00:00.000Z', '2026-06-10T09:00:00.000Z')]
   })
   const returned = workItem(
     'Returned',
     [
-      ...implementing,
+      ...failure,
       moved('2026-06-11T07:00:00.000Z', 'moved_to_draft'),
       moved('2026-06-11T07:01:00.000Z', 'moved_to_review')
     ],
-    { implementationRuns: [failedRun], reviewRuns: [failedRun] }
+    { implementationRuns: [failedRun] }
   )
   const briefing = summarize({
-    workItems: [blocked, retried, interrupted, cancelled, returned],
-    conversations: [implementation]
+    workItems: [blocked, stopped, restarted, cancelled, returned],
+    conversations: [
+      implementation,
+      conversation({
+        workItemId: stopped.id,
+        purpose: 'implementation',
+        status: 'interrupted',
+        updatedAt: '2026-06-10T08:30:00.000Z'
+      })
+    ]
   })
   assert.deepEqual(lines(briefing.today), [
     'Alpha: Blocked, Implementation failed',
-    'Alpha: Interrupted, Review was interrupted',
-    'Alpha: Retried, In progress',
+    'Alpha: Stopped, Implementation was interrupted',
+    'Alpha: Restarted, Review failed',
     'Alpha: Returned, Review'
   ])
   assert.deepEqual(briefing.today[0].items[0].link, {
@@ -293,27 +335,83 @@ test('a failed Run is an open blocker until its stage goes on, and a settled one
     content: { kind: 'conversation', entityId: implementation.id, projectId: alpha.id }
   })
   assert.deepEqual(lines(briefing.yesterday), [
-    'Alpha: Retried, Implementation failed',
     'Alpha: Returned, Implementation failed',
-    'Alpha: Returned, Review failed',
-    'Alpha: Blocked, Implementation failed (no link)'
+    'Alpha: Blocked, Implementation failed (still open)',
+    'Alpha: Stopped, Implementation was interrupted (still open)',
+    'Alpha: Restarted, Review failed (still open)'
   ])
 })
 
-test('a failed planning Conversation blocks its Work Item', () => {
-  const planned = workItem('Plan me', [moved('2026-06-10T08:00:00.000Z', 'moved_to_planning')])
-  const failed = { status: 'failed', updatedAt: '2026-06-11T07:00:00.000Z' } as const
+test('a failure stays under Yesterday after its Run was retried', () => {
+  // A retry continues the same Run and clears when it finished.
+  const retriedRun = run('active', '2026-06-11T07:00:00.000Z', null)
+  const againRun = run('failed', '2026-06-11T07:00:00.000Z', '2026-06-11T08:00:00.000Z')
+  const implementing = ({ id }: Run): Event[] => [
+    ['2026-06-10T08:00:00.000Z', started({ ...retriedRun, id })],
+    runFailed('2026-06-10T09:00:00.000Z', id),
+    runFailed('2026-06-10T10:00:00.000Z', id)
+  ]
   const briefing = summarize({
-    workItems: [planned],
-    conversations: [
-      conversation({ ...failed, workItemId: planned.id, purpose: 'planning' }),
-      conversation({ ...failed, title: 'Old question' })
+    workItems: [
+      workItem('Retried', implementing(retriedRun), { implementationRuns: [retriedRun] }),
+      workItem(
+        'Failed again',
+        [...implementing(againRun), runFailed('2026-06-11T08:00:00.000Z', againRun.id)],
+        { implementationRuns: [againRun] }
+      )
     ]
   })
-  assert.deepEqual(lines(briefing.today), ['Alpha: Plan me, Planning failed'])
+  assert.deepEqual(lines(briefing.today), [
+    'Alpha: Failed again, Implementation failed',
+    'Alpha: Retried, In progress'
+  ])
+  assert.deepEqual(lines(briefing.yesterday), [
+    'Alpha: Retried, Implementation failed',
+    'Alpha: Failed again, Implementation failed'
+  ])
 })
 
-test('a check that was cancelled, passed or belongs to finished work blocks nothing', () => {
+test('planning that failed or was stopped blocks its Work Item until it goes on', () => {
+  const at = '2026-06-10T08:00:00.000Z'
+  const planned = (name: string, ...events: Event[]): WorkItem =>
+    workItem(name, [moved(at, 'moved_to_planning'), ...events])
+  const failed = planned('Failed')
+  const stopped = planned('Stopped')
+  const estimate = planned('Estimate', planningEvent(at, 'planning_failed'))
+  const retrying = planned('Retrying', planningEvent(at, 'planning_failed'))
+  const ready = planned(
+    'Ready',
+    planningEvent(at, 'planning_failed'),
+    planningEvent(at, 'implementation_plan_ready')
+  )
+  const briefing = summarize({
+    workItems: [failed, stopped, estimate, retrying, ready],
+    conversations: [
+      conversation({ status: 'failed', workItemId: failed.id, purpose: 'planning' }),
+      conversation({ status: 'interrupted', workItemId: stopped.id, purpose: 'planning' }),
+      conversation({ status: 'active', workItemId: retrying.id, purpose: 'planning' }),
+      conversation({ status: 'failed', title: 'Old question' })
+    ]
+  })
+  assert.deepEqual(lines(briefing.today), [
+    'Alpha: Failed, Planning failed',
+    'Alpha: Stopped, Planning was interrupted',
+    'Alpha: Estimate, Planning failed',
+    'Alpha: Retrying, Planning',
+    'Alpha: Ready, Planning'
+  ])
+})
+
+test('an Inbox entry that opens nothing is still an action of today', () => {
+  const entry = permission('2026-06-10T22:00:00.000Z', { projectId: null, source: {} })
+  const briefing = summarize({ attention: [entry] })
+  assert.deepEqual(lines(briefing.today), ['No Project: Update the docs, pnpm test'])
+  assert.deepEqual(lines(briefing.yesterday), [
+    'No Project: Update the docs, pnpm test (still open)'
+  ])
+})
+
+test('a check that was cancelled, passed or belongs to an earlier stage blocks nothing', () => {
   const at = '2026-06-10T10:00:00.000Z'
   const review = moved('2026-06-10T09:00:00.000Z', 'moved_to_review')
   const briefing = summarize({
@@ -325,13 +423,19 @@ test('a check that was cancelled, passed or belongs to finished work blocks noth
         review,
         ...checked(at, 'test', 'fail'),
         moved('2026-06-11T07:00:00.000Z', 'moved_to_complete')
+      ]),
+      workItem('Sent back', [
+        review,
+        ...checked(at, 'test', 'fail'),
+        ['2026-06-11T07:00:00.000Z', { type: 'moved_to_implementing', description: 'Moved.' }]
       ])
     ]
   })
   assert.deepEqual(lines(briefing.today), [
     'Alpha: Slow, test timed out',
     'Alpha: Cancelled, Review',
-    'Alpha: Fixed, Review'
+    'Alpha: Fixed, Review',
+    'Alpha: Sent back, In progress'
   ])
 })
 

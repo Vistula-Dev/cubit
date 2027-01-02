@@ -4,7 +4,7 @@ import { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
 import type { AttentionEntry } from '../../../../shared/attention'
 import { startWorkbenchDrag } from '../../models/workbenchDrag'
 import type { TabContent } from '../../models/workbenchTabs'
-import { inboxBellLabel, inboxEntryPlace, inboxEntryTarget } from '../inbox/inboxEntry'
+import { ideaIdsByConversation, inboxBellLabel, inboxEntryLink } from '../inbox/inboxEntry'
 import { InboxPopover } from '../inbox/InboxPopover'
 import { useAttention } from '../inbox/useAttention'
 import { useOpenPlace, type OpenPlace } from '../navigation/placeContext'
@@ -26,18 +26,9 @@ function openAttentionEntry(
   openPlace: OpenPlace,
   onOpenTab?: (content: TabContent, permanent?: boolean) => void
 ): void {
-  const place = inboxEntryPlace(entry)
-  if (place) {
-    void openPlace(place)
-    return
-  }
-  const ideaByConversation = new Map<string, string>()
-  for (const idea of ideaStore.getSnapshot()) {
-    for (const conversationId of idea.conversationIds)
-      ideaByConversation.set(conversationId, idea.id)
-  }
-  const target = inboxEntryTarget(entry, ideaByConversation)
-  if (target) onOpenTab?.(target, true)
+  const link = inboxEntryLink(entry, ideaIdsByConversation(ideaStore.getSnapshot()))
+  if (link?.kind === 'place') void openPlace(link.place)
+  else if (link) onOpenTab?.(link.content, true)
 }
 
 function UsageButton(): React.JSX.Element {

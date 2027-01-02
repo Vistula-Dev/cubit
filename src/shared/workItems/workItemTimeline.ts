@@ -152,7 +152,9 @@ export const workItemTimelineEntrySchema = z.discriminatedUnion('type', [
           repositoryId: z.number().int().positive(),
           number: z.number().int().positive(),
           state: z.enum(['open', 'closed', 'merged']),
-          draft: z.boolean()
+          draft: z.boolean(),
+          /** When GitHub merged it, which may be long before Cubit noticed. */
+          mergedAt: z.iso.datetime().optional()
         })
         .strict()
     })
