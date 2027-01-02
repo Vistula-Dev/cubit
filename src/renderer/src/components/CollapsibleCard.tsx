@@ -4,6 +4,8 @@ import { useState, type ReactNode, type RefObject } from 'react'
 
 interface CollapsibleCardProps {
   title: string
+  /** Shown beside the title, also while the card is collapsed. */
+  status?: ReactNode
   children: ReactNode
   defaultOpen?: boolean
   summaryRef?: RefObject<HTMLElement | null>
@@ -11,6 +13,7 @@ interface CollapsibleCardProps {
 
 export function CollapsibleCard({
   title,
+  status,
   children,
   defaultOpen = false,
   summaryRef
@@ -32,7 +35,10 @@ export function CollapsibleCard({
           ref={summaryRef}
           className="flex cursor-pointer list-none items-center justify-between gap-2 font-semibold [&::-webkit-details-marker]:hidden"
         >
-          {title}
+          <span className="flex min-w-0 flex-wrap items-center gap-x-3">
+            {title}
+            {status}
+          </span>
           <CaretDownIcon
             aria-hidden
             size={16}

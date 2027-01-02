@@ -353,7 +353,7 @@ test('project editor opens a tab, autosaves fields and checks, and protects inva
   await page.screenshot({ path: join(process.cwd(), 'output', 'playwright', 'project-editor.png') })
   await name.fill('')
   await description.focus()
-  await expect(details.getByRole('alert')).toHaveText('Project name is required')
+  await expect(name).toHaveAccessibleDescription('Enter a Project name.')
   await page.getByRole('button', { name: 'Close Edit Updated project', exact: true }).click()
   const unsaved = page.getByRole('dialog', { name: 'Unsaved changes', exact: true })
   await expect(unsaved.getByText('Updated project', { exact: true })).toBeVisible()
@@ -363,7 +363,7 @@ test('project editor opens a tab, autosaves fields and checks, and protects inva
   expect((await persisted()).name).toBe('Updated project')
   await name.fill('Updated project')
   await name.blur()
-  await expect(details.getByRole('alert')).toHaveCount(0)
+  await expect(details.getByRole('status', { name: 'Unsaved sections' })).toBeEmpty()
   await details.getByRole('button', { name: 'Delete Typecheck' }).click()
   await name.focus()
   await expect.poll(async () => (await persisted()).checks.length).toBe(0)
@@ -373,6 +373,213 @@ test('project editor opens a tab, autosaves fields and checks, and protects inva
   await deletion.getByRole('button', { name: 'Cancel', exact: true }).click()
   await details.getByRole('button', { name: 'Updated project', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Updated project', exact: true })).toBeVisible()
+})
+
+/** Reads the Project that the main process has saved. */
+async function savedProject(): Promise<Project> {
+  return page.evaluate(async () => {
+    const reply = await window.api.projects.request({ action: 'state' })
+    if (!reply.ok) throw new Error(reply.error)
+    return reply.projects[0]
+  })
+}
+
+/** Adds a check and closes its dialog. */
+async function addCheck(name: string, script: string): Promise<void> {
+  await page.getByRole('button', { name: 'New check', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'New check', exact: true })
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(name)
+  await dialog.getByRole('textbox', { name: 'Command / script', exact: true }).fill(script)
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+}
+
+test('a missing Project name is marked beside its section and does not block a check', async () => {
+  await createAndOpenProject()
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  const details = page.getByRole('region', { name: 'Project details', exact: true })
+  const general = details.getByRole('region', { name: 'General', exact: true })
+  const name = general.getByRole('textbox', { name: 'Name', exact: true })
+  await name.fill('')
+  // The press saves the name. The reason must not move the card away before the click.
+  const agent = details.getByRole('region', { name: 'Agent instructions', exact: true })
+  await agent.locator('summary').hover()
+  await page.mouse.down()
+  await page.waitForTimeout(200)
+  await page.mouse.up()
+  await addCheck('  Typecheck  ', '  pnpm typecheck  ')
+  await expect(details).toContainText('Enter a Project name.')
+
+  await expect
+    .poll(async () => (await savedProject()).checks)
+    .toMatchObject([{ name: 'Typecheck', script: 'pnpm typecheck' }])
+  expect((await savedProject()).name).toBe('E2E project')
+  await expect(name).toHaveValue('')
+  await expect(name).toHaveAttribute('aria-invalid', 'true')
+  await expect(name).toHaveAccessibleDescription('Enter a Project name.')
+  await expect(general.locator('summary')).toContainText('Not saved')
+  await expect(general.getByRole('button', { name: 'Try again' })).toHaveCount(0)
+  const unsaved = details.getByRole('status', { name: 'Unsaved sections', exact: true })
+  await expect(unsaved.getByRole('button')).toHaveText(['General'])
+
+  await openProjectSection('General')
+  await expect(name).toBeHidden()
+  await expect(general.locator('summary')).toContainText('Enter a Project name.')
+  await unsaved.getByRole('button', { name: 'General', exact: true }).click()
+  await expect(name).toBeVisible()
+
+  await name.fill('Renamed')
+  await name.blur()
+  await expect(general.getByText('Saved', { exact: true })).toBeVisible()
+  await expect(unsaved).toBeEmpty()
+  expect((await savedProject()).name).toBe('Renamed')
+})
+
+/** Holds the answer to every edit of a Project until the returned function gives it. */
+async function holdProjectEdits(): Promise<{
+  answer: (error?: string) => Promise<void>
+  requested: () => Promise<Array<Partial<Project>>>
+}> {
+  await app!.evaluate(({ ipcMain }) => {
+    type Handler = (event: unknown, input: { action: string }) => Promise<unknown>
+    const { _invokeHandlers: handlers } = ipcMain as unknown as {
+      _invokeHandlers: Map<string, Handler>
+    }
+    const original = handlers.get('projects:request')!
+    const held = { requests: [] as unknown[], answer: [] as Array<(error?: string) => void> }
+    Object.assign(globalThis, { heldProjectEdits: held })
+    ipcMain.removeHandler('projects:request')
+    ipcMain.handle('projects:request', async (event, input) => {
+      if (input.action !== 'edit') return original(event, input)
+      held.requests.push(input)
+      const error = await new Promise<string | undefined>((resolve) => held.answer.push(resolve))
+      return error ? { ok: false, error } : original(event, input)
+    })
+  })
+  type Held = { requests: Array<Partial<Project>>; answer: Array<(error?: string) => void> }
+  return {
+    answer: async (error) => {
+      await expect
+        .poll(() =>
+          app!.evaluate(
+            () =>
+              (globalThis as unknown as { heldProjectEdits: Held }).heldProjectEdits.answer.length
+          )
+        )
+        .toBeGreaterThan(0)
+      await app!.evaluate((_electron, message) => {
+        const { answer } = (globalThis as unknown as { heldProjectEdits: Held }).heldProjectEdits
+        answer.shift()!(message)
+      }, error)
+    },
+    requested: () =>
+      app!.evaluate(
+        () => (globalThis as unknown as { heldProjectEdits: Held }).heldProjectEdits.requests
+      )
+  }
+}
+
+test('edits typed while a save fails are kept, and Try again saves the newest text once', async () => {
+  await createAndOpenProject()
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  await openProjectSection('Agent instructions')
+  const details = page.getByRole('region', { name: 'Project details', exact: true })
+  const agent = details.getByRole('region', { name: 'Agent instructions', exact: true })
+  const instructions = agent.getByRole('textbox', { name: 'Commit message instructions' })
+  const unsaved = details.getByRole('status', { name: 'Unsaved sections', exact: true })
+  const retry = agent.getByRole('button', { name: 'Try again', exact: true })
+  await expect(agent.getByText('Used from the next Review on')).toBeVisible()
+  await expect(agent.getByText('Used the next time checks run')).toBeVisible()
+  const effect = agent.getByText('Used for the next commit message')
+  const edits = await holdProjectEdits()
+  // A live region announces each node that is added to it.
+  await unsaved.evaluate((region) => {
+    Object.assign(window, { announced: [] })
+    new MutationObserver((records) =>
+      records.forEach(({ type, target, addedNodes }) => {
+        const changed = type === 'characterData' ? [target] : [...addedNodes]
+        ;(window as unknown as { announced: unknown[] }).announced.push(
+          ...changed
+            .filter((node) => !(node instanceof Element && node.ariaHidden === 'true'))
+            .map((node) => node.textContent)
+        )
+      })
+    ).observe(region, { childList: true, characterData: true, subtree: true })
+  })
+  const announced = (): Promise<unknown> =>
+    page.evaluate(() => (window as unknown as { announced: unknown[] }).announced)
+
+  await instructions.fill('First')
+  await expect(effect).toBeHidden()
+  await instructions.blur()
+  await expect(agent).toContainText('Saving…')
+  await instructions.fill('Second')
+  await edits.answer('The disk is full.')
+  await expect(agent).toContainText('The disk is full.')
+  await instructions.pressSequentially(' and newest')
+  await expect(instructions).toHaveValue('Second and newest')
+  expect(await announced()).toEqual(['Commit message instructions not saved. The disk is full.'])
+
+  // Collapsing takes the focus from the field, which saves as always.
+  await openProjectSection('Agent instructions')
+  await edits.answer('The disk is still full.')
+  await expect(instructions).toBeHidden()
+  await expect(agent.locator('summary')).toContainText('Not saved')
+  await expect(agent.locator('summary')).toContainText(
+    'Commit message instructions: The disk is still full.'
+  )
+  await unsaved.getByRole('button', { name: 'Commit message instructions' }).click()
+  await expect(instructions).toBeVisible()
+
+  const before = (await edits.requested()).length
+  await instructions.fill('Newest')
+  await retry.click()
+  await edits.answer()
+  await expect(effect).toBeVisible()
+  await instructions.blur()
+  await expect(unsaved).toBeEmpty()
+  expect((await edits.requested()).slice(before)).toMatchObject([{ commitInstructions: 'Newest' }])
+  expect((await savedProject()).commitInstructions).toBe('Newest')
+
+  // An older success must not call the later text saved.
+  await instructions.fill('Older')
+  await instructions.blur()
+  await expect(agent).toContainText('Saving…')
+  await instructions.fill('Later')
+  await edits.answer()
+  await expect.poll(async () => (await savedProject()).commitInstructions).toBe('Older')
+  await expect(agent).not.toContainText('Saving…')
+  await expect(effect).toBeHidden()
+  await expect(instructions).toHaveValue('Later')
+  await instructions.blur()
+  await edits.answer()
+  await expect(effect).toBeVisible()
+  expect((await savedProject()).commitInstructions).toBe('Later')
+})
+
+test('Try again inside the title of a card saves without folding the card', async () => {
+  await createAndOpenProject()
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  const details = page.getByRole('region', { name: 'Project details', exact: true })
+  const general = details.getByRole('region', { name: 'General', exact: true })
+  const name = general.getByRole('textbox', { name: 'Name', exact: true })
+  const retry = general.getByRole('button', { name: 'Try again', exact: true })
+  const edits = await holdProjectEdits()
+  await name.fill('Renamed')
+  await name.blur()
+  await edits.answer('The disk is full.')
+  for (const key of ['Enter', 'Space']) {
+    await retry.press(key)
+    await edits.answer('The disk is full.')
+    await expect(retry).toBeVisible()
+    await expect(name).toBeVisible()
+  }
+  await retry.click()
+  await edits.answer()
+  await expect(general.getByText('Saved', { exact: true })).toBeVisible()
+  await expect(name).toBeVisible()
+  expect(await edits.requested()).toHaveLength(4)
+  expect((await savedProject()).name).toBe('Renamed')
 })
 
 test('import starts unselected and recognizes both projects on reopening', async () => {

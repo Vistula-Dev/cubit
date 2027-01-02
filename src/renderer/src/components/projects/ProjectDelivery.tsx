@@ -3,7 +3,7 @@ import { useState } from 'react'
 import type { Project } from '../../../../shared/projects'
 import { GitHubLookupError } from '../../integrations/github/GitHubLookupError'
 import { connectedGitHubBinding, useGitHubResource } from '../../integrations/github/useGitHub'
-import type { EditProject } from './useProjectEditor'
+import type { EditProject } from './useProjectSection'
 
 function useDeliverySave(
   project: Project,

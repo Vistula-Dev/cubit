@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { ActionIcon, Button, Group, Stack, Text, TextInput } from '@mantine/core'
 import { PlusIcon, TrashIcon } from '@phosphor-icons/react'
 import { FieldHeader } from '../FieldHeader'
@@ -32,17 +32,23 @@ function StandardFileEntry({ add }: { add: (path: string) => void }): React.JSX.
 
 export function ProjectStandardsInput({
   files,
-  onChange
+  onChange,
+  title,
+  status
 }: {
   files: string[]
   onChange: (files: string[]) => void
+  title: string
+  status: ReactNode
 }): React.JSX.Element {
   return (
     <Stack gap="xs">
       <FieldHeader
-        label="Project standards"
+        label={title}
         description="Discovered instruction and standards files. Review treats these as authoritative and respects their scope. Add or remove individual files."
-      />
+      >
+        {status}
+      </FieldHeader>
       {files.map((path) => (
         <Group key={path} justify="space-between" wrap="nowrap">
           <Text size="sm" className="break-all">
