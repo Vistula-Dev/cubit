@@ -33,10 +33,7 @@ import { SourceLinks } from './IdeaSources'
 import { FindingSources } from './ResearchBaseline'
 import { IconButton } from '../IconButton'
 import { IdeaProjectCreator } from './IdeaProjectCreator'
-import {
-  ideaDiscussionBytes,
-  ideaDiscussionMaxBytes
-} from '../../../../shared/ideas/ideaDiscussionSize'
+import { ideaDiscussionBytes } from '../../../../shared/ideas/ideaDiscussionSize'
 import { IdeaDiscussionLimitNotice } from './IdeaDiscussionLimitNotice'
 import { buttonClass, secondaryClass } from '../controlClasses'
 import { useDurableDraft, type DurableDraftResult } from '../drafts/useDurableDraft'
@@ -391,10 +388,6 @@ function IdeaNextStep({
 }: Pick<IdeaSidebarProps, 'idea' | 'conversations' | 'onSpecification'>): React.JSX.Element {
   const revision = idea.revisions.at(-1)
   const blocking = idea.questions.filter((question) => question.blocking && !question.answer).length
-  const discussed = conversations.some((conversation) =>
-    conversation.turns.some((turn) => turn.status === 'completed')
-  )
-  const discussionBytes = ideaDiscussionBytes(conversations)
   return (
     <Stack gap="xs">
       <Title order={3} size="h5">
@@ -403,11 +396,9 @@ function IdeaNextStep({
       <Text size="sm" className="!text-foreground-secondary">
         {revision
           ? `Revision ${revision.number} · ${revision.reviewedAt ? 'Reviewed' : 'Draft'}`
-          : discussed
-            ? 'No saved specification yet.'
-            : 'Start with a conversation about your idea.'}
+          : 'No saved specification yet.'}
       </Text>
-      <IdeaDiscussionLimitNotice bytes={discussionBytes} />
+      <IdeaDiscussionLimitNotice bytes={ideaDiscussionBytes(conversations)} />
       {blocking > 0 && (
         <Text size="xs">
           {blocking} open question{blocking === 1 ? '' : 's'} block review.
@@ -417,10 +408,9 @@ function IdeaNextStep({
         <Button
           radius="xl"
           className="!bg-background !text-foreground hover:!bg-foreground/10 disabled:!opacity-50"
-          disabled={!revision && (!discussed || discussionBytes > ideaDiscussionMaxBytes)}
           onClick={onSpecification}
         >
-          {revision ? 'Open specification' : 'Draft specification'}
+          Open specification
         </Button>
       )}
     </Stack>

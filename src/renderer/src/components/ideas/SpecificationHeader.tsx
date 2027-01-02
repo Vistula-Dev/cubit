@@ -1,4 +1,4 @@
-import { ActionIcon, Badge, Button, Group, Menu } from '@mantine/core'
+import { ActionIcon, Badge, Button, Group, Menu, Text } from '@mantine/core'
 import { DotsThreeIcon } from '@phosphor-icons/react'
 import type { Idea } from '../../../../shared/ideas/ideas'
 import { buttonClass } from '../controlClasses'
@@ -6,11 +6,9 @@ import { StageModelSelect } from './StageModelSelect'
 import type { SpecificationDraftControls } from './useSpecificationDraft'
 
 function SpecificationDraftMenu({
-  draft,
-  archived
+  draft
 }: {
   draft: SpecificationDraftControls
-  archived: boolean
 }): React.JSX.Element {
   return (
     <Menu>
@@ -26,14 +24,19 @@ function SpecificationDraftMenu({
       <Menu.Dropdown className="!bg-background-secondary !text-foreground">
         <Menu.Item
           className="!text-foreground"
-          disabled={archived || draft.dirty || draft.pending || draft.discussionTooLong}
+          disabled={draft.dirty || draft.pending || !!draft.unavailable}
           onClick={() => void draft.generate()}
         >
           Draft from discussion
+          {draft.unavailable && (
+            <Text size="xs" className="!text-foreground-secondary">
+              {draft.unavailable}
+            </Text>
+          )}
         </Menu.Item>
         <Menu.Item
           className="!text-foreground"
-          disabled={draft.pending || !draft.dirty}
+          disabled={draft.pending || (!draft.dirty && !!draft.revision)}
           onClick={draft.reload}
         >
           Discard edits
@@ -80,7 +83,7 @@ export function SpecificationHeader({
             Cancel generation
           </Button>
         )}
-        <SpecificationDraftMenu draft={draft} archived={archived} />
+        {draft.started && <SpecificationDraftMenu draft={draft} />}
       </Group>
     </Group>
   )

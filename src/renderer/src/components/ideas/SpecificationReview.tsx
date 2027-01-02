@@ -1,5 +1,8 @@
 import { Button, Stack, Text } from '@mantine/core'
-import { specificationReadiness } from '../../../../shared/ideas/specificationReadiness'
+import {
+  openQuestionCondition,
+  specificationReadiness
+} from '../../../../shared/ideas/specificationReadiness'
 import { buttonClass } from '../controlClasses'
 import { ReadinessList } from './ReadinessList'
 import type { SpecificationProps } from './useSpecificationDraft'
@@ -16,7 +19,14 @@ export function SpecificationReview({
   revisionId: string | null
 }): React.JSX.Element | null {
   const revision = idea.revisions.at(-1)
-  if (!revision) return null
+  if (!revision) {
+    const open = idea.questions.filter(({ answer }) => !answer)
+    return dirty && open.length > 0 ? (
+      <Stack align="center">
+        <ReadinessList conditions={open.map(openQuestionCondition)} onQuestion={onQuestion} />
+      </Stack>
+    ) : null
+  }
   const { ready, conditions } = specificationReadiness(idea, revision, revisionId, dirty)
   return (
     <Stack gap="xs" align="center">

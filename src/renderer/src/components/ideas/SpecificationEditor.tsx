@@ -65,8 +65,8 @@ export function SpecificationEditor({
   return (
     <Stack>
       <Text size="sm">
-        This draft comes from your discussion. Check it, edit anything that needs changing, then
-        save and mark the agreed revision reviewed. Unresolved questions remain open.
+        Edit anything that needs changing, then save and mark the agreed revision reviewed.
+        Unresolved questions remain open.
       </Text>
       <Stack gap="xs">
         <DraftTextField store={store} field="problem" label="Problem" required />

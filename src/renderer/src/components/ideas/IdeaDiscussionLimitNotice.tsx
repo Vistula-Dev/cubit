@@ -11,8 +11,8 @@ export function IdeaDiscussionLimitNotice({ bytes }: { bytes: number }): React.J
   return (
     <Text size="sm" role="status" className="!text-foreground-secondary">
       {bytes > ideaDiscussionMaxBytes
-        ? `This discussion exceeds the ${ideaDiscussionLimitLabel} limit for drafting a specification.`
-        : `This discussion is approaching the ${ideaDiscussionLimitLabel} limit for drafting a specification (${Math.floor(bytes / 1000)} KB).`}
+        ? `This discussion exceeds the ${ideaDiscussionLimitLabel} limit for AI drafts of a specification.`
+        : `This discussion is approaching the ${ideaDiscussionLimitLabel} limit for AI drafts of a specification (${Math.floor(bytes / 1000)} KB).`}
     </Text>
   )
 }

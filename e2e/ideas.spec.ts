@@ -9,11 +9,13 @@ import {
   createIdea,
   createProject,
   editIdeaSpecification,
+  generateIdeaSpecification,
   openIdeaSpecification,
   openIdeas,
   saveLatestFinding,
   sendMessage,
-  showSpecificationView
+  showSpecificationView,
+  waitForDiscussion
 } from './support/steps'
 
 test('Idea overview organizes tracked and suggested questions and remembers discarded suggestions', async () => {
@@ -95,7 +97,7 @@ test('reviewed Idea delivery generates editable slices, creates one local batch,
   await expect(page.getByRole('region', { name: 'Conversation messages' })).toContainText(
     'Retained response'
   )
-  await openIdeaSpecification()
+  await generateIdeaSpecification()
   await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
   await page.getByRole('button', { name: 'Review revision 1', exact: true }).click()
   await page.getByRole('button', { name: 'Generate task breakdown', exact: true }).click()
@@ -289,11 +291,12 @@ test('Idea results follow the planning pattern with a readable proposal and expl
     .fill('Use indigo for primary actions')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   const actions = page.getByRole('group', { name: 'Idea specification actions', exact: true })
-  await expect(actions).toBeVisible()
+  await waitForDiscussion()
   await page.screenshot({
     path: join(process.cwd(), 'output/playwright/idea-chat-plan-pattern.png')
   })
-  await actions.getByRole('button', { name: 'Draft specification', exact: true }).click()
+  await actions.getByRole('button', { name: 'Open specification', exact: true }).click()
+  await page.getByRole('button', { name: 'Generate with AI', exact: true }).click()
   const document = page.getByRole('article', { name: 'Specification document', exact: true })
   await expect(document).toContainText('Use indigo for primary actions')
   const sources = document.getByRole('region', { name: 'Source messages', exact: true })

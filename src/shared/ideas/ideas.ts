@@ -10,7 +10,11 @@ import {
   ideaSourceSchema,
   ideaText as text
 } from './ideaEvidence.ts'
-import { specificationCountersSchema, specificationRecordIdSchema } from './specificationIds.ts'
+import {
+  specificationCountersSchema,
+  specificationIdsPerRequest,
+  specificationRecordIdSchema
+} from './specificationIds.ts'
 import {
   extractionModeSchema,
   ideaDiscussionSuggestionsSchema,
@@ -345,8 +349,8 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
     .object({
       action: z.literal('allocateSpecificationIds'),
       ideaId: id,
-      requirements: z.number().int().min(0).max(100),
-      criteria: z.number().int().min(0).max(100)
+      requirements: z.number().int().min(0).max(specificationIdsPerRequest),
+      criteria: z.number().int().min(0).max(specificationIdsPerRequest)
     })
     .strict(),
   z

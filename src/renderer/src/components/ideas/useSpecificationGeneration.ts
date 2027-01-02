@@ -1,79 +1,75 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { Conversation } from '../../../../shared/conversations'
-import { exceedsIdeaDiscussionLimit } from '../../../../shared/ideas/ideaDiscussionSize'
-import type { Idea, SpecificationRevision } from '../../../../shared/ideas/ideas'
-import type { SpecificationDraft } from '../../../../shared/ideas/specificationDraft'
+import {
+  exceedsIdeaDiscussionLimit,
+  ideaDiscussionLimitLabel
+} from '../../../../shared/ideas/ideaDiscussionSize'
+import type { Idea, SpecificationContent } from '../../../../shared/ideas/ideas'
+import { useModelTargets } from '../modelTargets/useModelTargets'
 import { useStageTarget, type StageTarget } from './useStageTarget'
 
-export interface SpecificationProposal {
-  id: string
-  /** A kept draft may be unfinished. */
-  content: SpecificationDraft
-  /** Null for a kept draft, whose discussion is not compared with the current one. */
-  discussionKey: string | null
-}
-
 interface GenerationSource {
-  /** Whether the specification is shown, so that a first draft is worth making. */
-  active: boolean
   idea: Idea
   conversations: Conversation[]
   conversationId: string
-  revision: SpecificationRevision | undefined
-  /** Whether the user has unsaved edits, which a generated draft would replace. */
-  edited: boolean
-  /** The unfinished draft to start from. */
-  initial: SpecificationProposal | null
+  /** The revision that the generated draft would change. */
+  baseRevisionId: string | null
+  /** Receives the draft with the state of the discussion that it was made from. */
+  onGenerated: (content: SpecificationContent, discussionKey: string) => void
 }
 
 export interface SpecificationGeneration {
   stage: StageTarget
-  generated: SpecificationProposal | null
   pending: boolean
-  autoDrafting: boolean
   error: string | null
-  discussionChanged: boolean
-  discussionTooLong: boolean
+  /** Why no draft can be generated now. */
+  unavailable: string | null
   generate: () => Promise<void>
-  clear: () => void
 }
 
-/**
- * Drafts a specification from the discussion on request, and by itself once per state of the
- * discussion while there is no revision or the shown draft is unsaved and unedited.
- */
-export function useSpecificationGeneration({
-  active,
-  idea,
-  conversations,
-  conversationId,
-  revision,
-  edited,
-  initial
-}: GenerationSource): SpecificationGeneration {
-  const [generated, setGenerated] = useState(initial)
-  const [pending, setPending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [attemptedKey, setAttemptedKey] = useState('')
-  const discussionKey = conversations
+/** Names the completed Turns of an Idea, to tell whether its discussion went on. */
+export function discussionKeyOf(conversations: Conversation[]): string {
+  return conversations
     .flatMap(({ turns }) => turns.filter(({ status }) => status === 'completed'))
     .map(({ id }) => id)
     .sort()
     .join(':')
-  const discussing = conversations.some(
-    ({ status }) => status === 'starting' || status === 'active'
-  )
+}
+
+function unavailableReason(
+  idea: Idea,
+  conversations: Conversation[],
+  hasModels: boolean
+): string | null {
+  if (idea.archived) return 'This Idea is archived. Reopen it to generate a draft.'
+  if (!hasModels) return 'No model is available. Connect a provider in Settings.'
+  if (conversations.some(({ status }) => status === 'starting' || status === 'active'))
+    return 'Wait until the current reply is complete.'
+  if (!discussionKeyOf(conversations)) return 'Needs a discussion. Send a message first.'
+  if (exceedsIdeaDiscussionLimit(conversations))
+    return `This discussion exceeds the ${ideaDiscussionLimitLabel} limit for AI drafts.`
+  return null
+}
+
+/** Drafts a specification from the discussion, only when the user asks for it. */
+export function useSpecificationGeneration({
+  idea,
+  conversations,
+  conversationId,
+  baseRevisionId,
+  onGenerated
+}: GenerationSource): SpecificationGeneration & { clearError: () => void } {
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const hasModels = useModelTargets().length > 0
   const stage = useStageTarget(
     'ideas.specificationTarget',
     conversations.find(({ id }) => id === conversationId)?.target
   )
-  const target = stage.target ?? undefined
-  const discussionTooLong = exceedsIdeaDiscussionLimit(conversations)
-  const blocked = edited || pending || idea.archived || discussionTooLong
-  const baseRevisionId = revision?.id ?? null
-  const generate = useCallback(async (): Promise<void> => {
-    if (blocked) return
-    setAttemptedKey(discussionKey)
+  const unavailable = unavailableReason(idea, conversations, hasModels)
+  const generate = async (): Promise<void> => {
+    if (pending || unavailable) return
+    const discussionKey = discussionKeyOf(conversations)
     setPending(true)
     setError(null)
     return await (async () => {
@@ -82,10 +78,9 @@ export function useSpecificationGeneration({
         ideaId: idea.id,
         conversationId,
         baseRevisionId,
-        target
+        target: stage.target ?? undefined
       })
-      if (reply.ok)
-        setGenerated({ id: crypto.randomUUID(), content: reply.generatedContent, discussionKey })
+      if (reply.ok) onGenerated(reply.generatedContent, discussionKey)
       else setError(reply.error)
     })()
       .catch(() => {
@@ -94,27 +89,6 @@ export function useSpecificationGeneration({
       .finally(() => {
         setPending(false)
       })
-  }, [blocked, idea.id, conversationId, baseRevisionId, discussionKey, target])
-  const wanted = active && !discussing && !!discussionKey && (!revision || !!generated)
-  const autoDrafting = wanted && !blocked && attemptedKey !== discussionKey
-  useEffect(() => {
-    if (!autoDrafting) return
-    const timer = setTimeout(() => void generate(), 0)
-    return () => clearTimeout(timer)
-  }, [autoDrafting, generate])
-  return {
-    stage,
-    generated,
-    pending,
-    autoDrafting,
-    error,
-    discussionChanged:
-      !!generated && generated.discussionKey !== null && generated.discussionKey !== discussionKey,
-    discussionTooLong,
-    generate,
-    clear: () => {
-      setGenerated(null)
-      setError(null)
-    }
   }
+  return { stage, pending, error, unavailable, generate, clearError: () => setError(null) }
 }

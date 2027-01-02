@@ -29,6 +29,19 @@ function criterionMarkdown(criterion: IdeaCriterion): string {
   ].join('\n')
 }
 
+/** The first line of a record, so that headings in it do not become sections of the document. */
+function firstLine(text: string): string {
+  return text
+    .trim()
+    .split(/\r\n|\r|\n/)[0]
+    .replace(/^#{1,6}\s+/, '')
+}
+
+/** A list item that holds all of a record, including its paragraphs and headings. */
+function listItemMarkdown(text: string): string {
+  return `- ${text.trim().replace(/(\r\n|\r|\n)(?=.)/g, '\n  ')}`
+}
+
 function requirementLinksMarkdown(
   requirement: IdeaRequirement,
   decisions: SpecificationDocumentProps['decisions'],
@@ -41,8 +54,12 @@ function requirementLinksMarkdown(
     .map((id) => questions.find((question) => question.id === id)?.text)
     .filter((text): text is string => Boolean(text))
   return [
-    ...(linkedDecisions.length ? [`Linked decisions: ${linkedDecisions.join('; ')}`] : []),
-    ...(linkedQuestions.length ? [`Linked questions: ${linkedQuestions.join('; ')}`] : [])
+    ...(linkedDecisions.length
+      ? [`Linked decisions: ${linkedDecisions.map(firstLine).join('; ')}`]
+      : []),
+    ...(linkedQuestions.length
+      ? [`Linked questions: ${linkedQuestions.map(firstLine).join('; ')}`]
+      : [])
   ]
 }
 
@@ -65,7 +82,7 @@ function specificationMarkdown(
     ...(content.constraints ? ['## Constraints', content.constraints] : []),
     ...(content.nonGoals ? ['## Non-goals', content.nonGoals] : []),
     ...(decisions.length
-      ? ['## Agreed decisions', ...decisions.map((decision) => `- ${decision.text}`)]
+      ? ['## Agreed decisions', ...decisions.map((decision) => listItemMarkdown(decision.text))]
       : []),
     ...(questions.length
       ? [
@@ -83,8 +100,7 @@ export function SpecificationDocument(props: SpecificationDocumentProps): React.
   if (!props.content)
     return (
       <Text className="!text-foreground-secondary">
-        Discuss the outcome in chat, then draft a specification. You can edit the generated document
-        if needed.
+        Nothing is written yet. Choose Structured to fill in the sections.
       </Text>
     )
   const sources = [
