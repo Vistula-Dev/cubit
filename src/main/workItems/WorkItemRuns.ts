@@ -132,14 +132,32 @@ export class WorkItemRuns {
     this.startDeadline(session, workItemId, run)
   }
 
-  /** Ends a Run that could not start its Turn. The caller reports the original error. */
+  /**
+   * Ends a Run that could not start its Turn. The caller reports the original error. A Run that is
+   * already paused has saved that its Turn was stopped while it started, which is not a failure.
+   */
   async abandon(workItemId: string, runId: string, reason: unknown): Promise<void> {
     try {
       const message = userMessage(reason, 'The agent could not start. Check its provider.')
-      await this.fail(workItemId, runId, message)
+      await this.fail(workItemId, runId, message, (run) => run.status !== 'paused')
     } catch (error) {
       // The next start of the application marks the Run as interrupted.
       reportUnexpectedError(error)
+    } finally {
+      this.release(runId)
+    }
+  }
+
+  /** Ends a Run that the user stopped before its first Turn, which is not a failure. */
+  async cancel(workItemId: string, runId: string): Promise<void> {
+    try {
+      await this.store.updateItem(workItemId, (item) =>
+        changeRun(item, runId, (run) =>
+          run.finishedAt
+            ? run
+            : { ...run, status: 'cancelled', finishedAt: new Date().toISOString() }
+        )
+      )
     } finally {
       this.release(runId)
     }
@@ -184,10 +202,15 @@ export class WorkItemRuns {
     })
   }
 
-  private async fail(workItemId: string, runId: string, message: string): Promise<void> {
+  private async fail(
+    workItemId: string,
+    runId: string,
+    message: string,
+    applies: (run: Run) => boolean = () => true
+  ): Promise<void> {
     await this.store.updateItem(workItemId, (item) => {
       const run = item[runCollection(item, runId)].find(({ id }) => id === runId)
-      if (!run || run.finishedAt) return item
+      if (!run || run.finishedAt || !applies(run)) return item
       return changeRun(appendToTimeline(item, runFailure(runId, message)), runId, (saved) => ({
         ...saved,
         status: 'failed',
@@ -244,30 +267,27 @@ export function recoverInterruptedWorkItem(
 ): WorkItemData {
   const wasInterrupted = (run: Run): boolean =>
     run.status === 'starting' || (run.status === 'active' && interruptedRunIds.has(run.id))
-  const hasInterruptedReview = item.reviewRuns.some(wasInterrupted)
-  const interruptedImplementation = item.implementationRuns.find(wasInterrupted)
-  if (!hasInterruptedReview && !interruptedImplementation) return item
+  const interrupted = [...item.implementationRuns, ...item.reviewRuns].filter(wasInterrupted)
+  if (!interrupted.length) return item
 
   const recover = (run: Run): Run =>
     wasInterrupted(run) ? { ...run, status: 'failed', finishedAt } : run
-  const recovered: WorkItemData = {
-    ...item,
-    reviewRuns: hasInterruptedReview ? item.reviewRuns.map(recover) : item.reviewRuns,
-    implementationRuns: interruptedImplementation
-      ? item.implementationRuns.map(recover)
-      : item.implementationRuns
-  }
-  return interruptedImplementation
-    ? appendToTimeline(recovered, {
-        agentRunId: interruptedImplementation.id,
-        type: 'implementation_error',
-        description: 'Run failed after application restart.',
-        payload: {
-          message: 'Run interrupted by application restart.',
-          terminal: true
-        }
-      })
-    : recovered
+  return appendToTimeline(
+    {
+      ...item,
+      reviewRuns: item.reviewRuns.map(recover),
+      implementationRuns: item.implementationRuns.map(recover)
+    },
+    ...interrupted.map((run): WorkItemTimelineEntryInput => ({
+      agentRunId: run.id,
+      type: 'implementation_error',
+      description: 'Run failed after application restart.',
+      payload: {
+        message: 'Run interrupted by application restart.',
+        terminal: true
+      }
+    }))
+  )
 }
 
 /** A Run that may write to the Work Item Workspace without asking. */

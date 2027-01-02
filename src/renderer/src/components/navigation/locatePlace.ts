@@ -11,7 +11,7 @@ import {
 import type { PlaceLocation } from './PlaceRequests'
 
 type PlaceOf<Kind extends Place['kind']> = Extract<Place, { kind: Kind }>
-type ConversationPlace = PlaceOf<'message' | 'activity' | 'request' | 'finding'>
+type ConversationPlace = PlaceOf<'message' | 'activity' | 'request' | 'finding' | 'retry'>
 
 /** The tab with a Conversation, which for the discussions of an Idea is the Idea. */
 function conversationTab(
@@ -45,6 +45,12 @@ async function locateInConversation(place: ConversationPlace): Promise<PlaceLoca
     const { content } = conversationTab(conversationId, null)
     return { content: content?.kind === 'idea' ? content : null, exists: false }
   }
+  if (place.kind === 'retry')
+    return {
+      ...conversationTab(conversationId, conversation.projectId),
+      conversation,
+      exists: true
+    }
   const turn = conversation.turns.find(({ id }) => id === place.turnId)
   const exists =
     place.kind === 'message'
@@ -109,6 +115,7 @@ export async function locatePlace(place: Place): Promise<PlaceLocation> {
     case 'activity':
     case 'request':
     case 'finding':
+    case 'retry':
       return locateInConversation(place)
     case 'check':
       return locateCheck(place)

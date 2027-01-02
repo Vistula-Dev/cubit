@@ -116,8 +116,9 @@ test('stopping a Review during its checks leaves it ready to retry', async () =>
   await fixture.run({ action: 'stop', conversationId: reviewId })
   await waitFor(() => fixture.slot === null)
   await rm(marker)
-  const [stopped] = (await fixture.workItem()).reviewRuns
-  expect(stopped.status).not.toBe('completed')
+  const { reviewRuns, timeline } = await fixture.workItem()
+  expect(reviewRuns[0]).toMatchObject({ status: 'cancelled', finishedAt: expect.any(String) })
+  expect(timeline.some(({ type }) => type === 'implementation_error')).toBe(false)
   expect(fixture.latest(reviewId).turns).toHaveLength(0)
 
   await fixture.setChecks(reviewChecks)

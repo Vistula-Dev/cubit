@@ -63,6 +63,9 @@ interface FinishedReview {
   project: Project
 }
 
+/** Why a Review that the user stopped before its first Turn was aborted. */
+const stoppedByUser = Symbol('stopped by the user')
+
 /** Checks accepted implementations, reports on them and completes Work Items. */
 export class ReviewWorkflow {
   private readonly controllers = new Map<string, AbortController>()
@@ -77,7 +80,7 @@ export class ReviewWorkflow {
   }
 
   cancel(conversationId: string): void {
-    this.controllers.get(conversationId)?.abort()
+    this.controllers.get(conversationId)?.abort(stoppedByUser)
     this.cancelChanges(conversationId)
   }
 
@@ -436,7 +439,8 @@ export class ReviewWorkflow {
         await this.send(session, run)
       })
     } catch (error) {
-      await runs.abandon(workItemId, run.id, error)
+      if (signal.reason === stoppedByUser) await runs.cancel(workItemId, run.id)
+      else await runs.abandon(workItemId, run.id, error)
       await sessions.announce(session)
     }
   }

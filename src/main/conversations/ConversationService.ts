@@ -296,18 +296,26 @@ export class ConversationService {
 
   /** The active Turns that use no Run place. Runs describe themselves to the place they hold. */
   activeWork(): ActiveWork[] {
-    const { sessions, dependencies } = this.context
-    const ideas = dependencies.persistence.cachedState()?.ideas ?? []
-    return sessions.all().flatMap((session) => {
+    return this.context.sessions.all().flatMap((session) => {
       const work = this.planning.isStarting(session.id) ? null : session.ordinaryTurnWork()
-      if (!work) return []
-      const idea = ideas.find(({ conversationIds }) => conversationIds.includes(session.id))
-      return [{ ...work, ideaId: work.ideaId ?? idea?.id ?? null }]
+      return work ? [{ ...work, ideaId: work.ideaId ?? this.ideaOf(session.id) ?? null }] : []
     })
   }
 
   pendingPermissions(): PendingPermission[] {
-    return this.context.sessions.all().flatMap((session) => session.pendingPermissions())
+    return this.context.sessions
+      .all()
+      .flatMap((session) => session.pendingPermissions())
+      .map((permission) => ({
+        ...permission,
+        ideaId: permission.ideaId ?? this.ideaOf(permission.conversationId)
+      }))
+  }
+
+  /** The Idea that a discussion belongs to. */
+  private ideaOf(conversationId: string): string | undefined {
+    const ideas = this.context.dependencies.persistence.cachedState()?.ideas
+    return ideas?.find(({ conversationIds }) => conversationIds.includes(conversationId))?.id
   }
 
   projectDeleted(projectId: string): void {

@@ -1,3 +1,4 @@
+import type { AttentionEntry } from '../../../../shared/attention.ts'
 import { type ConversationSummary } from '../../../../shared/conversations.ts'
 
 export type ConversationCountKind = 'waitingForPermission' | 'failed' | 'unread'
@@ -34,6 +35,30 @@ export const conversationStateLabels: Record<ConversationFilter, string> = {
   archived: 'Archived'
 }
 
+/** A Conversation with the failure that the Inbox lists for it. */
+export interface SidebarConversation extends ConversationSummary {
+  failed?: boolean
+}
+
+/** Marks the Conversations whose failure the Inbox lists. The others stay the same objects. */
+export function markFailed(
+  conversations: ConversationSummary[],
+  entries: readonly AttentionEntry[]
+): SidebarConversation[] {
+  const failed = new Set(
+    entries.flatMap(({ kind, source }) =>
+      (kind === 'failedRun' || kind === 'failedTurn') && source.conversationId
+        ? [source.conversationId]
+        : []
+    )
+  )
+  return failed.size
+    ? conversations.map((conversation) =>
+        failed.has(conversation.id) ? { ...conversation, failed: true } : conversation
+      )
+    : conversations
+}
+
 export function avatarTextColor(color: string): string {
   const hex = color.match(/^#([\da-f]{3}|[\da-f]{6})$/i)?.[1]
   if (!hex) return 'var(--color-foreground)'
@@ -47,25 +72,27 @@ export function avatarTextColor(color: string): string {
     : 'var(--color-on-accent)'
 }
 
-export function latestMessage(conversation: ConversationSummary): string | null {
+export function latestMessage(conversation: SidebarConversation): string | null {
   return conversation.latestMessageId
 }
 
 export function getConversationState(
-  conversation: ConversationSummary,
+  conversation: SidebarConversation,
   seenMessageId?: string
 ): SidebarConversationState {
   const messageId = latestMessage(conversation)
+  const working = conversation.status === 'active' || conversation.status === 'starting'
   return {
     waitingForPermission: conversation.pendingPermission,
-    failed: conversation.status === 'failed',
-    working: conversation.status === 'active' || conversation.status === 'starting',
+    // A retry that works shows that instead, as the note of its Inbox entry does.
+    failed: !!conversation.failed && !working,
+    working,
     unread: Boolean(messageId && messageId !== seenMessageId)
   }
 }
 
 export function countConversationStates(
-  conversations: ConversationSummary[],
+  conversations: SidebarConversation[],
   seen: Record<string, string>
 ): ProjectConversationCounts {
   const counts: ProjectConversationCounts = {
@@ -89,7 +116,7 @@ export function hasProjectConversationCounts(counts: ProjectConversationCounts):
 
 /** Archived Conversations appear only under their own filter. */
 export function matchesConversationFilter(
-  conversation: ConversationSummary,
+  conversation: SidebarConversation,
   filter: ConversationFilter | null,
   seenMessageId?: string
 ): boolean {
@@ -105,7 +132,7 @@ function activityTime(updatedAt: string): number {
 }
 
 /** Orders Conversations by last activity, newest first, identically across windows. */
-export function sortConversations(conversations: ConversationSummary[]): ConversationSummary[] {
+export function sortConversations(conversations: SidebarConversation[]): SidebarConversation[] {
   return [...conversations].sort(
     (a, b) =>
       activityTime(b.updatedAt) - activityTime(a.updatedAt) ||
@@ -115,10 +142,10 @@ export function sortConversations(conversations: ConversationSummary[]): Convers
 }
 
 export function filterConversations(
-  conversations: ConversationSummary[],
+  conversations: SidebarConversation[],
   filter: ConversationFilter | null,
   seen: Record<string, string>
-): ConversationSummary[] {
+): SidebarConversation[] {
   return sortConversations(
     conversations.filter((conversation) =>
       matchesConversationFilter(conversation, filter, seen[conversation.id])

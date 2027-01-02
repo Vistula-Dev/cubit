@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  summarizeConversation,
-  type Conversation,
-  type ConversationSummary
-} from '../../src/shared/conversations.ts'
+import type { AttentionEntry } from '../../src/shared/attention.ts'
+import { summarizeConversation, type Conversation } from '../../src/shared/conversations.ts'
 import {
   avatarTextColor,
   countConversationStates,
@@ -12,11 +9,13 @@ import {
   getConversationState,
   hasProjectConversationCounts,
   latestMessage,
+  markFailed,
   matchesConversationFilter,
-  sortConversations
+  sortConversations,
+  type SidebarConversation
 } from '../../src/renderer/src/components/sidebar/sidebarState.ts'
 
-function summary(overrides: Partial<ConversationSummary> = {}): ConversationSummary {
+function summary(overrides: Partial<SidebarConversation> = {}): SidebarConversation {
   return {
     id: '00000000-0000-4000-8000-000000000001',
     projectId: '00000000-0000-4000-8000-000000000010',
@@ -30,6 +29,7 @@ function summary(overrides: Partial<ConversationSummary> = {}): ConversationSumm
     purpose: 'general',
     latestMessageId: '00000000-0000-4000-8000-000000000101',
     pendingPermission: false,
+    failed: overrides.status === 'failed',
     ...overrides
   }
 }
@@ -48,6 +48,7 @@ test('project avatar initials contrast with dark and light fills', () => {
 
 test('conversation state tracks permission, failure, working and unread separately', () => {
   const conversation = {
+    id: 'conversation',
     title: 'Plan',
     status: 'completed',
     turns: [
@@ -71,8 +72,13 @@ test('conversation state tracks permission, failure, working and unread separate
     unread: false
   })
 
-  conversation.status = 'failed'
-  assert.deepEqual(getConversationState(summarizeConversation(conversation)), {
+  const entry = { kind: 'failedRun', source: { conversationId: conversation.id } }
+  const state = (kind = entry.kind): ReturnType<typeof getConversationState> =>
+    getConversationState(
+      markFailed([summarizeConversation(conversation)], [{ ...entry, kind } as AttentionEntry])[0]
+    )
+  assert.equal(state('permission').failed, false)
+  assert.deepEqual(state(), {
     waitingForPermission: false,
     failed: true,
     working: false,
@@ -80,6 +86,13 @@ test('conversation state tracks permission, failure, working and unread separate
   })
 
   conversation.status = 'active'
+  // The retry is running, which the Inbox entry says as well.
+  assert.deepEqual(state(), {
+    waitingForPermission: false,
+    failed: false,
+    working: true,
+    unread: true
+  })
   conversation.turns[0].activities.push({
     type: 'permission',
     status: 'pending'

@@ -1,5 +1,7 @@
-import { attentionReasonMax, type AttentionEntry } from '../../shared/attention.ts'
+import type { AttentionEntry } from '../../shared/attention.ts'
+import { providerNames } from '../../shared/providers.ts'
 import type { PendingPermission } from '../conversations/RuntimeConversation.ts'
+import { attentionReason } from './attentionReason.ts'
 import type { AttentionSourceReader } from './AttentionRegistry.ts'
 
 function permissionReason({
@@ -15,7 +17,7 @@ function permissionReason({
     detail.trim() ||
     title.trim() ||
     'Permission requested'
-  return text.length > attentionReasonMax ? `${text.slice(0, attentionReasonMax - 1)}…` : text
+  return attentionReason(text)
 }
 
 /** Derives one attention entry for each live permission request waiting in this process. */
@@ -29,7 +31,7 @@ export function permissionEntries(source: {
       group: 'needsAttention',
       title: permission.conversationTitle,
       reason: permissionReason(permission),
-      note: null,
+      note: permission.providerId ? `Asked by ${providerNames[permission.providerId]}` : null,
       actionLabel: 'Open Conversation',
       projectId: permission.projectId,
       since: permission.createdAt,

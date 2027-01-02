@@ -55,7 +55,7 @@ export function inboxEntrySubject(
 
 /** Exact place for an entry when its source identifies a target supported by useOpenPlace. */
 export function inboxEntryPlace(entry: AttentionEntry): Place | null {
-  const { conversationId, turnId, activityId, workItemId, checkId } = entry.source
+  const { conversationId, turnId, messageId, activityId, workItemId, checkId } = entry.source
   if (conversationId && turnId && activityId) {
     return {
       kind: entry.kind === 'permission' ? 'request' : 'activity',
@@ -63,6 +63,13 @@ export function inboxEntryPlace(entry: AttentionEntry): Place | null {
       turnId,
       activityId
     }
+  }
+  // A retry that is running has no action to open.
+  if (entry.kind.startsWith('failed') && workItemId && conversationId && !entry.note) {
+    return { kind: 'retry', conversationId }
+  }
+  if (conversationId && turnId && messageId) {
+    return { kind: 'message', conversationId, turnId, messageId }
   }
   if (workItemId && checkId) {
     return { kind: 'check', workItemId, checkId }

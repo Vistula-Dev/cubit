@@ -1,38 +1,11 @@
+import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { app, page, test } from './support/app'
-import { createRepository } from './support/repository'
+import { failImplementation, startPermissionConversation } from './support/inboxEntries'
 import { createAndOpenProject, createWorkItem, openInboxMenu } from './support/steps'
 
 const inboxShortcutKey = process.platform === 'darwin' ? 'Meta+Shift+Y' : 'Control+Shift+Y'
 const inboxShortcutLabel = process.platform === 'darwin' ? '⇧⌘Y' : 'Ctrl+Shift+Y'
-
-/** Only one Conversation at a time may write in a checkout, so each one gets its own Project. */
-async function startPermissionConversation(number: number): Promise<void> {
-  const name = `E2E project ${number}`
-  const repositoryLocation = await createRepository({}, `repository-${number}`)
-  await page.evaluate(
-    async (project) => {
-      const created = await window.api.projects.request({
-        action: 'create',
-        description: '',
-        color: 'var(--color-project-1)',
-        ...project
-      })
-      if (!created.ok) throw new Error(created.error)
-      const state = await window.api.projects.request({ action: 'state' })
-      if (!state.ok) throw new Error(state.error)
-      const reply = await window.api.conversations.request({
-        action: 'send',
-        projectId: state.projects.find(({ name }) => name === project.name)!.id,
-        newConversationId: crypto.randomUUID(),
-        prompt: 'PERMISSION_STREAM',
-        permission: 'alwaysAsk'
-      })
-      if (!reply.ok) throw new Error(reply.error)
-    },
-    { name, repositoryLocation }
-  )
-}
 
 test('bell opens empty popover with shortcut tooltip, opens full Inbox via shortcut or menu, and keeps Account accessible', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 800))
@@ -250,4 +223,49 @@ test('badge counts live permission requests, ignores unread messages, updates ev
   // Opening Inbox via menu also keeps working with open entries.
   await openInboxMenu()
   await expect(page.getByRole('tab', { name: 'Inbox', exact: true })).toBeVisible()
+})
+
+test('a failed Run stays listed until its retry completes, and opens at its retry action', async () => {
+  test.setTimeout(90_000)
+  await page.setViewportSize({ width: 1400, height: 900 })
+  await failImplementation('Add an example')
+  await startPermissionConversation(2)
+  const popover = page.getByRole('dialog', { name: 'Inbox', exact: true })
+  const rows = popover.getByRole('listitem')
+  const failure = rows.filter({ hasText: 'Implementation failed' })
+  const bell = page.getByRole('button', { name: 'Inbox, 2 open', exact: true })
+  await expect(bell).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('tab', { name: 'Add an example', exact: true }).first().click()
+
+  await bell.click()
+  await expect(rows).toHaveCount(2)
+  await expect(rows.filter({ hasText: 'Asked by Codex' })).toHaveCount(1)
+  await expect(failure).toContainText('Add an example')
+  await page.screenshot({ path: join(process.cwd(), 'output/playwright/inbox.png') })
+  await failure.getByRole('button').click()
+  await expect(
+    page.getByRole('tab', { name: 'Add an example - Implementation', exact: true })
+  ).toHaveAttribute('aria-selected', 'true')
+  const resume = page.getByRole('button', { name: 'Resume', exact: true })
+  await expect(resume).toBeInViewport()
+  await expect(page.getByRole('region', { name: 'Resume summary', exact: true })).toBeFocused()
+
+  // The retry waits for permission, so that the Inbox can be read while it works.
+  await page.evaluate(async () => {
+    const list = await window.api.conversations.request({ action: 'list' })
+    if (!list.ok) throw new Error(list.error)
+    const retried = await window.api.conversations.request({
+      action: 'retryImplementation',
+      conversationId: list.conversations.find(({ purpose }) => purpose === 'implementation')!.id,
+      permission: 'alwaysAsk'
+    })
+    if (!retried.ok) throw new Error(retried.error)
+  })
+  await page.getByRole('button', { name: 'Inbox, 3 open', exact: true }).click()
+  await expect(failure).toContainText('Retry is running')
+  await page.screenshot({ path: join(process.cwd(), 'output/playwright/inbox-retry.png') })
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Allow once', exact: true }).click()
+  await bell.waitFor({ state: 'detached' })
+  await expect(page.getByRole('button', { name: 'Inbox, 1 open', exact: true })).toBeVisible()
 })

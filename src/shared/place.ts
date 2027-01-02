@@ -9,6 +9,8 @@ export const placeSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('message'), ...inTurn, messageId: id }).strict(),
   z.object({ kind: z.literal('activity'), ...inTurn, activityId: id }).strict(),
   z.object({ kind: z.literal('request'), ...inTurn, activityId: id }).strict(),
+  /** The action that continues the failed or interrupted last Turn of a Conversation. */
+  z.object({ kind: z.literal('retry'), conversationId: id }).strict(),
   z.object({ kind: z.literal('check'), workItemId: id, checkId: id }).strict(),
   z.object({ kind: z.literal('finding'), ...inTurn, findingId: id }).strict(),
   z

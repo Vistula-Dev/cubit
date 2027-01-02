@@ -237,6 +237,14 @@ export function isConversationTurnActive(turn?: Pick<ConversationTurn, 'status'>
   return turn?.status === 'starting' || turn?.status === 'active'
 }
 
+/** Whether a Turn was cut off by something other than the user, such as quitting Cubit. */
+export function interruptedByExit({
+  status,
+  endedBy
+}: Pick<ConversationTurnRecord, 'status' | 'endedBy'>): boolean {
+  return status === 'interrupted' && endedBy !== 'user'
+}
+
 /** The messages that the user added while the Turn was running. */
 export function steeredMessages({
   messages

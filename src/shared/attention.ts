@@ -11,6 +11,7 @@ export const attentionSourceSchema = z
   .object({
     conversationId: id.optional(),
     turnId: id.optional(),
+    messageId: id.optional(),
     activityId: id.optional(),
     workItemId: id.optional(),
     ideaId: id.optional(),
