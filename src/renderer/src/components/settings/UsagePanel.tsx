@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react'
 import { providerNames, type ProviderStatus } from '../../../../shared/providers'
 import { formatMessageTimestamp } from '../../utils/formatMessageTimestamp'
 import { useProviderStatuses } from '../modelTargets/useProviderStatuses'
-import { usageWindows } from './usageWindows'
+import { allowanceUnavailable, oldestUsageReadAt, usageWindows } from './usageWindows'
 import { UsageLimit } from './UsageLimit'
 
 function unavailableReason(status: ProviderStatus): string {
@@ -13,20 +13,21 @@ function unavailableReason(status: ProviderStatus): string {
   if (status.health === 'unchecked') return 'Not checked yet.'
   if (status.health === 'unavailable')
     return status.lastFailure?.message ?? 'The provider is unavailable.'
-  return status.allowanceFailure ?? 'No usage information is available.'
+  return allowanceUnavailable(status, 'No usage information is available.')
 }
 
 function ProviderUsage({ status }: { status: ProviderStatus }): React.JSX.Element {
   const windows = usageWindows(status)
+  const oldest = oldestUsageReadAt(windows)
   return (
     <Stack gap="xs">
       <Group justify="space-between" gap="xs" wrap="nowrap">
         <Text fw={600} size="sm">
           {providerNames[status.id]}
         </Text>
-        {windows.length > 0 && status.allowanceCheckedAt && (
+        {oldest && (
           <Text size="xs" className="text-foreground-secondary">
-            Updated {formatMessageTimestamp(status.allowanceCheckedAt)}
+            Updated {formatMessageTimestamp(oldest)}
           </Text>
         )}
       </Group>

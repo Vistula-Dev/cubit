@@ -1,41 +1,48 @@
-import type { ProviderStatus } from '../../../../shared/providers'
+import { providerNames, type ProviderStatus } from '../../../../shared/providers.ts'
 
 export interface UsageWindow {
   name: string
   usedPercent: number
-  resetsAt?: number | null
+  resetsAt: number | null
+  readAt: string
 }
-
 const windowNames: Record<number, string> = {
   300: '5h limit',
   10080: 'Weekly limit',
   43200: 'Monthly limit'
 }
-// Providers report windows by position; paid plans use 5-hour primary and weekly secondary windows.
-const positionNames = { primary: '5h limit', secondary: 'Weekly limit' } as const
-
-function windowName(position: keyof typeof positionNames, durationMins?: number | null): string {
-  if (durationMins == null) return positionNames[position]
-  if (windowNames[durationMins]) return windowNames[durationMins]
-  if (durationMins % 1440 === 0) return `${durationMins / 1440}d limit`
-  return durationMins % 60 === 0 ? `${durationMins / 60}h limit` : `${durationMins}m limit`
+function windowName(id: string, duration: number | null): string {
+  if (duration == null) return id === 'secondary' ? 'Weekly limit' : '5h limit'
+  if (windowNames[duration]) return windowNames[duration]
+  if (duration % 1440 === 0) return `${duration / 1440}d limit`
+  return duration % 60 === 0 ? `${duration / 60}h limit` : `${duration}m limit`
+}
+export function usageWindows(status: ProviderStatus): UsageWindow[] {
+  return (status.allowance?.groups ?? []).flatMap((group) =>
+    group.windows.map((window) => ({
+      ...window,
+      name: `${group.name ? `${group.name} \u00b7 ` : ''}${window.name ?? windowName(window.id, window.windowDurationMins)}`
+    }))
+  )
+}
+/** Says why a provider has no limits to show; `fallback` covers a provider that reported nothing. */
+export function allowanceUnavailable(
+  { id, allowanceStatus }: ProviderStatus,
+  fallback: string
+): string {
+  switch (allowanceStatus?.reason) {
+    case undefined:
+    case 'notReported':
+      return fallback
+    case 'apiKey':
+    case 'noPlanLimits':
+    case 'notSupported':
+      return `This ${providerNames[id]} account has no subscription limits.`
+    default:
+      return 'Allowance information is unavailable for this account or provider version.'
+  }
 }
 
-/** Every reported allowance window of a provider, named by duration and limit group. */
-export function usageWindows(status: ProviderStatus): UsageWindow[] {
-  const groups = status.allowance?.rateLimitsByLimitId
-  const buckets =
-    groups && Object.keys(groups).length
-      ? groups
-      : status.allowance?.rateLimits
-        ? { [status.id]: status.allowance.rateLimits }
-        : {}
-  return Object.entries(buckets).flatMap(([bucket, limits]) =>
-    (['primary', 'secondary'] as const).flatMap((position) => {
-      const window = limits[position]
-      if (!window) return []
-      const prefix = bucket === status.id ? '' : `${bucket} · `
-      return [{ ...window, name: prefix + windowName(position, window.windowDurationMins) }]
-    })
-  )
+export function oldestUsageReadAt(windows: UsageWindow[]): string | undefined {
+  return windows.map((window) => window.readAt).sort()[0]
 }

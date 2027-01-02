@@ -1,9 +1,6 @@
 import { z } from 'zod'
 import { rateLimitSchema, type Allowance } from '../../shared/providers.ts'
 
-type RateLimits = z.infer<typeof rateLimitSchema>
-
-/** Codex's `account/rateLimits/updated` notification; Claude Code Turns emit the same shape. */
 export const rateLimitsUpdatedSchema = z.object({
   method: z.literal('account/rateLimits/updated'),
   params: z.object({
@@ -14,36 +11,48 @@ export const rateLimitsUpdatedSchema = z.object({
 })
 export type RateLimitsUpdate = z.infer<typeof rateLimitsUpdatedSchema>['params']['rateLimits']
 
-// Updates may carry one window only; an omitted window keeps its previous value.
-function mergeWindows(
-  previous: RateLimits | null | undefined,
-  update: RateLimitsUpdate
-): RateLimits {
-  return {
-    primary: update.primary !== undefined ? update.primary : previous?.primary,
-    secondary: update.secondary !== undefined ? update.secondary : previous?.secondary
-  }
-}
-
-/** Applies a live rate-limit update. `mainLimitId` names the provider's account-wide limit. */
 export function mergeAllowance(
   previous: Allowance | null,
   update: RateLimitsUpdate,
-  mainLimitId: string
-): Allowance {
-  const limitId = update.limitId ?? mainLimitId
-  const groups = previous?.rateLimitsByLimitId
-  const next: Allowance = { ...previous }
-  if (limitId === mainLimitId) next.rateLimits = mergeWindows(previous?.rateLimits, update)
-  if (limitId !== mainLimitId || (groups && limitId in groups)) {
-    // Grouped limits replace the main ones in the Usage panel, so a new group keeps the main limit.
-    const base =
-      groups && Object.keys(groups).length
-        ? groups
-        : previous?.rateLimits
-          ? { [mainLimitId]: previous.rateLimits }
-          : {}
-    next.rateLimitsByLimitId = { ...base, [limitId]: mergeWindows(base[limitId], update) }
+  mainLimitId: string,
+  values: Map<string, string>,
+  readAt: string
+): Allowance | null {
+  const id = update.limitId ?? mainLimitId
+  let groups = previous?.groups ?? []
+  let group = groups.find((entry) => entry.id === id)
+  let windows = group?.windows ?? []
+  let changed = false
+  for (const position of ['primary', 'secondary'] as const) {
+    const value = update[position]
+    if (!value) continue
+    const key = JSON.stringify([id, position])
+    const serialized = JSON.stringify(value)
+    if (values.get(key) === serialized) continue
+    values.set(key, serialized)
+    const window = {
+      id: position,
+      name: windows.find((entry) => entry.id === position)?.name ?? null,
+      usedPercent: value.usedPercent,
+      windowDurationMins: value.windowDurationMins ?? null,
+      resetsAt: value.resetsAt ?? null,
+      readAt
+    }
+    const index = windows.findIndex((entry) => entry.id === position)
+    windows =
+      index < 0 ? [...windows, window] : windows.map((entry, i) => (i === index ? window : entry))
+    changed = true
   }
-  return next
+  if (!changed) return previous
+  group = {
+    id,
+    name: id === mainLimitId ? null : id,
+    kind: id === mainLimitId ? 'plan' : 'separate',
+    ...group,
+    windows
+  }
+  groups = groups.some((entry) => entry.id === id)
+    ? groups.map((entry) => (entry.id === id ? group! : entry))
+    : [...groups, group]
+  return { groups }
 }

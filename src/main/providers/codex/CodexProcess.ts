@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { allowanceSchema, type Allowance, type ProviderModel } from '../../../shared/providers.ts'
+import { codexAllowanceSchema, type ProviderModel } from '../../../shared/providers.ts'
 import type {
   AgentRuntimeProcess,
   OpenedThread,
@@ -193,8 +193,14 @@ export class CodexProcess implements AgentRuntimeProcess {
     return listCodexModels(this.rpc, signal)
   }
 
-  readAllowance(signal: AbortSignal): Promise<Allowance> {
-    return this.rpc.request('account/rateLimits/read', {}, allowanceSchema, shortTimeoutMs, signal)
+  readAllowance(signal: AbortSignal): Promise<import('zod').z.infer<typeof codexAllowanceSchema>> {
+    return this.rpc.request(
+      'account/rateLimits/read',
+      {},
+      codexAllowanceSchema,
+      shortTimeoutMs,
+      signal
+    )
   }
 
   async openThread(

@@ -315,6 +315,7 @@ test('provider settings show remaining quota, keep drafts between providers, and
   await expect(
     modal.getByRole('progressbar', { name: 'Weekly limit remaining allowance' })
   ).toHaveAttribute('aria-valuenow', '98')
+  await expect(modal.getByText(/^Updated /).first()).toBeVisible()
   await expect(modal.getByRole('button', { name: 'Save settings', exact: true })).toBeDisabled()
   await modal
     .getByRole('tabpanel', { name: 'Codex', exact: true })

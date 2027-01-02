@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { promptTasks } from '../../src/main/conversations/prompts/promptTasks.ts'
 import { reviewConversationInstructions } from '../../src/main/conversations/prompts/reviewConversationPrompt.ts'
-import { FakeRefusal, serveFakeCodex, type FakeTurn } from '../../tests/support/fakeCodex.ts'
+import { FakeRefusal, send, serveFakeCodex, type FakeTurn } from '../../tests/support/fakeCodex.ts'
 import { difficultyProposal } from '../../tests/support/fakes/difficultyProposal.ts'
 import {
   draftBreakdown,
@@ -394,6 +394,8 @@ function runTurn(turn: FakeTurn): void {
     running.set(turn.id, { turn, timers })
     return
   }
+  const liveUsage = /^LIVE_USAGE (\d+)$/.exec(prompt)
+  if (liveUsage) reportUsage(Number(liveUsage[1]))
   const { answer, end } = timing(prompt, turn.params.model)
   const text = reply(prompt, turn.params.model)
   const timers = [
@@ -450,6 +452,14 @@ function rateLimits(): object {
     primary: { usedPercent: 14, windowDurationMins: 300, resetsAt: now + 7200 },
     secondary: { usedPercent: 2, windowDurationMins: 10_080, resetsAt: now + 604_800 }
   }
+}
+
+const liveResetsAt = Math.floor(Date.now() / 1000) + 7200
+
+/** Sends the 5-hour window alone, as Codex does while a Turn runs. */
+function reportUsage(usedPercent: number): void {
+  const primary = { usedPercent, windowDurationMins: 300, resetsAt: liveResetsAt }
+  send({ method: 'account/rateLimits/updated', params: { rateLimits: { primary } } })
 }
 
 function openThread(params: { cwd: string; developerInstructions?: string }): void {

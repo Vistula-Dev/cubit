@@ -1,50 +1,84 @@
-import { providerNames, type ProviderId } from '../../shared/providers.ts'
+import { allowanceErrorSchema, type ProviderId } from '../../shared/providers.ts'
 import type { AgentRuntimeProcess } from './AgentRuntimeProcess.ts'
 import { mergeAllowance, rateLimitsUpdatedSchema } from './allowance.ts'
 import type { Provider } from './Provider.ts'
 import type { ProviderRuntime } from './ProviderRuntime.ts'
 
-const refreshMs = 15000
-
-export function wasAllowanceReadRecently({ status }: ProviderRuntime): boolean {
-  const checkedAt = status.allowanceCheckedAt ? Date.parse(status.allowanceCheckedAt) : 0
-  return Date.now() - checkedAt < refreshMs
-}
-
-/** A failed read keeps the last known limits; their read time shows how old they are. */
-export async function readAllowance(
-  id: ProviderId,
-  provider: Provider,
-  { status }: ProviderRuntime,
-  signal: AbortSignal
-): Promise<void> {
-  try {
-    const allowance = await provider.readAllowance(signal)
-    status.allowance = allowance
-    status.allowanceFailure = allowance
-      ? null
-      : `This ${providerNames[id]} account has no subscription limits.`
-    status.allowanceCheckedAt = new Date().toISOString()
-  } catch {
-    signal.throwIfAborted()
-    status.allowanceFailure =
-      'Allowance information is unavailable for this account or provider version.'
+export class AllowanceReadingError extends Error {
+  readonly detail: import('../../shared/providers.ts').AllowanceError
+  constructor(detail: import('../../shared/providers.ts').AllowanceError) {
+    super(detail.reason)
+    this.detail = detail
   }
 }
-
-/** Applies the limit changes that a runtime reports as it works. */
+export function wasAllowanceReadRecently(runtime: ProviderRuntime): boolean {
+  return (
+    !!runtime.lastAllowanceReadAt && Date.now() - Date.parse(runtime.lastAllowanceReadAt) < 15000
+  )
+}
+export async function readAllowance(
+  _id: ProviderId,
+  provider: Provider,
+  runtime: ProviderRuntime,
+  signal: AbortSignal,
+  changed?: () => void
+): Promise<void> {
+  const { status } = runtime
+  status.allowanceReading = true
+  changed?.()
+  try {
+    const answer = await provider.readAllowance(signal)
+    signal.throwIfAborted()
+    const at = new Date().toISOString()
+    runtime.lastAllowanceReadAt = at
+    if ('groups' in answer) {
+      status.allowance = {
+        groups: answer.groups.map((group) => ({
+          ...group,
+          windows: group.windows.map((window) => ({ ...window, readAt: at }))
+        }))
+      }
+      status.allowanceStatus = null
+    } else {
+      status.allowance = null
+      status.allowanceStatus = { ...answer, at }
+    }
+  } catch (error) {
+    signal.throwIfAborted()
+    const at = new Date().toISOString()
+    runtime.lastAllowanceReadAt = at
+    const parsed = allowanceErrorSchema.safeParse(
+      error instanceof AllowanceReadingError ? error.detail : null
+    )
+    // A failed read keeps the last known limits; their read times show how old they are.
+    status.allowanceStatus = {
+      ...(parsed.success ? parsed.data : { reason: 'failed' as const }),
+      at
+    }
+  } finally {
+    status.allowanceReading = false
+  }
+}
 export function trackAllowance(
   id: ProviderId,
-  { status }: ProviderRuntime,
+  runtime: ProviderRuntime,
   process: AgentRuntimeProcess,
   changed?: () => void
 ): void {
   process.onMessage((message) => {
     const update = rateLimitsUpdatedSchema.safeParse(message)
     if (!update.success) return
-    status.allowance = mergeAllowance(status.allowance, update.data.params.rateLimits, id)
-    status.allowanceFailure = null
-    status.allowanceCheckedAt = new Date().toISOString()
+    const previous = runtime.status.allowance
+    const next = mergeAllowance(
+      previous,
+      update.data.params.rateLimits,
+      id,
+      (runtime.liveAllowanceValues ??= new Map()),
+      new Date().toISOString()
+    )
+    if (next === previous) return
+    runtime.status.allowance = next
+    runtime.status.allowanceStatus = null
     changed?.()
   })
 }

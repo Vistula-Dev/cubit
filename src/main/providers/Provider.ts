@@ -1,4 +1,4 @@
-import type { Allowance, ProviderModel } from '../../shared/providers.ts'
+import type { AllowanceAnswer, ProviderModel } from '../../shared/providers.ts'
 import type { AgentRuntimeProcess } from './AgentRuntimeProcess.ts'
 import type { ProviderRuntime } from './ProviderRuntime.ts'
 
@@ -32,5 +32,5 @@ export interface Provider {
   connect: (signal: AbortSignal) => Promise<AgentRuntimeProcess>
   inspect: (signal: AbortSignal) => Promise<ProviderInspection>
   /** Returns null for an account without subscription limits. */
-  readAllowance: (signal: AbortSignal) => Promise<Allowance | null>
+  readAllowance: (signal: AbortSignal) => Promise<AllowanceAnswer>
 }

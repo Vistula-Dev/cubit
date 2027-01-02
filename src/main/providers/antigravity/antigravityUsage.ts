@@ -1,7 +1,8 @@
+import { AllowanceReadingError } from '../providerAllowances.ts'
 import { execFile } from 'node:child_process'
 import { homedir } from 'node:os'
 import { z } from 'zod'
-import type { Allowance } from '../../../shared/providers.ts'
+import type { Allowance, AllowanceAnswer } from '../../../shared/providers.ts'
 
 const usageBucketSchema = z.object({
   id: z.string(),
@@ -52,34 +53,25 @@ export function parseAntigravityUsageOutput(stdout: string): Allowance | null {
   }
   if (parsed.status !== 'SUCCESS') return null
 
-  const groups: NonNullable<Allowance['rateLimitsByLimitId']> = {}
-
+  const groups: Allowance['groups'] = []
   for (const group of parsed.command.data.groups) {
     const groupName = (group.name?.trim() || 'Antigravity').slice(0, 200)
+    const windows: Allowance['groups'][number]['windows'] = []
     for (const bucket of group.buckets ?? []) {
       const fraction = bucket.remaining_fraction
       if (fraction === undefined || !Number.isFinite(fraction)) continue
-      const mapped = windowDurations[bucket.window ?? '']
-      const entry = (groups[groupName] ??= {})
-      const window = {
+      windows.push({
+        id: bucket.id,
+        name: bucket.name?.trim() || null,
         usedPercent: clampPercent((1 - fraction) * 100),
-        windowDurationMins: mapped?.mins ?? null,
-        resetsAt: parseResetSeconds(bucket.reset_time)
-      }
-      if (mapped?.position === 'secondary') {
-        entry.secondary = window
-      } else if (!entry.primary) {
-        entry.primary = window
-      } else if (!entry.secondary) {
-        entry.secondary = window
-      }
+        windowDurationMins: windowDurations[bucket.window ?? '']?.mins ?? null,
+        resetsAt: parseResetSeconds(bucket.reset_time),
+        readAt: new Date().toISOString()
+      })
     }
+    if (windows.length) groups.push({ id: groupName, name: groupName, kind: 'plan', windows })
   }
-
-  const keys = Object.keys(groups)
-  if (!keys.length) return null
-  if (keys.length === 1) return { rateLimits: groups[keys[0]] }
-  return { rateLimitsByLimitId: groups }
+  return { groups }
 }
 
 /** Reads Antigravity account limits via `agy usage --json` (supported on Antigravity 1.5.22+). */
@@ -87,7 +79,7 @@ export function readAntigravityUsage(
   executable: string,
   env: NodeJS.ProcessEnv,
   signal: AbortSignal
-): Promise<Allowance | null> {
+): Promise<AllowanceAnswer> {
   return new Promise((resolve, reject) => {
     execFile(
       executable,
@@ -102,10 +94,17 @@ export function readAntigravityUsage(
       },
       (error, stdout, stderr) => {
         if (error) {
-          if (/unexpected argument "usage"|please sign in/i.test(stderr)) return resolve(null)
+          if (/unexpected argument "usage"/i.test(stderr))
+            return reject(
+              new AllowanceReadingError({ reason: 'unsupportedVersion', neededVersion: '1.5.22' })
+            )
+          if (/please sign in/i.test(stderr))
+            return reject(new AllowanceReadingError({ reason: 'signedOut' }))
           return reject(error)
         }
-        resolve(parseAntigravityUsageOutput(stdout))
+        const parsed = parseAntigravityUsageOutput(stdout)
+        if (parsed) resolve(parsed.groups.length ? parsed : { reason: 'notReported' })
+        else reject(new AllowanceReadingError({ reason: 'failed' }))
       }
     )
   })

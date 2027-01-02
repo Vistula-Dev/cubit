@@ -52,7 +52,7 @@ export class OpenCodeProvider implements Provider {
   }
 
   /** OpenCode reports cost rather than limits. */
-  async readAllowance(): Promise<null> {
-    return null
+  async readAllowance(): Promise<{ reason: 'notSupported' }> {
+    return { reason: 'notSupported' }
   }
 }

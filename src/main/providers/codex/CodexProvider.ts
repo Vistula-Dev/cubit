@@ -1,6 +1,6 @@
 import { homedir } from 'node:os'
-import type { Allowance } from '../../../shared/providers.ts'
-import { UserFacingError } from '../../UserFacingError.ts'
+import type { AllowanceAnswer } from '../../../shared/providers.ts'
+import { AllowanceReadingError } from '../providerAllowances.ts'
 import { providerEnvironment } from '../discovery.ts'
 import type { Provider, ProviderHost, ProviderInspection } from '../Provider.ts'
 import { requireExecutable } from '../ProviderRuntime.ts'
@@ -58,10 +58,40 @@ export class CodexProvider implements Provider {
     }
   }
 
-  async readAllowance(signal: AbortSignal): Promise<Allowance> {
+  async readAllowance(signal: AbortSignal): Promise<AllowanceAnswer> {
     const { process } = this.host.runtime
     if (!(process instanceof CodexProcess) || !process.running)
-      throw new UserFacingError('Codex is not running.')
-    return process.readAllowance(signal)
+      throw new AllowanceReadingError({ reason: 'notRunning' })
+    const result = await process.readAllowance(signal)
+    const entries =
+      result.rateLimitsByLimitId && Object.keys(result.rateLimitsByLimitId).length
+        ? Object.entries(result.rateLimitsByLimitId)
+        : result.rateLimits
+          ? [['codex', result.rateLimits] as [string, NonNullable<typeof result.rateLimits>]]
+          : []
+    const at = new Date().toISOString()
+    const groups = entries.map(([id, limits]) => ({
+      id,
+      name: id === 'codex' ? null : id,
+      kind: (id === 'codex' ? 'plan' : 'separate') as 'plan' | 'separate',
+      windows: (['primary', 'secondary'] as const).flatMap((position) => {
+        const window = limits[position]
+        return window
+          ? [
+              {
+                id: position,
+                name: null,
+                usedPercent: window.usedPercent,
+                windowDurationMins: window.windowDurationMins ?? null,
+                resetsAt: window.resetsAt ?? null,
+                readAt: at
+              }
+            ]
+          : []
+      })
+    }))
+    return groups.some((group) => group.windows.length)
+      ? { groups }
+      : { reason: this.credential() ? 'apiKey' : 'notReported' }
   }
 }

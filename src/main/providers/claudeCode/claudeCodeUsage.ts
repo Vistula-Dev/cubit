@@ -1,7 +1,7 @@
-import { UserFacingError } from '../../UserFacingError.ts'
+import { AllowanceReadingError } from '../providerAllowances.ts'
 import { homedir } from 'node:os'
 import { z } from 'zod'
-import type { Allowance } from '../../../shared/providers.ts'
+import type { Allowance, AllowanceAnswer } from '../../../shared/providers.ts'
 import type { RateLimitsUpdate } from '../allowance.ts'
 import { OwnedProcess } from '../OwnedProcess.ts'
 
@@ -57,13 +57,19 @@ const usageResponseSchema = z.object({
   ])
 })
 type UsageWindow = z.infer<typeof usageWindowSchema>
-type RateLimits = NonNullable<Allowance['rateLimits']>
-type AllowanceWindow = NonNullable<RateLimits['primary']>
+type AllowanceWindow = Allowance['groups'][number]['windows'][number]
 
-function allowanceWindow(window: UsageWindow, windowDurationMins: number): AllowanceWindow | null {
+function allowanceWindow(
+  window: UsageWindow,
+  windowDurationMins: number,
+  id: string
+): AllowanceWindow | null {
   if (window?.utilization == null) return null
   const resetsAt = window.resets_at ? Date.parse(window.resets_at) : NaN
   return {
+    id,
+    name: null,
+    readAt: new Date().toISOString(),
     usedPercent: Math.min(100, window.utilization),
     windowDurationMins,
     resetsAt: Number.isFinite(resetsAt) ? Math.floor(resetsAt / 1000) : null
@@ -75,34 +81,42 @@ function allowanceWindow(window: UsageWindow, windowDurationMins: number): Allow
  * reply, null when the account has no subscription limits (API keys), and an Error on CLI failure.
  * Per-model weekly limits and monthly extra usage become extra limit groups beside the main one.
  */
-export function claudeCodeUsageReply(value: unknown): Allowance | null | Error | undefined {
+export function claudeCodeUsageReply(value: unknown): AllowanceAnswer | Error | undefined {
   const line = usageResponseSchema.safeParse(value)
   if (!line.success) return undefined
   const reply = line.data.response
-  if (reply.subtype === 'error')
-    return new UserFacingError('Claude Code could not read usage limits.')
+  if (reply.subtype === 'error') return new AllowanceReadingError({ reason: 'failed' })
   const limits = reply.response.rate_limits
-  if (!reply.response.rate_limits_available || !limits) return null
-  const main: RateLimits = {
-    primary: allowanceWindow(limits.five_hour, sessionMins),
-    secondary: allowanceWindow(limits.seven_day, weekMins)
-  }
-  const groups: Record<string, RateLimits> = {}
+  if (!reply.response.rate_limits_available) return { reason: 'apiKey' }
+  if (!limits) return { reason: 'notReported' }
+  const main = [
+    allowanceWindow(limits.five_hour, sessionMins, 'primary'),
+    allowanceWindow(limits.seven_day, weekMins, 'secondary')
+  ].filter((window): window is AllowanceWindow => window !== null)
+  const groups: Allowance['groups'] = [
+    { id: claudeCodeLimitId, name: null, kind: 'plan', windows: main }
+  ]
   for (const model of limits.model_scoped ?? []) {
-    const secondary = allowanceWindow(model, weekMins)
-    if (secondary && model.display_name !== claudeCodeLimitId)
-      groups[model.display_name] = { secondary }
+    const window = allowanceWindow(model, weekMins, 'secondary')
+    if (window && model.display_name !== claudeCodeLimitId)
+      groups.push({
+        id: model.display_name,
+        name: model.display_name,
+        kind: 'separate',
+        windows: [window]
+      })
   }
   const spend = limits.spend?.enabled
     ? limits.spend.percent
     : limits.extra_usage?.is_enabled
       ? limits.extra_usage.utilization
       : null
-  if (spend != null)
-    groups['Extra usage'] = { primary: allowanceWindow({ utilization: spend }, monthMins) }
-  return Object.keys(groups).length
-    ? { rateLimits: main, rateLimitsByLimitId: { [claudeCodeLimitId]: main, ...groups } }
-    : { rateLimits: main }
+  if (spend != null) {
+    const window = allowanceWindow({ utilization: spend }, monthMins, 'primary')
+    if (window)
+      groups.push({ id: 'Extra usage', name: 'Extra usage', kind: 'extraUsage', windows: [window] })
+  }
+  return groups.some((group) => group.windows.length) ? { groups } : { reason: 'notReported' }
 }
 
 const liveWindows = [
@@ -145,7 +159,7 @@ export function readClaudeCodeUsage(
   env: NodeJS.ProcessEnv,
   signal: AbortSignal,
   timeout = 15000
-): Promise<Allowance | null> {
+): Promise<AllowanceAnswer> {
   return new Promise((resolve, reject) => {
     let settled = false
     const settle = (finish: () => void): void => {
@@ -156,8 +170,8 @@ export function readClaudeCodeUsage(
       void child.stop()
       finish()
     }
-    const fail = (message: string): void => settle(() => reject(new UserFacingError(message)))
-    const abort = (): void => fail('Usage request cancelled.')
+    const fail = (): void => settle(() => reject(new AllowanceReadingError({ reason: 'noAnswer' })))
+    const abort = (): void => fail()
     const child = new OwnedProcess({
       executable,
       args: [
@@ -172,15 +186,12 @@ export function readClaudeCodeUsage(
       cwd: homedir(),
       output: (value) => {
         const reply = claudeCodeUsageReply(value)
-        if (reply instanceof Error) fail(reply.message)
+        if (reply instanceof Error) settle(() => reject(reply))
         else if (reply !== undefined) settle(() => resolve(reply))
       },
-      onExit: () => fail('Claude Code exited before reporting usage limits.')
+      onExit: () => fail()
     })
-    const timer = setTimeout(
-      () => fail('Claude Code did not report usage limits in time.'),
-      timeout
-    )
+    const timer = setTimeout(() => fail(), timeout)
     if (signal.aborted) return abort()
     signal.addEventListener('abort', abort, { once: true })
     try {
@@ -190,7 +201,7 @@ export function readClaudeCodeUsage(
         request: { subtype: 'get_usage' }
       })
     } catch {
-      fail('Claude Code did not accept the usage request.')
+      fail()
     }
   })
 }
