@@ -112,12 +112,12 @@ test('links to withdrawn decisions and unknown questions are broken', () => {
     {
       level: 'blocker',
       field: ids.third,
-      message: 'R-003 links to a decision that is no longer adopted'
+      message: 'R-003 links to a decision that is no longer adopted. Saving removes the link'
     },
     {
       level: 'blocker',
       field: ids.third,
-      message: 'R-003 links to a question that no longer exists'
+      message: 'R-003 links to a question that no longer exists. Saving removes the link'
     }
   ])
 })

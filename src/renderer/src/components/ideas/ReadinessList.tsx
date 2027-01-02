@@ -62,7 +62,7 @@ function ConditionMessage({
   condition: ReviewCondition
   actions: ReadinessActions
 }): React.JSX.Element {
-  const { message, comparison } = condition
+  const { kind, message, comparison, subjectId } = condition
   if (!comparison)
     return (
       <ConditionLink onClick={() => openCondition(condition, actions)}>{message}</ConditionLink>
@@ -72,6 +72,9 @@ function ConditionMessage({
       <summary className="cursor-pointer text-sm underline">{message}</summary>
       <Text size="sm">Saved — {comparison.saved ?? 'None'}</Text>
       <Text size="sm">Current — {comparison.current ?? 'None'}</Text>
+      {kind === 'decision' && subjectId && (
+        <ConditionLink onClick={() => actions.onDecision(subjectId)}>Open decision</ConditionLink>
+      )}
     </details>
   )
 }

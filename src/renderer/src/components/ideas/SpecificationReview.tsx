@@ -1,6 +1,7 @@
 import { Button, Stack, Text } from '@mantine/core'
 import type { Idea, SpecificationRevision } from '../../../../shared/ideas/ideas'
 import type { SpecificationReadiness } from '../../../../shared/ideas/specificationReadiness'
+import { activeExclusions } from '../../../../shared/ideas/scopeExclusions'
 import { buttonClass } from '../controlClasses'
 import { ReadinessList, type ReadinessActions } from './ReadinessList'
 import { ExcludedScope } from './ScopeExclusions'
@@ -65,7 +66,8 @@ export function SpecificationReview({
   const revision = idea.revisions.at(-1)
   const editable = scopeIsEditable(idea, revision, readiness)
   const target = { ideaId: idea.id, revisionId: revision?.id ?? '' }
-  const hasList = readiness.conditions.length > 0 || !!revision?.exclusions?.length
+  const exclusions = activeExclusions(idea, revision)
+  const hasList = readiness.conditions.length > 0 || exclusions.length > 0
   return (
     <Stack gap="sm" mt="sm">
       {revision && <ReviewButton {...{ idea, state, revision }} ready={readiness.ready} />}
@@ -87,7 +89,7 @@ export function SpecificationReview({
             }}
           />
           <ExcludedScope
-            exclusions={revision?.exclusions}
+            exclusions={exclusions}
             onInclude={
               editable
                 ? (subject) => void state.request({ action: 'includeScope', ...target, subject })

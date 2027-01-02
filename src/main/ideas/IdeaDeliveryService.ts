@@ -87,7 +87,7 @@ function reviewedSpecification(idea: Idea, revisionId: string): SpecificationRev
         '\n'
       )
     )
-  return withoutExcludedScope(revision)
+  return withoutExcludedScope(idea, revision)
 }
 function validateProposal(
   proposal: BreakdownRevision,

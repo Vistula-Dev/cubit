@@ -96,7 +96,7 @@ export const specificationRevisionSchema = z
     ),
     decisions: z.array(z.object({ id, text, sources }).strict()),
     requirementRelations: z.array(requirementRelationSchema).max(1000).optional(),
-    /** Scope that the user left out of this revision only. */
+    /** Scope that the user left out. The next revision takes over what still applies. */
     exclusions: z.array(scopeExclusionSchema).max(1000).optional(),
     createdAt: z.iso.datetime(),
     reviewedAt: z.iso.datetime().nullable(),

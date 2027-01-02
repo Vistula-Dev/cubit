@@ -4,7 +4,11 @@ import {
   breakdownIssues,
   type BreakdownContent
 } from '../../shared/ideas/ideaDelivery.ts'
-import { isScopeExcluded, withoutExcludedScope } from '../../shared/ideas/scopeExclusions.ts'
+import {
+  activeExclusions,
+  isScopeExcluded,
+  withoutExcludedScope
+} from '../../shared/ideas/scopeExclusions.ts'
 import {
   generateIdeaContent,
   ideaContext,
@@ -16,7 +20,7 @@ export async function generateBreakdown(input: IdeaGenerationInput): Promise<Bre
   const reviewed = input.idea.revisions.at(-1)
   if (!reviewed?.reviewedAt)
     throw new UserFacingError('Review the current specification before drafting tasks.')
-  const specification = withoutExcludedScope(reviewed)
+  const specification = withoutExcludedScope(input.idea, reviewed)
   const content = await generateIdeaContent(
     input,
     breakdownContentSchema,
@@ -31,7 +35,7 @@ export async function generateBreakdown(input: IdeaGenerationInput): Promise<Bre
         (question) => !isScopeExcluded(reviewed, 'question', question)
       ),
       currentSpecification: specification.content,
-      excludedScope: (reviewed.exclusions ?? []).map(({ kind, text, reason }) => ({
+      excludedScope: activeExclusions(input.idea, reviewed).map(({ kind, text, reason }) => ({
         kind,
         text,
         reason

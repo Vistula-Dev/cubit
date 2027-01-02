@@ -125,19 +125,18 @@ interface IdeaSpecificationProps extends SpecificationProps {
   onDecision: (id: string) => void
 }
 
-function SpecificationDraft(props: IdeaSpecificationProps): React.JSX.Element {
-  const { idea, conversations } = props
-  const root = useRef<HTMLDivElement>(null)
-  const draft = useSpecificationDraft(props)
-  const { store, settled } = draft
-  const readiness = specificationReadiness(idea, idea.revisions.at(-1), {
-    displayedId: draft.revision?.id ?? null,
-    unsaved: draft.textDirty,
-    // Nothing is on screen yet, so the newest revision is what there is to check.
-    draft: draft.content && settled,
-    conversations
-  })
-  const started = !!draft.content || idea.revisions.length > 0
+/** The review of the draft on screen. Its entries lead to fields and controls inside `root`. */
+function DraftReview({
+  root,
+  draft,
+  readiness,
+  ...props
+}: IdeaSpecificationProps & {
+  root: React.RefObject<HTMLDivElement | null>
+  draft: SpecificationDraftControls
+  readiness: SpecificationReadiness
+}): React.JSX.Element {
+  const { store } = draft
   const focusField = (field: string): void => {
     // The field exists only in the Structured view.
     flushSync(() => draft.setView('structured'))
@@ -150,6 +149,37 @@ function SpecificationDraft(props: IdeaSpecificationProps): React.JSX.Element {
         decisionIds: [...new Set([...requirement.decisionIds, decisionId])]
       })
   }
+  return (
+    <SpecificationReview
+      idea={props.idea}
+      state={props.state}
+      readiness={readiness}
+      actions={{
+        requirements: draft.settled.requirements,
+        canCover: !draft.pending && !props.idea.archived,
+        onField: focusField,
+        onSave: () => focusWithin(root.current, '[data-save-specification]'),
+        onLoad: () => focusWithin(root.current, '[data-load-revision]'),
+        onQuestion: props.onQuestion,
+        onDecision: props.onDecision,
+        onCover: cover
+      }}
+    />
+  )
+}
+
+function SpecificationDraft(props: IdeaSpecificationProps): React.JSX.Element {
+  const { idea, conversations } = props
+  const root = useRef<HTMLDivElement>(null)
+  const draft = useSpecificationDraft(props)
+  const readiness = specificationReadiness(idea, idea.revisions.at(-1), {
+    displayedId: draft.revision?.id ?? null,
+    unsaved: draft.textDirty,
+    // Nothing is on screen yet, so the newest revision is what there is to check.
+    draft: draft.content && draft.settled,
+    conversations
+  })
+  const started = !!draft.content || idea.revisions.length > 0
   return (
     <div ref={root}>
       <SpecificationHeader draft={draft} idea={idea} />
@@ -164,23 +194,7 @@ function SpecificationDraft(props: IdeaSpecificationProps): React.JSX.Element {
         </Text>
       )}
       <SpecificationDraftActions archived={idea.archived} draft={draft} />
-      {started && (
-        <SpecificationReview
-          idea={idea}
-          state={props.state}
-          readiness={readiness}
-          actions={{
-            requirements: settled.requirements,
-            canCover: !draft.pending && !idea.archived,
-            onField: focusField,
-            onSave: () => focusWithin(root.current, '[data-save-specification]'),
-            onLoad: () => focusWithin(root.current, '[data-load-revision]'),
-            onQuestion: props.onQuestion,
-            onDecision: props.onDecision,
-            onCover: cover
-          }}
-        />
-      )}
+      {started && <DraftReview {...props} root={root} draft={draft} readiness={readiness} />}
     </div>
   )
 }

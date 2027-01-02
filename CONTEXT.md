@@ -44,9 +44,9 @@ once the human links a requirement to it.
 _Avoid_: Implementation Plan, prompt, Conversation summary
 
 **Scope Exclusion**:
-A decision or question that the human leaves out of one Specification revision, with a reason. It
-resolves the gap for that revision only, ends when the record changes, and is shown when tickets are
-drafted.
+A decision or question that the human leaves out of a Specification, with a reason. Later revisions
+take it over until the record changes or the human includes it again. It is listed in the review and
+shown when tickets are drafted.
 _Avoid_: Deferral of a requirement, dismissed question, rejected decision
 
 **Breakdown**:

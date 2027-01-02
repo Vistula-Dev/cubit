@@ -27,7 +27,7 @@ function ExcludeScopeForm({
         <Textarea
           classNames={inputClasses}
           label="Reason"
-          description="Kept with this revision and shown when its tickets are drafted."
+          description="Shown when tickets are drafted. Later revisions keep it until you include it again."
           value={reason}
           required
           autosize
@@ -91,12 +91,12 @@ export function ExcludeScopeButton({
   )
 }
 
-/** The scope that a revision leaves out. Without `onInclude` it can only be read. */
+/** The scope that a revision leaves out now. Without `onInclude` it can only be read. */
 export function ExcludedScope({
-  exclusions = [],
+  exclusions,
   onInclude
 }: {
-  exclusions?: ScopeExclusion[]
+  exclusions: ScopeExclusion[]
   onInclude?: (subject: ScopeSubject) => void
 }): React.JSX.Element | null {
   if (!exclusions.length) return null

@@ -84,9 +84,9 @@ export function specificationChecks(
     const code = formatRequirementNumber(requirement.number)
     if (isDuplicateRequirement(requirement)) block(id, `Requirement ${code} exists more than once`)
     if (requirement.decisionIds.some((decisionId) => !adopted.has(decisionId)))
-      block(id, `${code} links to a decision that is no longer adopted`)
+      block(id, `${code} links to a decision that is no longer adopted. Saving removes the link`)
     if (requirement.questionIds.some((questionId) => !questions.has(questionId)))
-      block(id, `${code} links to a question that no longer exists`)
+      block(id, `${code} links to a question that no longer exists. Saving removes the link`)
     if (unavailable(sources)) block(id, `${code} ${gone}`)
     for (const criterion of acceptanceCriteria) {
       const label = `${code} · Criterion ${formatCriterionNumber(criterion.number)}`

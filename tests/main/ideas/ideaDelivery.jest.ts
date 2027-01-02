@@ -677,8 +677,9 @@ test('an exclusion with a reason stays with its revision and reaches the Breakdo
     baseRevisionId: revision.id,
     content: { ...revision.content, nonGoals: 'Push messages' }
   })
-  expect(next.revisions[1].exclusions).toMatchObject([recorded])
-  expect(next.revisions[2].exclusions).toBeUndefined()
+  // It stays visible in later revisions, and takes effect there until the user includes it again.
+  expect(next.revisions[2].exclusions).toMatchObject([recorded])
+  await request({ ...include, revisionId: next.revisions[2].id })
   expect(await ideas.request({ ...review, revisionId: next.revisions[2].id })).toMatchObject({
     ok: false,
     error: 'No requirement covers decision “Send email”'

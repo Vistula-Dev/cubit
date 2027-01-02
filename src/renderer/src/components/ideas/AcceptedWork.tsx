@@ -306,7 +306,7 @@ function NewScopeSection({
 
 export function AcceptedWork(props: AcceptedWorkProps): React.JSX.Element | null {
   const reviewed = props.idea.revisions.findLast((item) => Boolean(item.reviewedAt))
-  const revision = reviewed && withoutExcludedScope(reviewed)
+  const revision = reviewed && withoutExcludedScope(props.idea, reviewed)
   const latest = props.idea.revisions.at(-1)
   const items = props.workItems.flatMap((item) =>
     item.executionInput?.ideaId === props.idea.id ? [{ item, input: item.executionInput }] : []

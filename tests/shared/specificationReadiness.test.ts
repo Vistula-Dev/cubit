@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { SpecificationRevision } from '../../src/shared/ideas/ideas.ts'
+import { activeExclusions, withoutExcludedScope } from '../../src/shared/ideas/scopeExclusions.ts'
 import { specificationReadiness } from '../../src/shared/ideas/specificationReadiness.ts'
 
 const q = {
@@ -225,4 +226,34 @@ test('an exclusion resolves one gap until its record changes', () => {
     changed.blockers.map(({ kind }) => kind),
     ['answer', 'decision', 'uncovered']
   )
+})
+
+test('delivery follows only the exclusions that still apply', () => {
+  const exclusion = { reason: 'Later', createdAt: '2027-01-01T00:00:00.000Z', answer: null }
+  const excluded = {
+    ...revision,
+    decisions: [d],
+    content: {
+      ...revision.content,
+      decisionIds: [d.id],
+      requirements: [{ ...requirement, decisionIds: [d.id], questionIds: [q.id] }]
+    },
+    exclusions: [
+      { ...exclusion, kind: 'question' as const, recordId: q.id, text: q.text },
+      { ...exclusion, kind: 'decision' as const, recordId: d.id, text: d.text }
+    ]
+  }
+  const idea = { ...empty, questions: [q], findings: [d] }
+  const delivered = withoutExcludedScope(idea, excluded)
+  assert.deepEqual(delivered.decisions, [])
+  assert.deepEqual(delivered.content.decisionIds, [])
+  assert.deepEqual(delivered.content.requirements, [requirement])
+
+  const changed = {
+    ...empty,
+    questions: [{ ...q, answer: 'JSON' }],
+    findings: [{ ...d, status: 'rejected' as const }]
+  }
+  assert.deepEqual(activeExclusions(changed, excluded), [])
+  assert.deepEqual(withoutExcludedScope(changed, excluded).decisions, [d])
 })

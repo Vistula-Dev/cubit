@@ -19,7 +19,7 @@ import {
   settleSuggestion,
   type SettledSuggestion
 } from '../../shared/ideas/suggestions.ts'
-import { isSameSubject } from '../../shared/ideas/scopeExclusions.ts'
+import { activeExclusions, isSameSubject } from '../../shared/ideas/scopeExclusions.ts'
 import { specificationHasChanges } from '../../shared/ideas/specificationChanges.ts'
 import type { PersistedAppState } from '../persistence/schemas.ts'
 import { UserFacingError } from '../UserFacingError.ts'
@@ -393,6 +393,8 @@ function saveRevision(
   )
   if (!specificationHasChanges(content, idea, idea.revisions.at(-1)))
     throw new UserFacingError('No specification changes to save.')
+  // Left-out scope stays visible and left out, so that saving never drops it silently.
+  const exclusions = activeExclusions(idea, idea.revisions.at(-1))
   const nextRevision = {
     id: randomUUID(),
     number: idea.revisions.length + 1,
@@ -401,6 +403,7 @@ function saveRevision(
     decisions: structuredClone(decisions),
     createdAt: new Date().toISOString(),
     reviewedAt: null,
+    ...(exclusions.length ? { exclusions } : {}),
     ...(idea.generatedSpecification?.method ? { method: idea.generatedSpecification.method } : {})
   }
   idea.specificationCounters = highestSpecificationCounters({

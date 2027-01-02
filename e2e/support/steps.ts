@@ -232,7 +232,8 @@ export async function openRevisionComparison(): Promise<void> {
 /**
  * Opens revision 1 of a new Idea that is no longer up to date: the retention question, which R-014 is
  * linked to, has another answer, and the decision to send email was adopted later. An optional
- * question about an icon is open as well.
+ * question about an icon is open as well. Every step also exists in the interface, but takes long
+ * there: R-014 needs the numbers before it to be handed out and its neighbors to be removed.
  */
 export async function openOutdatedSpecification(): Promise<void> {
   await createIdea('Decide how long logs are kept', 'Log retention')
