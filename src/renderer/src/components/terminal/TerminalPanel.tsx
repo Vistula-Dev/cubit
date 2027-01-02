@@ -26,7 +26,6 @@ import type { TerminalInstance } from './TerminalInstance'
 import { useTerminals, type Terminals, type TerminalGroup } from './useTerminals'
 import { IconButton } from '../IconButton'
 import type { WindowStateAccess } from '../workbench/useWorkbenchTabs'
-import { hasUserInput } from '../../utils/userInput'
 import { useTerminalKeyboard, type TerminalPanelProps } from './useTerminalKeyboard'
 import { TerminalCommandsMenu } from './TerminalCommandsMenu'
 import { useTerminalMenuCommands } from './useTerminalMenuCommands'
@@ -89,10 +88,8 @@ function TerminalPane({
   const { host, linkHint, paste, closePaste } = useTerminalHost(instance)
   useEffect(() => {
     instance.setVisible(visible)
-    if (visible) {
-      // A terminal that opens with the window leaves the focus where the window restores it.
-      if (active && hasUserInput()) instance.terminal.focus()
-    }
+    if (visible && active && document.activeElement?.matches('[data-window-region="terminal"]'))
+      instance.terminal.focus()
   }, [instance, active, visible])
   return (
     <>
@@ -106,6 +103,7 @@ function TerminalPane({
         <div
           aria-label={`${instance.shell.name} terminal`}
           data-terminal-id={instance.id}
+          data-active-terminal={(active && visible) || undefined}
           className="min-h-0 min-w-0 flex-1 overflow-hidden p-2"
           onFocusCapture={onFocus}
           ref={host}

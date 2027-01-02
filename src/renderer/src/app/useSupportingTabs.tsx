@@ -4,6 +4,7 @@ import type {
   SupportingPanelContent,
   SupportingPanelSection
 } from '../components/workbench/supportingPanelContext'
+import { workbenchCommands } from '../components/workbench/WorkbenchCommands'
 import { SupportingPanelTabs } from './SupportingPanelTabs'
 import {
   activeTabId,
@@ -41,10 +42,38 @@ export function useSupportingTabs(
   const update = (change: (state: WorkbenchSession) => WorkbenchSession): void =>
     setContexts((all) => ({ ...all, [contextKey]: change(all[contextKey] ?? initial) }))
   const selected = activeTabId(current)
+  const sources = useRef(new Map<string, { element: HTMLElement; tabId?: string }>())
+  const returning = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    const target = returning.current
+    if (!target) return
+    returning.current = null
+    target.focus({ preventScroll: true })
+    if (document.activeElement !== target) workbenchCommands.execute('go.focusEditor')
+  }, [current])
+  const close: TabStripControls['close'] = (id, scope = 'tab') => {
+    const ids = closeCandidates(current, id, scope).map((tab) => tab.id)
+    const source = selected && ids.includes(selected) ? sources.current.get(selected) : undefined
+    for (const closing of ids) sources.current.delete(closing)
+    returning.current = source?.element ?? null
+    update((state) => {
+      const next = closeWorkbenchTabs(state, ids)
+      return source?.tabId && next.tabs.some((tab) => tab.id === source.tabId)
+        ? focusTab(next, source.tabId)
+        : next
+    })
+  }
   const controls: SupportingPanelControls = {
     show: (preview) => {
       const section = sections.find((section) => section.id === preview.id)
       const key = section?.id ?? `preview:${preview.id ?? preview.title}`
+      const element = document.activeElement
+      if (!section && element instanceof HTMLElement && element !== document.body) {
+        const tabId = current.tabs.find((tab) =>
+          document.getElementById(`panel-${tab.id}`)?.contains(element)
+        )?.id
+        sources.current.set(idFor(key), { element, tabId })
+      }
       update((state) => {
         const next = openTab(state, { kind: 'supporting', entityId: key }, idFor(key), {
           permanent: true
@@ -69,7 +98,7 @@ export function useSupportingTabs(
         )
       })),
     clear: () => {
-      if (selected) update((state) => closeWorkbenchTabs(state, [selected]))
+      if (selected) close(selected)
     }
   }
   const controlsRef = useRef(controls)
@@ -87,13 +116,7 @@ export function useSupportingTabs(
   const management: TabStripControls = {
     session: current,
     focus: (id) => update((state) => focusTab(state, id)),
-    close: (id, scope = 'tab') =>
-      update((state) =>
-        closeWorkbenchTabs(
-          state,
-          closeCandidates(state, id, scope).map((tab) => tab.id)
-        )
-      ),
+    close,
     pin: (id) => update((state) => pinTab(state, id)),
     promote: () => {},
     reopen: () => update(reopenTab),

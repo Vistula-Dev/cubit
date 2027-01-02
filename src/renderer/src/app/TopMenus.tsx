@@ -32,6 +32,7 @@ function CommandItem({
   return (
     <Menu.Item
       className={itemClass}
+      data-command={definition.id}
       disabled={!command || command.enabled === false}
       leftSection={
         command?.checked === undefined ? undefined : command.checked ? (
@@ -256,11 +257,27 @@ function DesktopMenus({
 
 export function TopMenus(): React.JSX.Element {
   const wide = useMediaQuery('(min-width: 1200px)')
+  const priorFocus = useRef<HTMLElement | null>(null)
   const editingError = useWorkbenchEditing()
   const [windowError, setWindowError] = useState<string | null>(null)
   return (
     <nav
       aria-label="Application menus"
+      onFocusCapture={(event) => {
+        const from = event.relatedTarget
+        if (from instanceof HTMLElement && !from.closest('[data-application-menu]'))
+          priorFocus.current = from
+      }}
+      onClickCapture={(event) => {
+        const command = (event.target as Element).closest<HTMLElement>('[data-command]')?.dataset
+          .command
+        if (
+          command === 'view.navigation' ||
+          command === 'view.support' ||
+          command === 'view.terminal'
+        )
+          priorFocus.current?.focus({ preventScroll: true })
+      }}
       data-application-menu
       className="flex items-center [app-region:no-drag]"
     >
