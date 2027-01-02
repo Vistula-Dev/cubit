@@ -51,6 +51,7 @@ function createPullRequest(state: FakeGitHubState): PullRequest {
     html_url: `https://github.com/${owner.login}/${name}/pull/${number}`,
     state: 'open',
     draft: input.draft,
+    mergeable_state: input.draft ? 'draft' : 'clean',
     node_id: 'PR_node42',
     merged_at: null,
     head: { ref: input.head, sha: commitOf(state, input.head)!, repo: { id } },
@@ -65,6 +66,10 @@ function graphqlAnswer(state: FakeGitHubState): Record<string, unknown> {
   const input = JSON.parse(readFileSync(0, 'utf8')) as {
     query?: string
     variables?: { number?: number }
+  }
+  if (input.query?.includes('enablePullRequestAutoMerge')) {
+    process.stderr.write('gh: Pull request is in clean status (enablePullRequestAutoMerge)')
+    process.exit(1)
   }
   if (input.query?.includes('statusCheckRollup')) {
     const pr = state.pullRequests.find(({ number }) => number === input.variables?.number)

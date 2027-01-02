@@ -109,7 +109,11 @@ test('GitHub integration reuses the CLI account, pushes the branch, and creates 
     'Implement feature with a very long commit title that must truncate inside the expandable commit card instead of scrolling horizontally'
   )
   await launchApp()
-  await installFakeGitHub(app!, { ...emptyGitHub, bare })
+  await installFakeGitHub(app!, {
+    ...emptyGitHub,
+    repository: { ...emptyGitHub.repository, allow_auto_merge: true },
+    bare
+  })
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
   await settings.getByRole('tab', { name: 'Integrations', exact: true }).click()
@@ -154,6 +158,7 @@ test('GitHub integration reuses the CLI account, pushes the branch, and creates 
     setup.getByRole('button', { name: 'Disconnect repository', exact: true })
   ).toBeDisabled()
   await page.screenshot({ path: join(process.cwd(), 'output', 'playwright', 'github-setup.png') })
+  await setup.getByRole('switch', { name: 'Auto-merge after successful Review' }).press('Space')
   await setup.getByRole('button', { name: 'Save settings', exact: true }).click()
   await expect(setup).not.toBeVisible()
   const placeholder = github.getByText('No pull request linked to this branch.', { exact: true })
@@ -232,6 +237,7 @@ test('GitHub integration reuses the CLI account, pushes the branch, and creates 
     publication.getByRole('button', { name: 'Create pull request', exact: true })
   ).toBeEnabled()
   await expect(publication.getByRole('checkbox', { name: 'Create as draft' })).toBeChecked()
+  await expect(publication).toContainText('Drafts are not merged automatically.')
   await page.screenshot({
     path: join(process.cwd(), 'output', 'playwright', 'github-publication.png')
   })
@@ -239,6 +245,8 @@ test('GitHub integration reuses the CLI account, pushes the branch, and creates 
   await expect(publication).not.toBeVisible()
   await expect(github).toContainText('#42')
   await expect(github.getByLabel('PR status', { exact: true })).toHaveText('draft')
+  await expect(summary).toContainText('Drafts are not merged automatically.')
+  await expect(github).toContainText('Drafts are not merged automatically.')
   await expect(summary).toContainText('Reviewed feature')
   await expect(summary.getByLabel('PR status', { exact: true })).toHaveText('draft')
   await expect(
@@ -307,7 +315,11 @@ for (const { needsPush, skipReview } of [
           remote: 'origin',
           baseBranch: 'main'
         }
-        const approval = { headCommit: 'a'.repeat(40), branch: 'cubit/single-target', binding }
+        const approval = {
+          headCommit: 'a'.repeat(40),
+          branch: 'cubit/single-target',
+          binding: { ...binding, autoMerge: true }
+        }
         ipcMain.removeHandler('integrations:github')
         ipcMain.handle('integrations:github', (_event, request: GitHubRequest) => {
           switch (request.action) {
@@ -336,6 +348,7 @@ for (const { needsPush, skipReview } of [
                 ok: true,
                 preview: {
                   approval: { ...approval, ...(request.skipReview ? { skipReview: true } : {}) },
+                  autoMergeReason: skipReview ? 'Opened without Review.' : undefined,
                   title: 'Single target',
                   body: 'Description',
                   defaultTargetBranch: 'dev',
@@ -441,6 +454,12 @@ for (const { needsPush, skipReview } of [
     await expect(
       modal.getByRole('combobox', { name: 'Pull request target branch', exact: true })
     ).toHaveCount(0)
+    const draft = modal.getByRole('checkbox', { name: 'Create as draft' })
+    await expect(modal).toContainText('Drafts are not merged automatically.')
+    await draft.uncheck()
+    await expect(modal).toContainText(
+      skipReview ? 'Opened without Review.' : 'Will merge automatically once requirements pass'
+    )
     if (skipReview)
       await page.screenshot({
         path: join(process.cwd(), 'output', 'playwright', 'review-override-pr.png')
@@ -769,6 +788,7 @@ test('an open pull request explains why it cannot merge, toggles auto-merge and 
   const summary = page
     .getByRole('main')
     .getByRole('region', { name: 'Work Item GitHub', exact: true })
+  await summary.scrollIntoViewIfNeeded()
   const squash = summary.getByRole('button', { name: 'Squash and merge', exact: true })
   await expect(squash).toBeDisabled()
   await squash.hover({ force: true })

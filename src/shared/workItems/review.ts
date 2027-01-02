@@ -35,13 +35,18 @@ export function getReviewChecks(timeline: readonly WorkItemTimelineEntry[]): Rev
 
 const reviewMarker = /<!--\s*cubit-review-changes:\s*(required|none)\s*-->/gi
 
+export function reviewVerdict(output: string): 'required' | 'none' | null {
+  const marker = [...output.matchAll(reviewMarker)].at(-1)?.[1].toLowerCase()
+  return marker === 'required' || marker === 'none' ? marker : null
+}
+
 export function reviewNeedsImplementationChanges(
   conversation: Pick<Conversation, 'purpose' | 'turns'>
 ): boolean {
   const turn = conversation.turns.at(-1)
   if (conversation.purpose !== 'review' || turn?.status !== 'completed') return false
-  const status = [...turn.assistantText.matchAll(reviewMarker)].at(-1)?.[1]
-  if (status) return status.toLowerCase() === 'required'
+  const status = reviewVerdict(turn.assistantText)
+  if (status) return status === 'required'
   return turn.assistantText
     .split(/^#{1,6}[ \t]+/m)
     .slice(1)

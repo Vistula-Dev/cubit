@@ -1,3 +1,4 @@
+import { AutoMergeReason } from './AutoMergeReason'
 import { Button, Menu, Stack, Text, Tooltip } from '@mantine/core'
 import { CaretDownIcon, CheckIcon } from '@phosphor-icons/react'
 import { useState, type ReactNode } from 'react'
@@ -153,11 +154,7 @@ function MergeStatus({
   const status = pr.autoMerge
     ? 'Auto-merge is enabled. GitHub merges once required checks and reviewers pass.'
     : message
-  return status ? (
-    <Text size="xs" role="status" className="!text-foreground-secondary">
-      {status}
-    </Text>
-  ) : null
+  return status ? <AutoMergeReason message={status} /> : null
 }
 
 /** Merges an open pull request, now or once GitHub's requirements pass. */
@@ -178,7 +175,7 @@ export function GitHubMergeControls({
   const finish = async (action: ReturnType<typeof run<MergeRequest>>): Promise<void> => {
     setMessage(null)
     const reply = await action
-    if (reply) setMessage(reply.message)
+    if (reply && !reply.pullRequest.autoMergeRefusal) setMessage(reply.message)
     await refresh()
   }
   return (
@@ -197,7 +194,7 @@ export function GitHubMergeControls({
           onToggle={(enabled) => void finish(run({ ...target, action: 'setAutoMerge', enabled }))}
         />
       </div>
-      <MergeStatus pr={pr} error={error} message={message} />
+      <MergeStatus pr={pr} error={error} message={options.autoMergeReason ?? message} />
     </Stack>
   )
 }
