@@ -10,6 +10,7 @@ import {
   editIdeaSpecification,
   openIdeaSpecification,
   openRevisionComparison,
+  sendMessage,
   showSpecificationView
 } from './support/steps'
 
@@ -198,6 +199,84 @@ test('an unedited Idea proposal follows new choices in the discussion', async ()
   await expect(specification.getByRole('alert')).toContainText('invalid content')
   await expect(specification).toContainText('Use indigo #4338CA')
   await expect(page.getByRole('button', { name: 'Review revision 1', exact: true })).toBeDisabled()
+})
+
+test('an excluded discussion leaves the counts and the next draft, which names its sources', async () => {
+  await page.setViewportSize({ width: 1400, height: 900 })
+  // The fake agent drafts slowly for this title.
+  await createIdea('Send a daily report', 'Discussed color')
+  const messages = page.getByRole('region', { name: 'Conversation messages' })
+  const discovery = page.getByRole('region', { name: 'Idea discovery', exact: true })
+  const selector = page.getByRole('button', { name: 'Select discussion', exact: true })
+  await sendMessage('Send the report at eight')
+  await expect(messages).toContainText('Retained response')
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0)
+  await selector.click()
+  await page.getByRole('menuitem', { name: 'Independent assessment', exact: true }).click()
+  await expect(selector).toHaveText('Independent assessment')
+  await sendMessage('Consider live monitoring')
+  await expect(
+    discovery.getByText('It will contribute to the Specification unless you exclude it.')
+  ).toBeVisible()
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/idea-assessment-after.png')
+  })
+
+  await openIdeaSpecification()
+  const editor = page.getByRole('region', { name: 'Idea specification editor', exact: true })
+  const sources = editor.getByRole('region', { name: 'Specification sources', exact: true })
+  const all = '2 of 2 discussions · 4 messages · 0 findings'
+  await expect(sources).toContainText(all)
+  await expect(page.getByText('Drafting from discussion…', { exact: true })).toBeVisible()
+  await sources.getByRole('button', { name: 'Review sources', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Specification sources', exact: true })
+  const assessment = dialog.getByRole('checkbox', { name: 'Independent assessment', exact: true })
+  await expect(assessment).toBeChecked()
+  await assessment.click()
+  await expect(assessment).not.toBeChecked()
+  const counts = dialog.getByRole('status', { name: 'Selected sources', exact: true })
+  await expect(counts).toContainText('1 of 2 discussions · 2 messages')
+  await expect(dialog).toContainText('Left out: Independent assessment (2 messages)')
+  await expect(page.getByRole('status', { name: 'Specification status' })).toHaveText(
+    'Preparing specification'
+  )
+  await expect(dialog).toHaveCSS('opacity', '1')
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/review-sources-after.png')
+  })
+  await page.keyboard.press('Escape')
+
+  // The draft that was already running used both, and is not replaced by itself.
+  const used = 'Drafted from Main discussion, Independent assessment.'
+  await expect(sources).toContainText(`${used} The selected sources have changed since.`)
+  await expect(editor).toContainText('Consider live monitoring')
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/specification-sources-after.png')
+  })
+  await sources.getByRole('button', { name: 'Draft again', exact: true }).click()
+  await expect(sources.getByText('Drafted from Main discussion.', { exact: true })).toBeVisible()
+  await expect(editor).toContainText('Send the report at eight')
+  await expect(editor).not.toContainText('Consider live monitoring')
+  await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
+  await expect(sources).toContainText('revision 1')
+  await expect(sources.getByText('Drafted from Main discussion.', { exact: true })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Back to discussion', exact: true }).click()
+  await expect(discovery.getByText('It is excluded from the Specification.')).toBeVisible()
+  await selector.click()
+  await page.getByRole('menuitem', { name: 'Main discussion', exact: true }).click()
+  await openIdeaSpecification()
+  await expect(sources).toContainText('1 of 2 discussions · 2 messages')
+
+  await sources.getByRole('button', { name: 'Review sources', exact: true }).click()
+  await dialog.getByRole('checkbox', { name: 'Main discussion', exact: true }).click()
+  await expect(counts).toContainText('0 of 2 discussions · 0 messages')
+  await page.keyboard.press('Escape')
+  await expect(sources).toContainText('no selected discussion has a completed message')
+  await page.getByRole('button', { name: 'Specification actions', exact: true }).click()
+  await expect(
+    page.getByRole('menuitem', { name: 'Draft from discussion', exact: true })
+  ).toBeDisabled()
 })
 
 test('Idea specification drafts directly from discussion without manually saving findings', async () => {

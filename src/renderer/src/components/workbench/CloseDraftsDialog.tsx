@@ -1,3 +1,4 @@
+import { plural } from '../../utils/plural'
 import { Button, Group, Modal, Radio, Stack, Text, Tooltip, VisuallyHidden } from '@mantine/core'
 import {
   AppWindowIcon,
@@ -49,10 +50,6 @@ function choiceLabel(choice: DraftChoice, { guard }: CloseDraft): string {
     case 'upload':
       return `Upload to ${guard.uploadTo}`
   }
-}
-
-function plural(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? '' : 's'}`
 }
 
 function draftDetails({ description, saveIssue }: CloseDraft): string {

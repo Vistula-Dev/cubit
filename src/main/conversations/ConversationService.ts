@@ -347,6 +347,11 @@ export class ConversationService {
     return this.context.sessions.flushIdle(ids, busyMessage)
   }
 
+  /** Saves what was said so far, also in Conversations that are working. */
+  flushSaved(ids: string[]): Promise<void> {
+    return this.context.sessions.flush(ids)
+  }
+
   whileIdle<T>(ids: string[], busyMessage: string, operation: () => Promise<T>): Promise<T> {
     return this.context.sessions.whileIdle(ids, busyMessage, operation)
   }

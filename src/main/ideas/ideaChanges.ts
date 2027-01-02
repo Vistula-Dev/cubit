@@ -387,7 +387,8 @@ function saveRevision(
     decisions: structuredClone(decisions),
     createdAt: new Date().toISOString(),
     reviewedAt: null,
-    ...(idea.generatedSpecification?.method ? { method: idea.generatedSpecification.method } : {})
+    ...(idea.generatedSpecification?.method ? { method: idea.generatedSpecification.method } : {}),
+    sourceConversationIds: idea.generatedSpecification?.sourceConversationIds
   }
   idea.specificationCounters = highestSpecificationCounters({
     specificationCounters: idea.specificationCounters,

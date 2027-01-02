@@ -237,6 +237,11 @@ export class ConversationSessions {
   /** Waits until everything said in idle Conversations is saved. */
   async flushIdle(ids: string[], busyMessage: string): Promise<void> {
     this.assertIdle(ids, busyMessage)
+    await this.flush(ids)
+  }
+
+  /** Saves what was said so far in these Conversations. */
+  async flush(ids: string[]): Promise<void> {
     await Promise.all(ids.map((id) => this.sessions.get(id)?.flush()))
   }
 
@@ -245,7 +250,7 @@ export class ConversationSessions {
     this.assertIdle(ids, busyMessage)
     ids.forEach((id) => this.changing.add(id))
     try {
-      await Promise.all(ids.map((id) => this.sessions.get(id)?.flush()))
+      await this.flush(ids)
       return await operation()
     } finally {
       ids.forEach((id) => this.changing.delete(id))

@@ -51,7 +51,7 @@ export function discussionMessages(conversations: ConversationRecord[]): Discuss
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 }
 
-export function ideaContext(input: IdeaGenerationInput): {
+export function ideaContext(input: Pick<IdeaGenerationInput, 'idea' | 'conversations'>): {
   title: Idea['title']
   objective: Idea['objective']
   findings: Idea['findings']
