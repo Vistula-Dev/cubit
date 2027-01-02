@@ -51,7 +51,6 @@ interface BranchPublicationFixture {
   receipts: OperationReceipts
   projects: ProjectService
   persistence: PersistenceService
-  setEnabled: (value: boolean) => void
   switchAccount: (id: number) => void
   activeWorkChanged: jest.Mock
   request: { projectId: string; workItemId: string }
@@ -136,7 +135,6 @@ async function fixture(): Promise<BranchPublicationFixture> {
   const workspace = new GitHubWorkspace()
   // The service tests use a local bare remote; production target validation is covered separately.
   jest.spyOn(workspace, 'pushTarget').mockResolvedValue(remote)
-  let enabled = true
   const activeWorkChanged = jest.fn()
   const connection = new GitHubConnection(store, client, projects)
   const receipts = new OperationReceipts(join(directory, 'app'))
@@ -147,10 +145,9 @@ async function fixture(): Promise<BranchPublicationFixture> {
     activeWorkChanged,
     ended: () => {}
   })
-  const service = new GitHubBranchPublication(store, client, connection, projects, persistence, {
+  const service = new GitHubBranchPublication(client, connection, projects, persistence, {
     workspace,
-    pushes,
-    autoPublishEnabled: () => enabled
+    pushes
   })
   return {
     repository,
@@ -173,25 +170,28 @@ async function fixture(): Promise<BranchPublicationFixture> {
     switchAccount: (id) => {
       accountId = id
     },
-    setEnabled: (value: boolean) => {
-      enabled = value
-    },
     request: { projectId, workItemId },
     status: () => service.reply({ projectId, workItemId }),
     publish: async () => {
-      await service.publish({ projectId, workItemId })
+      const headCommit = await git(cwd, 'rev-parse', 'HEAD')
+      await pushes.push({ projectId, workItemId, approval: { headCommit, branch, binding } })
       return service.reply({ projectId, workItemId })
     }
   }
 }
 
-test('initial publication sends only the starting commit, preserves implementation changes, and recomputes status from Git', async () => {
+test('the first push by hand creates the branch with the accepted commit and leaves later changes alone', async () => {
   const f = await fixture()
   expect(await f.status()).toMatchObject({
     ok: true,
-    publication: { state: 'unpublished', remoteCommit: null }
+    publication: {
+      state: 'unpublished',
+      remoteCommit: null,
+      message: 'This branch exists only on this computer.'
+    }
   })
-  await writeFile(join(f.cwd, 'implementation.txt'), 'unaccepted implementation')
+  expect(await git(f.remote, 'for-each-ref')).toBe('')
+  await writeFile(join(f.cwd, 'implementation.txt'), 'accepted implementation')
   await git(f.cwd, 'add', '.')
   await git(
     f.cwd,
@@ -201,66 +201,20 @@ test('initial publication sends only the starting commit, preserves implementati
     'user.email=test@example.com',
     'commit',
     '-m',
-    'unaccepted'
+    'accepted'
   )
-  const implementation = await git(f.cwd, 'rev-parse', 'HEAD')
+  const accepted = await git(f.cwd, 'rev-parse', 'HEAD')
   await writeFile(join(f.cwd, 'dirty.txt'), 'still working')
   expect(await f.publish()).toMatchObject({
     ok: true,
-    publication: { state: 'unpushed', localCommit: implementation, remoteCommit: f.base }
+    publication: { state: 'unpushed', localCommit: accepted, remoteCommit: accepted }
   })
-  expect(await git(f.remote, 'rev-parse', `refs/heads/${f.branch}`)).toBe(f.base)
+  expect(await git(f.remote, 'rev-parse', `refs/heads/${f.branch}`)).toBe(accepted)
   expect(await readFile(join(f.cwd, 'dirty.txt'), 'utf8')).toBe('still working')
   await rm(join(f.cwd, 'dirty.txt'))
-  await f.workspace.push(f.cwd, {
-    binding: f.binding,
-    branch: f.branch,
-    headCommit: implementation
-  })
   expect(await f.status()).toMatchObject({
-    publication: { state: 'published', localCommit: implementation, remoteCommit: implementation }
+    publication: { state: 'published', localCommit: accepted, remoteCommit: accepted }
   })
-})
-
-test('create-only lease prevents replacing a branch created by another writer, including a fast-forward', async () => {
-  const f = await fixture()
-  await writeFile(join(f.cwd, 'other.txt'), 'other commit')
-  await git(f.cwd, 'add', '.')
-  await git(
-    f.cwd,
-    '-c',
-    'user.name=Test',
-    '-c',
-    'user.email=test@example.com',
-    'commit',
-    '-m',
-    'other writer'
-  )
-  const other = await git(f.cwd, 'rev-parse', 'HEAD')
-  await git(f.cwd, 'push', f.remote, `${other}:refs/heads/${f.branch}`)
-  await expect(f.workspace.createBranch(f.cwd, f.remote, f.branch, f.base)).rejects.toThrow(
-    'already exists'
-  )
-  expect(await git(f.remote, 'rev-parse', `refs/heads/${f.branch}`)).toBe(other)
-  await git(f.cwd, 'push', f.remote, `${f.base}:refs/heads/another-branch`)
-  await expect(f.workspace.createBranch(f.cwd, f.remote, 'another-branch', other)).rejects.toThrow(
-    'already exists'
-  )
-  expect(await git(f.remote, 'rev-parse', 'refs/heads/another-branch')).toBe(f.base)
-  const create = jest.spyOn(f.workspace, 'createBranch')
-  expect(await f.publish()).toMatchObject({
-    ok: true,
-    publication: { state: 'published', remoteCommit: other }
-  })
-  expect(create).not.toHaveBeenCalled()
-  expect(await git(f.remote, 'rev-parse', `refs/heads/${f.branch}`)).toBe(other)
-  await git(f.cwd, 'reset', '--hard', f.base)
-  expect(await f.publish()).toMatchObject({
-    ok: true,
-    publication: { state: 'unpushed', localCommit: f.base, remoteCommit: other }
-  })
-  expect(create).not.toHaveBeenCalled()
-  expect(await git(f.remote, 'rev-parse', `refs/heads/${f.branch}`)).toBe(other)
 })
 
 test('shared in-flight publication deduplicates windows and status reports publishing without blocking', async () => {
@@ -270,8 +224,8 @@ test('shared in-flight publication deduplicates windows and status reports publi
   const began = new Promise<void>((resolve) => {
     started = resolve
   })
-  const original = f.workspace.createBranch.bind(f.workspace)
-  const create = jest.spyOn(f.workspace, 'createBranch').mockImplementation(async (...args) => {
+  const original = f.workspace.push.bind(f.workspace)
+  const push = jest.spyOn(f.workspace, 'push').mockImplementation(async (...args) => {
     started()
     await new Promise<void>((resolve) => {
       release = resolve
@@ -282,7 +236,7 @@ test('shared in-flight publication deduplicates windows and status reports publi
   await began
   const second = f.publish()
   expect(await f.status()).toMatchObject({ publication: { state: 'publishing' } })
-  expect(create).toHaveBeenCalledTimes(1)
+  expect(push).toHaveBeenCalledTimes(1)
   expect(f.pushes.activeWork()).toMatchObject([
     { ...f.request, activity: 'pushing', usesRunPlace: false }
   ])
@@ -318,31 +272,6 @@ test('push hooks are preserved; verified failures, unknown reads, and later manu
   expect(await f.receipts.list()).toMatchObject([{ state: 'confirmed' }])
 })
 
-test('automatic publication is optional, runs in the background, and does not publish HEAD', async () => {
-  const f = await fixture()
-  const create = jest.spyOn(f.workspace, 'createBranch')
-  f.setEnabled(false)
-  const load = jest.spyOn(f.persistence, 'load')
-  f.service.workspaceCreated(f.workItemId)
-  // Every background publication starts by reading the saved state.
-  expect(load).not.toHaveBeenCalled()
-  f.setEnabled(true)
-  let began!: () => void
-  const started = new Promise<void>((resolve) => {
-    began = resolve
-  })
-  const original = GitHubWorkspace.prototype.createBranch.bind(f.workspace)
-  create.mockImplementation(async (...args) => {
-    began()
-    await original(...args)
-  })
-  expect(f.service.workspaceCreated(f.workItemId)).toBeUndefined()
-  await started
-  await f.publish()
-  expect(create).toHaveBeenCalledTimes(1)
-  expect(create).toHaveBeenCalledWith(f.cwd, f.remote, f.branch, f.base, 7)
-})
-
 test('configuration and identity failures preserve local work and never claim verified absence', async () => {
   const f = await fixture()
   const remoteHead = jest
@@ -352,7 +281,7 @@ test('configuration and identity failures preserve local work and never claim ve
     publication: { state: 'unknown', error: 'Network unavailable.' }
   })
   remoteHead.mockRestore()
-  const create = jest.spyOn(f.workspace, 'createBranch')
+  const push = jest.spyOn(f.workspace, 'push')
   f.switchAccount(2)
   expect(await f.publish()).toMatchObject({ publication: { state: 'failed' } })
   expect(await f.receipts.list()).toMatchObject([
@@ -366,7 +295,7 @@ test('configuration and identity failures preserve local work and never claim ve
       error: expect.stringContaining('Connect this Project to GitHub')
     }
   })
-  expect(create).not.toHaveBeenCalled()
+  expect(push).not.toHaveBeenCalled()
   expect(await git(f.cwd, 'rev-parse', 'HEAD')).toBe(f.base)
 })
 

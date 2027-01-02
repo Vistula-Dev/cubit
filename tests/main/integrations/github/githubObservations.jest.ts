@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises'
+import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { GitHubError } from '../../../../src/main/integrations/github/GitHubError'
 import { getWorkItemLifecycle } from '../../../../src/shared/workItems/workItemLifecycle'
@@ -232,29 +232,42 @@ test.each(['missing', 'failed'] as const)(
   }
 )
 
-test('review override cannot bypass an unpublished branch or unaccepted local edits', async () => {
+test('review override pushes an unpublished branch, but not unaccepted local edits', async () => {
   const f = await fixture()
-  const request = {
-    action: 'preview',
-    projectId: f.projectId,
-    workItemId: f.workItemId,
-    skipReview: true
-  } as const
+  const context = { projectId: f.projectId, workItemId: f.workItemId }
+  const request = { action: 'preview', ...context, skipReview: true } as const
   const original = f.client.api.bind(f.client)
-  const api = jest.spyOn(f.client, 'api').mockImplementation((path, schema, body) => {
-    if (path.includes('/git/ref/heads/')) return Promise.reject(new GitHubError('Not found'))
+  jest.spyOn(f.client, 'api').mockImplementation((path, schema, body) => {
+    if (path.includes('/git/ref/heads/') && !f.push.mock.calls.length)
+      return Promise.reject(new GitHubError('Not found'))
     return original(path, schema, body)
   })
-  expect(await f.service.request(request)).toMatchObject({
-    ok: false,
-    error: expect.stringContaining('Publish the Work Item branch')
-  })
-  api.mockRestore()
+  const preview = await f.service.request(request)
+  if (!preview.ok) throw new Error(preview.error)
+  const { approval } = preview.preview
   await writeFile(join(f.cwd, 'unaccepted.txt'), 'Unaccepted edits')
   expect(await f.service.request(request)).toMatchObject({
     ok: false,
     error: expect.stringContaining('branch has changed since acceptance')
   })
+  expect(await f.service.request({ action: 'publish', ...context, approval })).toMatchObject({
+    ok: false
+  })
   expect(f.push).not.toHaveBeenCalled()
-  expect(f.postCount()).toBe(0)
+  await rm(join(f.cwd, 'unaccepted.txt'))
+  expect(await f.service.request({ action: 'publish', ...context, approval })).toMatchObject({
+    ok: true
+  })
+  expect(f.push).toHaveBeenCalledWith(f.cwd, approval)
+  const create = {
+    action: 'createPullRequest',
+    ...context,
+    approval,
+    baseBranch: 'main',
+    title: 'Unreviewed feature',
+    body: '',
+    draft: true
+  } as const
+  expect(await f.service.request(create)).toMatchObject({ ok: true, pullRequest: { number: 42 } })
+  expect(f.postCount()).toBe(1)
 })

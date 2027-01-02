@@ -40,8 +40,12 @@ export interface FakeGitHubState {
 
 const statePath = (): string => join(userData, 'fake-github.json')
 
+export async function readFakeGitHub(): Promise<FakeGitHubState> {
+  return JSON.parse(await readFile(statePath(), 'utf8')) as FakeGitHubState
+}
+
 export async function changeFakeGitHub(change: (state: FakeGitHubState) => void): Promise<void> {
-  const state = JSON.parse(await readFile(statePath(), 'utf8')) as FakeGitHubState
+  const state = await readFakeGitHub()
   change(state)
   await writeFile(statePath(), JSON.stringify(state))
 }

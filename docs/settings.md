@@ -9,7 +9,7 @@ expandable connection and credential details. Bars are omitted when a provider
 does not report usage.
 
 Settings groups sections under **Preferences**, **Agents**, **Connections** and **Cubit**.
-In **Connections → Git & GitHub**, choose the default pull request target, configure branch publishing and remove agent credits. Follow the link to **Agents** to choose the commit message and pull request summary models.
+In **Connections → Git & GitHub**, choose the default pull request target and remove agent credits. Follow the link to **Agents** to choose the commit message and pull request summary models.
 
 **Cubit → Advanced** contains **Reset all saved data** below the JSON editor. The editor uses the same `settings.json` used by the UI. **Open Settings
 JSON** opens that file in the operating system's associated editor. The Settings

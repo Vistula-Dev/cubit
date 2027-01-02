@@ -38,6 +38,8 @@ export function connectGitHubRemote(repository: string, name: string, branches: 
   for (const branch of branches) git(repository, 'push', bare, `HEAD:refs/heads/${branch}`)
   git(repository, 'remote', 'add', 'origin', `git@github.com:${name}.git`)
   connectSsh(repository, bare)
+  // As in a clone, the branches on GitHub are known.
+  git(repository, 'fetch', 'origin')
   return bare
 }
 

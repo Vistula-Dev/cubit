@@ -57,8 +57,8 @@ const pullRequestStatesSchema = z.object({
 })
 
 /** Only a push that GitHub shows is a success. The receipt keeps every other result. */
-function pushReply(receipt: OperationReceipt | null): GitHubReply<'publish'> {
-  return !receipt || receipt.state === 'confirmed'
+function pushReply(receipt: OperationReceipt): GitHubReply<'publish'> {
+  return receipt.state === 'confirmed'
     ? { ok: true }
     : { ok: false, error: receipt.error ?? 'The push did not complete.' }
 }
@@ -262,7 +262,6 @@ export class GitHubPullRequests {
         'failed',
         { reviewRequired: true }
       )
-    if (skipReview) await this.assertBranchPublished(binding, workspace.branch)
     const implementation = conversations.find(({ purpose }) => purpose === 'implementation')
     const project = state.projects.find(({ id }) => id === item.projectId)
     if (!project) throw new GitHubError('Project was not found.')
@@ -282,21 +281,6 @@ export class GitHubPullRequests {
       throw new GitHubError(
         'The GitHub push remote changed. Reconnect this Project repository before publishing.'
       )
-  }
-
-  private async assertBranchPublished(binding: GitHubBinding, branch: string): Promise<void> {
-    try {
-      await this.client.api(
-        `${repositoryPath(binding)}/git/ref/heads/${encodeURIComponent(branch)}`,
-        z.object({ object: z.object({ sha: z.string().regex(/^[0-9a-f]{40,64}$/) }) })
-      )
-    } catch (cause) {
-      throw new GitHubError(
-        'Publish the Work Item branch before opening a PR without review.',
-        'failed',
-        { cause }
-      )
-    }
   }
 
   async preview(
@@ -378,9 +362,7 @@ export class GitHubPullRequests {
     request: Extract<GitHubPullRequestRequest, { action: 'publish' }>
   ): Promise<GitHubReply<'publish'>> {
     const { projectId, workItemId, approval } = request
-    return pushReply(
-      await this.options.pushes.push({ projectId, workItemId, approval, createsBranch: false })
-    )
+    return pushReply(await this.options.pushes.push({ projectId, workItemId, approval }))
   }
 
   async retryPush(request: ItemRequest): Promise<GitHubReply<'retryPush'>> {

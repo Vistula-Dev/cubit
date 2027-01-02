@@ -40,7 +40,6 @@ export class ProjectService {
     conversationActive: notConnected,
     projectDeleted: () => {},
     workItemDeleted: () => {},
-    workspaceCreated: () => {},
     prepareLinkedTasks: notConnected,
     codeDependencyEvidence: async () => {
       throw new UserFacingError('Prerequisite delivery is unavailable. Connect GitHub and retry.')

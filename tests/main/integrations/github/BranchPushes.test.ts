@@ -78,12 +78,13 @@ interface Item {
 }
 
 interface Fixture extends Cubit {
+  repository: string
   github: LocalGitHub
   remote: string
   item: Item
   addItem: (name: string) => Promise<Item>
   commit: (item: Item, name: string) => Promise<string>
-  push: (item: Item, headCommit: string, createsBranch?: boolean) => Promise<unknown>
+  push: (item: Item, headCommit: string) => Promise<unknown>
   /** Starts Cubit again with the same saved data. */
   restart: () => Cubit
   refuse: (reason: string | null, kind?: GitHubError['kind']) => void
@@ -102,6 +103,7 @@ async function fixture(t: TestContext): Promise<Fixture> {
   await git(directory, 'init', '--bare', remote)
   await git(repository, ...identity, 'commit', '--allow-empty', '-m', 'base')
   await git(repository, 'remote', 'add', 'origin', remote)
+  await git(repository, 'push', 'origin', 'main')
   const app = join(directory, 'app')
   const persistence = new PersistenceService(app)
   const projects = new ProjectService(persistence)
@@ -175,6 +177,7 @@ async function fixture(t: TestContext): Promise<Fixture> {
   const item = await addItem('Feature')
   return {
     ...cubit,
+    repository,
     github,
     remote,
     item,
@@ -185,12 +188,11 @@ async function fixture(t: TestContext): Promise<Fixture> {
       await git(cwd, ...identity, 'commit', '-m', name)
       return git(cwd, 'rev-parse', 'HEAD')
     },
-    push: ({ projectId, workItemId, branch }, headCommit, createsBranch = false) =>
+    push: ({ projectId, workItemId, branch }, headCommit) =>
       cubit.pushes.push({
         projectId,
         workItemId,
-        approval: { headCommit, branch, binding },
-        createsBranch
+        approval: { headCommit, branch, binding }
       }),
     restart: start,
     refuse: (reason, kind) => {
@@ -389,6 +391,15 @@ test('a successful push includes earlier commits and clears their failure', asyn
   assert.deepEqual([only.state, only.push?.commit, only.push?.commits], ['confirmed', commit, 2])
 })
 
+test('the first push counts earlier commits that were only on this computer', async (t) => {
+  const f = await fixture(t)
+  for (const message of ['private one', 'private two'])
+    await git(f.repository, ...identity, 'commit', '--allow-empty', '-m', message)
+  const item = await f.addItem('After private commits')
+  await f.push(item, await f.commit(item, 'one'))
+  assert.equal((await f.receipt()).push?.commits, 3)
+})
+
 test('pushing the same commit again adds nothing', async (t) => {
   const f = await fixture(t)
   const commit = await f.commit(f.item, 'one')
@@ -454,33 +465,6 @@ test('a commit whose branch was deleted on GitHub is pushed again', async (t) =>
   await f.push(f.item, commit)
   assert.deepEqual(f.github.pushed, [commit, commit])
   assert.deepEqual(await f.timeline(), [commit])
-})
-
-test('automatic publication does not claim a branch that already existed', async (t) => {
-  const f = await fixture(t)
-  await git(f.item.cwd, 'push', 'origin', `HEAD:refs/heads/${f.item.branch}`)
-  assert.equal(await f.push(f.item, f.item.base, true), null)
-  assert.deepEqual(await f.receipts.list(), [])
-  assert.deepEqual(await f.timeline(), [])
-})
-
-test('a retry from the list of operations answers when the branch exists by now', async (t) => {
-  const f = await fixture(t)
-  f.github.offline = true
-  await f.push(f.item, f.item.base, true)
-  f.github.offline = false
-  const unrelated = await git(
-    f.item.cwd,
-    ...identity,
-    'commit-tree',
-    'HEAD^{tree}',
-    '-m',
-    'unrelated'
-  )
-  await git(f.item.cwd, 'push', 'origin', `${unrelated}:refs/heads/${f.item.branch}`)
-  const result = await f.receipts.retry((await f.receipt()).id)
-  assert.equal(result.state, 'failed')
-  assert.match(result.error!, /already exists/)
 })
 
 test('trying again checks the approval again and keeps the push when it is refused', async (t) => {
