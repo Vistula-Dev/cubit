@@ -89,10 +89,7 @@ export function registerIntegrations({
     input: PullRequestSummaryInput,
     workItemId: string
   ): Promise<PullRequestSummaries> => {
-    const target =
-      settings.snapshot().settings['git.pullRequestSummaryTarget'] ??
-      input.target ??
-      providers.defaultConversationTarget()
+    const target = input.target ?? providers.defaultConversationTarget()
     const reservation = randomUUID()
     runs.claim(reservation)
     runs.describe(reservation, () => ({
@@ -164,7 +161,7 @@ export function registerIntegrations({
       workspace,
       pushes,
       runActive: () => runs.active,
-      pullRequestTarget: () => settings.snapshot().settings['github.pullRequestTarget'],
+      preferences: () => settings.snapshot().settings,
       removeCredits,
       summarize
     }

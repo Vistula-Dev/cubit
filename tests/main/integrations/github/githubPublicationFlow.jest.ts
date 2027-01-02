@@ -215,3 +215,24 @@ test('a changed repository binding invalidates approval and publication locks ac
   expect(await publication).toMatchObject({ ok: true })
   expect((await f.store.read()).projects[f.projectId].accountId).toBe(account.id)
 })
+
+test('changing the Project summary model regenerates an otherwise identical preview', async () => {
+  const f = await fixture()
+  const request = { action: 'preview', projectId: f.projectId, workItemId: f.workItemId } as const
+  expect(await f.service.request(request)).toMatchObject({ ok: true })
+  const value = { providerId: 'codex', modelId: 'project-summary', effort: null } as const
+  expect(
+    await f.projects.request({
+      action: 'setOverride',
+      projectId: f.projectId,
+      key: 'git.pullRequestSummaryTarget',
+      override: { value }
+    })
+  ).toMatchObject({ ok: true })
+  expect(await f.service.request(request)).toMatchObject({ ok: true })
+  expect(summarize).toHaveBeenLastCalledWith(
+    expect.objectContaining({ target: value }),
+    f.workItemId
+  )
+  expect(summarize).toHaveBeenCalledTimes(2)
+})

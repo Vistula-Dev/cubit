@@ -1,3 +1,4 @@
+import { defaultSettings } from '../../../../src/shared/settings'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { rmSync } from 'node:fs'
@@ -159,7 +160,7 @@ export function createGitHubTestContext(reviewOutput = 'Reviewed'): GitHubTestCo
   const options: ServiceOptions = {
     workspace: new GitHubWorkspace(),
     runActive: () => false,
-    pullRequestTarget: () => 'project-default' as const,
+    preferences: () => defaultSettings,
     removeCredits: () => true,
     summarize
   }

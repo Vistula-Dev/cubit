@@ -158,7 +158,7 @@ test('preview uses the preferred target and falls back to the Project default wi
     let preference: Preferences['github.pullRequestTarget'] = 'project-default'
     const service = createService(f, {
       ...options,
-      pullRequestTarget: () => preference
+      preferences: () => ({ ...options.preferences(), 'github.pullRequestTarget': preference })
     })
     for (const mode of ['project-default', 'work-item-source', 'project-default'] as const) {
       preference = mode
